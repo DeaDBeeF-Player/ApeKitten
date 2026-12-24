@@ -14,6 +14,7 @@
 #define CR_CASSOWARY_IMPLEMENTATION
 #import "CRCassowary.h"
 #import "backend/_crb_view.h"
+#import "backend/_crb_text.h"
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -129,7 +130,17 @@ uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
 
     int natH = 0, natBase = -1;
     CRViewPeer peer = [view _peer];
-    if ([view isKindOfClass:[NSTextField class]] && [(NSTextField *)view _isDrawnLabel]) {
+    if ([view isKindOfClass:[NSSlider class]]) {
+        /* A level slider has a baseline as if it had a text, so that its track is at the middle of the text beside it: 6
+           points below its centre, 4 for a small or mini one (macOS 27). That is where a centred text of the system font
+           has it, for the regular size a point lower; other fonts have it elsewhere. An upright one has none. */
+        if ([(NSSlider *)view isVertical]) return 0;
+        NSUInteger size = ((NSSlider *)view).controlSize;
+        BOOL regular = size != NSControlSizeSmall && size != NSControlSizeMini;
+        CGFloat points = regular ? 13.0 : size == NSControlSizeSmall ? 11.0 : 10.0, ascent = 0, descent = 0;
+        _crb_font_metrics([NSFont systemFontOfSize:points].familyName, points, 0, &ascent, &descent, NULL);
+        natBase = MAX(0, (int)round((ascent - descent) / 2.0)) + (regular ? 1 : 0);
+    } else if ([view isKindOfClass:[NSTextField class]] && [(NSTextField *)view _isDrawnLabel]) {
         /* (the baseline of the first line; the height share is that of a wrapping label: from the top) */
         NSTextField *label = (NSTextField *)view;
         int minW = 0, natW = 0;
@@ -161,6 +172,78 @@ uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
         }
     }
     return nd->vBase;
+}
+
+/* How far above the bottom of a label of several lines the baseline of the last one is, or -1 for any other view (the
+   first baseline is the last one too) */
+static double _cr_last_baseline_from_bottom(_CRLayoutNode *nd) {
+    if (![nd->view isKindOfClass:[NSTextField class]]) return -1.0;
+    NSTextField *label = (NSTextField *)nd->view;
+    if (!nd->isWrapping && [label.stringValue rangeOfString:@"\n"].location == NSNotFound) return -1.0;
+    int natH = 0, natBase = -1;
+    if ([label _isDrawnLabel]) {
+        int minW = 0, natW = 0;
+        [label _drawnMinWidth:&minW naturalWidth:&natW];
+        natH = [label _drawnHeightForWidth:natW];
+        natBase = [label _drawnBaselineForWidth:natW height:natH];
+    } else if ([label _peer]) {
+        _crb_view_measure_baseline([label _peer], &natH, &natBase);
+    }
+    if (natBase < 0) return -1.0;
+    /* (there is as much room below the last line as above the first) */
+    NSFont *font = label.font ?: [NSFont systemFontOfSize:NSFont.systemFontSize];
+    CGFloat ascent = 0, descent = 0;
+    _crb_font_metrics(font.familyName, font.pointSize, 0, &ascent, &descent, NULL);
+    return MAX(0.0, round((double)natBase - ascent + descent));
+}
+
+int _cr_layout_ctx_row_baseline(_CRLayoutSolveCtx *ctx, NSView *view, BOOL last, uint32_t vars[2], double coeffs[2],
+                                double *constant) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    *constant = 0.0;
+    if (idx < 0) return 0;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    vars[0] = nd->vT;
+    vars[1] = nd->vH;
+    coeffs[0] = coeffs[1] = 1.0;
+
+    /* a picture and a bar or spinner stand on the line */
+    if ([view isKindOfClass:[NSImageView class]] || [view isKindOfClass:[NSProgressIndicator class]]) return 2;
+    if ([view isKindOfClass:[NSStackView class]]) {
+        /* that of its first or last view in a column, in a row that of a text in it */
+        NSStackView *stack = (NSStackView *)view;
+        NSMutableArray<NSView *> *shown = [NSMutableArray array];
+        for (NSView *v in stack.arrangedSubviews) {
+            if (![stack _leavesOutHiddenView:v] || !v.isHidden) [shown addObject:v];
+        }
+        NSView *inner = last ? shown.lastObject : shown.firstObject;
+        if (stack.orientation == NSUserInterfaceLayoutOrientationHorizontal) {
+            inner = shown.firstObject;
+            for (NSView *v in shown) {
+                if (!_cr_layout_ctx_baseline_var(ctx, v)) continue;
+                inner = v;
+                break;
+            }
+        }
+        if (inner) return _cr_layout_ctx_row_baseline(ctx, inner, last, vars, coeffs, constant);
+    } else if (nd->isLeaf) {
+        double fromBottom = last ? _cr_last_baseline_from_bottom(nd) : -1.0;
+        if (fromBottom >= 0.0) {
+            *constant = -fromBottom;
+            return 2;
+        }
+        vars[0] = _cr_layout_ctx_baseline_var(ctx, view);
+        if (vars[0]) return 1;
+        vars[0] = nd->vT;
+        if ([view isKindOfClass:[NSButton class]] || [view isKindOfClass:[NSSegmentedControl class]]) {
+            /* (one with a picture alone: where its text would be) */
+            coeffs[1] = 0.5;
+            *constant = 5.0;
+            return 2;
+        }
+    }
+    /* anything else hangs from the line, or stands on the last one */
+    return last ? 2 : 1;
 }
 
 /* As in AppKit a hidden view keeps its room, and its constraints go on working, but for one which a stack view arranges

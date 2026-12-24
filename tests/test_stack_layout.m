@@ -11,6 +11,7 @@
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
 #import "../ApeKitten/AppKit/_CRToolbar.h"
+#import "../ApeKitten/AppKit/backend/_crb_text.h"
 #include <math.h>
 #ifdef _WIN32
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -303,8 +304,178 @@ static void test_toolbar_needs_the_allowed_identifiers(void) {
     ASSERT_TRUE(_CRToolbarCreateView(toolbar, [NSMutableArray array]) != nil);
 }
 
+/* --- Rows which align the baselines of their views (all numbers as measured on macOS 27) --- */
+
+@interface CRStackBlock : NSView /* a view without a text, 30 x 40 */
+@end
+@implementation CRStackBlock
+- (NSSize)intrinsicContentSize { return NSMakeSize(30, 40); }
+@end
+
+static NSTextField *text(NSString *string, CGFloat size) {
+    NSTextField *label = [NSTextField labelWithString:string];
+    label.font = [NSFont systemFontOfSize:size];
+    return label;
+}
+
+/* From the top of the row to the top of the view */
+static CGFloat top_in(NSStackView *row, NSView *view) {
+    return row.bounds.size.height - NSMaxY([view alignmentRectForFrame:view.frame]);
+}
+
+/* A row in a window, 20 below its top; height 0: as high as its views need */
+static NSWindow *show_row(NSStackView *row, NSInteger alignment, CGFloat height) {
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 200)];
+    row.alignment = alignment;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:row];
+    [row.topAnchor constraintEqualToAnchor:root.topAnchor constant:20].active = YES;
+    [row.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20].active = YES;
+    if (height > 0) [row.heightAnchor constraintEqualToConstant:height].active = YES;
+    return show_window(root, 500, 200);
+}
+
+/* About how far the baseline of a label is below its top */
+static CGFloat baseline_of_label(CGFloat size) {
+    CGFloat ascent = 0;
+    _crb_font_metrics([NSFont systemFontOfSize:size].familyName, size, 0, &ascent, NULL, NULL);
+    return ascent;
+}
+
+/* The baselines of a small and a large text are on one line, at the top of a row which is higher, with the last
+   baselines at its bottom */
+static void test_row_aligns_the_baselines_of_texts(void) {
+    for (int last = 0; last < 2; last++) {
+        for (int high = 0; high < 2; high++) {
+            NSTextField *small = text(@"Ag", 13), *large = text(@"Ag", 30);
+            NSStackView *row = stack_of(@[ small, large ], NO, 0, 0);
+            NSWindow *window = show_row(row, last ? NSLayoutAttributeLastBaseline : NSLayoutAttributeFirstBaseline, high ? 100 : 0);
+            CGFloat height = row.frame.size.height, down = top_in(row, small) - top_in(row, large);
+            printf("    %s, %s: row %g high, the texts at %g and %g\n", last ? "last" : "first", high ? "high" : "fitting", height,
+                   top_in(row, small), top_in(row, large));
+            /* (AppKit: 16 lower; centred it is 9.5) */
+            ASSERT_DOUBLE_EQ(down, baseline_of_label(30) - baseline_of_label(13), 2.0);
+            ASSERT_DOUBLE_EQ(height, high ? 100 : large.frame.size.height, 1.0);
+            ASSERT_DOUBLE_EQ(top_in(row, large), last ? height - large.frame.size.height : 0, 1.0);
+            [window close];
+        }
+    }
+}
+
+/* A slider beside its value field: the track is a point above the middle of the field, so that the text of the field and
+   one beside the slider would be on one line. The row is as high as the field. */
+static void test_row_aligns_a_slider_with_its_value_field(void) {
+    NSSlider *slider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    NSTextField *field = [NSTextField textFieldWithString:@"12"];
+    [field.widthAnchor constraintEqualToConstant:60].active = YES;
+    NSStackView *row = stack_of(@[ slider, field ], NO, 0, 0);
+    NSWindow *window = show_row(row, NSLayoutAttributeFirstBaseline, 0);
+    CGFloat above = top_in(row, field) + field.frame.size.height / 2 - top_in(row, slider) - slider.frame.size.height / 2;
+    printf("    row %g high, slider %g at %g, field %g at %g\n", row.frame.size.height, slider.frame.size.height, top_in(row, slider),
+           field.frame.size.height, top_in(row, field));
+    ASSERT_DOUBLE_EQ(above, 1, 1.5);
+    ASSERT_DOUBLE_EQ(row.frame.size.height, field.frame.size.height, 2.0);
+    [window close];
+
+    /* a label on the baseline anchor of a slider: it has its text beside the track, not above it */
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    NSTextField *label = text(@"Ag", 13);
+    slider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    for (NSView *view in @[ slider, label ]) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [root addSubview:view];
+        [view.widthAnchor constraintEqualToConstant:80].active = YES;
+    }
+    [slider.topAnchor constraintEqualToAnchor:root.topAnchor constant:30].active = YES;
+    [label.firstBaselineAnchor constraintEqualToAnchor:slider.firstBaselineAnchor].active = YES;
+    window = show_window(root, 300, 100);
+    printf("    middle of the label %g, of the slider %g\n", NSMidY(label.frame), NSMidY(slider.frame));
+    ASSERT_DOUBLE_EQ(NSMidY(label.frame), NSMidY(slider.frame) - 1, 1.5); /* (AppKit: one point lower) */
+    [window close];
+}
+
+/* Views without a text: a picture stands on the line, others hang from the first baseline and stand on the last one; a
+   view without a height goes from the line to the edge */
+static void test_row_with_baselines_and_views_without_text(void) {
+    for (int last = 0; last < 2; last++) {
+        NSInteger alignment = last ? NSLayoutAttributeLastBaseline : NSLayoutAttributeFirstBaseline;
+        NSImage *picture = [NSImage imageWithSize:NSMakeSize(32, 32) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            [[NSColor redColor] setFill];
+            NSRectFill(rect);
+            return YES;
+        }];
+        NSImageView *image = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 32, 32)];
+        image.image = picture;
+        [image.heightAnchor constraintEqualToConstant:32].active = YES;
+        CRStackBlock *block = [[CRStackBlock alloc] initWithFrame:NSZeroRect];
+        NSView *line = [[NSView alloc] initWithFrame:NSZeroRect];
+        [line.widthAnchor constraintEqualToConstant:10].active = YES;
+        NSTextField *label = text(@"Ag", 13);
+        NSStackView *row = stack_of(@[ block, line, label ], NO, 0, 0);
+        NSWindow *window = show_row(row, alignment, 0);
+        CGFloat baseline = top_in(row, label) + baseline_of_label(13);
+        printf("    %s: row %g, block %g to %g, line %g to %g, label %g\n", last ? "last" : "first", row.frame.size.height,
+               top_in(row, block), top_in(row, block) + block.frame.size.height, top_in(row, line),
+               top_in(row, line) + line.frame.size.height, top_in(row, label));
+        ASSERT_DOUBLE_EQ(block.frame.size.height, 40, 0.5);
+        if (last) {
+            ASSERT_DOUBLE_EQ(top_in(row, block), 0, 0.5);
+            ASSERT_DOUBLE_EQ(40, baseline, 2.0);
+            ASSERT_DOUBLE_EQ(top_in(row, line), 0, 0.5);
+            ASSERT_DOUBLE_EQ(row.frame.size.height, 43, 2.0);
+        } else {
+            ASSERT_DOUBLE_EQ(top_in(row, label), 0, 0.5);
+            ASSERT_DOUBLE_EQ(top_in(row, block), baseline, 2.0);
+            ASSERT_DOUBLE_EQ(row.frame.size.height, 53, 2.0);
+            ASSERT_DOUBLE_EQ(top_in(row, line) + line.frame.size.height, row.frame.size.height, 0.5);
+        }
+        [window close];
+
+        label = text(@"Ag", 13);
+        row = stack_of(@[ image, label ], NO, 0, 0);
+        window = show_row(row, alignment, 0);
+        printf("    %s: row %g, picture %g to %g, label %g\n", last ? "last" : "first", row.frame.size.height, top_in(row, image),
+               top_in(row, image) + image.frame.size.height, top_in(row, label));
+        ASSERT_DOUBLE_EQ(image.frame.size.height, 32, 0.5);
+        ASSERT_DOUBLE_EQ(top_in(row, image), 0, 0.5);
+        ASSERT_DOUBLE_EQ(top_in(row, label) + baseline_of_label(13), 32, 2.0);
+        ASSERT_DOUBLE_EQ(row.frame.size.height, 35, 2.0);
+        [window close];
+    }
+}
+
+/* A column in a row has the baseline of its first view, or its last one, and a label of several lines that of its first
+   or last line */
+static void test_row_with_baselines_and_several_lines(void) {
+    for (int last = 0; last < 2; last++) {
+        for (int kind = 0; kind < 2; kind++) {
+            NSView *lines = nil;
+            if (kind == 0) {
+                NSStackView *column = stack_of(@[ text(@"A", 13), text(@"B", 13), text(@"C", 13) ], YES, 0, 0);
+                column.spacing = 0;
+                lines = column;
+            } else {
+                lines = text(@"one\ntwo\nthree", 13);
+            }
+            NSTextField *label = text(@"Ag", 13);
+            NSStackView *row = stack_of(@[ lines, label ], NO, 0, 0);
+            NSWindow *window = show_row(row, last ? NSLayoutAttributeLastBaseline : NSLayoutAttributeFirstBaseline, 0);
+            CGFloat all = lines.frame.size.height, one = label.frame.size.height;
+            printf("    %s, %s: row %g, lines %g at %g, label %g at %g\n", last ? "last" : "first", kind ? "label" : "column",
+                   row.frame.size.height, all, top_in(row, lines), one, top_in(row, label));
+            ASSERT_TRUE(all > 2 * one);
+            ASSERT_DOUBLE_EQ(top_in(row, label) - top_in(row, lines), last ? all - one : 0, 2.0);
+            [window close];
+        }
+    }
+}
+
 void run_stack_layout_tests(void) {
     [NSApplication sharedApplication];
+    RUN_TEST(test_row_aligns_the_baselines_of_texts);
+    RUN_TEST(test_row_aligns_a_slider_with_its_value_field);
+    RUN_TEST(test_row_with_baselines_and_views_without_text);
+    RUN_TEST(test_row_with_baselines_and_several_lines);
     RUN_TEST(test_stack_view_defaults);
     RUN_TEST(test_column_centres_views_and_stretches_those_without_a_width);
     RUN_TEST(test_row_packs_views_at_the_start);

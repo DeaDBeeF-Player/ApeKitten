@@ -20,8 +20,10 @@
 
 #define CR_STACK_MAX_HUGGING 999.0
 /* What decides between equals; all weaker than any priority a program can give (1 is the least). Strongest first: the
-   views' own sizes; the end of a stack to its last view, the outer stack's before that of one inside; and the sizes of
-   the stacks which can leave room at their end or around their views, so that the first of them gets it. */
+   line of the baselines to the edge of the row; the views' own sizes; the end of a stack to its last view, the outer
+   stack's before that of one inside; and the sizes of the stacks which can leave room at their end or around their
+   views, so that the first of them gets it. */
+#define CR_TIE_BASELINE 0.7
 #define CR_TIE_VIEW 0.6
 #define CR_TIE_SIZELESS 0.5
 #define CR_TIE_END 0.45
@@ -280,6 +282,17 @@ static NSInteger stack_turned_alignment(NSInteger alignment, BOOL vertical) {
     double endPri = MIN(CR_STACK_MAX_HUGGING, (double)(horizontal ? _stackHuggingH : _stackHuggingV));
     double crossPri = MIN(CR_STACK_MAX_HUGGING, (double)(horizontal ? _stackHuggingV : _stackHuggingH));
 
+    /* The line on which a row puts the baselines of its views. A row which is higher than they need has them at its top,
+       with the last baselines at its bottom: its hugging pulls as hard at the tops as at the bottoms and does not
+       decide it. */
+    BOOL lastBaseline = alignment == NSLayoutAttributeLastBaseline;
+    uint32_t rowBaseline = 0;
+    if (horizontal && (lastBaseline || alignment == NSLayoutAttributeFirstBaseline)) {
+        rowBaseline = _cr_layout_ctx_new_var(ctx);
+        uint32_t vs[3] = { rowBaseline, sT, sH }; double cs[3] = { 1.0, -1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vs, cs, lastBaseline ? 3 : 2, lastBaseline ? inB : -inT, 0, CR_TIE_BASELINE);
+    }
+
     uint32_t firstL = 0, firstT = 0, firstW = 0, firstH = 0;
     _cr_layout_ctx_get_vars(ctx, vis[0], &firstL, &firstT, &firstW, &firstH);
 
@@ -349,8 +362,16 @@ static NSInteger stack_turned_alignment(NSInteger alignment, BOOL vertical) {
                 _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, 990.0);
             } else if (alignment == NSLayoutAttributeBottom || alignment == NSLayoutAttributeNotAnAttribute) {
                 _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, 990.0);
+            } else if (rowBaseline) {
+                uint32_t vs[3]; double cs[3], constant = 0.0;
+                int terms = _cr_layout_ctx_row_baseline(ctx, vis[i], lastBaseline, vs, cs, &constant);
+                if (terms > 0) {
+                    vs[terms] = rowBaseline;
+                    cs[terms] = -1.0;
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, terms + 1, constant, 0, 990.0);
+                }
             } else {
-                /* Default / CenterY / FirstBaseline / LastBaseline: center vertically */
+                /* Default / CenterY: center vertically */
                 uint32_t vCY[4] = { cT, cH, sT, sH }; double cCY[4] = { 1.0, 0.5, -1.0, -0.5 };
                 _cr_layout_ctx_add_eq(ctx, vCY, cCY, 4, -0.5 * (inT - inB), 0, 990.0);
             }

@@ -229,6 +229,12 @@ extern void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
 extern BOOL _cr_layout_ctx_intrinsic(_CRLayoutSolveCtx *ctx, NSView *view, BOOL vertical, int *size);
 extern uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx);
 extern uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view);
+/* What a row which aligns the first or the last baselines of its views puts on one line, as the sum of the terms and the
+   constant (how many terms; 0: the view is not in the layout). A view without a text has a place too, as in AppKit
+   (macOS 27): a picture or a progress indicator its bottom, other views their top, or for the last baseline their
+   bottom. */
+extern int _cr_layout_ctx_row_baseline(_CRLayoutSolveCtx *ctx, NSView *view, BOOL last, uint32_t vars[2],
+                                       double coeffs[2], double *constant);
 extern int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
                                  const uint32_t *vars, const double *coeffs, int n,
                                  double constant, int rel, double priority);
