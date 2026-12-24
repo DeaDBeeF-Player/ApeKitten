@@ -483,6 +483,12 @@ void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {
     _cr_win32_schedule_layout(v);
 }
 
+/* (-_crb_view_place only keeps the place: the views in a pane would have their old sizes until the next layout of the
+   window) */
+void _crb_split_view_layout_panes(CRViewPeer peer) {
+    for (_CRWin32View *pane in [_cr_win32_view(peer)->children copy]) _cr_win32_view_layout(pane);
+}
+
 NSString *_crb_view_kind_name(CRViewPeer peer) {
     return [NSString stringWithUTF8String:class_getName(object_getClass(_cr_win32_view(peer)))];
 }

@@ -1536,6 +1536,39 @@ static void test_split_view_collapsed_pane_shows_elsewhere(void) {
 }
 #endif
 
+/* A divider which the program places has moved everything in its panes when -setPosition:ofDividerAtIndex: returns (and
+   the layout is asked for, on macOS), so what is computed from sizes there counts on the new ones */
+static void test_split_view_position_reaches_the_views_in_the_panes(void) {
+    NSSplitView *outer = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
+    outer.vertical = YES;
+    NSSplitView *inner = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+    inner.vertical = YES;
+    inner.dividerStyle = NSSplitViewDividerStyleThin;
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [inner addArrangedSubview:plain(100, 100)];
+    [inner addArrangedSubview:plain(100, 100)];
+    NSView *side = plain(300, 100), *body = plain(301, 100);
+    [body addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+        [inner.leadingAnchor constraintEqualToAnchor:body.leadingAnchor],
+        [inner.trailingAnchor constraintEqualToAnchor:body.trailingAnchor],
+        [inner.topAnchor constraintEqualToAnchor:body.topAnchor],
+        [inner.bottomAnchor constraintEqualToAnchor:body.bottomAnchor],
+    ]];
+    [outer addArrangedSubview:side];
+    [outer addArrangedSubview:body];
+    NSWindow *window = window_of_split(outer);
+    CGFloat before = inner.frame.size.width;
+    [outer setPosition:100 ofDividerAtIndex:0];
+    [window.contentView layoutSubtreeIfNeeded];
+    CGFloat after = inner.frame.size.width;
+    CGFloat panes = inner.arrangedSubviews[0].frame.size.width + inner.arrangedSubviews[1].frame.size.width;
+    [window close];
+    ASSERT_DOUBLE_EQ(before, 301, 1.0);
+    ASSERT_DOUBLE_EQ(after, 501, 1.0);
+    ASSERT_DOUBLE_EQ(panes, 500, 1.0);
+}
+
 /* The pane which came for the one which held its size holds its own */
 static void test_split_view_new_pane_holds_its_size(void) {
     NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
@@ -2877,6 +2910,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_dragged_divider_counts_hidden_panes);
     RUN_TEST(test_split_view_collapsed_pane_shows_elsewhere);
 #endif
+    RUN_TEST(test_split_view_position_reaches_the_views_in_the_panes);
     RUN_TEST(test_split_view_hidden_view_of_an_item_keeps_its_room);
     RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_set_frame_goes_through_size_and_origin);

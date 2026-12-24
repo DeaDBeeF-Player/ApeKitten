@@ -329,6 +329,7 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     _crb_view_size(_peer, &W, &H);
     if (W > 1 && H > 1) {
         [self _layoutSubviewsWidth:W height:H];
+        _crb_split_view_layout_panes(_peer);
     }
     [self _relayout];
 }
