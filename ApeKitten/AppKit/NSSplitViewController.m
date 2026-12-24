@@ -156,7 +156,8 @@
                         collapsed:item.collapsed];
     __weak NSSplitViewItem *weakItem = item;
     [_splitView _setSubview:view collapseHandler:item.canCollapse ? ^{ weakItem.collapsed = YES; } : nil];
-    [_splitView _setSubview:view expandHandler:item.canCollapse ? ^{ weakItem.collapsed = NO; } : nil];
+    /* (also for one which only the program collapses: placing its divider shows it) */
+    [_splitView _setSubview:view expandHandler:^{ weakItem.collapsed = NO; }];
 }
 
 - (void)toggleSidebar:(id)sender {

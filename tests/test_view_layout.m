@@ -1365,6 +1365,133 @@ static void test_split_view_hidden_pane_gives_its_room(void) {
     [window close];
 }
 
+/* The index of a divider counts the hidden panes. Placing the divider beside a hidden pane shows it, when it gets at least
+   half of the size it had; one in the middle is shown only by the divider after it (the numbers are those of macOS 27) */
+static void test_split_view_divider_beside_a_hidden_pane(void) {
+    const struct { int hidden, divider; CGFloat position; BOOL shows; CGFloat starts[3], widths[3]; } cases[] = {
+        { 0, 0, 60, YES, { 0, 61, 278 }, { 60, 216, 324 } },
+        { 0, 0, 40, NO, { 0, 0, 242 }, { 0, 240, 360 } },
+        { 0, 0, 350, YES, { 0, 241, 386 }, { 240, 144, 216 } }, /* no further than the next pane goes */
+        { 0, 1, 350, NO, { 0, 0, 351 }, { 0, 350, 251 } },
+        { 1, 0, 60, NO, { 0, 0, 61 }, { 60, 0, 541 } },
+        { 1, 1, 150, NO, { 0, 0, 101 }, { 100, 0, 501 } },
+        { 1, 1, 350, YES, { 0, 101, 351 }, { 100, 249, 251 } },
+        { 2, 0, 150, NO, { 0, 151, 0 }, { 150, 451, 0 } },
+        { 2, 1, 350, YES, { 0, 101, 351 }, { 100, 249, 251 } },
+        { 2, 1, 500, NO, { 0, 101, 0 }, { 100, 501, 0 } },
+        { 2, 2, 350, NO, { 0, 101, 0 }, { 100, 501, 0 } }, /* no such divider */
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
+        split.vertical = YES;
+        NSArray<NSView *> *panes = @[ plain(100, 100), plain(200, 100), plain(300, 100) ];
+        for (NSView *view in panes) [split addArrangedSubview:view];
+        NSWindow *window = window_of_split(split);
+        NSView *hidden = panes[(NSUInteger)cases[i].hidden];
+        hidden.hidden = YES;
+        pump();
+        [split setPosition:cases[i].position ofDividerAtIndex:cases[i].divider];
+        pump();
+        BOOL right = hidden.isHidden == !cases[i].shows;
+        for (NSUInteger k = 0; k < 3; k++) {
+            NSRect f = panes[k].frame;
+            /* (macOS keeps the divider before the first pane which shows: one point) */
+            right = right && (panes[k].isHidden || (fabs(f.origin.x - cases[i].starts[k]) <= 1.5 &&
+                                                    fabs(f.size.width - cases[i].widths[k]) <= 1.5));
+            if (k == 2 && !right) {
+                fprintf(stderr, "    pane %d hidden, divider %d to %g: hidden %d, panes %g+%g %g+%g %g+%g\n",
+                        cases[i].hidden, cases[i].divider, cases[i].position, hidden.isHidden,
+                        panes[0].frame.origin.x, panes[0].frame.size.width, panes[1].frame.origin.x,
+                        panes[1].frame.size.width, f.origin.x, f.size.width);
+            }
+        }
+        [window close];
+        ASSERT_TRUE(right);
+    }
+
+    /* an item of a controller expands, also one which the user cannot collapse */
+    NSSplitViewController *controller = [[NSSplitViewController alloc] init];
+    NSSplitViewItem *first = split_item(200), *second = split_item(401);
+    controller.splitViewItems = @[ first, second ];
+    NSWindow *window = show(controller.view, 602, 100);
+    [controller.splitView setPosition:200 ofDividerAtIndex:0];
+    pump();
+    first.collapsed = YES;
+    pump();
+    [controller.splitView setPosition:50 ofDividerAtIndex:0];
+    BOOL small = first.isCollapsed;
+    [controller.splitView setPosition:250 ofDividerAtIndex:0];
+    pump();
+    BOOL large = first.isCollapsed;
+    NSView *view = second.viewController.view;
+    NSRect rest = [view convertRect:view.bounds toView:controller.splitView];
+    [window close];
+    ASSERT_TRUE(small);
+    ASSERT_TRUE(!large);
+    ASSERT_DOUBLE_EQ(rest.origin.x, 251, 1.0);
+    ASSERT_DOUBLE_EQ(rest.size.width, 351, 1.0);
+}
+
+#ifndef __APPLE__
+@interface CRDividerDelegate : NSObject {
+@public
+    NSInteger drawn, moved, resized;
+}
+@end
+@implementation CRDividerDelegate
+- (NSRect)splitView:(NSSplitView *)splitView effectiveRect:(NSRect)effective forDrawnRect:(NSRect)rect
+   ofDividerAtIndex:(NSInteger)index {
+    (void)splitView; (void)rect;
+    drawn = index;
+    return effective;
+}
+- (CGFloat)splitView:(NSSplitView *)splitView constrainSplitPosition:(CGFloat)position ofSubviewAt:(NSInteger)index {
+    (void)splitView;
+    moved = index;
+    return position;
+}
+- (void)splitViewDidResizeSubviews:(NSNotification *)notification {
+    NSNumber *index = notification.userInfo[@"NSSplitViewDividerIndex"];
+    if (index) resized = index.integerValue;
+}
+@end
+
+/* A divider which the user drags has the index which the program knows it by (macOS 27: with the first of three panes
+   hidden, the one divider which shows is number 1) */
+static void test_split_view_dragged_divider_counts_hidden_panes(void) {
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
+    split.vertical = YES;
+    NSView *a = plain(100, 100), *b = plain(200, 100), *c = plain(300, 100);
+    for (NSView *view in @[ a, b, c ]) [split addArrangedSubview:view];
+    NSWindow *window = window_of_split(split);
+    a.hidden = YES;
+    pump();
+    CRDividerDelegate *delegate = [[CRDividerDelegate alloc] init];
+    delegate->drawn = delegate->moved = delegate->resized = -1;
+    split.delegate = delegate;
+    CGFloat before = b.frame.size.width;
+    for (int step = 0; step < 3; step++) {
+        NSEvent *event = [[NSEvent alloc] init];
+        event.type = step == 0 ? NSEventTypeLeftMouseDown : step == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp;
+        event.window = window;
+        event.clickCount = 1;
+        event.locationInWindow = [split convertPoint:NSMakePoint(before + 0.5 - (step ? 20 : 0), 20) toView:nil];
+        if (step == 0) [split mouseDown:event];
+        else if (step == 1) [split mouseDragged:event];
+        else [split mouseUp:event];
+    }
+    pump();
+    CGFloat after = b.frame.size.width;
+    split.delegate = nil;
+    [window close];
+    ASSERT_DOUBLE_EQ(after, before - 20, 1.0);
+    ASSERT_EQ(delegate->drawn, 1);
+    ASSERT_EQ(delegate->moved, 1);
+    ASSERT_EQ(delegate->resized, 1);
+}
+
+#endif
+
 /* The pane which came for the one which held its size holds its own */
 static void test_split_view_new_pane_holds_its_size(void) {
     NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
@@ -2701,6 +2828,10 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_holding_priorities_stay_with_the_places);
     RUN_TEST(test_split_view_new_pane_holds_its_size);
     RUN_TEST(test_split_view_hidden_pane_gives_its_room);
+    RUN_TEST(test_split_view_divider_beside_a_hidden_pane);
+#ifndef __APPLE__
+    RUN_TEST(test_split_view_dragged_divider_counts_hidden_panes);
+#endif
     RUN_TEST(test_split_view_hidden_view_of_an_item_keeps_its_room);
     RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_set_frame_goes_through_size_and_origin);

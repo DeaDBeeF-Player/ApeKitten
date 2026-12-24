@@ -49,7 +49,7 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
        places which have no pane at the moment. A place without one has the default. */
     NSMutableArray<NSNumber *> *_holdingPriorities;
     NSMutableArray<NSNumber *> *_dividerStarts; /* start of each visible divider along the axis, from the last layout */
-    NSInteger _dragDivider;                     /* -1 when no divider is being dragged */
+    NSInteger _dragDivider;                     /* the index of the pane before it, -1 when none is being dragged */
     CGFloat _dragGrabOffset;
     _CRSplitPane *_dragCollapsedPane;           /* the pane that this drag collapsed: dragging back expands it */
     CGFloat _dragCollapsedStart;
@@ -358,12 +358,12 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     *minimum = *natural = (int)ceil(least);
 }
 
-/* Hands out delta (positive: grow, negative: shrink) to the panes, lowest holding priority first;
+/* Hands out delta (positive: grow, negative: shrink) to the panes of the range, lowest holding priority first;
    panes with the same priority share it in proportion to their size. */
-- (void)_distribute:(CGFloat)delta {
+- (void)_distribute:(CGFloat)delta amongPanes:(NSRange)range {
     NSMutableArray<_CRSplitPane *> *cands = [NSMutableArray array];
     NSMutableArray<NSNumber *> *priorities = [NSMutableArray array]; /* theirs */
-    for (NSUInteger k = 0; k < _panes.count; k++) {
+    for (NSUInteger k = range.location; k < NSMaxRange(range); k++) {
         if (!_cr_pane_collapsed(_panes[k])) {
             float priority = [self holdingPriorityForSubviewAtIndex:(NSInteger)k];
             NSUInteger at = cands.count;
@@ -481,7 +481,7 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
         if (!_cr_pane_collapsed(p)) sum += p->size;
     }
     if (fabs((double)(available - sum)) > 0.5) {
-        [self _distribute:available - sum];
+        [self _distribute:available - sum amongPanes:NSMakeRange(0, n)];
     }
     for (_CRSplitPane *p in _panes) p->laidOutSize = p->size;
 
@@ -568,9 +568,16 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     }
     id del = _delegate;
     if ([del respondsToSelector:@selector(splitView:effectiveRect:forDrawnRect:ofDividerAtIndex:)]) {
-        effective = [del splitView:self effectiveRect:effective forDrawnRect:drawn ofDividerAtIndex:(NSInteger)i];
+        effective = [del splitView:self effectiveRect:effective forDrawnRect:drawn
+                   ofDividerAtIndex:[self _indexOfVisibleDivider:i]];
     }
     return effective;
+}
+
+/* The index which the program knows the i-th visible divider by: that of the pane before it, hidden panes count */
+- (NSInteger)_indexOfVisibleDivider:(NSUInteger)i {
+    NSArray<_CRSplitPane *> *vis = [self _visiblePanes];
+    return i < vis.count ? (NSInteger)[_panes indexOfObject:vis[i]] : -1;
 }
 
 - (NSInteger)_dividerAtPoint:(NSPoint)p {
@@ -593,20 +600,137 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     return vis;
 }
 
+/* The divider after the pane of that index, hidden panes count. As AppKit (measured on macOS 27), beside a hidden pane:
+   the pane before the divider, or the last pane after it, is shown when the position gives it at least half the size it
+   had; if not, nothing moves. A hidden pane after the divider which is not the last one stays hidden: the divider is
+   then that of the next pane which shows. */
 - (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)dividerIndex {
-    [self _moveDivider:dividerIndex toPosition:position userDrag:NO];
+    if (dividerIndex < 0 || (NSUInteger)dividerIndex + 1 >= _panes.count) return;
+    NSUInteger i = (NSUInteger)dividerIndex;
+    for (_CRSplitPane *p in _panes) {
+        if (!_cr_pane_collapsed(p)) continue;
+        [self _relayoutNow]; /* (it may have been hidden just now: the others have its room first) */
+        break;
+    }
+    if (i + 1 >= _panes.count) return;
+    BOOL lastIsNext = i + 2 == _panes.count;
+    if (_cr_pane_collapsed(_panes[i]) || (lastIsNext && _cr_pane_collapsed(_panes[i + 1]))) {
+        [self _showPaneBesideDivider:i atPosition:position];
+    } else {
+        [self _moveDivider:dividerIndex toPosition:position userDrag:NO];
+    }
 }
 
+/* Where the delegate allows a divider to be, of what lo and hi allow */
+- (CGFloat)_constrainPosition:(CGFloat)pos ofDivider:(NSInteger)d from:(CGFloat)lo to:(CGFloat)hi {
+    id del = _delegate;
+    if ([del respondsToSelector:@selector(splitView:constrainMinCoordinate:ofSubviewAt:)]) {
+        lo = [del splitView:self constrainMinCoordinate:lo ofSubviewAt:d];
+    }
+    if ([del respondsToSelector:@selector(splitView:constrainMaxCoordinate:ofSubviewAt:)]) {
+        hi = [del splitView:self constrainMaxCoordinate:hi ofSubviewAt:d];
+    }
+    if (hi < lo) hi = lo;
+    if (pos < lo) pos = lo;
+    if (pos > hi) pos = hi;
+    if ([del respondsToSelector:@selector(splitView:constrainSplitPosition:ofSubviewAt:)]) {
+        pos = [del splitView:self constrainSplitPosition:pos ofSubviewAt:d];
+    }
+    return pos;
+}
+
+/* Shows the hidden pane before the divider, or the last one after it, if it gets enough room there. The other panes
+   start from the sizes they had with it, and on each side of the divider the holding priorities say which of them take
+   what is missing or left. */
+- (void)_showPaneBesideDivider:(NSUInteger)d atPosition:(CGFloat)pos {
+    int width = 0, height = 0;
+    if (_peer) _crb_view_size(_peer, &width, &height);
+    CGFloat total = _vertical ? (CGFloat)width : (CGFloat)height;
+    if (total <= 1.0) return; /* not laid out yet */
+
+    CGFloat t = self.dividerThickness;
+    CGFloat start = 0.0;       /* of the pane before the divider */
+    CGFloat nextEnd = -1.0;    /* the end of the next pane which shows after the divider */
+    CGFloat nextLeast = 0.0;
+    CGFloat at = 0.0;
+    for (NSUInteger k = 0; k < _panes.count; k++) {
+        _CRSplitPane *p = _panes[k];
+        if (k == d) start = at;
+        if (_cr_pane_collapsed(p)) continue;
+        if (p->size < 0.0) return; /* not laid out yet */
+        if (k > d && nextEnd < 0.0) {
+            nextEnd = at + p->size;
+            nextLeast = [self _effectiveMinOfPane:p];
+        }
+        at += p->size + t;
+    }
+
+    _CRSplitPane *before = _panes[d], *after = _panes[d + 1];
+    BOOL beforeHidden = _cr_pane_collapsed(before);
+    BOOL afterIsLast = d + 2 == _panes.count && _cr_pane_collapsed(after);
+    CGFloat lo = start + [self _effectiveMinOfPane:before];
+    CGFloat hi = nextEnd >= 0.0 ? nextEnd - t - nextLeast : total - t - (afterIsLast ? [self _effectiveMinOfPane:after] : 0.0);
+    pos = [self _constrainPosition:pos ofDivider:(NSInteger)d from:lo to:hi];
+
+    _CRSplitPane *shown = nil;
+    CGFloat room = 0.0;
+    if (beforeHidden) {
+        room = pos - start;
+        if (room > 0.0 && room >= before->size / 2.0) shown = before;
+    }
+    if (!shown && afterIsLast) {
+        room = total - pos - t;
+        if (room > 0.0 && room >= after->size / 2.0) shown = after;
+    }
+    if (!shown) return;
+
+    if (shown->size < 0.0) shown->size = room;
+    if (shown->isItem) {
+        void (^expand)(void) = shown->expandHandler;
+        if (expand) expand();
+    } else {
+        shown->view.hidden = NO;
+    }
+    if (_cr_pane_collapsed(shown)) return; /* (the program hid it again) */
+
+    /* what the layout made of the sizes while the pane was hidden is not what they start from */
+    for (_CRSplitPane *p in _panes) {
+        if (p->size == p->laidOutSize) p->size = p->chosenSize;
+    }
+    if (!_cr_pane_collapsed(before)) {
+        CGFloat sizes[2] = { 0.0, 0.0 };
+        NSUInteger counts[2] = { 0, 0 };
+        for (NSUInteger k = 0; k < _panes.count; k++) {
+            if (_cr_pane_collapsed(_panes[k])) continue;
+            sizes[k > d] += _panes[k]->size;
+            counts[k > d]++;
+        }
+        if (counts[1] > 0) {
+            CGFloat first = pos - (CGFloat)(counts[0] - 1) * t, second = total - pos - (CGFloat)counts[1] * t;
+            [self _distribute:fmax(first, 0.0) - sizes[0] amongPanes:NSMakeRange(0, d + 1)];
+            [self _distribute:fmax(second, 0.0) - sizes[1] amongPanes:NSMakeRange(d + 1, _panes.count - d - 1)];
+        }
+    }
+    for (_CRSplitPane *p in _panes) {
+        p->chosenSize = p->size;
+        p->laidOutSize = p->size;
+    }
+    [self _relayoutNow];
+}
+
+/* d: the index of the pane before the divider, which shows */
 - (void)_moveDivider:(NSInteger)d toPosition:(CGFloat)pos userDrag:(BOOL)drag {
     NSArray<_CRSplitPane *> *vis = [self _visiblePanes];
-    if (d < 0 || (NSUInteger)d + 1 >= vis.count) return;
-    _CRSplitPane *a = vis[(NSUInteger)d];
-    _CRSplitPane *b = vis[(NSUInteger)d + 1];
+    if (d < 0 || (NSUInteger)d >= _panes.count) return;
+    _CRSplitPane *a = _panes[(NSUInteger)d];
+    NSUInteger at = [vis indexOfObject:a];
+    if (at == NSNotFound || at + 1 >= vis.count) return;
+    _CRSplitPane *b = vis[at + 1];
     if (a->size < 0.0 || b->size < 0.0) return; /* not laid out yet */
 
     CGFloat t = self.dividerThickness;
     CGFloat start = 0.0;
-    for (NSInteger k = 0; k < d; k++) start += vis[(NSUInteger)k]->size + t;
+    for (NSUInteger k = 0; k < at; k++) start += vis[k]->size + t;
     CGFloat combined = a->size + b->size;
 
     /* Dragged past half of its minimum, a pane that can collapse collapses */
@@ -628,20 +752,7 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     CGFloat hi = start + combined - [self _effectiveMinOfPane:b];
     if (a->maxSize > 0.0 && start + a->maxSize < hi) hi = start + a->maxSize;
     if (b->maxSize > 0.0 && start + combined - b->maxSize > lo) lo = start + combined - b->maxSize;
-
-    id del = _delegate;
-    if ([del respondsToSelector:@selector(splitView:constrainMinCoordinate:ofSubviewAt:)]) {
-        lo = [del splitView:self constrainMinCoordinate:lo ofSubviewAt:d];
-    }
-    if ([del respondsToSelector:@selector(splitView:constrainMaxCoordinate:ofSubviewAt:)]) {
-        hi = [del splitView:self constrainMaxCoordinate:hi ofSubviewAt:d];
-    }
-    if (hi < lo) hi = lo;
-    if (pos < lo) pos = lo;
-    if (pos > hi) pos = hi;
-    if ([del respondsToSelector:@selector(splitView:constrainSplitPosition:ofSubviewAt:)]) {
-        pos = [del splitView:self constrainSplitPosition:pos ofSubviewAt:d];
-    }
+    pos = [self _constrainPosition:pos ofDivider:d from:lo to:hi];
 
     CGFloat newA = pos - start;
     if (newA < 0.0) newA = 0.0;
@@ -678,9 +789,8 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     /* a new press starts afresh: the end of the one before may never have come (the pane under the pointer was hidden by a
        collapse, a toolkit's grab went elsewhere), and what that drag collapsed must not hold on to the next one */
     _dragCollapsedPane = nil;
-    _dragDivider = d;
-    NSArray<_CRSplitPane *> *vis = [self _visiblePanes];
-    _dragStartSize = (NSUInteger)d < vis.count ? vis[(NSUInteger)d]->size : 0.0;
+    _dragDivider = [self _indexOfVisibleDivider:(NSUInteger)d];
+    _dragStartSize = _dragDivider >= 0 ? _panes[(NSUInteger)_dragDivider]->size : 0.0;
     _dragGrabOffset = [self _alongAxisForPoint:local] - (CGFloat)_dividerStarts[(NSUInteger)d].doubleValue;
 }
 
