@@ -723,6 +723,253 @@ static void test_row_changes_keep_the_views_of_the_other_rows(void) {
     [window close];
 }
 
+/* A list whose rows show its items */
+@interface ItemsOwner : NSObject <NSTableViewDataSource, NSTableViewDelegate> {
+@public
+    NSMutableArray<NSString *> *items;
+    int counted, viewed, measured, selections;
+    NSInteger outside; /* a row which was asked for and which the list does not have, -1 for none */
+}
+@end
+@implementation ItemsOwner
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    counted++;
+    return (NSInteger)items.count;
+}
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    viewed++;
+    if (row >= (NSInteger)items.count) outside = row;
+    NSTextField *field = [tableView makeViewWithIdentifier:@"item" owner:nil];
+    if (!field) {
+        field = [NSTextField labelWithString:@""];
+        field.identifier = @"item";
+    }
+    field.stringValue = row < (NSInteger)items.count ? items[(NSUInteger)row] : @"(none)";
+    return field;
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)notification { selections++; }
+@end
+
+@interface TallItemsOwner : ItemsOwner
+@end
+@implementation TallItemsOwner
+- (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(NSInteger)row {
+    measured++;
+    if (row >= (NSInteger)items.count) {
+        outside = row;
+        return 10;
+    }
+    return [items[(NSUInteger)row] hasPrefix:@"tall"] ? 40 : 20;
+}
+@end
+
+static NSTableView *table_of_items(ItemsOwner *owner, int count) {
+    owner->items = [NSMutableArray array];
+    owner->outside = -1;
+    for (int i = 0; i < count; i++) [owner->items addObject:[NSString stringWithFormat:@"%d", i]];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    table.headerView = nil;
+    table.rowHeight = 20;
+    table.intercellSpacing = NSMakeSize(3, 0);
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"0"];
+    column.width = 200;
+    [table addTableColumn:column];
+    table.dataSource = owner;
+    table.delegate = owner;
+    return table;
+}
+
+/* Whether the table has the rows of the list, and each shows its item at its place */
+static BOOL shows_items(NSTableView *table, ItemsOwner *owner) {
+    if (table.numberOfRows != (NSInteger)owner->items.count || owner->outside >= 0) return NO;
+    CGFloat y = owner->items.count ? [table rectOfRow:0].origin.y : 0;
+    for (NSInteger r = 0; r < table.numberOfRows; r++) {
+        NSRect rect = [table rectOfRow:r];
+        if (fabs(rect.origin.y - y) > 0.6) return NO;
+        y += rect.size.height;
+        NSTextField *field = [table viewAtColumn:0 row:r makeIfNecessary:NO];
+        if (!field) continue;
+        if (![field.stringValue isEqualToString:owner->items[(NSUInteger)r]]) return NO;
+#ifndef __APPLE__ /* (AppKit's rows are on their way there for a while) */
+        if (fabs([field convertRect:field.bounds toView:table].origin.y - [table frameOfCellAtColumn:0 row:r].origin.y) > 0.6) return NO;
+#endif
+    }
+    return YES;
+}
+
+static NSIndexSet *only(NSInteger row) { return [NSIndexSet indexSetWithIndex:(NSUInteger)row]; }
+
+static void remove_before_the_data(NSTableView *table, ItemsOwner *owner, NSInteger row) {
+    [table beginUpdates];
+    [table removeRowsAtIndexes:only(row) withAnimation:NSTableViewAnimationSlideUp];
+    [table endUpdates];
+    [owner->items removeObjectAtIndex:(NSUInteger)row];
+}
+
+static void insert_before_the_data(NSTableView *table, ItemsOwner *owner, NSInteger row, NSString *item) {
+    [table beginUpdates];
+    [table insertRowsAtIndexes:only(row) withAnimation:NSTableViewAnimationSlideDown];
+    [owner->items insertObject:item atIndex:(NSUInteger)row];
+    [table endUpdates];
+}
+
+/* A program may tell the table of its rows before it changes its data: the table counts for itself, as AppKit's, and
+   does not ask for the number of rows, which is still the old one */
+static void test_rows_change_before_the_data(void) {
+    ItemsOwner *owner = [[ItemsOwner alloc] init];
+    NSTableView *table = table_of_items(owner, 3);
+    NSWindow *window = show_table(table, 300, YES);
+    ASSERT_TRUE(shows_items(table, owner));
+    [table selectRowIndexes:only(0) byExtendingSelection:NO];
+    owner->counted = owner->viewed = owner->selections = 0;
+
+    remove_before_the_data(table, owner, 0);
+    ASSERT_EQ(table.numberOfRows, 2);
+    ASSERT_EQ(table.selectedRow, -1);
+    ASSERT_EQ(owner->selections, 1);
+    ASSERT_TRUE(shows_items(table, owner));
+    pump();
+    ASSERT_TRUE(shows_items(table, owner));
+    ASSERT_EQ(owner->viewed, 0);
+
+    /* the last row, which is selected and is the one a program adds after */
+    [table selectRowIndexes:only(1) byExtendingSelection:NO];
+    remove_before_the_data(table, owner, 1);
+    ASSERT_EQ(table.numberOfRows, 1);
+    ASSERT_EQ(table.selectedRow, -1);
+
+    insert_before_the_data(table, owner, 1, @"new");
+    ASSERT_EQ(table.numberOfRows, 2);
+    ASSERT_TRUE([table viewAtColumn:0 row:1 makeIfNecessary:NO] != nil);
+    [table selectRowIndexes:only(1) byExtendingSelection:NO];
+    ASSERT_EQ(table.selectedRow, 1);
+    pump();
+    ASSERT_TRUE(shows_items(table, owner));
+
+    /* between rows which stay: the selection moves with its row, and nothing is told of that */
+    owner->selections = owner->viewed = 0;
+    insert_before_the_data(table, owner, 1, @"between");
+    ASSERT_EQ(owner->viewed, 1);
+    ASSERT_TRUE(shows_items(table, owner));
+    ASSERT_EQ(table.selectedRow, 2);
+    ASSERT_EQ(owner->selections, 0);
+
+    /* down to none and up again */
+    while (owner->items.count) remove_before_the_data(table, owner, 0);
+    ASSERT_EQ(table.numberOfRows, 0);
+    pump();
+    insert_before_the_data(table, owner, 0, @"first");
+    ASSERT_TRUE(shows_items(table, owner));
+    ASSERT_EQ(owner->counted, 0);
+    [window close];
+}
+
+/* Several changes in one update, told before the data changes: views are asked for at the last endUpdates */
+static void test_several_row_changes_in_one_update(void) {
+    ItemsOwner *owner = [[ItemsOwner alloc] init];
+    NSTableView *table = table_of_items(owner, 4);
+    NSWindow *window = show_table(table, 300, YES);
+    [table selectRowIndexes:only(3) byExtendingSelection:NO];
+    owner->counted = owner->viewed = owner->selections = 0;
+    [table beginUpdates];
+    [table removeRowsAtIndexes:only(0) withAnimation:NSTableViewAnimationEffectNone];
+    ASSERT_EQ(table.numberOfRows, 3);
+    [table beginUpdates];
+    [table insertRowsAtIndexes:only(1) withAnimation:NSTableViewAnimationEffectNone];
+    [table endUpdates];
+    ASSERT_EQ(table.numberOfRows, 4);
+    [table moveRowAtIndex:3 toIndex:0];
+    ASSERT_EQ(owner->viewed, 0);
+    ASSERT_EQ(table.selectedRow, 0);
+    owner->items = [@[ @"3", @"1", @"new", @"2" ] mutableCopy];
+    [table endUpdates];
+    ASSERT_EQ(owner->viewed, 1);
+    ASSERT_EQ(owner->counted, 0);
+    ASSERT_EQ(owner->selections, 0);
+    ASSERT_EQ(table.selectedRow, 0);
+    ASSERT_TRUE(shows_items(table, owner));
+    pump();
+    ASSERT_TRUE(shows_items(table, owner));
+
+    /* a row which came and went */
+    owner->viewed = 0;
+    [table beginUpdates];
+    [table insertRowsAtIndexes:only(1) withAnimation:NSTableViewAnimationEffectNone];
+    [table removeRowsAtIndexes:only(1) withAnimation:NSTableViewAnimationEffectNone];
+    [table endUpdates];
+    ASSERT_EQ(owner->viewed, 0);
+    ASSERT_TRUE(shows_items(table, owner));
+    [window close];
+}
+
+/* Only the heights of new rows are asked for, when their data is there */
+static void test_heights_of_rows_told_before_the_data(void) {
+    TallItemsOwner *owner = [[TallItemsOwner alloc] init];
+    NSTableView *table = table_of_items(owner, 3);
+    NSWindow *window = show_table(table, 300, YES);
+    [table layoutSubtreeIfNeeded];
+    owner->measured = 0;
+    insert_before_the_data(table, owner, 1, @"tall");
+#ifndef __APPLE__
+    ASSERT_EQ(owner->measured, 1); /* (AppKit may ask again for one it shows) */
+#endif
+    ASSERT_TRUE(shows_items(table, owner));
+    ASSERT_DOUBLE_EQ([table rectOfRow:1].size.height, 40, 0.6);
+    ASSERT_DOUBLE_EQ([table rectOfRow:2].size.height, 20, 0.6);
+
+    owner->measured = 0;
+    [table beginUpdates];
+    [table moveRowAtIndex:1 toIndex:3];
+    owner->items = [@[ @"0", @"1", @"2", @"tall" ] mutableCopy];
+    [table endUpdates];
+    ASSERT_TRUE(shows_items(table, owner));
+    ASSERT_DOUBLE_EQ([table rectOfRow:1].size.height, 20, 0.6);
+    ASSERT_DOUBLE_EQ([table rectOfRow:3].size.height, 40, 0.6);
+    remove_before_the_data(table, owner, 3);
+    remove_before_the_data(table, owner, 0);
+    ASSERT_TRUE(shows_items(table, owner));
+    ASSERT_DOUBLE_EQ([table rectOfRow:1].size.height, 20, 0.6);
+    pump();
+    ASSERT_TRUE(shows_items(table, owner));
+    [window close];
+}
+
+#ifndef __APPLE__
+/* A table which has not read its rows yet reads them once, with the changes (AppKit may read them when it is told of
+   the change, and then counts it twice if the data had it already) */
+static void test_rows_change_before_they_are_read(void) {
+    for (int remove = 0; remove < 2; remove++) {
+        ItemsOwner *owner = [[ItemsOwner alloc] init];
+        NSTableView *table = table_of_items(owner, 3);
+        if (remove) {
+            [owner->items removeObjectAtIndex:1];
+            [table removeRowsAtIndexes:only(1) withAnimation:NSTableViewAnimationEffectNone];
+        } else {
+            [owner->items addObject:@"new"];
+            [table insertRowsAtIndexes:only(3) withAnimation:NSTableViewAnimationEffectNone];
+        }
+        NSWindow *window = show_table(table, 300, YES);
+        ASSERT_TRUE(shows_items(table, owner));
+        [window close];
+    }
+}
+
+/* Rows which are not there are refused (AppKit raises an exception, and has the same rows after it) */
+static void test_rows_which_are_not_there_are_refused(void) {
+    ItemsOwner *owner = [[ItemsOwner alloc] init];
+    NSTableView *table = table_of_items(owner, 3);
+    NSWindow *window = show_table(table, 300, YES);
+    [table removeRowsAtIndexes:only(3) withAnimation:NSTableViewAnimationEffectNone];
+    [table insertRowsAtIndexes:only(4) withAnimation:NSTableViewAnimationEffectNone];
+    [table moveRowAtIndex:3 toIndex:0];
+    [table moveRowAtIndex:0 toIndex:3];
+    [table moveRowAtIndex:-1 toIndex:0];
+    pump();
+    ASSERT_TRUE(shows_items(table, owner));
+    [window close];
+}
+#endif
+
 /* --- The header and the coordinates of the rows ---
    The header is not in the table: the coordinates of the table begin at its first row, the header lies over the top of
    what shows, and the table can be scrolled until its top is just below it. */
@@ -1108,6 +1355,13 @@ void run_table_layout_tests(void) {
     RUN_TEST(test_table_defaults);
     RUN_TEST(test_row_views_where_the_delegate_gives_none);
     RUN_TEST(test_row_changes_keep_the_views_of_the_other_rows);
+    RUN_TEST(test_rows_change_before_the_data);
+    RUN_TEST(test_several_row_changes_in_one_update);
+    RUN_TEST(test_heights_of_rows_told_before_the_data);
+#ifndef __APPLE__
+    RUN_TEST(test_rows_change_before_they_are_read);
+    RUN_TEST(test_rows_which_are_not_there_are_refused);
+#endif
     RUN_TEST(test_views_added_later_hear_the_row_style);
     RUN_TEST(test_cell_view_places_nothing);
     RUN_TEST(test_cell_view_autoresizing_masks);

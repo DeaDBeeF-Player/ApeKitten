@@ -241,6 +241,7 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     _pendingSelection = nil;
     if (_dataSource) [self reloadData];
     if (pendingSel) [self selectRowIndexes:pendingSel byExtendingSelection:NO];
+    [self _tellLostSelection];
 }
 
 - (void)_scheduleReload {
@@ -698,6 +699,7 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
 - (void)_rebuildListHeights {
     free(_offsets);
     _offsets = NULL;
+    [_newRows removeAllIndexes];
     CGFloat spacing = _intercellSpacing.height;
     _fixedHeight = MAX(self.rowHeight + spacing, 1.0);
     id delegate = _delegate;
@@ -707,9 +709,58 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
         CGFloat y = 0.0;
         for (NSInteger r = 0; r < _rowCount; r++) {
             _offsets[r] = y;
-            y += MAX([delegate tableView:self heightOfRow:r] + spacing, 1.0);
+            CGFloat height = [delegate tableView:self heightOfRow:r] + spacing; /* (MAX would ask twice) */
+            y += MAX(height, 1.0);
         }
         _offsets[_rowCount] = y;
+    }
+}
+
+/* The heights after rows came, went or moved: the rows which were there keep theirs, one which came has the height all
+   rows have by default until _askHeightsOfNewRows. gone: rows as they were, came: rows as they are; both hold one row
+   when a row moves. */
+- (void)_changeListHeightsForRowsGone:(NSIndexSet *)gone came:(NSIndexSet *)came count:(NSInteger)count {
+    CGFloat *offsets = NULL;
+    if (count > 0 && [_delegate respondsToSelector:@selector(tableView:heightOfRow:)]) {
+        offsets = malloc(((size_t)count + 1) * sizeof(CGFloat));
+    }
+    if (offsets) {
+        CGFloat added = gone.count && came.count ? [self _modelHeightOfRow:(NSInteger)gone.firstIndex]
+                                                 : MAX(self.rowHeight + _intercellSpacing.height, 1.0);
+        CGFloat y = 0.0;
+        NSInteger old = 0;
+        for (NSInteger r = 0; r < count; r++) {
+            offsets[r] = y;
+            if ([came containsIndex:(NSUInteger)r]) {
+                y += added;
+                continue;
+            }
+            while ([gone containsIndex:(NSUInteger)old]) old++;
+            y += [self _modelHeightOfRow:old++];
+        }
+        offsets[count] = y;
+    }
+    free(_offsets);
+    _offsets = offsets;
+}
+
+- (void)_askHeightsOfNewRows {
+    if (_newRows.count == 0) return;
+    NSIndexSet *rows = [_newRows copy];
+    [_newRows removeAllIndexes];
+    id delegate = _delegate;
+    if (!_offsets || ![delegate respondsToSelector:@selector(tableView:heightOfRow:)]) return;
+    NSInteger first = (NSInteger)rows.firstIndex;
+    CGFloat y = _offsets[first], top = y;
+    for (NSInteger r = first; r < _rowCount; r++) {
+        CGFloat height = _offsets[r + 1] - top;
+        top = _offsets[r + 1];
+        if ([rows containsIndex:(NSUInteger)r]) {
+            height = [delegate tableView:self heightOfRow:r] + _intercellSpacing.height; /* (MAX would ask twice) */
+            height = MAX(height, 1.0);
+        }
+        y += height;
+        _offsets[r + 1] = y;
     }
 }
 
@@ -753,6 +804,7 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
 - (void)reloadData {
     NSIndexSet *pendingSel = [self _takePendingSelectionAndCancelScheduledReload];
     NSIndexSet *oldSel = pendingSel ?: [_selected copy];
+    _rowsChanging = NO; /* (the data source has the rows which are to be shown now) */
     /* as AppKit, an edit is committed before its row goes */
     NSInteger editedRow = -1, editedColumn = -1;
     if ([self _locateEditedRow:&editedRow column:&editedColumn]) [self.window makeFirstResponder:self];
@@ -784,7 +836,7 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
 - (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes {
     [self _flushReload];
     if (!_loaded || rowIndexes.count == 0 || columnIndexes.count == 0) return;
-    if (_rowsStale || _updateScheduled) [self _updateRows];
+    [self _updateRowsIfNeeded];
     [self _remakeCellsOfRows:rowIndexes columns:columnIndexes];
 }
 
@@ -799,38 +851,73 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
         _updatesDirty = NO;
         [self setNeedsDisplay:YES];
     }
+    _rowsChanging = NO;
+    /* a reload which waits reads the rows from the main loop: the data may still follow the changes of the rows */
+    if (_reloadScheduled) return;
     [self _updateRows];
+    [self _tellLostSelection];
 }
 
-/* The rows came, went or moved (map: the new row of an old one, -1 for one which went): the selection moves with
-   them, the rows which have views keep them, and the data source has the new count */
-- (void)_rowsChangedWithMap:(NSInteger (^)(NSInteger row))map {
-    NSIndexSet *before = [_selected copy];
+- (void)_tellLostSelection {
+    if (!_selectionLost) return;
+    _selectionLost = NO;
+    [self _postSelectionChanged];
+}
+
+static NSMutableIndexSet *mapped_rows(NSIndexSet *rows, NSInteger (^map)(NSInteger row)) {
     NSMutableIndexSet *moved = [NSMutableIndexSet indexSet];
-    for (NSUInteger i = _selected.firstIndex; i != (NSUInteger)NSNotFound; i = [_selected indexGreaterThanIndex:i]) {
+    for (NSUInteger i = rows.firstIndex; rows.count && i != (NSUInteger)NSNotFound; i = [rows indexGreaterThanIndex:i]) {
         NSInteger r = map((NSInteger)i);
         if (r >= 0) [moved addIndex:(NSUInteger)r];
     }
-    NSInteger count = [_dataSource respondsToSelector:@selector(numberOfRowsInTableView:)]
-        ? MAX([_dataSource numberOfRowsInTableView:self], 0) : 0;
+    return moved;
+}
+
+/* Rows went (gone, as they were numbered), came (as they are numbered now), or one row moved (both). map gives the new
+   row of an old one, -1 for one which went.
+   As AppKit (measured on macOS) the table counts for itself: the data source is not asked for its number of rows, since
+   a program may change its data before it tells the table or after it. The rows which are there keep their views and
+   heights, and the delegate is asked for those of the new rows at the last endUpdates, or at once without updates. The
+   selection moves with its rows, which is told only when a selected row went. */
+- (void)_rowsGone:(NSIndexSet *)gone came:(NSIndexSet *)came map:(NSInteger (^)(NSInteger row))map {
+    NSMutableIndexSet *selected = mapped_rows(_selected, map);
+    if (selected.count != _selected.count) _selectionLost = YES;
+    if (_reloadScheduled) {
+        if (_pendingSelection) _selectionLost = NO; /* (the selection which waits is told when it is made) */
+        /* the reload will read the rows as they are then */
+        if (_pendingSelection) _pendingSelection = mapped_rows(_pendingSelection, map);
+        else _selected = selected;
+        return;
+    }
+    if (!_loaded) return;
+    NSInteger count = _rowCount - (NSInteger)gone.count + (NSInteger)came.count;
+    [self _changeListHeightsForRowsGone:gone came:came count:count];
+    _newRows = mapped_rows(_newRows, map);
+    if (_offsets && gone.count == 0) [_newRows addIndexes:came];
     _rowCount = count;
-    [moved removeIndexesInRange:NSMakeRange((NSUInteger)_rowCount, NSUIntegerMax - (NSUInteger)_rowCount)];
-    [_selected removeAllIndexes];
-    [_selected addIndexes:moved];
+    _selected = selected;
     _leadRow = -1;
     _anchorRow = -1;
-    [self _rebuildListHeights];
+    if (_updatesDepth > 0) _rowsChanging = YES;
     [self _remapLiveRows:map];
-    if (![before isEqualToIndexSet:_selected]) [self _postSelectionChanged];
+    if (_updatesDepth == 0) [self _tellLostSelection];
+}
+
+/* AppKit raises an exception, which its main loop reports: the table stays as it is */
+- (BOOL)_refusesRow:(NSInteger)row unless:(BOOL)valid {
+    if (valid || _reloadScheduled || !_loaded) return NO;
+    NSLog(@"NSTableView: cannot insert, remove or move row %ld (numberOfRows: %ld)", (long)row, (long)_rowCount);
+    return YES;
 }
 
 - (void)insertRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
     (void)animationOptions;
     if (indexes.count == 0) return;
-    [self _flushReload];
-    if (!_loaded) return;
-    /* one by one: each shifts the rows after it (the indexes are of the final table) */
-    [self _rowsChangedWithMap:^NSInteger(NSInteger row) {
+    /* (the indexes are of the final table: the last one says whether there is a gap before it) */
+    NSInteger final = _rowCount + (NSInteger)indexes.count;
+    if ([self _refusesRow:(NSInteger)indexes.lastIndex unless:(NSInteger)indexes.lastIndex < final]) return;
+    /* one by one: each shifts the rows after it */
+    [self _rowsGone:nil came:indexes map:^NSInteger(NSInteger row) {
         NSInteger at = row;
         for (NSUInteger n = indexes.firstIndex; n != (NSUInteger)NSNotFound; n = [indexes indexGreaterThanIndex:n]) {
             if ((NSInteger)n <= at) at++;
@@ -842,19 +929,22 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
 - (void)removeRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
     (void)animationOptions;
     if (indexes.count == 0) return;
-    [self _flushReload];
-    if (!_loaded) return;
-    [self _rowsChangedWithMap:^NSInteger(NSInteger row) {
+    if ([self _refusesRow:(NSInteger)indexes.lastIndex unless:(NSInteger)indexes.lastIndex < _rowCount]) return;
+    [self _rowsGone:indexes came:nil map:^NSInteger(NSInteger row) {
         if ([indexes containsIndex:(NSUInteger)row]) return -1;
         return row - (NSInteger)[indexes countOfIndexesInRange:NSMakeRange(0, (NSUInteger)row)];
     }];
 }
 
 - (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex {
-    [self _flushReload];
-    if (!_loaded || oldIndex == newIndex) return;
+    if (oldIndex == newIndex) return;
+    if ([self _refusesRow:oldIndex unless:oldIndex >= 0 && oldIndex < _rowCount]) return;
+    if ([self _refusesRow:newIndex unless:newIndex >= 0 && newIndex < _rowCount]) return;
+    if (oldIndex < 0 || newIndex < 0) return;
     /* the row view and the selection move with the row */
-    [self _rowsChangedWithMap:^NSInteger(NSInteger row) {
+    NSIndexSet *gone = [NSIndexSet indexSetWithIndex:(NSUInteger)oldIndex];
+    NSIndexSet *came = [NSIndexSet indexSetWithIndex:(NSUInteger)newIndex];
+    [self _rowsGone:gone came:came map:^NSInteger(NSInteger row) {
         if (row == oldIndex) return newIndex;
         NSInteger r = row;
         if (r > oldIndex) r--;

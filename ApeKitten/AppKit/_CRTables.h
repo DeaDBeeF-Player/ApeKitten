@@ -52,6 +52,7 @@ typedef NS_ENUM(int, CRTableDrop) {
     NSInteger _rowCount;
     CGFloat *_offsets;     /* prefix sums of the row heights (count + 1), NULL: every row is _fixedHeight */
     CGFloat _fixedHeight;
+    NSMutableIndexSet *_newRows; /* rows which came and whose heights the delegate has not been asked for yet */
     NSMutableIndexSet *_selected;
     NSInteger _leadRow;    /* the row most recently selected, -1 for none */
 
@@ -69,6 +70,9 @@ typedef NS_ENUM(int, CRTableDrop) {
     BOOL _updateScheduled;
     NSInteger _updatesDepth; /* beginUpdates calls without their endUpdates */
     BOOL _updatesDirty;      /* the size and the picture are to be brought up to date at the last endUpdates */
+    BOOL _rowsChanging;      /* rows came, went or moved since beginUpdates: the data may not have followed yet */
+    BOOL _liveHasGaps;       /* _live is not one run of rows: those which came between them have no views yet */
+    BOOL _selectionLost;     /* a selected row went, which is told at the last endUpdates */
     BOOL _syncing;
     BOOL _emphasizedNow;
     BOOL _resigning;
@@ -157,6 +161,8 @@ typedef NS_ENUM(int, CRTableDrop) {
 /* What the delegate makes of the selection which the user proposes (groups left out) */
 - (NSIndexSet *)_delegateSelectionForProposed:(NSIndexSet *)rows;
 - (NSTableRowView *)_delegateRowViewForRow:(NSInteger)row;
+/* The heights of the rows which came, once their data is there */
+- (void)_askHeightsOfNewRows;
 /* The row model's own part of a reload and the posts of the selection */
 - (void)_postSelectionChanged;
 /* What the outline adds to a row: arrows */
@@ -186,6 +192,8 @@ typedef NS_ENUM(int, CRTableDrop) {
 - (void)_contentChanged;
 - (void)_scheduleUpdate;
 - (void)_updateRows;
+/* The same if something changed since the last time, for a question about a row or its views */
+- (void)_updateRowsIfNeeded;
 - (void)_recycleAllRows;
 /* Rows came, went or moved: the rows with views keep them (map: the new row of an old one, -1 for one which went) */
 - (void)_remapLiveRows:(NSInteger (^)(NSInteger row))map;
