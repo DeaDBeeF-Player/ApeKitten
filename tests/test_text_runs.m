@@ -315,12 +315,20 @@ static void test_text_runs_utf8_runs(void) {
     draw(c, 10, 40, 16, NO, kBlack, emoji);
     canvas_free(c);
     /* a byte count which ends inside a character, and invalid bytes, do not crash */
-    (void)_crb_text_measure_run(family(), 16, NO, cyrillic, 3);
-    (void)_crb_text_measure_run(family(), 16, NO, "\xFF\xFE" "ab", 4);
+    CGFloat cut = _crb_text_measure_run(family(), 16, NO, cyrillic, 3);
+    CGFloat invalid = _crb_text_measure_run(family(), 16, NO, "\xFF\xFE" "ab", 4);
     c = canvas_make(1);
     _crb_text_draw_run(c.context, 10, 40, family(), 16, NO, kBlack, cyrillic, 3);
     _crb_text_draw_run(c.context, 10, 40, family(), 16, NO, kBlack, "\xFF\xFE" "ab", 4);
     canvas_free(c);
+    /* the characters which are whole are all there */
+    ASSERT_TRUE(cut >= measure(16, NO, "\xD0\x9F") - 0.5);
+    ASSERT_TRUE(invalid >= measure(16, NO, "ab") - 0.5);
+#ifndef _WIN32
+    /* a question mark stands for each of the bytes (Pango, which warns about them, does not see them) */
+    ASSERT_DOUBLE_EQ(cut, measure(16, NO, "\xD0\x9F?"), 0.001);
+    ASSERT_DOUBLE_EQ(invalid, measure(16, NO, "??ab"), 0.001);
+#endif
 }
 
 static void test_text_runs_byte_length_limits_the_run(void) {

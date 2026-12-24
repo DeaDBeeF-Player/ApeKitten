@@ -108,6 +108,27 @@ static PangoLayout *_cr_layout(CRTextLayoutRef layout) {
     return (PangoLayout *)layout;
 }
 
+/* The text of a layout. Bytes which are not UTF-8 (a run cut inside of a character) are shown as question marks: Pango
+   warns about them. One byte for one, so that the places in the text stay the same. */
+static void _cr_layout_set_text(PangoLayout *layout, const char *utf8, int length) {
+    const char *end = utf8;
+    size_t n = length < 0 ? strlen(utf8) : strnlen(utf8, (size_t)length);
+    if (g_utf8_validate(utf8, (gssize)n, &end)) {
+        pango_layout_set_text(layout, utf8, (int)n);
+        return;
+    }
+    char *text = g_strndup(utf8, n);
+    size_t at = (size_t)(end - utf8);
+    while (at < n) {
+        text[at] = '?';
+        const char *bad = NULL;
+        g_utf8_validate(text + at, (gssize)(n - at), &bad);
+        at = (size_t)(bad - text);
+    }
+    pango_layout_set_text(layout, text, (int)n);
+    g_free(text);
+}
+
 /* The layout of _crb_text_create, of the UTF-8 bytes of the text (length -1: up to the NUL) */
 static CRTextLayoutRef _cr_make_layout(CGContextRef context, const char *utf8, int length, NSString *family,
                                        CGFloat size, CRFontTraits traits, CRTextAlignment alignment, CGFloat maxWidth) {
@@ -130,7 +151,7 @@ static CRTextLayoutRef _cr_make_layout(CGContextRef context, const char *utf8, i
         cairo_destroy(cr);
         cairo_surface_destroy(tmpSurf);
     }
-    pango_layout_set_text(layout, utf8 ? utf8 : "", length);
+    _cr_layout_set_text(layout, utf8 ? utf8 : "", length);
 
     PangoFontDescription *desc = pango_font_description_new();
     pango_font_description_set_family(desc, [family UTF8String]);
