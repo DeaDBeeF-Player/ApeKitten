@@ -258,9 +258,12 @@ static void test_a_window_which_cannot_be_main_does_not_carry_the_menu_bar(void)
                                                    styleMask:NSWindowStyleMaskTitled
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
+    /* (GTK 4 complains about an item of the bar which has no menu) */
+    cr_test_count_messages((GLogLevelFlags)(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING));
     [first orderFront:nil];
     [second orderFront:nil];
     pump(40);
+    ASSERT_EQ(cr_test_counted_messages(), 0);
     ASSERT_TRUE(second.isVisible && first.isVisible);
     ASSERT_EQ(_cr_gtk_test_count([second _gtkWindowWidget], _CR_TEST_MENU_BAR), 1);
     ASSERT_EQ(_cr_gtk_test_count([first _gtkWindowWidget], _CR_TEST_MENU_BAR), 0);

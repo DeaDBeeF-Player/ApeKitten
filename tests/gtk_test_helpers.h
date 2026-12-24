@@ -32,6 +32,13 @@
 #define CR_GTK_TEST_SKIP_ON_GTK3(why) do { } while (0)
 #endif
 
+/* --- The messages of GTK, GDK and GLib ---
+   cr_test_count_messages() starts to count those of the levels (G_LOG_LEVEL_CRITICAL, G_LOG_LEVEL_WARNING),
+   cr_test_counted_messages() stops and tells how many there were; they are printed as usual. GTK and GDK log with
+   g_log_structured(), of which a handler set with g_log_set_handler() hears nothing (tests/gtk_test_messages.m). */
+extern void cr_test_count_messages(GLogLevelFlags levels);
+extern int cr_test_counted_messages(void);
+
 /* --- Kinds of widgets the tests look for --- */
 
 typedef enum {

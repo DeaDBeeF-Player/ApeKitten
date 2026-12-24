@@ -213,6 +213,49 @@ static void test_preferred_content_size(void) {
     [window close];
 }
 
+/* A content whose views have only frames, no constraints: the popover is as large as the frame of the content (measured on
+   macOS), and the views are where they were put */
+static void test_content_without_constraints_keeps_its_frame(void) {
+    NSWindow *window = new_window();
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 276, 100)];
+    NSTextField *field = [NSTextField textFieldWithString:@"Gallery 1"];
+    field.frame = NSMakeRect(8, 70, 200, 24);
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:nil action:nil];
+    ok.frame = NSMakeRect(150, 8, 60, 24);
+    [content addSubview:field];
+    [content addSubview:ok];
+    NSViewController *controller = [NSViewController new];
+    controller.view = content;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+#ifndef _WIN32
+    cr_test_count_messages((GLogLevelFlags)(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING));
+#endif
+    [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    NSSize size = content.frame.size;
+    NSRect fieldFrame = field.frame, okFrame = ok.frame;
+#ifndef _WIN32
+    /* what is on the screen */
+    int width = 0, height = 0, okWidth = 0, okHeight = 0;
+    _cr_gtk_test_size([content _gtkWidget], &width, &height);
+    _cr_gtk_test_size([ok _gtkWidget], &okWidth, &okHeight);
+    int messages = cr_test_counted_messages();
+#endif
+    [popover close];
+    [window close];
+    ASSERT_DOUBLE_EQ(size.width, 276, 0);
+    ASSERT_DOUBLE_EQ(size.height, 100, 0);
+    ASSERT_TRUE(NSEqualRects(fieldFrame, NSMakeRect(8, 70, 200, 24)));
+    ASSERT_TRUE(NSEqualRects(okFrame, NSMakeRect(150, 8, 60, 24)));
+#ifndef _WIN32
+    ASSERT_EQ(width, 276);
+    ASSERT_EQ(height, 100);
+    ASSERT_TRUE(okWidth > 30 && okHeight > 15);
+    ASSERT_EQ(messages, 0); /* (GTK 4 complains when it draws views which got no place) */
+#endif
+}
+
 #ifndef _WIN32
 #include "gtk_test_helpers.h"
 
@@ -422,6 +465,7 @@ void run_popover_fit_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_auto_layout_content_is_measured);
     RUN_TEST(test_preferred_content_size);
+    RUN_TEST(test_content_without_constraints_keeps_its_frame);
     RUN_TEST(test_popover_grows_and_shrinks_with_the_content);
     RUN_TEST(test_label_field_and_content_heights_are_appkits);
     RUN_TEST(test_picture_of_the_grown_popover);

@@ -805,20 +805,18 @@ static void test_table_drop_mark_is_drawn(void) {
 
     [t draggingUpdated:info_at(t, table_point(t, 2, 0.05))];
     ASSERT_TRUE(row_has(t, 2, "cr-drop-above"));
-    pump(10);
-    CRRender above = render_view(t);
-    NSRect row2 = [t rectOfRow:2];
-    int lineY = drop_line_row(above, 100, (int)row2.origin.y - 3, (int)row2.origin.y + 3, accent);
+    CRRender above;
+    int lineY = wait_for_drop_line(t, 100, (int)[t rectOfRow:2].origin.y, accent, &above);
     ASSERT_TRUE(lineY >= 0);
     ASSERT_TRUE(drop_line_row(above, 40, lineY, lineY, accent) == lineY); /* across the row, also over the cell */
     render_free(above);
 
     [t draggingUpdated:info_at(t, table_point(t, 1, 0.5))];
     ASSERT_TRUE(row_has(t, 1, "cr-drop-on"));
-    pump(10);
-    CRRender on = render_view(t);
+    CRRender on;
     NSRect row1 = [t rectOfRow:1];
     int midX = (int)NSMidX(row1);
+    wait_for_drop_line(t, midX, (int)row1.origin.y, accent, &on);
     ASSERT_TRUE(drop_line_row(on, midX, (int)row1.origin.y, (int)row1.origin.y + 2, accent) >= 0);          /* top edge */
     ASSERT_TRUE(drop_line_row(on, midX, (int)NSMaxY(row1) - 3, (int)NSMaxY(row1) - 1, accent) >= 0); /* bottom edge */
     ASSERT_TRUE(render_colour_distance(render_pixel(on, midX, (int)NSMidY(row1)), accent) >= 60);    /* not filled */

@@ -186,7 +186,14 @@ static char *_cr_menu_next_name(GSimpleActionGroup *group, const char *kind) {
 static void _cr_menu_node_fill(_CRMenuNode *node, NSMenu *menu, GSimpleActionGroup *group,
                                NSMutableSet<NSString *> *submenuTitles, BOOL updated) {
     __block GMenu *section = g_menu_new();
+#if CR_GTK == 4
+    BOOL inBar = node == g_object_get_data(G_OBJECT(group), "cr-root-node") && !_cr_menu_context_view(group);
+#endif
     void (^add)(NSMenuItem *, BOOL) = ^(NSMenuItem *item, BOOL startsGroup) {
+#if CR_GTK == 4
+        /* the bar of GTK 4 has nothing but menus: an item without one does not show there, and GTK warns about it */
+        if (inBar && !item.submenu) return;
+#endif
         if (startsGroup) {
             g_menu_append_section(node->gmenu, NULL, G_MENU_MODEL(section));
             g_object_unref(section);
@@ -209,7 +216,6 @@ static void _cr_menu_node_fill(_CRMenuNode *node, NSMenu *menu, GSimpleActionGro
 #if CR_GTK == 4
             /* an action which does nothing, for its enabled state: GTK 4 draws the item of a disabled one grey and does
                not open its submenu (GTK 3 has no such thing, and no version has it for the items of the bar) */
-            BOOL inBar = node == g_object_get_data(G_OBJECT(group), "cr-root-node") && !_cr_menu_context_view(group);
             if (!inBar) {
                 entry.actName = _cr_menu_next_name(group, "submenu");
                 entry.fullAction = g_strdup_printf("%s.%s", _cr_menu_action_prefix(group), entry.actName);

@@ -336,6 +336,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_popover_fit.o \
 	$(BUILD_DIR)/test_hidpi.o \
 	$(BUILD_DIR)/test_metal.o \
+	$(BUILD_DIR)/gtk_test_messages.o \
 	$(BUILD_DIR)/test_main.o
 
 .PHONY: swift-test all clean clean-all run check-selectors test test-wm test-hidpi test-all test-all-wm test-core test-pdf-asan test-utf-asan syntax3 syntax3-tests
@@ -1033,6 +1034,9 @@ $(BUILD_DIR)/test_scroll_notifications.o: tests/test_scroll_notifications.m test
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_occlusion.o: tests/test_occlusion.m tests/occlusion_ticker.h tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h ApeKitten/AppKit/_CRWindow.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/gtk_test_messages.o: tests/gtk_test_messages.m tests/gtk_test_helpers.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_popover_fit.o: tests/test_popover_fit.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

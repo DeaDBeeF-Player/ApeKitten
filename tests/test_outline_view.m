@@ -749,25 +749,35 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
     NSScrollView *scroll;
     NSOutlineView *outline = make_outline(tree, &window, &scroll);
     CRRender render = render_view(outline);
+    /* (a loaded machine may take longer than the one pump of make_outline) */
+    for (int turn = 0; turn < 50 && row_text_ink(render, outline, outline, 0) < 15; turn++) {
+        render_free(render);
+        pump();
+        render = render_view(outline);
+    }
     ASSERT_TRUE(row_text_ink(render, outline, outline, 0) >= 15); /* the title of the group */
     ASSERT_EQ(row_arrow_ink(render, outline, outline, 0), 0);     /* it has no arrow */
     render_free(render);
 
     NSInteger last = [outline numberOfRows] - 1;
     [outline scrollRowToVisible:last];
-    pump();
-    render = render_view(scroll);
-    NSRect visible = scroll.contentView.documentVisibleRect;
-    int seen = 0;
-    for (NSInteger row = 0; row <= last; row++) {
-        NSRect cell = [outline frameOfCellAtColumn:0 row:row];
-        if (cell.origin.y < visible.origin.y || NSMaxY(cell) > NSMaxY(visible)) continue;
-        NSRect a = render_rect_of(scroll, outline, cell);
-        ASSERT_TRUE(render_ink(render, a) >= 15);
-        seen++;
+    int seen = 0, missing = 0;
+    for (int turn = 0; turn < 50; turn++) {
+        pump();
+        seen = missing = 0;
+        render = render_view(scroll);
+        NSRect visible = scroll.contentView.documentVisibleRect;
+        for (NSInteger row = 0; row <= last; row++) {
+            NSRect cell = [outline frameOfCellAtColumn:0 row:row];
+            if (cell.origin.y < visible.origin.y || NSMaxY(cell) > NSMaxY(visible)) continue;
+            if (render_ink(render, render_rect_of(scroll, outline, cell)) < 15) missing++;
+            seen++;
+        }
+        render_free(render);
+        if (seen >= 5 && missing == 0 && [outline rectOfRow:last].origin.y < NSMaxY(visible)) break;
     }
+    ASSERT_EQ(missing, 0);
     ASSERT_TRUE(seen >= 5);
-    render_free(render);
     [window close];
 }
 

@@ -27,6 +27,18 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
 
 typedef NS_ENUM(int, _CRPopoverEvent) { _CRPopoverWillShow, _CRPopoverDidShow, _CRPopoverWillClose, _CRPopoverDidClose };
 
+/* Whether only its frame says how large the content is: nothing in it is placed by constraints, or by a stack or a grid.
+   (Measured, such views want no room at all, and the popover would be empty.) */
+static BOOL _cr_frame_says_size(NSView *content) {
+    if (content->_layoutConstraints.count > 0) return NO;
+    if (content->_subviews.count == 0) return YES;
+    if ([content isKindOfClass:[NSStackView class]] || [content isKindOfClass:[NSGridView class]]) return NO;
+    for (NSView *view in content->_subviews) {
+        if (!view.translatesAutoresizingMaskIntoConstraints) return NO;
+    }
+    return YES;
+}
+
 /* viewDidAppear or viewDidDisappear for the controllers in the content */
 static void _cr_popover_appear(NSView *content, BOOL appear) {
     if (!content) return;
@@ -241,7 +253,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     NSSize given = [self _crExplicitContentSize];
     if (given.width > 0 && given.height > 0) {
         _crb_view_set_size_request(child, (int)given.width, (int)given.height);
-    } else if (sz.width > 0 && sz.height > 0 && cv.subviews.count == 0) {
+    } else if (sz.width > 0 && sz.height > 0 && _cr_frame_says_size(cv)) {
         _crb_view_set_size_request(child, (int)sz.width, (int)sz.height);
     }
 

@@ -116,6 +116,9 @@ Test targets:
   process). A test which leaves one fails with `left N visible window(s)`, with the windows named (the harness hides
   them, so the next test does not meet them). Close what a test shows (`orderOut:`/`close`), and let the objects of a
   window go (no static or global reference to an `NSWindow`).
+- A test which must not make GTK, GDK or GLib complain counts their messages with `cr_test_count_messages(levels)` and
+  `cr_test_counted_messages()` (`tests/gtk_test_helpers.h`). A handler set with `g_log_set_handler()` hears nothing of
+  GTK's messages (they are written with `g_log_structured()`), so such a count is always zero.
 
 ```sh
 DISPLAY=:99 make test                   # everything on GTK3; or without DISPLAY: the suites run in parallel, under xvfb-run
