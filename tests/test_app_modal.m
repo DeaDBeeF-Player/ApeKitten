@@ -2381,11 +2381,14 @@ static void test_window_delegate_chooses_the_size_the_user_gives(void) {
     ASSERT_WINDOW_SIZE(window, 600.0, 300.0);
     /* a size below the least one: it is not asked for again and again */
     delegate->answer = NSMakeSize(50, 40);
-    user_resizes(window, 660, 410);
     int count = delegate->count;
+    user_resizes(window, 660, 410);
     for (int i = 0; i < 4; i++) pump();
-    ASSERT_TRUE(delegate->count <= count + 1);
+    ASSERT_TRUE(delegate->count > count && delegate->count <= count + 4);
     ASSERT_TRUE(window.frame.size.width >= 200.0 && window.frame.size.height >= 100.0);
+    count = delegate->count;
+    for (int i = 0; i < 4; i++) pump();
+    ASSERT_EQ(delegate->count, count);
 #endif
     [window close];
     pump();

@@ -11,6 +11,7 @@
 #import "backend/_crb_app.h"
 #import "backend/_crb_popover.h"
 #import "../Foundation/_CRLocalization.h"
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -84,6 +85,9 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     /* the content area the program asked for, or the user gave the window since; the menu bar and toolbar come on top */
     NSSize _wantedContentSize;
     NSSize _toldFrameSize; /* the size of the frame which -windowDidResize: was sent for last */
+    /* The size the system gave the window last which the delegate did not want, what it answered, and when */
+    NSSize _unwantedSize, _answeredSize;
+    CFTimeInterval _answeredAt;
     BOOL _changingChrome; /* the menu bar, the toolbar or the content is being replaced: the size in between is not kept */
     BOOL _chromeBuilt; /* the menu bar and the toolbar were made for the peer: a new content view needs no more */
     BOOL _countedOpen;
@@ -424,8 +428,16 @@ void _CRWindowResizedBySystem(NSWindow *win, int width, int height) {
         /* (the size the system gave the window: GTK 4 tells it before the window has it, so it is not in the frame yet) */
         NSSize size = NSMakeSize(strong->_wantedContentSize.width, strong->_wantedContentSize.height + [strong _chromeHeight]);
         NSSize wanted = _CRWindowWillResize(strong, size);
-        /* (a size below the least one of the content is asked for once: the window then does not change any more) */
-        if (!NSEqualSizes(size, wanted)) [strong _setFrameSize:wanted];
+        if (NSEqualSizes(size, wanted)) return;
+        /* The same size again right after the same answer: the window cannot have the answer (it is below the least size
+           of the content, or the window manager decides), and would be asked for it for ever */
+        CFTimeInterval now = CACurrentMediaTime();
+        BOOL refused = now - strong->_answeredAt < 0.5 && NSEqualSizes(size, strong->_unwantedSize) &&
+                       NSEqualSizes(wanted, strong->_answeredSize);
+        strong->_unwantedSize = size;
+        strong->_answeredSize = wanted;
+        strong->_answeredAt = now;
+        if (!refused) [strong _setFrameSize:wanted];
     });
 }
 
