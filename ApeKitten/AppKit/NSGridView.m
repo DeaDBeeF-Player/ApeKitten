@@ -54,6 +54,13 @@
 
 @end
 
+/* As in AppKit a row or column which is hidden hides the views of its cells, and one which is shown shows them, whatever
+   hid them: the program, or the column or row they are in as well. (Merged cells have their view in the first one.) */
+static void grid_hide_view(NSGridCell *cell, BOOL hidden) {
+    NSView *view = cell.contentView;
+    if (view && view != [NSGridCell emptyContentView]) view.hidden = hidden;
+}
+
 @implementation NSGridRow {
 @package
     __weak NSGridView *_gridView;
@@ -92,11 +99,7 @@
 - (void)setHidden:(BOOL)hidden {
     if (_hidden == hidden) return;
     _hidden = hidden;
-    for (NSGridCell *cell in _cells) {
-        if (cell.contentView && cell.contentView != [NSGridCell emptyContentView]) {
-            cell.contentView.hidden = hidden;
-        }
-    }
+    for (NSGridCell *cell in _cells) grid_hide_view(cell, hidden);
     [_gridView _gridLayoutChanged];
 }
 
@@ -142,6 +145,7 @@
 - (void)setHidden:(BOOL)hidden {
     if (_hidden == hidden) return;
     _hidden = hidden;
+    for (NSInteger row = 0; row < _gridView.numberOfRows; row++) grid_hide_view([self cellAtIndex:row], hidden);
     [_gridView _gridLayoutChanged];
 }
 
@@ -258,6 +262,7 @@
         cell->_colIndex = col;
         if (v && v != empty) {
             cell.contentView = v;
+            if (_cols[(NSUInteger)col].isHidden) grid_hide_view(cell, YES);
             [self addSubview:v];
         }
         [rowObj->_cells addObject:cell];
@@ -377,6 +382,7 @@ static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end
             NSGridCell *cell = cells[(NSUInteger)c];
             NSView *v = cell.contentView;
             if (cell->_mergedIntoPrevious || !v || v == empty) continue;
+            if (colMap[c] < 0 && v.isHidden) continue; /* (merged with a cell of a column which shows) */
             for (int k = c; k < c + MAX(cell->_colSpan, 1) && k < _colCount; k++) {
                 if (colMap[k] < 0) continue;
                 colUsed[k] = YES;
@@ -467,6 +473,7 @@ static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end
             if (cell->_mergedIntoPrevious) continue;
             NSView *v = cell.contentView;
             if (!v || v == empty) continue;
+            if (colMap[c] < 0 && v.isHidden) continue; /* its column hides it, also when it reaches into one which shows */
 
             uint32_t vL = 0, vT = 0, vW = 0, vH = 0;
             _cr_layout_ctx_get_vars(ctx, v, &vL, &vT, &vW, &vH);

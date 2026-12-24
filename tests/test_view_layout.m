@@ -2694,6 +2694,81 @@ static void test_grid_keeps_the_room_of_hidden_views(void) {
     [window close];
 }
 
+/* A hidden column gives up its room and hides its views, and shows them again; a row does the same. The one which was
+   told last says it, also for a view which the program hid. */
+static void test_grid_hides_the_views_of_a_hidden_column(void) {
+    NSView *a = sized(40, 20), *b = sized(60, 20), *c = sized(30, 20), *d = sized(44, 20), *e = sized(50, 20), *f = sized(20, 20);
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a, b, c ], @[ d, e, f ] ]];
+    NSWindow *window = show_grid(grid, 0, 0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 146, 1.0);
+    NSView *root = grid.superview;
+    NSPoint inB = [b convertPoint:NSMakePoint(5, 5) toView:nil];
+    ASSERT_TRUE([root hitTest:inB] == b);
+
+    [grid columnAtIndex:1].hidden = YES;
+    ASSERT_TRUE(b.hidden && e.hidden);
+    ASSERT_TRUE(!a.hidden && !c.hidden && !d.hidden && !f.hidden);
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 80, 1.0);
+    ASSERT_IN_GRID(grid, a, 0, 0, 40, 20);
+    ASSERT_IN_GRID(grid, c, 50, 0, 30, 20);
+    ASSERT_IN_GRID(grid, f, 50, 26, 20, 20);
+    ASSERT_TRUE([root hitTest:inB] == c);
+
+    /* a row which comes now */
+    NSView *g = sized(10, 20), *h = sized(90, 20);
+    [grid addRowWithViews:@[ g, h ]];
+    ASSERT_TRUE(h.hidden && !g.hidden);
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 80, 1.0);
+
+    [grid columnAtIndex:1].hidden = NO;
+    ASSERT_TRUE(!b.hidden && !e.hidden && !h.hidden);
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 176, 1.0);
+    ASSERT_IN_GRID(grid, b, 50, 0, 60, 20);
+    ASSERT_IN_GRID(grid, c, 146, 0, 30, 20);
+    ASSERT_IN_GRID(grid, h, 50, 52, 90, 20);
+    ASSERT_TRUE([root hitTest:inB] == b);
+
+    b.hidden = YES;
+    [grid columnAtIndex:1].hidden = YES;
+    [grid columnAtIndex:1].hidden = NO;
+    ASSERT_TRUE(!b.hidden);
+    [grid columnAtIndex:1].hidden = YES;
+    [grid rowAtIndex:0].hidden = YES;
+    ASSERT_TRUE(a.hidden && b.hidden && c.hidden && e.hidden && !d.hidden);
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 70, 1.0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, 46, 1.0);
+    [grid rowAtIndex:0].hidden = NO;
+    ASSERT_TRUE(!a.hidden && !b.hidden && !c.hidden);
+    ASSERT_TRUE(e.hidden);
+    [grid columnAtIndex:1].hidden = NO;
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 176, 1.0);
+    ASSERT_IN_GRID(grid, e, 50, 26, 50, 20);
+    [window close];
+
+    /* merged cells: the column of the first one hides the view, the others do not */
+    NSView *none = [NSGridCell emptyContentView], *merged = sized(90, 20), *last = sized(30, 20);
+    a = sized(40, 20), b = sized(40, 20), c = sized(40, 20);
+    grid = [NSGridView gridViewWithViews:@[ @[ merged, none, last ], @[ a, b, c ] ]];
+    [[grid rowAtIndex:0] mergeCellsInRange:NSMakeRange(0, 2)];
+    window = show_grid(grid, 0, 0);
+    [grid columnAtIndex:0].hidden = YES;
+    pump();
+    ASSERT_TRUE(merged.hidden && a.hidden);
+    ASSERT_TRUE(!none.hidden && !last.hidden && !b.hidden);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 86, 1.0);
+    ASSERT_IN_GRID(grid, last, 46, 0, 30, 20);
+    [grid columnAtIndex:0].hidden = NO;
+    [grid columnAtIndex:1].hidden = YES;
+    ASSERT_TRUE(b.hidden);
+    ASSERT_TRUE(!merged.hidden && !a.hidden);
+    [window close];
+}
+
 /* A view with a size of its own which it hugs with one priority */
 @interface CROwnSizeView : NSView {
 @public
@@ -2950,6 +3025,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_grid_default_spacing);
     RUN_TEST(test_grid_places_views_at_the_top);
     RUN_TEST(test_grid_keeps_the_room_of_hidden_views);
+    RUN_TEST(test_grid_hides_the_views_of_a_hidden_column);
     RUN_TEST(test_views_which_hug_less_are_stretched);
     RUN_TEST(test_stack_in_a_stack_takes_the_room);
     RUN_TEST(test_grid_shares_the_extra_width);
