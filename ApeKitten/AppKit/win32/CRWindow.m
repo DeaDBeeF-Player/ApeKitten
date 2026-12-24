@@ -544,6 +544,22 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     return peer;
 }
 
+/* The buttons go with the system menu, all of them; the close button alone can only be disabled */
+void _crb_window_set_closable(CRWindowPeer peer, BOOL closable, BOOL otherButtons) {
+    HWND hwnd = _cr_peer(peer)->hwnd;
+    if (!hwnd) return;
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if (style & WS_POPUP) return; /* it has no title bar */
+    LONG_PTR wanted = closable || otherButtons ? style | WS_SYSMENU : style & ~(LONG_PTR)WS_SYSMENU;
+    if (wanted != style) {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, wanted);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    HMENU menu = wanted & WS_SYSMENU ? GetSystemMenu(hwnd, FALSE) : NULL;
+    if (menu) EnableMenuItem(menu, SC_CLOSE, MF_BYCOMMAND | (closable ? MF_ENABLED : MF_GRAYED));
+}
+
 /* A window with an owner is not in the task bar and cannot be minimized by itself */
 void _crb_window_set_owner(CRWindowPeer peer, CRWindowPeer ownerPeer) {
     _CRWin32Window *w = _cr_peer(peer);

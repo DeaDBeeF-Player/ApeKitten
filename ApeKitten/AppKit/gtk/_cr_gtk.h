@@ -573,7 +573,9 @@ static inline void _cr_gtk_window_set_dialog(GtkWidget *window, gboolean dialog)
         g_signal_connect(window, "realize", G_CALLBACK(_cr_gtk_dialog_realize_cb), NULL);
         if (gdkWindow) _cr_gtk_dialog_realize_cb(window, NULL);
     } else if (gdkWindow) {
-        gdk_window_set_functions(gdkWindow, GDK_FUNC_ALL);
+        /* (with GDK_FUNC_ALL the others are those which are left out) */
+        int functions = GDK_FUNC_ALL | (gtk_window_get_deletable(GTK_WINDOW(window)) ? 0 : GDK_FUNC_CLOSE);
+        gdk_window_set_functions(gdkWindow, (GdkWMFunction)functions);
         gdk_window_set_decorations(gdkWindow, GDK_DECOR_ALL);
     }
     gtk_window_set_position(GTK_WINDOW(window), dialog ? GTK_WIN_POS_CENTER_ON_PARENT : GTK_WIN_POS_NONE);

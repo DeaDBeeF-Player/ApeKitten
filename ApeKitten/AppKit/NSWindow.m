@@ -385,6 +385,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _peer = _crb_window_create((__bridge void *)self, contentRect.size,
                                    (style & NSWindowStyleMaskResizable) ? YES : NO);
         if (_peer) {
+            [self _applyClosable];
             CGImageRef icon = _CRApplicationIconCGImage();
             if (icon) _crb_window_set_icon(_peer, icon);
             _wantedContentSize = contentRect.size;
@@ -413,6 +414,18 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _chromeBuilt = NO;
         _crb_window_destroy(peer, (__bridge void *)self);
     }
+}
+
+/* As in AppKit (measured) a window without NSWindowStyleMaskClosable has no close button, or a disabled one beside the
+   others */
+- (void)_applyClosable {
+    const NSWindowStyleMask others = NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    _crb_window_set_closable(_peer, (_styleMask & NSWindowStyleMaskClosable) != 0, (_styleMask & others) != 0);
+}
+
+- (void)setStyleMask:(NSWindowStyleMask)styleMask {
+    _styleMask = styleMask;
+    if (_peer) [self _applyClosable];
 }
 
 - (CRWindowPeer)_windowPeer { return _peer; }
@@ -504,6 +517,9 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     if (sel_isEqual(menuItem.action, @selector(toggleToolbarShown:))) {
         if (!_toolbar) return NO;
         menuItem.title = _toolbar.visible ? _CRLocalized(@"Hide Toolbar") : _CRLocalized(@"Show Toolbar");
+    }
+    if (sel_isEqual(menuItem.action, @selector(performClose:))) {
+        return _sheetParent || (self.styleMask & NSWindowStyleMaskClosable);
     }
     /* "Enter Full Screen" becomes "Exit Full Screen" while the window fills the screen, as in AppKit */
     if (sel_isEqual(menuItem.action, @selector(toggleFullScreen:)) && _peer) {
@@ -1457,6 +1473,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
         [self _dismissAsSheet];
         return;
     }
+    if (!(self.styleMask & NSWindowStyleMaskClosable)) return; /* (the window manager may ask for it all the same) */
     id delegate = self.delegate;
     if ([delegate respondsToSelector:@selector(windowShouldClose:)] && ![delegate windowShouldClose:self]) {
         return;

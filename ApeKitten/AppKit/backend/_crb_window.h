@@ -31,6 +31,9 @@
 /* A new window, not shown; NULL if the toolkit cannot make one. When the toolkit destroys it on its own, the peer is
    gone after _CRWindowPeerDestroyed. */
 extern CRWindowPeer _Nullable _crb_window_create(void *_Nonnull window, NSSize contentSize, BOOL resizable);
+/* Whether the title bar has a close button (it has for a new window). otherButtons: the window can be minimized or
+   resized, so there are other buttons, and the close button may stay with them, disabled. */
+extern void _crb_window_set_closable(CRWindowPeer _Nonnull peer, BOOL closable, BOOL otherButtons);
 /* The NSWindow goes away: the window is destroyed and tells it nothing from now on */
 extern void _crb_window_destroy(CRWindowPeer _Nonnull peer, void *_Nonnull window);
 /* The peer of the view around the chrome and the content (contentView.superview), a reference of its own for the view

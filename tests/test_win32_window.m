@@ -121,7 +121,7 @@ static void pump(void) {
 static NSWindow *new_window(int width, int height) {
     NSWindow *window = [[NSWindow alloc]
         initWithContentRect:NSMakeRect(0, 0, width, height)
-                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
                     backing:NSBackingStoreBuffered
                       defer:NO];
     return window;

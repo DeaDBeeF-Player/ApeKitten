@@ -1105,6 +1105,12 @@ void _crb_window_present(CRWindowPeer peer) {
     gtk_window_present(GTK_WINDOW(window));
 }
 
+/* (a window manager may ignore it: -performClose: then does nothing) */
+void _crb_window_set_closable(CRWindowPeer peer, BOOL closable, BOOL otherButtons) {
+    (void)otherButtons;
+    gtk_window_set_deletable(GTK_WINDOW(_cr_peer(peer)->window), closable ? TRUE : FALSE);
+}
+
 /* (GTK lets go of the owner by itself when that one is destroyed) */
 void _crb_window_set_owner(CRWindowPeer peer, CRWindowPeer owner) {
     gtk_window_set_transient_for(GTK_WINDOW(_cr_peer(peer)->window), owner ? GTK_WINDOW(_cr_peer(owner)->window) : NULL);

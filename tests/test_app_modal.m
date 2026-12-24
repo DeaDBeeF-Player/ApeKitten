@@ -71,7 +71,7 @@ static void pump(void) {
 
 static NSWindow *new_window(int width, int height) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
-                                                   styleMask:NSWindowStyleMaskTitled
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.contentView = [[CRModalTestView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
@@ -284,6 +284,86 @@ static BOOL alert_has_close_button(void) {
 #else
     return alert && gtk_window_get_deletable(GTK_WINDOW(alert));
 #endif
+}
+
+/* 2: the window has a close button, 1: it has one which is disabled, 0: it has none */
+static int close_button_state(NSWindow *window) {
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    if (!(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_SYSMENU)) return 0;
+    return GetMenuState(GetSystemMenu(hwnd, FALSE), SC_CLOSE, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED) ? 1 : 2;
+#else
+    return gtk_window_get_deletable(GTK_WINDOW(_cr_window_peer_widget([window _windowPeer]))) ? 2 : 0;
+#endif
+}
+
+static void close_window_from_outside(NSWindow *window) {
+#ifdef _WIN32
+    PostMessageW(_cr_win32_window_hwnd(window), WM_CLOSE, 0, 0);
+#else
+    gtk_window_close(GTK_WINDOW(_cr_window_peer_widget([window _windowPeer])));
+#endif
+    pump();
+}
+
+@interface NSWindow (CRModalTestValidation)
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
+@end
+
+/* As measured on macOS: a window without NSWindowStyleMaskClosable has no close button (a disabled one beside others),
+   and nothing closes it but the program; the style can be changed */
+static void test_window_which_is_not_closable(void) {
+    const NSWindowStyleMask masks[] = { NSWindowStyleMaskTitled,
+                                        NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable,
+                                        NSWindowStyleMaskTitled | NSWindowStyleMaskResizable };
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@""];
+    for (int i = 0; i < 3; i++) {
+#ifdef _WIN32
+        const int without = i == 0 ? 0 : 1;
+#else
+        const int without = 0;
+#endif
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                       styleMask:masks[i]
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.releasedWhenClosed = NO;
+        NSRect frame = window.frame;
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        ASSERT_EQ(close_button_state(window), without);
+        ASSERT_TRUE(![window validateMenuItem:item]);
+        [window performClose:nil];
+        close_window_from_outside(window);
+        ASSERT_TRUE(window.isVisible);
+
+        window.styleMask |= NSWindowStyleMaskClosable;
+        ASSERT_EQ(close_button_state(window), 2);
+        ASSERT_TRUE([window validateMenuItem:item]);
+        window.styleMask = masks[i];
+        ASSERT_EQ(close_button_state(window), without);
+        window.styleMask |= NSWindowStyleMaskClosable;
+        ASSERT_TRUE(NSEqualSizes(window.frame.size, frame.size));
+        close_window_from_outside(window);
+        ASSERT_TRUE(!window.isVisible);
+    }
+
+    /* as a sheet it has none either; a close which comes all the same presses its Cancel button */
+    NSWindow *parent = show_window(300, 220);
+    NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    sheet.releasedWhenClosed = NO;
+    __block NSModalResponse code = 0;
+    [parent beginSheet:sheet completionHandler:^(NSModalResponse returnCode) { code = returnCode; }];
+    pump();
+    ASSERT_EQ(close_button_state(sheet), 0);
+    close_window_from_outside(sheet);
+    ASSERT_TRUE(!sheet.isVisible);
+    ASSERT_EQ(code, NSModalResponseCancel);
+    [parent close];
+    pump();
 }
 
 /* An alert has no close button. A close which comes all the same is Escape: it answers Cancel, or nothing: a question
@@ -1835,6 +1915,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_modal_mode_timers_wait_for_a_session);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
     RUN_TEST(test_escape_in_an_alert);
+    RUN_TEST(test_window_which_is_not_closable);
     RUN_TEST(test_closing_an_alert_is_escape);
     RUN_TEST(test_alert_buttons_and_their_escape);
 }
