@@ -697,6 +697,10 @@ static void test_button_with_a_pdf_icon_shows_pixels(void) {
     [content addSubview:button];
     NSWindow *win = show_window(content, 200, 100, @"PDF Button");
     GtkWidget *gimage = _cr_gtk_test_find_type([button _gtkWidget], GTK_TYPE_IMAGE);
+#if CR_GTK == 4
+    /* (a picture which is not square) */
+    if (!gimage) gimage = _cr_gtk_test_find_type([button _gtkWidget], GTK_TYPE_PICTURE);
+#endif
     ASSERT_TRUE(gimage != NULL);
     cairo_surface_t *s = render_widget(gimage);
     ASSERT_TRUE(s != NULL);
