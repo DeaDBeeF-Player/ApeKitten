@@ -63,6 +63,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NSKeyedUnarchiver : NSCoder
 
 + (nullable id)unarchiveObjectWithData:(NSData *)data;
+/* nil and an error when the archive holds an object of another class, but as on macOS a string, a number or data (none
+   which is mutable) comes out whatever class was asked for: look at the class of the result */
 + (nullable id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
 
 @end

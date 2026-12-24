@@ -573,6 +573,61 @@ static void test_keyed_archiver_secure_class_check(void) {
     ASSERT_EQ(strict.blob.length, 3);
 }
 
+/* What unarchivedObjectOfClass:fromData:error: makes of `root` when `cls` is asked for: 1 an object of the class, 2 another
+   object, 0 nil with the error for a wrong class, -1 anything else */
+static int unarchived_as(id root, Class cls) {
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:root requiringSecureCoding:YES error:NULL];
+    NSError *error = nil;
+    id result = [NSKeyedUnarchiver unarchivedObjectOfClass:cls fromData:data error:&error];
+    if (!result) return error.code == 4864 && [error.domain isEqualToString:NSCocoaErrorDomain] ? 0 : -1;
+    if (error || ![result isEqual:root]) return -1;
+    return [result isKindOfClass:cls] ? 1 : 2;
+}
+
+/* The root object is checked like the objects in it (measured on macOS): strings, numbers and data come out whatever class
+   was asked for, but not mutable ones, and nothing else does */
+static void test_keyed_archiver_class_of_the_root(void) {
+    NSArray *classes = @[ [NSArray class], [NSDictionary class], [NSURL class], [TestCodedTrack class] ];
+    NSString *text = @"a text", *mutableText = [NSMutableString stringWithString:@"a longer text which can change"];
+    NSData *data = [NSData dataWithBytes:"abc" length:3], *mutableData = [NSMutableData dataWithBytes:"abcd" length:4];
+    for (Class cls in classes) {
+        for (id root in @[ text, @"", @5, @1.5, @YES, data, [NSData data] ]) ASSERT_EQ(unarchived_as(root, cls), 2);
+        ASSERT_EQ(unarchived_as(mutableText, cls), 0);
+        ASSERT_EQ(unarchived_as(mutableData, cls), 0);
+        ASSERT_EQ(unarchived_as(@[ @"x" ], cls), cls == [NSArray class]);
+        ASSERT_EQ(unarchived_as(@{ @"k" : @"v" }, cls), cls == [NSDictionary class]);
+        ASSERT_EQ(unarchived_as([NSURL URLWithString:@"http://h.com/x"], cls), cls == [NSURL class]);
+    }
+    TestWrongClassCoded *object = [[TestWrongClassCoded alloc] init];
+    NSData *archived = [NSKeyedArchiver archivedDataWithRootObject:object requiringSecureCoding:YES error:NULL];
+    for (Class cls in classes) {
+        NSError *error = nil;
+        ASSERT_TRUE([NSKeyedUnarchiver unarchivedObjectOfClass:cls fromData:archived error:&error] == nil);
+        ASSERT_EQ(error.code, 4864);
+    }
+    ASSERT_EQ(unarchived_as(text, [NSString class]), 1);
+    ASSERT_EQ(unarchived_as(text, [NSNumber class]), 2);
+    ASSERT_EQ(unarchived_as(@5, [NSString class]), 2);
+    ASSERT_EQ(unarchived_as(data, [NSString class]), 2);
+
+    /* what was mutable is mutable again */
+    ASSERT_EQ(unarchived_as(mutableText, [NSString class]), 1);
+    ASSERT_EQ(unarchived_as(mutableText, [NSMutableString class]), 1);
+    ASSERT_EQ(unarchived_as(mutableText, [NSData class]), 0);
+    ASSERT_EQ(unarchived_as(mutableData, [NSData class]), 1);
+    ASSERT_EQ(unarchived_as(mutableData, [NSMutableData class]), 1);
+    ASSERT_EQ(unarchived_as(mutableData, [NSString class]), 0);
+
+    /* mutable data in an object fails it too */
+    object.blob = mutableData;
+    archived = [NSKeyedArchiver archivedDataWithRootObject:object requiringSecureCoding:NO error:NULL];
+    NSError *error = nil;
+    ASSERT_TRUE([NSKeyedUnarchiver unarchivedObjectOfClass:[TestWrongClassCoded class] fromData:archived error:&error] == nil);
+    ASSERT_EQ(error.code, 4864);
+    TestWrongClassCoded *loose = [NSKeyedUnarchiver unarchiveObjectWithData:archived];
+    ASSERT_TRUE([loose.blob isEqualToData:mutableData]);
+}
+
 static void test_user_defaults_persistence(void) {
     NSString *suite = @"apekitten_test_suite_persist";
     NSUserDefaults *ud1 = [[NSUserDefaults alloc] initWithSuiteName:suite];
@@ -2302,6 +2357,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_notifications_json_and_undo);
     RUN_TEST(test_keyed_archiver_roundtrip);
     RUN_TEST(test_keyed_archiver_secure_class_check);
+    RUN_TEST(test_keyed_archiver_class_of_the_root);
     RUN_TEST(test_user_defaults_persistence);
     RUN_TEST(test_user_defaults_save_by_themselves);
     RUN_TEST(test_user_defaults_keep_the_changes_of_others);

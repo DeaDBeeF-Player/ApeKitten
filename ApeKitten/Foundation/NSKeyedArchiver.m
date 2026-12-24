@@ -82,6 +82,10 @@ static id _cr_archive_value(id obj) {
     if (!obj) {
         return nil;
     }
+    /* (a mutable string or data is marked, and comes back as one: it is not let through as another class) */
+    if ([obj isKindOfClass:[NSMutableString class]]) {
+        return @{ @"$t": @"str", @"v": (NSString *)obj, @"m": @YES };
+    }
     if ([obj isKindOfClass:[NSString class]]) {
         return @{ @"$t": @"str", @"v": (NSString *)obj };
     }
@@ -90,6 +94,7 @@ static id _cr_archive_value(id obj) {
     }
     if ([obj isKindOfClass:[NSData class]]) {
         NSData *d = (NSData *)obj;
+        if ([obj isKindOfClass:[NSMutableData class]]) return @{ @"$t": @"data", @"v": _cr_base64_encode(d), @"m": @YES };
         return @{ @"$t": @"data", @"v": _cr_base64_encode(d) };
     }
     if ([obj isKindOfClass:[NSURL class]]) {
@@ -132,16 +137,19 @@ static id _cr_unarchive_value(id val) {
     NSString *t = [env objectForKey:@"$t"];
     id v = [env objectForKey:@"v"];
     if (!t) return nil;
+    BOOL mutable = [env objectForKey:@"m"] != nil;
 
     if ([t isEqualToString:@"str"]) {
-        return [v isKindOfClass:[NSString class]] ? v : nil;
+        if (![v isKindOfClass:[NSString class]]) return nil;
+        return mutable ? [v mutableCopy] : v;
     }
     if ([t isEqualToString:@"num"]) {
         return [v isKindOfClass:[NSNumber class]] ? v : nil;
     }
     if ([t isEqualToString:@"data"]) {
         if (![v isKindOfClass:[NSString class]]) return nil;
-        return _cr_base64_decode((NSString *)v);
+        NSData *data = _cr_base64_decode((NSString *)v);
+        return mutable ? [data mutableCopy] : data;
     }
     if ([t isEqualToString:@"url"]) {
         return [v isKindOfClass:[NSString class]] ? [NSURL URLWithString:(NSString *)v] : nil;
@@ -175,6 +183,16 @@ static id _cr_unarchive_value(id val) {
         return inst;
     }
     return nil;
+}
+
+/* Whether secure coding gives out `obj` when an object of the class was asked for. Apple's lets strings, numbers and data
+   through whatever the class is (they are the archive's own values and no objects of a class it names; a blob of data
+   decoded as an array), but not mutable strings and data. */
+static BOOL _cr_class_is_allowed(id obj, Class cls) {
+    if (!obj || !cls || [obj isKindOfClass:cls]) return YES;
+    if ([obj isKindOfClass:[NSString class]]) return ![obj isKindOfClass:[NSMutableString class]];
+    if ([obj isKindOfClass:[NSData class]]) return ![obj isKindOfClass:[NSMutableData class]];
+    return [obj isKindOfClass:[NSNumber class]];
 }
 
 @implementation NSCoder
@@ -272,10 +290,8 @@ static id _cr_unarchive_value(id val) {
 - (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
     id obj = [self decodeObjectForKey:key];
     /* only an unarchiver which requires secure coding checks the class (as Apple's): a program's class which names
-       another class than the one it archived decodes in the others. Apple's lets strings, numbers and data through all
-       the same (a blob of data decoded as an array); any other object fails the whole archive. */
-    if (obj && aClass && g_requiresSecureCoding && ![obj isKindOfClass:aClass] && ![obj isKindOfClass:[NSString class]]
-        && ![obj isKindOfClass:[NSNumber class]] && ![obj isKindOfClass:[NSData class]]) {
+       another class than the one it archived decodes in the others. An object of another class fails the whole archive. */
+    if (g_requiresSecureCoding && !_cr_class_is_allowed(obj, aClass)) {
         g_cannotDecode = YES;
         return nil;
     }
@@ -371,7 +387,7 @@ static id _cr_unarchive_value(id val) {
     BOOL failed = g_cannotDecode;
     g_requiresSecureCoding = was;
     g_cannotDecode = couldNot;
-    if (failed || (obj && cls && ![obj isKindOfClass:cls])) {
+    if (failed || !_cr_class_is_allowed(obj, cls)) {
         if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4864 userInfo:nil];
         return nil;
     }
