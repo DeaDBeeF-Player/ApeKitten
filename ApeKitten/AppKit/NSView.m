@@ -252,6 +252,7 @@ static void _cr_tell_window_change(NSView *view, NSWindow *oldWindow, NSWindow *
     [self _tellIfWindowIsNot:oldWindow];
 }
 - (void)_toolbarWasBuiltInWindow:(NSWindow *)win {
+    if (_cr_window_by_superviews(self) != win) [self removeFromSuperview]; /* the old toolbar's view may live on */
     _keptInToolbar = NO;
     [self _tellIfWindowIsNot:win];
 }
