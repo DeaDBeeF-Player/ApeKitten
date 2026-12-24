@@ -419,6 +419,56 @@ static void test_single_column_that_fits_does_not_scroll(void) {
     [window close];
 }
 
+/* The last row which has a view */
+static NSInteger last_row_with_view(NSTableView *table) {
+    for (NSInteger row = table.numberOfRows - 1; row >= 0; row--) {
+        if ([table rowViewAtRow:row makeIfNecessary:NO]) return row;
+    }
+    return -1;
+}
+
+/* The scroll view keeps its size, but more of the table shows (or less) when the horizontal scroller goes (or comes) */
+static void test_rows_follow_a_scroller_which_goes(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 200;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    };
+    NSWindow *window = new_window(320, 240);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)];
+    scroll.hasVerticalScroller = YES;
+    scroll.hasHorizontalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    NSTableView *table = table_of(owner, @[ @100 ]);
+    table.headerView = nil;
+    table.columnAutoresizingStyle = NSTableViewNoColumnAutoresizing;
+    table.rowHeight = 4; /* (a scroller is higher than a row) */
+    table.intercellSpacing = NSMakeSize(3, 2);
+    scroll.documentView = table;
+    window.contentView = scroll;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    CGFloat shown = scroll.contentSize.height;
+    NSInteger last = last_row_with_view(table);
+    ASSERT_TRUE(last > 0 && last < 199);
+    table.tableColumns[0].width = 900;
+    pump();
+    pump();
+    CGFloat shownWithScroller = scroll.contentSize.height;
+    NSInteger lastWithScroller = last_row_with_view(table);
+    table.tableColumns[0].width = 100;
+    pump();
+    pump();
+    ASSERT_DOUBLE_EQ(scroll.contentSize.height, shown, 0);
+    ASSERT_EQ(last_row_with_view(table), last);
+    /* (where the scrollers lie over the document it stays the same) */
+    if (shownWithScroller < shown - 7) ASSERT_TRUE(lastWithScroller < last);
+#ifdef _WIN32
+    ASSERT_TRUE(shownWithScroller < shown - 7);
+#endif
+    [window close];
+}
+
 static void test_hidden_column_leaves_its_width(void) {
     LayoutOwner *owner = [[LayoutOwner alloc] init];
     NSTableView *table = table_of(owner, @[ @240, @180, @140 ]);
@@ -977,6 +1027,7 @@ void run_table_layout_tests(void) {
     RUN_TEST(test_columns_with_room_to_spare);
     RUN_TEST(test_uniform_column_autoresizing);
     RUN_TEST(test_single_column_that_fits_does_not_scroll);
+    RUN_TEST(test_rows_follow_a_scroller_which_goes);
     RUN_TEST(test_hidden_column_leaves_its_width);
     RUN_TEST(test_outline_cells_are_indented);
     RUN_TEST(test_initial_first_responder);

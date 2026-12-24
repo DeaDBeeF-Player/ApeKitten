@@ -36,6 +36,7 @@
     int border; /* the width of the frame: 0, 1 (a line) or 2 (a groove) */
     int barInset; /* how far below the top the vertical scrollbar begins */
     double offsetX, offsetY;
+    int shownW, shownH; /* the size of the viewport of which the scroll view was told */
 }
 - (void)scrollToX:(double)ox y:(double)oy;
 - (BOOL)scrollByY:(double)dy; /* NO: nothing moved */
@@ -139,6 +140,11 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     hbar->width = vw;
     hbar->height = bar;
     [self placeContent];
+    /* (also when the scroll view keeps its size: a scrollbar came or went) */
+    if (vw == shownW && vh == shownH) return;
+    shownW = vw;
+    shownH = vh;
+    if (view) _CRScrollViewViewportChanged((__bridge NSView *)view);
 }
 
 /* Keeps the offsets in range and tells the content and the bars */

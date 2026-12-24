@@ -52,7 +52,7 @@ extern void _crb_scroll_view_expect_content_size(CRViewPeer peer, NSSize size, N
 extern void _crb_scroll_view_set_scroller_inset(CRViewPeer peer, int top);
 /* For the backend: the content has been scrolled (NSScrollView.m) */
 extern void _CRScrollViewScrolled(NSView *view);
-/* The size of what shows changed (backends which report the viewport from their scrollers) */
+/* The size of what shows changed, with the size of the scroll view or because a scroller came or went */
 extern void _CRScrollViewViewportChanged(NSView *view);
 
 /* --- Split view (the peer is that of a view which places its subviews itself) --- */
