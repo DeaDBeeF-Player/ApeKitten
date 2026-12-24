@@ -13,6 +13,7 @@
 
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #import "../ApeKitten/AppKit/backend/_crb_alert.h"
+#import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "win32/test_png.h"
 #import "test_harness.h"
 #include <commctrl.h>
@@ -217,6 +218,51 @@ static void test_window_creation(void) {
     ASSERT_DOUBLE_EQ(window.frame.size.width, 400, 1);
 }
 
+/* A window which has grown is painted after its layout: until then it shows its background, not the black which the
+   system has there; so does a control which asks for what is behind it */
+static void test_grown_window_shows_its_background(void) {
+    CRTestView *content, *child;
+    NSWindow *window = window_with_child(&content, &child);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    ASSERT_TRUE(_cr_win32_window_render(window) != NULL);
+    RECT before, outer;
+    GetClientRect(hwnd, &before);
+    GetWindowRect(hwnd, &outer);
+    SetWindowPos(hwnd, NULL, 0, 0, outer.right - outer.left + 100, outer.bottom - outer.top + 60,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    CRThemeRGB c = _crb_theme()->windowBackground;
+    COLORREF wanted = RGB((int)(c.r * 255 + 0.5), (int)(c.g * 255 + 0.5), (int)(c.b * 255 + 0.5));
+    int x = before.right + 50, y = before.bottom + 30;
+
+    HDC dc = GetDC(hwnd);
+    PatBlt(dc, 0, 0, before.right + 100, before.bottom + 60, BLACKNESS);
+    SendMessageW(hwnd, WM_ERASEBKGND, (WPARAM)dc, 0);
+    COLORREF right = GetPixel(dc, x, 10), below = GetPixel(dc, 10, y);
+    COLORREF painted = GetPixel(dc, 10, 10); /* (where a control went away: the last picture) */
+
+    HDC memory = CreateCompatibleDC(dc);
+    HBITMAP bitmap = CreateCompatibleBitmap(dc, before.right + 100, before.bottom + 60);
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    PatBlt(memory, 0, 0, before.right + 100, before.bottom + 60, BLACKNESS);
+    SendMessageW(hwnd, WM_ERASEBKGND, (WPARAM)memory, 0);
+    COLORREF behindRight = GetPixel(memory, x, 10), behindBelow = GetPixel(memory, 10, y);
+    COLORREF behindPainted = GetPixel(memory, 10, 10);
+    SelectObject(memory, old);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(hwnd, dc);
+    [window close];
+
+    ASSERT_EQ(right, wanted);
+    ASSERT_EQ(below, wanted);
+    ASSERT_EQ(painted, RGB(255, 255, 255));
+    ASSERT_EQ(behindRight, wanted);
+    ASSERT_EQ(behindBelow, wanted);
+    ASSERT_EQ(behindPainted, RGB(255, 255, 255));
+}
+
 static void test_window_destroyed_with_its_owner(void) {
     NSScreen *screen = [NSScreen mainScreen];
     ASSERT_TRUE(screen.frame.size.width > 0 && screen.backingScaleFactor >= 1);
@@ -249,6 +295,78 @@ static void test_layout_frames_and_autoresizing(void) {
     ASSERT_DOUBLE_EQ(child.bounds.size.width, 120, 0.5);
     origin = [child convertPoint:NSZeroPoint toView:nil];
     ASSERT_DOUBLE_EQ(origin.y, 50, 0.5);
+}
+
+/* A view which counts how often layout asks for its size */
+@interface CRCountedView : NSView {
+@public
+    int asked;
+    CGFloat wide;
+}
+@end
+
+@implementation CRCountedView
+- (NSSize)intrinsicContentSize {
+    asked++;
+    return NSMakeSize(wide, 20);
+}
+@end
+
+static void pin(NSView *view, NSView *into, CGFloat margin) {
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [into addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+        [view.leadingAnchor constraintEqualToAnchor:into.leadingAnchor constant:margin],
+        [view.trailingAnchor constraintEqualToAnchor:into.trailingAnchor constant:-margin],
+        [view.topAnchor constraintEqualToAnchor:into.topAnchor constant:margin],
+        [view.bottomAnchor constraintEqualToAnchor:into.bottomAnchor constant:-margin],
+    ]];
+}
+
+/* Two contents of a window take turns, as the panes of a preferences window do. The one with tab views in each other is
+   not measured over and over for one of these turns, and no more often for a later one. */
+static void test_layout_measures_a_nested_view_a_few_times(void) {
+    NSWindow *window = new_window(200, 100);
+    NSView *plain = new_view(NSMakeRect(0, 0, 200, 100), [NSColor whiteColor]);
+    NSView *nested = new_view(NSMakeRect(0, 0, 400, 300), [NSColor whiteColor]);
+    CRCountedView *counted = [[CRCountedView alloc] initWithFrame:NSZeroRect];
+    counted->wide = 60;
+    NSView *into = nested;
+    for (int i = 0; i < 3; i++) {
+        NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 200, 150)];
+        NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:@"page"];
+        NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 180, 120)];
+        item.label = @"Page";
+        item.view = page;
+        [tabs addTabViewItem:item];
+        pin(tabs, into, 4);
+        into = page;
+    }
+    pin(counted, into, 4);
+
+    int turns[4];
+    for (int i = 0; i < 4; i++) {
+        window.contentView = plain;
+        [window setContentSize:NSMakeSize(200, 100)];
+        pump();
+        counted->asked = 0;
+        window.contentView = nested;
+        [window setContentSize:NSMakeSize(400, 300)];
+        pump();
+        turns[i] = counted->asked;
+    }
+    printf("(asked %d, %d, %d, %d times) ", turns[0], turns[1], turns[2], turns[3]);
+    ASSERT_TRUE(turns[1] > 0);
+    ASSERT_EQ(turns[2], turns[1]);
+    ASSERT_EQ(turns[3], turns[1]);
+    ASSERT_TRUE(turns[1] <= 60);
+
+    /* a size which changes counts at once */
+    counted->wide = 500;
+    [counted invalidateIntrinsicContentSize];
+    pump();
+    ASSERT_TRUE(counted.frame.size.width >= 500);
+    ASSERT_TRUE(window.contentView.frame.size.width > 500);
 }
 
 static void test_layout_constraints(void) {
@@ -992,6 +1110,8 @@ void run_win32_window_tests(void) {
     RUN_TEST(test_window_creation);
     RUN_TEST(test_window_destroyed_with_its_owner);
     RUN_TEST(test_layout_frames_and_autoresizing);
+    RUN_TEST(test_grown_window_shows_its_background);
+    RUN_TEST(test_layout_measures_a_nested_view_a_few_times);
     RUN_TEST(test_layout_constraints);
     RUN_TEST(test_smallest_size_with_a_line_of_text);
     RUN_TEST(test_smallest_size_with_a_menu_bar);

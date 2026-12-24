@@ -87,10 +87,13 @@ static void _cr_content_minimum(_CRWin32Window *w, int across, int *width, int *
         return;
     }
     CRViewPeer content = (__bridge CRViewPeer)w->content;
+    BOOL kept = _cr_win32_keep_sizes(YES);
+    if (!kept) _cr_win32_sizes_changed(); /* (what was kept by the last layout may be old) */
     _crb_view_measure(content, NO, -1, width, NULL);
     if (bar > *width) *width = bar;
     if (across < *width) across = *width;
     _crb_view_measure(content, YES, across > 0 ? across : -1, height, NULL);
+    _cr_win32_keep_sizes(kept);
     if (*height > 0) *height += (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
 }
 
@@ -112,6 +115,8 @@ static BOOL _cr_window_paint_back(_CRWin32Window *w);
 static void _cr_window_layout(_CRWin32Window *w) {
     if (!w->hwnd || w->inLayout) return;
     w->inLayout = YES;
+    BOOL kept = _cr_win32_keep_sizes(YES);
+    if (!kept) _cr_win32_sizes_changed();
     int pass = 0;
     do {
         w->layoutAgain = NO;
@@ -140,6 +145,7 @@ static void _cr_window_layout(_CRWin32Window *w) {
         }
         _cr_win32_view_layout(w->root);
     } while (w->layoutAgain && ++pass < 4);
+    _cr_win32_keep_sizes(kept);
     w->inLayout = NO;
     /* While the pointer drags (the divider of a split view), the next motion is always waiting, and WM_PAINT comes only
        when no input is: the child windows would move at once and leave their old pictures behind until the pointer
@@ -212,8 +218,24 @@ static CGImageRef _cr_window_paint(_CRWin32Window *w) {
     return w->back;
 }
 
+/* The background of the window where the back buffer does not reach: the window has grown, and is painted only after its
+   layout. The system fills nothing by itself, and shows black where nothing was painted. */
+static void _cr_window_fill_uncovered(_CRWin32Window *w, HDC dc) {
+    int saved = SaveDC(dc);
+    if (w->back) ExcludeClipRect(dc, 0, 0, (int)CGImageGetWidth(w->back), (int)CGImageGetHeight(w->back));
+    RECT rest;
+    if (GetClipBox(dc, &rest) > NULLREGION) {
+        CRThemeRGB c = _crb_theme()->windowBackground;
+        HBRUSH brush = CreateSolidBrush(RGB((int)(c.r * 255 + 0.5), (int)(c.g * 255 + 0.5), (int)(c.b * 255 + 0.5)));
+        FillRect(dc, &rest, brush);
+        DeleteObject(brush);
+    }
+    RestoreDC(dc, saved);
+}
+
 /* The back buffer into another DC: a native control asks its parent for what is behind it */
 static void _cr_window_copy_back(_CRWin32Window *w, HDC dc) {
+    _cr_window_fill_uncovered(w, dc);
     if (!w->back) return;
     size_t stride;
     _cr_image_pixels(w->back, &stride); /* what was drawn has arrived in the bitmap */
@@ -472,8 +494,10 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             return 0;
         }
         case WM_ERASEBKGND:
-            /* a DC of another window: a native control paints its background with its parent's */
-            if (w->backReady || WindowFromDC((HDC)wparam) != hwnd) _cr_window_copy_back(w, (HDC)wparam);
+            /* The window's own DC: what was uncovered (a control moved or went away, the window has grown) would be black
+               until WM_PAINT, which comes after the layout. The last picture is good enough until then. Or a DC of
+               another window: a native control paints its background with its parent's. */
+            _cr_window_copy_back(w, (HDC)wparam);
             return 1;
         case WM_PRINTCLIENT:
             _cr_window_copy_back(w, (HDC)wparam);
@@ -717,13 +741,20 @@ void _crb_window_set_title(CRWindowPeer peer, NSString *title) {
 void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
     _CRWin32Window *w = _cr_peer(peer);
     if (!w->hwnd || width <= 0 || height <= 0) return;
+    /* (the system asks for the least size, and WM_SIZE lays out, before SetWindowPos returns: all go by the same sizes) */
+    BOOL kept = _cr_win32_keep_sizes(YES);
+    if (!kept) _cr_win32_sizes_changed();
     int minW, minH;
     _cr_content_minimum(w, width, &minW, &minH);
     if (minW > width) width = minW;
     if (minH > height) height = minH;
     SIZE outer = _cr_outer_size(w, _cr_pixels(w, width), _cr_pixels(w, height));
+    RECT before, after;
+    GetClientRect(w->hwnd, &before);
     SetWindowPos(w->hwnd, NULL, 0, 0, outer.cx, outer.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    _cr_win32_window_schedule_layout(w);
+    _cr_win32_keep_sizes(kept);
+    GetClientRect(w->hwnd, &after);
+    if (EqualRect(&before, &after)) _cr_win32_window_schedule_layout(w); /* (else WM_SIZE has laid out) */
 }
 
 void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {

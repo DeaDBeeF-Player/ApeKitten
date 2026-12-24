@@ -150,6 +150,10 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   declared in `app.manifest`, which also asks for version 6 of the common controls. Every program has to link
   `app.rc` (`MANIFEST_OBJ` in the makefile); see "Manifest and DPI" above for a host which cannot.
 - Layout runs from a posted message, and before anything which needs it (painting, hit testing).
+- While a window is laid out or gets a size, each view is measured once for the same question (`_cr_measure_peer`). What
+  changes the size a view asks for has to say so (`_cr_win32_schedule_layout`, `_cr_win32_control_changed`).
+- A window is painted after its layout. Until then `WM_ERASEBKGND` shows the last picture where something was uncovered,
+  and the background of the window where that has grown.
 - Input goes through the same dispatch as on Linux. A primary click gives the focus to a view which accepts it, and
   Tab moves it.
 - An alert is a task dialog (`TaskDialogIndirect`), without a close button, as on macOS. An alert which is a sheet runs as

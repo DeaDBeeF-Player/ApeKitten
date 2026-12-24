@@ -37,8 +37,21 @@
 
 @class _CRWin32Window;
 
+/* What a peer was measured to be (_crb_view_measure), and for what it was asked */
+typedef struct {
+    BOOL vertical;
+    int forSize;
+    int shownWidth, shownHeight; /* of the content of a scroll view: what shows of it */
+    int minimum, natural;
+} _CRWin32Measured;
+
+#define CR_MEASURED_COUNT 6
+
 @interface _CRWin32View : NSObject {
 @public
+    _CRWin32Measured measured[CR_MEASURED_COUNT]; /* a ring: the oldest one makes room */
+    unsigned measuredCount;                       /* how many were put into it */
+    unsigned measuredGeneration;                  /* they count for this one (_cr_win32_sizes_changed) */
     void *view; /* the NSView, unretained; NULL for the root of a window and for a view which has gone */
     __unsafe_unretained _CRWin32View *parent;
     NSMutableArray<_CRWin32View *> *children; /* in the order they are painted: the last one is on top */
@@ -176,6 +189,12 @@ BOOL _cr_win32_view_shows(_CRWin32View *v);
 void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int originY, BOOL visible);
 void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32View *> *out);
 void _cr_win32_schedule_layout(_CRWin32View *v);
+/* What a peer asks for may be another size from now on: all are measured again (every request for a layout of a view says
+   so) */
+void _cr_win32_sizes_changed(void);
+/* While it is on, a peer which was measured since the last _cr_win32_sizes_changed is not measured again. For the layout
+   of a window; a program which asks for a size gets it measured. Returns what it was. */
+BOOL _cr_win32_keep_sizes(BOOL keep);
 /* Takes the native controls of v and of what is in it out of their window */
 void _cr_win32_view_park_native(_CRWin32View *v);
 /* Puts the native windows of the subtree, which are children of window, in the order of the tree; start with

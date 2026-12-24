@@ -252,6 +252,7 @@ void _cr_win32_native_redraw(_CRWin32Control *peer) {
 }
 
 void _cr_win32_control_changed(_CRWin32View *peer) {
+    _cr_win32_sizes_changed();
     _CRWin32Window *w = _cr_win32_view_window(peer);
     if (!w || !w->hwnd) return;
     _cr_win32_window_schedule_layout(w);

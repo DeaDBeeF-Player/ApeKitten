@@ -252,7 +252,53 @@ void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32Vi
     for (_CRWin32View *child in ordered) _cr_win32_view_collect_tab_stops(child, out);
 }
 
+/* --- Sizes which are kept ---
+   One layout of a window asks for the same sizes many times: the least size of the window, the size of what a scroll view
+   shows (with and without scrollers), the solver for each of the two axes and once more for the frames. Measuring a view
+   with constraints measures all that is in it, and measuring a text is slow. As GTK does it, a size is good until a
+   layout is asked for. */
+
+static unsigned g_sizesGeneration = 1;
+static BOOL g_sizesKept;
+
+void _cr_win32_sizes_changed(void) {
+    g_sizesGeneration++;
+}
+
+BOOL _cr_win32_keep_sizes(BOOL keep) {
+    BOOL was = g_sizesKept;
+    g_sizesKept = keep;
+    return was;
+}
+
+static void _cr_measure_peer(_CRWin32View *v, BOOL vertical, int forSize, int *minimum, int *natural) {
+    /* (a view which lays its subviews out itself, such as a table, may go by more than is noted here) */
+    if (!g_sizesKept || v->customLayout) {
+        [v measureVertical:vertical forSize:forSize minimum:minimum natural:natural];
+        return;
+    }
+    /* (a document may follow the size of what shows of it) */
+    int shownWidth = v->scrolledContent && v->parent ? v->parent->width : 0;
+    int shownHeight = v->scrolledContent && v->parent ? v->parent->height : 0;
+    if (v->measuredGeneration != g_sizesGeneration) v->measuredCount = 0;
+    for (unsigned i = 0; i < v->measuredCount && i < CR_MEASURED_COUNT; i++) {
+        const _CRWin32Measured *m = &v->measured[i];
+        if (m->vertical != vertical || m->forSize != forSize || m->shownWidth != shownWidth ||
+            m->shownHeight != shownHeight) continue;
+        *minimum = m->minimum;
+        *natural = m->natural;
+        return;
+    }
+    unsigned generation = g_sizesGeneration;
+    [v measureVertical:vertical forSize:forSize minimum:minimum natural:natural];
+    if (generation != g_sizesGeneration) return; /* measuring it changed something */
+    v->measuredGeneration = generation;
+    v->measured[v->measuredCount++ % CR_MEASURED_COUNT] =
+        (_CRWin32Measured){ vertical, forSize, shownWidth, shownHeight, *minimum, *natural };
+}
+
 void _cr_win32_schedule_layout(_CRWin32View *v) {
+    _cr_win32_sizes_changed();
     _CRWin32Window *w = _cr_win32_view_window(v);
     if (w) _cr_win32_window_schedule_layout(w);
 }
@@ -546,7 +592,7 @@ void _crb_view_measure(CRViewPeer peer, BOOL vertical, int forSize, int *minimum
     _CRWin32View *v = _cr_win32_view(peer);
     int min = 0, nat = 0;
     if (v->visible) {
-        [v measureVertical:vertical forSize:forSize minimum:&min natural:&nat];
+        _cr_measure_peer(v, vertical, forSize, &min, &nat);
         int request = vertical ? v->requestHeight : v->requestWidth;
         if (request > min) min = request;
         if (nat < min) nat = min;
