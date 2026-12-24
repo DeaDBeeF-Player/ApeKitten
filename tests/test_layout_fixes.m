@@ -253,6 +253,44 @@ static void test_set_constant_of_a_size_inside_a_nested_view_resizes_the_view(vo
     ASSERT_DOUBLE_EQ(x, 10, 1.0);
 }
 
+/* --- a field without a width --- */
+
+/* A text field may be laid out without a width: nothing of it is seen, its widget has room for its frame (GTK warns
+   about one which has not), and the field is there again when it gets a width */
+static void test_a_text_field_without_a_width_is_not_seen(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 100)];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    field.translatesAutoresizingMaskIntoConstraints = NO;
+    field.stringValue = @"text";
+    [content addSubview:field];
+    [field.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:10].active = YES;
+    [field.topAnchor constraintEqualToAnchor:content.topAnchor constant:10].active = YES;
+    NSLayoutConstraint *width = [field.widthAnchor constraintEqualToConstant:0];
+    width.active = YES;
+    NSWindow *win CLOSED_AT_END = show_window(content, 400, 100);
+    (void)win;
+    GtkWidget *widget = [field _gtkWidget];
+    BOOL seenWithout = gtk_widget_get_mapped(widget);
+    CGFloat without = field.frame.size.width;
+    int widgetWidth = _cr_gtk_width(widget);
+    width.constant = 120;
+    pump(60);
+    BOOL seenWith = gtk_widget_get_mapped(widget);
+    double x, y, w, h;
+    BOOL placed = bounds_in(field, content, &x, &y, &w, &h);
+    width.constant = 0;
+    pump(60);
+    BOOL seenAgain = gtk_widget_get_mapped(widget);
+    ASSERT_TRUE(!seenWithout);
+    ASSERT_TRUE(widgetWidth >= 12);
+    ASSERT_DOUBLE_EQ(without, 0, 1.0);
+    ASSERT_TRUE(seenWith);
+    ASSERT_TRUE(placed);
+    ASSERT_DOUBLE_EQ(x, 10, 1.0);
+    ASSERT_DOUBLE_EQ(w, 120, 1.0);
+    ASSERT_TRUE(!seenAgain);
+}
+
 void run_layout_fixes_tests(void) {
     RUN_TEST(test_stack_places_a_frame_only_view_itself);
     RUN_TEST(test_stack_keeps_the_size_constraints_of_an_arranged_view);
@@ -261,4 +299,5 @@ void run_layout_fixes_tests(void) {
     RUN_TEST(test_views_with_constraints_keep_them_in_a_stack);
     RUN_TEST(test_set_constant_inside_a_nested_view_places_the_view_again);
     RUN_TEST(test_set_constant_of_a_size_inside_a_nested_view_resizes_the_view);
+    RUN_TEST(test_a_text_field_without_a_width_is_not_seen);
 }

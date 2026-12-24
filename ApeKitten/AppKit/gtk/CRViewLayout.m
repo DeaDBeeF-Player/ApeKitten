@@ -71,7 +71,22 @@ void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
        keeps the result until the field changes.) */
     if (GTK_IS_EDITABLE(peer)) _cr_gtk_measure((GtkWidget *)peer, GTK_ORIENTATION_VERTICAL, -1, NULL, NULL);
 #endif
+    /* A text field without a width or a height (a place is at least 1 x 1): there is nothing of it to see. GTK cannot give
+       it such a size, the room inside its frame would be negative, so it is not shown and has the least size it can
+       have. */
+    BOOL shown = YES;
+    if ((width <= 1 || height <= 1) && GTK_IS_EDITABLE(peer)) {
+        int minWidth = 0, minHeight = 0;
+        _cr_gtk_measure((GtkWidget *)peer, GTK_ORIENTATION_HORIZONTAL, -1, &minWidth, NULL);
+        _cr_gtk_measure((GtkWidget *)peer, GTK_ORIENTATION_VERTICAL, -1, &minHeight, NULL);
+        width = MAX(width, minWidth);
+        height = MAX(height, minHeight);
+        shown = NO;
+    }
     _cr_gtk_allocate_child((GtkWidget *)peer, x, y, width, height);
+    if (GTK_IS_EDITABLE(peer) && gtk_widget_get_child_visible((GtkWidget *)peer) != shown) {
+        gtk_widget_set_child_visible((GtkWidget *)peer, shown);
+    }
 }
 
 /* --- Layout requests which GTK would lose ---
