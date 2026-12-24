@@ -2968,6 +2968,50 @@ static void test_largest_size_limits_the_user(void) {
     [window close];
     pump();
 }
+
+@interface CRLimitToolbarDelegate : NSObject <NSToolbarDelegate>
+@end
+@implementation CRLimitToolbarDelegate
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"button" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+     itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar; (void)flag;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.view = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    return item;
+}
+@end
+
+/* a dialog of a fixed height: the toolbar is not taken from its content */
+static void test_sizes_of_the_content_limit_the_user(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(300, 120);
+    CRLimitToolbarDelegate *delegate = [CRLimitToolbarDelegate new];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"ContentLimitTest"];
+    toolbar.delegate = delegate;
+    window.toolbar = toolbar;
+    pump();
+    window.contentMinSize = NSMakeSize(250, 120);
+    window.contentMaxSize = NSMakeSize(500, 120);
+    pump();
+    ASSERT_TRUE(window.frame.size.height - window.contentView.frame.size.height > 1.0);
+    user_resizes(window, 700, 600);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.width, 500.0, 1.0);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, 120.0, 1.0);
+    user_resizes(window, 50, 20);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.width, 250.0, 1.0);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, 120.0, 1.0);
+    window.toolbar = nil;
+    [window close];
+    pump();
+}
 #endif
 
 static void test_content_which_needs_more_wins_over_the_largest_size(void) {
@@ -3048,6 +3092,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_largest_size_does_not_limit_the_program);
 #if defined(_WIN32) || CR_GTK == 3
     RUN_TEST(test_largest_size_limits_the_user);
+    RUN_TEST(test_sizes_of_the_content_limit_the_user);
 #endif
     RUN_TEST(test_content_which_needs_more_wins_over_the_largest_size);
     RUN_TEST(test_zoom_and_saved_frame_keep_to_the_largest_size);
