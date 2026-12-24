@@ -215,6 +215,7 @@ static int g_trackingModalDepth; /* g_modalDepth when a loop which tracks the mo
 /* AppKit's answers: whether the mouse is tracked now, and whether that is in a loop which holds back the other modes */
 BOOL (*_CRMouseIsTrackedHook)(void);
 BOOL (*_CRTrackingLoopRunsHook)(void);
+void (*_CRModalModeBeginsHook)(void); /* AppKit hears that a session begins */
 #define CR_TRACKING_RETRY_MS 20
 static pthread_mutex_t g_heldTimersLock = PTHREAD_MUTEX_INITIALIZER;
 static NSMutableArray<NSTimer *> *g_heldTimers;
@@ -262,19 +263,21 @@ static void _cr_timer_unhold(NSTimer *timer) {
 }
 
 /* The held timers which may fire now do so from the main loop, after the code which began or ended the session. (Not from
-   the main queue: it stands still in a session which a block of that queue runs.) */
+   the main queue: it stands still in a session which a block of that queue runs.) While a loop tracks the mouse the
+   others are started too, to ask again until it ends: nothing tells of its end (a session inside of it held them). */
 static void _cr_timers_mode_changed(void) {
     pthread_mutex_lock(&g_heldTimersLock);
     NSArray<NSTimer *> *held = g_heldTimers.count ? [NSArray arrayWithArray:g_heldTimers] : nil;
     pthread_mutex_unlock(&g_heldTimersLock);
     for (NSTimer *timer in held) {
-        if (!_cr_timer_fires_now(timer)) continue;
+        if (!_cr_timer_fires_now(timer) && !_cr_tracking_loop_runs()) continue;
         _cr_timer_unhold(timer);
         if (timer->_valid) _cr_timer_start(timer);
     }
 }
 
 void _CRTimersEnterModalMode(void) {
+    if (_CRModalModeBeginsHook) _CRModalModeBeginsHook();
     if (g_modalDepth++ == 0) _cr_timers_mode_changed();
 }
 

@@ -75,9 +75,22 @@ void _CRTrackingDragBegins(void) {
     g_loopingView = nil;
 }
 
+void _CRTrackingTablePressed(NSTableView *table) {
+    if (!(_CRPressedButtonsMask & 1)) return;
+    g_pressIsTracked = YES;
+    g_loopingView = table;
+    _CRTimersTrackingBegan();
+}
+
+/* (the release may go to the window of the session, and nobody would tell of it) */
+static void _cr_modal_mode_begins(void) {
+    g_loopingView = nil;
+}
+
 __attribute__((constructor)) static void _cr_install_tracking_hook(void) {
     _CRMouseIsTrackedHook = _CRMouseIsTracked;
     _CRTrackingLoopRunsHook = _CRTrackingLoopRuns;
+    _CRModalModeBeginsHook = _cr_modal_mode_begins;
 }
 
 /* Whether AppKit follows the mouse in a loop of its own, from the press on this view until the button is up. (Other views

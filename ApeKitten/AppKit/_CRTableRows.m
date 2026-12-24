@@ -15,6 +15,7 @@
  */
 
 #import "_CRTables.h"
+#import "_CREvents.h"
 #import "backend/_crb_app.h"
 #import <objc/runtime.h>
 
@@ -1042,6 +1043,7 @@ static NSString *_cr_cell_value_string(id val) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
+    _CRTrackingTablePressed(self);
     [self _flushReload];
     [self _updateRows];
     NSWindow *window = self.window;

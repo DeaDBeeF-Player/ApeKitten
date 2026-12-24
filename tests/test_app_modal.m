@@ -2120,6 +2120,70 @@ static void test_default_mode_timers_wait_while_the_mouse_is_tracked(void) {
     ASSERT_STR_EQ(closed.UTF8String, "dct");
 }
 
+/* A press on a cell is the table's, also when the backend gives it to the text of the cell; a modal session which begins
+   meanwhile (a double click opens a panel) may take the release away */
+static void test_default_mode_timers_wait_while_a_cell_is_pressed(void) {
+    NSWindow *window = new_window(200, 200);
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    CRPressTestRows *rows = [[CRPressTestRows alloc] init];
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"c"]];
+    table.dataSource = rows;
+    [window.contentView addSubview:table];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    NSView *cell = [table viewAtColumn:0 row:1 makeIfNecessary:YES];
+    NSPoint at = [cell convertPoint:NSMakePoint(NSMidX(cell.bounds), NSMidY(cell.bounds)) toView:nil];
+    CRModeTimers *t = [[CRModeTimers alloc] init];
+    _CRViewMouseDown(cell, CRButtonPrimary, 1, 0, at);
+    NSInteger selected = table.selectedRow;
+    NSString *held = [t firedWhilePumping];
+    _CRViewMouseUp(cell, CRButtonPrimary, 1, 0, at);
+    NSString *released = [t firedWhilePumping];
+
+    _CRViewMouseDown(cell, CRButtonPrimary, 1, 0, at);
+    run_modal(window, ^{ [NSApp stopModal]; });
+    BOOL goesOn = [[t firedWhilePumping] hasPrefix:@"dc"]; /* (no release came) */
+    _CRViewMouseUp(cell, CRButtonPrimary, 1, 0, at);
+    [t invalidate];
+    [window close];
+    pump();
+    ASSERT_TRUE(cell != nil);
+    ASSERT_EQ(selected, 1);
+    ASSERT_STR_EQ(held.UTF8String, "ct");
+    ASSERT_STR_EQ(released.UTF8String, "dc");
+    ASSERT_TRUE(goesOn);
+}
+
+/* The same with a context menu which is really open */
+static void test_default_mode_timers_wait_while_a_context_menu_is_open(void) {
+    NSWindow *window = new_window(300, 200);
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    [window.contentView addSubview:view];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    [menu addItemWithTitle:@"Item" action:@selector(terminate:) keyEquivalent:@""];
+    CRModeTimers *t = [[CRModeTimers alloc] init];
+    __block NSString *open = nil;
+    after(0.4, ^{ [t reset]; });
+    after(0.9, ^{
+        open = [t fired];
+#ifdef _WIN32
+        EndMenu();
+#else
+        GtkWidget *shown = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_CONTEXT_MENU);
+        if (shown) _cr_gtk_test_popover_popdown(shown);
+#endif
+    });
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:view];
+    NSString *closed = [t firedWhilePumping];
+    [t invalidate];
+    [window close];
+    pump();
+    ASSERT_STR_EQ(open.UTF8String, "ct");
+    ASSERT_STR_EQ(closed.UTF8String, "dc");
+}
+
 /* As on macOS, a timer which was added only for a mode of the program's own does not fire in the modes AppKit runs in; it
    stays valid, and fires once it was added for one of those */
 static void test_timers_of_an_invented_mode_do_not_fire(void) {
@@ -2866,6 +2930,8 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_modal_mode_timers_wait_for_a_session);
     RUN_TEST(test_tracking_mode_timers_wait_for_the_mouse);
     RUN_TEST(test_default_mode_timers_wait_while_the_mouse_is_tracked);
+    RUN_TEST(test_default_mode_timers_wait_while_a_cell_is_pressed);
+    RUN_TEST(test_default_mode_timers_wait_while_a_context_menu_is_open);
     RUN_TEST(test_timers_of_an_invented_mode_do_not_fire);
     RUN_TEST(test_live_scroll_ends_in_a_modal_session);
     RUN_TEST(test_main_queue_in_modal_sessions);

@@ -53,6 +53,10 @@ extern BOOL _CRTrackingLoopRuns(void);
 extern BOOL (*_CRTrackingLoopRunsHook)(void);
 /* A dragging session takes the pointer: neither the loop of the program nor the view which was pressed has it now */
 extern void _CRTrackingDragBegins(void);
+/* The press came to the table: a backend gives it to the cell or the label it hit, which hands it on */
+extern void _CRTrackingTablePressed(NSTableView *table);
+/* A modal session begins, also inside of another one: the view which was pressed is not followed any more */
+extern void (*_CRModalModeBeginsHook)(void);
 extern void _CRTimersTrackingBegan(void);
 /* A menu is open (NSMenu.m) */
 extern BOOL _CRMenuIsOpen(void);
