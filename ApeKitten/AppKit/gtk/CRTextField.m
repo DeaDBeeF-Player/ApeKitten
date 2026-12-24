@@ -366,8 +366,10 @@ void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on) {
 static char *_cr_css_color(NSColor *color, double fade) {
     CGFloat r = 0, g = 0, b = 0, a = 1;
     [color getRed:&r green:&g blue:&b alpha:&a];
-    return g_strdup_printf("rgba(%d,%d,%d,%.3f)", (int)(r * 255 + 0.5), (int)(g * 255 + 0.5), (int)(b * 255 + 0.5),
-                           (double)a * fade);
+    /* (NSString writes a decimal point whatever locale the program has set) */
+    NSString *css = [NSString stringWithFormat:@"rgba(%d,%d,%d,%.3f)", (int)(r * 255 + 0.5), (int)(g * 255 + 0.5),
+                                               (int)(b * 255 + 0.5), (double)a * fade];
+    return g_strdup([css UTF8String]);
 }
 
 /* The declarations of the colour: as it is, and faded like the theme's text when the widget is disabled */

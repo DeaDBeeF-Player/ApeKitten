@@ -33,8 +33,10 @@ char *_cr_font_declarations(NSFont *font) {
                            stringByReplacingOccurrencesOfString:@"\\" withString:@""];
         g_string_append_printf(css, "font-family: \"%s\"; ", [clean UTF8String]);
     }
-    g_string_append_printf(css, "font-size: %gpx; font-weight: %s;%s", (double)font.pointSize,
-                           font.isBold ? "bold" : "normal", font.isItalic ? " font-style: italic;" : "");
+    /* (NSString writes a decimal point, as CSS wants it, in any locale; GLib's printf the comma of a German one) */
+    NSString *style = [NSString stringWithFormat:@"font-size: %gpx; font-weight: %s;%s", (double)font.pointSize,
+                                                 font.isBold ? "bold" : "normal", font.isItalic ? " font-style: italic;" : ""];
+    g_string_append(css, [style UTF8String]);
     return g_string_free(css, FALSE);
 }
 

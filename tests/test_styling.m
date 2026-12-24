@@ -14,7 +14,9 @@
 #import "render_view.h"
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#include "comma_locale.h"
 #include <glib/gstdio.h>
+#include <math.h>
 
 extern BOOL _CRAccentColorNamed(const char *name, double *r, double *g, double *b);
 extern BOOL _CRThemeIsDark(void);
@@ -321,6 +323,64 @@ static void widget_text_rgba(GtkWidget *w, double rgba[4]) {
     rgba[0] = c.red, rgba[1] = c.green, rgba[2] = c.blue, rgba[3] = c.alpha;
 }
 
+/* The size of the widget's font in pixels */
+static double widget_font_size(GtkWidget *w) {
+    const PangoFontDescription *desc = pango_context_get_font_description(gtk_widget_get_pango_context(w));
+    double size = (double)pango_font_description_get_size(desc) / PANGO_SCALE;
+    return pango_font_description_get_size_is_absolute(desc) ? size : size * 96.0 / 72;
+}
+
+/* CSS has a decimal point, whatever locale the program has set: fonts and colours of controls and text views are those
+   which the program gave them */
+static void test_fonts_and_colours_in_a_locale_with_a_decimal_comma(void) {
+    [NSApplication sharedApplication];
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 160)];
+    NSTextField *label = [NSTextField labelWithString:@"label"];
+    NSTextField *field = [NSTextField textFieldWithString:@"field"];
+    NSButton *button = [NSButton buttonWithTitle:@"button" target:nil action:nil];
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(10, 10, 100, 40)];
+    label.frame = NSMakeRect(10, 130, 100, 24);
+    field.frame = NSMakeRect(10, 100, 100, 26);
+    button.frame = NSMakeRect(10, 60, 100, 26);
+    for (NSView *v in @[ label, field, button, text ]) [content addSubview:v];
+    NSWindow *win = show_window(content, 300, 160);
+
+    char before[128];
+    if (!cr_test_set_comma_locale(before)) {
+        [win close];
+        SKIP_TEST(CR_TEST_NO_COMMA_LOCALE);
+    }
+    int errors = _cr_css_error_count;
+    NSFont *font = [NSFont systemFontOfSize:17.5];
+    NSColor *color = [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:0.375];
+    label.font = field.font = button.font = text.font = font;
+    label.textColor = field.textColor = text.textColor = color;
+    text.backgroundColor = [NSColor colorWithSRGBRed:0 green:0 blue:1 alpha:0.625];
+    /* (GTK 3 lets a change of the font run for a moment) */
+    pump_until(^BOOL {
+        return fabs(widget_font_size([label _gtkWidget]) - 17.5) < 0.01 && fabs(widget_font_size([field _gtkWidget]) - 17.5) < 0.01 &&
+               fabs(widget_font_size([button _gtkWidget]) - 17.5) < 0.01 && fabs(widget_font_size([text _gtkWidget]) - 17.5) < 0.01;
+    });
+    pump(20);
+    errors = _cr_css_error_count - errors;
+    double sizes[4] = { widget_font_size([label _gtkWidget]), widget_font_size([field _gtkWidget]),
+                        widget_font_size([button _gtkWidget]), widget_font_size([text _gtkWidget]) };
+    double labelColor[4], fieldColor[4];
+    widget_text_rgba([label _gtkWidget], labelColor);
+    widget_text_rgba([field _gtkWidget], fieldColor);
+    BOOL kept = cr_test_c_library_writes_a_comma();
+    setlocale(LC_NUMERIC, before);
+    [win close];
+
+    ASSERT_EQ(errors, 0);
+    for (int i = 0; i < 4; i++) ASSERT_DOUBLE_EQ(sizes[i], 17.5, 0.01);
+    ASSERT_DOUBLE_EQ(labelColor[0], 1, 0.01);
+    ASSERT_DOUBLE_EQ(labelColor[3], 0.375, 0.01);
+    ASSERT_DOUBLE_EQ(fieldColor[0], 1, 0.01);
+    ASSERT_DOUBLE_EQ(fieldColor[3], 0.375, 0.01);
+    ASSERT_TRUE(kept); /* the locale of the program is as it was */
+}
+
 /* The text colour of a label and of a field is the colour of the text of its widget; the default colours leave the
    theme's; a disabled one is faded; a semantic colour follows the appearance */
 static void test_text_colour_of_labels_and_fields(void) {
@@ -501,4 +561,5 @@ void run_styling_tests(void) {
     RUN_TEST(test_app_appearance_switches_dark_and_light);
     RUN_TEST(test_window_made_in_dark_appearance_has_the_dark_class);
     RUN_TEST(test_text_colour_of_labels_and_fields);
+    RUN_TEST(test_fonts_and_colours_in_a_locale_with_a_decimal_comma);
 }
