@@ -6,7 +6,8 @@
 /*
  * Cursors: the standard cursors, the cursor rects of the views (which cursor a point of a window has: overlapping
  * rects, nested views, hidden views, rects made again when they are invalidated or the view changed) and what reaches
- * GDK when the pointer moves over them or -[NSCursor set] is sent. Suite "cursors" (--suite=cursors).
+ * GDK when the pointer moves over them or -[NSCursor set] is sent; on GTK 3 also what a view hears when the pointer jumps
+ * out of it. Suite "cursors" (--suite=cursors).
  */
 #import <Cocoa/Cocoa.h>
 #import "gtk_test_helpers.h"
@@ -501,6 +502,67 @@ static void test_cursor_asked_by_a_widget_is_kept_over_cursor_rects(void) {
     pump(5);
 }
 
+#if CR_GTK == 3
+/* --- The pointer itself --- */
+
+@interface CrossedView : NSView
+@property (nonatomic) int entered, exited;
+@end
+@implementation CrossedView
+- (void)mouseEntered:(NSEvent *)event { (void)event; _entered++; }
+- (void)mouseExited:(NSEvent *)event { (void)event; _exited++; }
+@end
+
+/* Puts the pointer at a point of the view, in one motion */
+static void warp_to(NSView *view, double x, double y) {
+    GtkWidget *top = gtk_widget_get_toplevel([view _gtkWidget]);
+    int tx = 0, ty = 0, ox = 0, oy = 0;
+    gtk_widget_translate_coordinates([view _gtkWidget], top, (int)x, (int)y, &tx, &ty);
+    gdk_window_get_origin(gtk_widget_get_window(top), &ox, &oy);
+    GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(top));
+    gdk_device_warp(gdk_seat_get_pointer(seat), gtk_widget_get_screen(top), ox + tx, oy + ty);
+    gdk_display_flush(gtk_widget_get_display(top));
+    pump(30);
+}
+
+/* One motion takes the pointer from a view into a scrolled area or a button, which have windows of their own for GDK, and
+   back: the view is told each time, not only with the next motion */
+static void test_a_jump_of_the_pointer_leaves_and_enters_a_view_at_once(void) {
+    NSView *root;
+    NSWindow *win = make_window(&root);
+    CrossedView *view = [[CrossedView alloc] initWithFrame:NSMakeRect(0, 200, 400, 100)];
+    [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                       options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways |
+                                                               NSTrackingInVisibleRect
+                                                         owner:view
+                                                      userInfo:nil]];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    scroll.documentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 400)];
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.frame = NSMakeRect(220, 50, 160, 100);
+    [root addSubview:view];
+    [root addSubview:scroll];
+    [root addSubview:button];
+    show(win);
+    warp_to(view, 100, 50);
+    warp_to(view, 110, 50);
+    ASSERT_EQ(view.entered, 1);
+    ASSERT_EQ(view.exited, 0);
+    warp_to(scroll, 100, 100);
+    ASSERT_EQ(view.exited, 1);
+    warp_to(view, 100, 50);
+    ASSERT_EQ(view.entered, 2);
+    warp_to(button, 80, 50);
+    ASSERT_EQ(view.exited, 2);
+    warp_to(view, 100, 50);
+    ASSERT_EQ(view.entered, 3);
+    ASSERT_EQ(view.exited, 2);
+    _cr_gtk_test_park_pointer();
+    [win close];
+    pump(5);
+}
+#endif
+
 void run_cursor_tests(void) {
     RUN_TEST(test_standard_cursors_have_names_and_are_shared);
     RUN_TEST(test_current_cursor_push_and_pop);
@@ -517,4 +579,7 @@ void run_cursor_tests(void) {
     RUN_TEST(test_set_in_mouse_moved_wins_over_the_rects_and_set_applies_at_once);
     RUN_TEST(test_hidden_pointer_is_none_until_it_moves);
     RUN_TEST(test_cursor_asked_by_a_widget_is_kept_over_cursor_rects);
+#if CR_GTK == 3
+    RUN_TEST(test_a_jump_of_the_pointer_leaves_and_enters_a_view_at_once);
+#endif
 }

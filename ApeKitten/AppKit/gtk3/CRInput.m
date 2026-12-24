@@ -400,6 +400,46 @@ static gboolean _cr_router_button_release_event_cb(GtkWidget *widget, GdkEventBu
 
 /* --- Motion --- */
 
+/* The pointer is at a point of the toplevel, with no button down. moved: the views hear of the motion too, not only of
+   what they are entered and left by. */
+static void _cr_router_pointer_over(_CRInputRouter *r, double x, double y, BOOL moved) {
+    NSPoint point = _cr_router_window_point(r, x, y);
+    NSUInteger cursorSerial = _CRCursorSetSerial;
+    GtkWidget *d = NULL;
+    NSView *hit = _cr_router_pointer_hit(r, x, y, &d, YES);
+    if (!hit) _CRWindowPointerLeft(r->window);
+    else if (moved) _CRViewMouseMoved(hit, point);
+    else _CRViewMouseEntered(hit, point);
+    /* the views may have changed the cursor they ask for, in mouseMoved: */
+    const char *name = NULL;
+    if (cursorSerial != _CRCursorSetSerial) {
+        name = _CRCursorSetName();
+    } else {
+        name = d ? _cr_gtk_requested_cursor_name(d) : NULL;
+        if (!name && hit) name = [[r->window _cursorRectCursorAtPoint:point] _cursorName];
+    }
+    _cr_router_set_cursor(r, _CRCursorVisibleName(name));
+}
+
+/* GDK gives no motion for the one which takes the pointer into another of its windows (a scrolled area, a native control,
+   and back), only that it left the one and came into the other. If the pointer rests after that, in a view far away from
+   the one it was over, this is all there is to hear of it: it counts like a motion. (Between two such windows beside
+   each other the toplevel hears of neither.) */
+static void _cr_router_crossed(_CRInputRouter *r) {
+    GdkEvent *ev = gtk_get_current_event();
+    GdkWindow *gw = gtk_widget_get_window(r->toplevel);
+    if (ev && gw && (ev->type == GDK_ENTER_NOTIFY || ev->type == GDK_LEAVE_NOTIFY) &&
+        ev->crossing.mode == GDK_CROSSING_NORMAL && !r->pressActive) {
+        int ox = 0, oy = 0;
+        gdk_window_get_origin(gw, &ox, &oy);
+        r->lastX = ev->crossing.x_root - ox;
+        r->lastY = ev->crossing.y_root - oy;
+        g_cursorRouter = r;
+        _cr_router_pointer_over(r, r->lastX, r->lastY, NO);
+    }
+    if (ev) gdk_event_free(ev);
+}
+
 static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdouble y, gpointer data) {
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
@@ -432,20 +472,13 @@ static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdou
         }
     }
 
-    NSUInteger cursorSerial = _CRCursorSetSerial;
-    GtkWidget *d = NULL;
-    NSView *hit = _cr_router_pointer_hit(r, x, y, &d, YES);
-    if (hit) _CRViewMouseMoved(hit, point);
-    else _CRWindowPointerLeft(r->window);
-    /* the views may have changed the cursor they ask for, in mouseMoved: */
-    const char *name = NULL;
-    if (cursorSerial != _CRCursorSetSerial) {
-        name = _CRCursorSetName();
-    } else {
-        name = d ? _cr_gtk_requested_cursor_name(d) : NULL;
-        if (!name && hit) name = [[r->window _cursorRectCursorAtPoint:point] _cursorName];
-    }
-    _cr_router_set_cursor(r, _CRCursorVisibleName(name));
+    _cr_router_pointer_over(r, x, y, YES);
+}
+
+static void _cr_router_enter_cb(GtkEventControllerMotion *ctrl, gdouble x, gdouble y, gpointer data) {
+    (void)ctrl; (void)x; (void)y;
+    _CRInputRouter *r = _cr_router_of(data);
+    if (r) _cr_router_crossed(r);
 }
 
 static void _cr_router_leave_cb(GtkEventControllerMotion *ctrl, gpointer data) {
@@ -456,6 +489,7 @@ static void _cr_router_leave_cb(GtkEventControllerMotion *ctrl, gpointer data) {
     GdkEvent *ev = gtk_get_current_event();
     BOOL inferior = ev && (ev->type == GDK_LEAVE_NOTIFY) && ev->crossing.detail == GDK_NOTIFY_INFERIOR;
     if (ev) gdk_event_free(ev);
+    if (inferior) _cr_router_crossed(r);
     if (inferior || r->pressActive) return;
     _CRWindowPointerLeft(r->window);
     _cr_router_set_cursor(r, NULL);
@@ -601,6 +635,7 @@ static void _cr_router_add_controllers(GtkWidget *w, void *objc_window, GtkPropa
     gtk_event_controller_set_propagation_phase(motion, phase);
     _cr_gtk_keep_controller(w, motion);
     g_signal_connect(motion, "motion", G_CALLBACK(_cr_router_motion_cb), objc_window);
+    g_signal_connect(motion, "enter", G_CALLBACK(_cr_router_enter_cb), objc_window);
     g_signal_connect(motion, "leave", G_CALLBACK(_cr_router_leave_cb), objc_window);
 
     GtkEventController *scroll = _cr_gtk_add_scroll(w, (GtkEventControllerScrollFlags)(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES), phase);

@@ -4076,6 +4076,8 @@ static void test_popover_edge_and_flip(void) {
 
 /* The views in a popover get mouse, scroll and keys, and typing into a text field works, while the popover stays */
 static void popover_input_checks(NSPopoverBehavior behavior) {
+    [NSApplication sharedApplication];
+    _cr_gtk_test_park_pointer(); /* (a drag of an earlier test may have left it where the popover comes) */
     PopoverFixture f = popover_fixture(behavior, NSRectEdgeMaxY);
     [f.popover close];
     PUMP_UNTIL(!f.popover.shown);
@@ -4093,7 +4095,12 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
                    GtkWidget *shownPopover = _cr_gtk_test_find([f.view _gtkWidget], _CR_TEST_POPOVER);
                    shownPopover && _cr_gtk_test_mapped(shownPopover);
                }) && widget_laid_out([f.content _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
-               widget_laid_out([field _gtkWidget]));
+               widget_laid_out([field _gtkWidget]) && ({
+                   /* the widgets are mapped before the window of the popover is on screen: until then nobody can click
+                      there, and GTK drops the press */
+                   double wx, wy;
+                   gdk_window_is_viewable(_cr_gtk_test_event_window([button _gtkWidget], 10, 10, &wx, &wy));
+               }));
     ASSERT_TRUE(f.popover.shown);
     GtkWidget *cw = [f.content _gtkWidget];
 

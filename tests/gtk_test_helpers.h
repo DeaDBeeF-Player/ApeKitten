@@ -1041,6 +1041,16 @@ static inline void *_cr_gtk_test_xtest_symbol(const char *name) {
 }
 #endif
 
+/* Puts the pointer into the upper right corner of the screen (the X server takes it no further), away from the windows of the
+   tests: over one of them it enters and leaves views while a test makes its own events (GTK 4 gives a program no such means) */
+static inline void _cr_gtk_test_park_pointer(void) {
+#if CR_GTK == 3
+    GdkDisplay *display = gdk_display_get_default();
+    gdk_device_warp(gdk_seat_get_pointer(gdk_display_get_default_seat(display)), gdk_display_get_default_screen(display), 30000, 0);
+    gdk_display_sync(display);
+#endif
+}
+
 static inline gboolean _cr_gtk_test_real_pointer_available(GtkWidget *toplevel) {
 #if CR_GTK == 3
     return toplevel && gtk_widget_get_realized(toplevel) &&
