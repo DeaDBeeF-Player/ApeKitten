@@ -10,7 +10,8 @@
  *  - the text of an editable cell is on the line of the text of the other cells of the row, while edited too;
  *  - -hitTest: of a table with a header, in a scroll view in a tab view, finds the field at a point;
  *  - the segments of a segmented control are as wide as they were set;
- *  - a button which is too narrow for its picture and the padding of the theme shows the whole picture.
+ *  - a button which is too narrow for its picture and the padding of the theme shows the whole picture;
+ *  - a low slider shows its track and its knob.
  * Suite "controlgeometry" (--suite=controlgeometry).
  */
 #import <Cocoa/Cocoa.h>
@@ -39,7 +40,6 @@ static NSWindow *open_window(CGFloat width, CGFloat height) {
 /* --- Conversion --- */
 
 static NSArray<NSView *> *make_controls(NSView *content) {
-    /* (as high as the scale of the GTK theme needs: GTK warns about a lower one) */
     NSSlider *slider = [[NSSlider alloc] initWithFrame:NSMakeRect(20, 20, 200, 36)];
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 60, 200, 24)];
     NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
@@ -358,7 +358,75 @@ static void test_a_narrow_button_shows_its_whole_picture(void) {
     ASSERT_DOUBLE_EQ(freeWidth, wideWidth, 0.5);
 }
 
+/* --- The height of a slider --- */
+
+/* What a slider draws: the size of all of it, along its length and across, and how thick the track is a quarter of the
+   way along, where the knob is not */
+typedef struct {
+    int length, across, track;
+} SliderInk;
+
+static SliderInk slider_ink(NSSlider *slider) {
+    CRRender r = render_view(slider);
+    BOOL vertical = slider.isVertical;
+    int length = vertical ? r.height : r.width, across = vertical ? r.width : r.height;
+    int l0 = length, l1 = -1, a0 = across, a1 = -1, track = 0;
+    for (int l = 0; l < length; l++) {
+        for (int a = 0; a < across; a++) {
+            unsigned p = vertical ? render_pixel(r, a, l) : render_pixel(r, l, a);
+            if (render_colour_distance(p, 0xffffff) < 40) continue;
+            l0 = MIN(l0, l);
+            l1 = MAX(l1, l);
+            a0 = MIN(a0, a);
+            a1 = MAX(a1, a);
+            if (l == length / 4) track++;
+        }
+    }
+    render_free(r);
+    SliderInk ink = { l1 < 0 ? 0 : l1 - l0 + 1, a1 < 0 ? 0 : a1 - a0 + 1, track };
+    return ink;
+}
+
+/* A slider shows its track and its knob also in a low frame (the padding which themes give it left no room for them), and
+   wants no more than the knob needs */
+static void test_a_low_slider_is_drawn(void) {
+    render_prepare_colours();
+    static const CGFloat sizes[] = { 40, 34, 24, 20, 16 };
+    enum { COUNT = sizeof(sizes) / sizeof(sizes[0]) };
+    NSWindow *window = open_window(420, 260);
+    NSSlider *sliders[2][COUNT];
+    CGFloat at = 10;
+    for (int i = 0; i < COUNT; i++) {
+        for (int vertical = 0; vertical < 2; vertical++) {
+            NSSlider *slider = [NSSlider sliderWithValue:50 minValue:0 maxValue:100 target:nil action:NULL];
+            slider.vertical = vertical;
+            slider.frame = vertical ? NSMakeRect(200 + at, 20, sizes[i], 160) : NSMakeRect(10, at, 160, sizes[i]);
+            [window.contentView addSubview:slider];
+            sliders[vertical][i] = slider;
+        }
+        at += sizes[i] + 2;
+    }
+    [window makeKeyAndOrderFront:nil];
+    pump_idle(100);
+    int wrong = 0;
+    for (int vertical = 0; vertical < 2; vertical++) {
+        for (int i = 0; i < COUNT; i++) {
+            SliderInk ink = slider_ink(sliders[vertical][i]);
+            printf("    %s, %g: drawn %d long, %d across, the track %d\n", vertical ? "upright" : "level", sizes[i],
+                   ink.length, ink.across, ink.track);
+            if (ink.length < 130 || ink.across < MIN(sizes[i], 18) - 2 || ink.track < 2 || ink.track > 8) wrong++;
+        }
+    }
+    CGFloat height = sliders[0][0].fittingSize.height, width = sliders[1][0].fittingSize.width;
+    printf("    wants %g and %g\n", height, width);
+    [window close];
+    ASSERT_EQ(wrong, 0);
+    ASSERT_DOUBLE_EQ(height, 20, 2);
+    ASSERT_DOUBLE_EQ(width, 20, 2);
+}
+
 void run_control_geometry_tests(void) {
+    RUN_TEST(test_a_low_slider_is_drawn);
     RUN_TEST(test_a_narrow_button_shows_its_whole_picture);
     RUN_TEST(test_the_bounds_of_a_control_convert_to_its_frame);
     RUN_TEST(test_a_popover_points_at_the_rect_of_a_control);

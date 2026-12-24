@@ -70,6 +70,10 @@ static void _cr_install_default_style(void) {
         /* (a check box or radio button with a picture for its mark: no higher than one with the usual mark) */
         "button.cr-picture-mark { padding: 0; border-width: 0; min-width: 0; min-height: 18px; background: none;"
         " box-shadow: none; }\n"
+        /* (Adwaita has a line of 10 inside of a padding of 12, over which the knob of 20 reaches: in a frame lower than
+           that padding nothing is left to draw in. Here a slider is as high as the knob, and has no padding to lose.) */
+        "scale.horizontal { min-height: 20px; padding-top: 0; padding-bottom: 0; }\n"
+        "scale.vertical { min-width: 20px; padding-left: 0; padding-right: 0; }\n"
         "entry.search { border-radius: 9999px; }\n"
         "scrolledwindow.cr-groove { border: 2px groove alpha(@theme_text_color, 0.25); }\n" /* (NSGrooveBorder) */
         "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"
