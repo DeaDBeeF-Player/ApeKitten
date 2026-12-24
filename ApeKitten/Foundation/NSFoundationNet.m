@@ -554,8 +554,8 @@ NSError *_CRFileError(int error, BOOL writing, NSString *path) {
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
     if (path) {
         info[NSFilePathErrorKey] = path;
-        /* (as on macOS, without a slash at the end for a directory; nil only when there is none for the path) */
-        NSURL *url = [NSURL fileURLWithPath:path isDirectory:NO];
+        /* (as on macOS, without a slash at the end for a directory; the current directory for an empty path) */
+        NSURL *url = path.length ? [NSURL fileURLWithPath:path isDirectory:NO] : [NSURL fileURLWithPath:@"." isDirectory:YES];
         if (url) info[NSURLErrorKey] = url;
     }
     if (error > 0) info[NSUnderlyingErrorKey] = [NSError errorWithDomain:NSPOSIXErrorDomain code:error userInfo:nil];
@@ -1489,6 +1489,18 @@ static NSInteger _cr_follow(_CRHTTPClient *client, NSURLSessionDataTask *task, N
     }
 }
 
+/* The error of an address whose host is empty ("http://", "http:///path"), else 0. macOS takes localhost for the host,
+   so the error is that of a server which is not there; here nothing is sent at all. (libcurl would take the first part
+   of the path for the host, macOS does not.) An address which ends after the scheme is a bad one, as on macOS. */
+static NSInteger _cr_missing_host_error(NSURL *url) {
+    if (url.host) return 0;
+    const char *address = [url.absoluteString UTF8String];
+    const char *colon = address ? strchr(address, ':') : NULL;
+    const char *rest = colon ? colon + 1 : "";
+    if (strcmp(rest, "") == 0 || strcmp(rest, "/") == 0) return NSURLErrorBadURL;
+    return strncmp(rest, "//", 2) == 0 ? NSURLErrorCannotConnectToHost : 0;
+}
+
 static void _cr_load_http(NSURLSessionDataTask *task) {
     NSURLRequest *request = task->_request;
     NSHTTPURLResponse *response = nil;
@@ -1500,7 +1512,7 @@ static void _cr_load_http(NSURLSessionDataTask *task) {
         error = NSURLErrorDataLengthExceedsMaximum; /* as on macOS: a GET has no body */
     } else if (request.cachePolicy == NSURLRequestReturnCacheDataDontLoad) {
         error = NSURLErrorResourceUnavailable; /* nothing is in the cache */
-    } else {
+    } else if ((error = _cr_missing_host_error(request.URL)) == 0) {
         /* a Cookie header of the program's own goes instead of the cookies which are handled here */
         BOOL cookies = request.HTTPShouldHandleCookies && ![request valueForHTTPHeaderField:@"Cookie"];
         _CRHTTPClient *client = _CRPlatformHTTPOpen(cookies);

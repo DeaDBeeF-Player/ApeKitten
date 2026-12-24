@@ -116,7 +116,8 @@ static void *leave_argument(id self, SEL _cmd, id object) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks" /* selectors made at run time */
 /* performSelector: returns the object of a method which returns one, and nil for any other: the leftover in the
-   register is not retained */
+   register is not retained. (Apple's returns the leftover: its documentation says not to use the result of such a
+   method.) */
 static void test_perform_selector_result(void) {
     Class cls = [PerformTarget class];
     ASSERT_TRUE(class_addMethod(cls, sel_registerName("leaveVoid:"), (IMP)(void *)leave_argument, "v24@0:8@16"));
@@ -129,7 +130,11 @@ static void test_perform_selector_result(void) {
         NSObject *argument = [[NSObject alloc] init];
         id result = [target performSelector:sel_registerName(without[i]) withObject:argument];
         ASSERT_TRUE(target.last == argument); /* it was called */
+#ifdef __APPLE__
+        (void)result;
+#else
         ASSERT_TRUE(result == nil);
+#endif
     }
     NSObject *argument = [[NSObject alloc] init];
     ASSERT_TRUE([target performSelector:@selector(takeObject:) withObject:argument] == argument);
@@ -278,11 +283,14 @@ static void test_nsstring_format_of_strings(void) {
     ASSERT_FORMAT("abcdefg|abcdefg|", @"%5s|%-5s|", "abcdefg", "abcdefg");
     ASSERT_FORMAT("(null)|(null)|(null)|8", @"%s|%10s|%.2s|%d", NULL, NULL, NULL, 8);
     ASSERT_FORMAT("abc|8", @"%hs|%d", "abc", 8);
-    /* UTF-8: the width counts characters, the precision bytes, and a character is not cut */
+#ifndef __APPLE__
+    /* UTF-8: the width counts characters, the precision bytes, and a character is not cut. (Apple's reads the bytes of
+       %s in the encoding of the system, which depends on the user's language and is Mac Roman for English) */
     ASSERT_FORMAT("   \u00e9x|", @"%5s|", "\u00e9x");
     ASSERT_FORMAT("|\u00e9|\u00e9x|", @"%.1s|%.2s|%.3s|", "\u00e9x", "\u00e9x", "\u00e9x");
     ASSERT_FORMAT("|\u20ac|\u20ac", @"%.2s|%.3s|%.5s", "\u20ac\u20ac", "\u20ac\u20ac", "\u20ac\u20ac");
     ASSERT_FORMAT("|\U0001F600", @"%.3s|%.4s", "\U0001F600", "\U0001F600");
+#endif
 
     /* %@ has neither width nor precision */
     ASSERT_FORMAT("abc|abc|abc|8", @"%6@|%-6@|%.2@|%d", @"abc", @"abc", @"abc", 8);
@@ -301,8 +309,10 @@ static void test_nsstring_format_of_strings(void) {
     ASSERT_FORMAT("\u00e9||8", @"%c|%c|%d", 0xe9, 0, 8);
     ASSERT_FORMAT("\u20ac|\u20ac|\u20ac|8", @"%C|%5C|%-5C|%d", 0x20ac, 0x20ac, 0x20ac, 8);
     ASSERT_FORMAT("\U0001F600|\U0001F600\U0001F600|", @"%C%C|%C%C%C%C|", 0xd83d, 0xde00, 0xd83d, 0xde00, 0xd83d, 0xde00);
-    /* (macOS has the halves in the string; here a half alone cannot be stored) */
+#ifndef __APPLE__
+    /* (macOS has the halves in the string, which then has no UTF-8 form; here a half alone cannot be stored) */
     ASSERT_FORMAT("\ufffd-\ufffd\ufffdx", @"%C-%C%C%C", 0xd83d, 0xde00, 0xd83d, 'x');
+#endif
 }
 
 static void test_nsstring_format_width_and_precision_arguments(void) {
@@ -528,7 +538,8 @@ static void test_keyed_archiver_roundtrip(void) {
 @end
 
 /* Only an unarchiver which requires secure coding checks the class: unarchiveObjectWithData: does not (the pasteboard
-   reads a program's class so), unarchivedObjectOfClass:fromData:error: does */
+   reads a program's class so), unarchivedObjectOfClass:fromData:error: does. An object of another class fails the whole
+   archive, but strings, numbers and data are let through whatever class is asked for, as on macOS (measured). */
 static void test_keyed_archiver_secure_class_check(void) {
     TestWrongClassCoded *c = [[TestWrongClassCoded alloc] init];
     c.blob = [NSData dataWithBytes:"abc" length:3];
@@ -539,15 +550,27 @@ static void test_keyed_archiver_secure_class_check(void) {
     ASSERT_TRUE(loose != nil);
     ASSERT_EQ(loose.blob.length, 3);
 
+    NSError *error = nil;
     TestWrongClassCoded *strict = [NSKeyedUnarchiver unarchivedObjectOfClass:[TestWrongClassCoded class]
                                                                     fromData:archived
-                                                                       error:nil];
-    ASSERT_TRUE(strict != nil);
-    ASSERT_TRUE(strict.blob == nil);
+                                                                       error:&error];
+    ASSERT_TRUE(strict != nil && error == nil);
+    ASSERT_EQ(strict.blob.length, 3);
 
-    /* and the strict one does not leave the setting behind */
+    c.blob = (id)[NSURL URLWithString:@"http://h.com/x"];
+    NSData *address = [NSKeyedArchiver archivedDataWithRootObject:c requiringSecureCoding:NO error:nil];
+    loose = [NSKeyedUnarchiver unarchiveObjectWithData:address];
+    ASSERT_TRUE([loose.blob isKindOfClass:[NSURL class]]);
+    strict = [NSKeyedUnarchiver unarchivedObjectOfClass:[TestWrongClassCoded class] fromData:address error:&error];
+    ASSERT_TRUE(strict == nil);
+    ASSERT_STR_EQ(error.domain.UTF8String, "NSCocoaErrorDomain");
+    ASSERT_EQ(error.code, 4864);
+
+    /* and the strict one does not leave the setting behind, nor its failure */
     loose = [NSKeyedUnarchiver unarchiveObjectWithData:archived];
     ASSERT_EQ(loose.blob.length, 3);
+    strict = [NSKeyedUnarchiver unarchivedObjectOfClass:[TestWrongClassCoded class] fromData:archived error:NULL];
+    ASSERT_EQ(strict.blob.length, 3);
 }
 
 static void test_user_defaults_persistence(void) {
@@ -615,7 +638,10 @@ static void test_user_defaults_keep_the_changes_of_others(void) {
     [b removeObjectForKey:@"removed"];
     [b setObject:@"b" forKey:@"both"];
     ASSERT_TRUE([b synchronize]);
+#ifndef __APPLE__
+    /* (Apple's objects for one suite share their values within a process; here each has its own until it saves) */
     ASSERT_STR_EQ([a stringForKey:@"both"].UTF8String, "old");
+#endif
     ASSERT_TRUE([a synchronize]);
     ASSERT_STR_EQ([a stringForKey:@"both"].UTF8String, "b"); /* sees what the other saved */
     ASSERT_TRUE([a objectForKey:@"removed"] == nil);
@@ -626,7 +652,8 @@ static void test_user_defaults_keep_the_changes_of_others(void) {
     ASSERT_TRUE([c objectForKey:@"removed"] == nil);
 }
 
-/* A value belongs to the defaults once it is set, and one which cannot be saved does not keep the others from it */
+/* A value belongs to the defaults once it is set, and one which cannot be saved does not keep the others from it. (The
+   files here are JSON, which has no dates and no NaN; the property lists of macOS have both) */
 static void test_user_defaults_values(void) {
     NSString *suite = @"values";
     NSUserDefaults *defaults = defaults_of(suite);
@@ -643,13 +670,20 @@ static void test_user_defaults_values(void) {
     ASSERT_TRUE([defaults synchronize]);
     ASSERT_TRUE([defaults objectForKey:@"date"] == date);
     NSUserDefaults *again = defaults_of(suite);
+#ifdef __APPLE__
+    ASSERT_TRUE([[again objectForKey:@"date"] isEqual:date]);
+    ASSERT_TRUE(isnan([again doubleForKey:@"nan"]));
+#else
     ASSERT_TRUE([again objectForKey:@"date"] == nil);
     ASSERT_TRUE([again objectForKey:@"nan"] == nil);
+#endif
     ASSERT_DOUBLE_EQ([[again arrayForKey:@"array"][0] doubleValue], 1.5, 0.0);
     ASSERT_TRUE([[again dictionaryForKey:@"nested"] isEqual:@{ @"list" : @[ @"x", @{ @"y" : @YES } ] }]);
 }
 
-/* A file which holds something else is made again; a place where none can be written keeps the changes for later */
+#ifndef __APPLE__
+/* A file which holds something else is made again; a place where none can be written keeps the changes for later. (The
+   files are ApeKitten's own; those of macOS belong to a process of the system) */
 static void test_user_defaults_files_which_fail(void) {
     NSString *suite = @"broken";
     NSUserDefaults *defaults = defaults_of(suite);
@@ -674,6 +708,7 @@ static void test_user_defaults_files_which_fail(void) {
     ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"after"].UTF8String, "later");
     ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"before"].UTF8String, "kept");
 }
+#endif
 
 #define DEFAULTS_PROCESSES 3
 #define DEFAULTS_KEYS 20
@@ -802,17 +837,19 @@ static void test_writing_numbers_in_a_locale_with_a_decimal_comma(void) {
     ASSERT_TRUE(kept);
 }
 
-/* JSON has a decimal point, whatever the locale of the program writes (GTK sets the one of the user) */
+/* JSON has a decimal point, whatever the locale of the program writes (GTK sets the one of the user). The number of
+   digits written is not promised (Apple's writes 17: 1.2499999999999999e-30), so what is written here has the same text
+   with 17 digits as with the fewest which give the number back. */
 static void test_json_numbers_in_a_locale_with_a_decimal_comma(void) {
     char before[128];
     if (!cr_test_set_comma_locale(before)) SKIP_TEST(CR_TEST_NO_COMMA_LOCALE);
-    NSData *data = [NSJSONSerialization dataWithJSONObject:@[ @0.5, @-1.25e-30, @7 ] options:0 error:NULL];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@[ @0.5, @-1.5e-10, @7 ] options:0 error:NULL];
     NSArray *read = [NSJSONSerialization JSONObjectWithData:[@"[0.5,-1.25e-30,7]" dataUsingEncoding:NSUTF8StringEncoding]
                                                     options:0
                                                       error:NULL];
     setlocale(LC_NUMERIC, before);
     NSString *written = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    ASSERT_STR_EQ(written.UTF8String, "[0.5,-1.25e-30,7]");
+    ASSERT_STR_EQ(written.UTF8String, "[0.5,-1.5e-10,7]");
     ASSERT_EQ(read.count, 3);
     ASSERT_TRUE([read[0] doubleValue] == 0.5 && [read[1] doubleValue] == -1.25e-30 && [read[2] integerValue] == 7);
 }
@@ -910,6 +947,14 @@ static void test_nshashtable_fast_enumeration(void) {
     ASSERT_EQ(items.count, HASH_ITEM_COUNT);
 }
 
+/* How many objects a weak table has. Its count is exact here; Apple's counts those which have gone away too until the
+   table is changed. */
+#ifdef __APPLE__
+#define WEAK_COUNT(table) ((table).allObjects.count)
+#else
+#define WEAK_COUNT(table) ((table).count)
+#endif
+
 static void test_nshashtable_holds_its_objects_weakly(void) {
     NSHashTable *table = [NSHashTable weakObjectsHashTable];
     g_hash_items_deallocated = 0;
@@ -923,7 +968,7 @@ static void test_nshashtable_holds_its_objects_weakly(void) {
     }
     ASSERT_EQ(g_hash_items_deallocated, HASH_ITEM_COUNT / 2);
     @autoreleasepool {
-        ASSERT_EQ(table.count, HASH_ITEM_COUNT / 2);
+        ASSERT_EQ(WEAK_COUNT(table), HASH_ITEM_COUNT / 2);
         ASSERT_EQ(table.allObjects.count, HASH_ITEM_COUNT / 2);
         int visited = 0;
         for (TestHashItem *item in table) {
@@ -934,12 +979,13 @@ static void test_nshashtable_holds_its_objects_weakly(void) {
         items = nil;
     }
     ASSERT_EQ(g_hash_items_deallocated, HASH_ITEM_COUNT);
-    ASSERT_EQ(table.count, 0);
+    ASSERT_EQ(WEAK_COUNT(table), 0);
     for (id obj in table) {
         ASSERT_TRUE(obj == nil);
     }
 }
 
+/* (more than Apple's table does: there the objects which are not visited yet go away with their last reference) */
 static void test_nshashtable_enumeration_keeps_objects_alive(void) {
     NSHashTable *table = [NSHashTable weakObjectsHashTable];
     g_hash_items_deallocated = 0;
@@ -958,12 +1004,16 @@ static void test_nshashtable_enumeration_keeps_objects_alive(void) {
             }
             visited++;
         }
+#ifdef __APPLE__
+        ASSERT_TRUE(visited >= 1 && sum >= 0);
+#else
         ASSERT_EQ(visited, HASH_ITEM_COUNT);
         ASSERT_EQ(sum, HASH_ITEM_COUNT * (HASH_ITEM_COUNT - 1) / 2);
         ASSERT_EQ(g_hash_items_deallocated, 0);
+#endif
     }
     ASSERT_EQ(g_hash_items_deallocated, HASH_ITEM_COUNT);
-    ASSERT_EQ(table.count, 0);
+    ASSERT_EQ(WEAK_COUNT(table), 0);
 }
 
 static void test_nshashtable_methods(void) {
@@ -981,14 +1031,21 @@ static void test_nshashtable_methods(void) {
     ASSERT_TRUE(![table containsObject:first]);
     ASSERT_EQ(table.count, HASH_ITEM_COUNT - 1);
 
+    /* each of the others once, in any order: a hash table promises none */
+    int seen[HASH_ITEM_COUNT] = { 0 };
     NSEnumerator *enumerator = [table objectEnumerator];
-    ASSERT_TRUE([enumerator nextObject] == items[1]);
+    TestHashItem *next = [enumerator nextObject];
+    ASSERT_TRUE(next != nil);
+    seen[next.index]++;
     int rest = 0;
-    for (id obj in enumerator) {
-        (void)obj;
+    for (TestHashItem *obj in enumerator) {
+        seen[obj.index]++;
         rest++;
     }
     ASSERT_EQ(rest, HASH_ITEM_COUNT - 2);
+    for (int i = 0; i < HASH_ITEM_COUNT; i++) {
+        ASSERT_EQ(seen[i], i != first.index);
+    }
     ASSERT_TRUE([enumerator nextObject] == nil);
     enumerator = [table objectEnumerator];
     ASSERT_TRUE([enumerator nextObject] != nil);
@@ -1179,8 +1236,16 @@ static void test_nsmutablestring_constructors_are_mutable(void) {
     ASSERT_STR_EQ([h UTF8String], "reset");
 }
 
-/* The expected values of the URL tests are those of Apple's Foundation (which also decomposes accented letters; here
-   names keep their bytes) */
+/* The expected values of the URL tests are those of Apple's Foundation. It also decomposes the accented letters of a path
+   which becomes a URL, as the file systems of macOS did; here names keep their bytes, which is what finds a file on
+   other systems. */
+#ifdef __APPLE__
+#define E_ACUTE_OF_A_PATH "e%CC%81"
+#define E_ACUTE_DECODED "e\u0301"
+#else
+#define E_ACUTE_OF_A_PATH "%C3%A9"
+#define E_ACUTE_DECODED "\u00e9"
+#endif
 #define ASSERT_URL(url, absolute, thePath) do { \
     NSURL *_u = (url); \
     ASSERT_STR_EQ(_u.absoluteString.UTF8String, (absolute)); \
@@ -1201,11 +1266,11 @@ static void test_nsurl_file_paths_are_encoded(void) {
                ROOT "/nx/ !\"#$%&'()*+,-.:;<=>?@[]^_`{|}~");
 
     NSURL *url = [NSURL fileURLWithPath:@ROOT "/nx/a b/100% #1 [x];\u00e9 \u65e5.flac"];
-    ASSERT_URL(url, URL_ROOT "/nx/a%20b/100%25%20%231%20%5Bx%5D%3B%C3%A9%20%E6%97%A5.flac",
-               ROOT "/nx/a b/100% #1 [x];\u00e9 \u65e5.flac");
+    ASSERT_URL(url, URL_ROOT "/nx/a%20b/100%25%20%231%20%5Bx%5D%3B" E_ACUTE_OF_A_PATH "%20%E6%97%A5.flac",
+               ROOT "/nx/a b/100% #1 [x];" E_ACUTE_DECODED " \u65e5.flac");
     ASSERT_TRUE(url.isFileURL);
     ASSERT_STR_EQ(url.scheme.UTF8String, "file");
-    ASSERT_STR_EQ(url.lastPathComponent.UTF8String, "100% #1 [x];\u00e9 \u65e5.flac");
+    ASSERT_STR_EQ(url.lastPathComponent.UTF8String, "100% #1 [x];" E_ACUTE_DECODED " \u65e5.flac");
     ASSERT_STR_EQ(url.pathExtension.UTF8String, "flac");
     /* and back from the string */
     NSURL *parsed = [NSURL URLWithString:url.absoluteString];
@@ -1302,7 +1367,7 @@ static void test_nsurl_on_the_file_system(void) {
     NSURL *file = [sub URLByAppendingPathComponent:@"100% \u65e5.txt"];
     ASSERT_TRUE([[NSData dataWithBytes:"here" length:4] writeToURL:file options:0 error:NULL]);
 
-    ASSERT_TRUE([[NSURL fileURLWithPath:top].absoluteString hasSuffix:@"/url%20test%20%C3%A9/"]);
+    ASSERT_TRUE([[NSURL fileURLWithPath:top].absoluteString hasSuffix:@"/url%20test%20" E_ACUTE_OF_A_PATH "/"]);
     ASSERT_TRUE([[topURL URLByAppendingPathComponent:@"sub #1"].absoluteString hasSuffix:@"/sub%20%231/"]);
     ASSERT_EQ([NSData dataWithContentsOfURL:[NSURL URLWithString:file.absoluteString]].length, 4);
     NSArray<NSURL *> *listed = [files contentsOfDirectoryAtURL:sub includingPropertiesForKeys:nil options:0 error:NULL];
@@ -1601,19 +1666,35 @@ static BOOL write_text(NSString *path, const char *text) {
     return [[NSData dataWithBytes:text length:strlen(text)] writeToFile:path atomically:NO];
 }
 
-/* The error is a Cocoa error with this code, the path and the errno value underneath */
+/* The error is a Cocoa error with this code, the path, its URL (that of the current directory for an empty path) and the
+   errno value underneath */
 #define ASSERT_FILE_ERROR(error, theCode, thePath, theErrno) do { \
     NSError *_e = (error); \
     ASSERT_TRUE(_e != nil); \
     ASSERT_STR_EQ(_e.domain.UTF8String, "NSCocoaErrorDomain"); \
     ASSERT_EQ(_e.code, (theCode)); \
     ASSERT_STR_EQ([_e.userInfo[NSFilePathErrorKey] UTF8String], [(thePath) UTF8String]); \
-    NSURL *_url = [(thePath) length] ? [NSURL fileURLWithPath:(thePath) isDirectory:NO] : nil; \
-    ASSERT_TRUE(_e.userInfo[NSURLErrorKey] == _url || [_e.userInfo[NSURLErrorKey] isEqual:_url]); \
+    NSURL *_url = [(thePath) length] ? [NSURL fileURLWithPath:(thePath) isDirectory:NO] \
+                                     : [NSURL fileURLWithPath:@"." isDirectory:YES]; \
+    ASSERT_TRUE(_url != nil && [_e.userInfo[NSURLErrorKey] isEqual:_url]); \
     NSError *_u = _e.userInfo[NSUnderlyingErrorKey]; \
     ASSERT_STR_EQ(_u.domain.UTF8String, "NSPOSIXErrorDomain"); \
     ASSERT_EQ(_u.code, (theErrno)); \
 } while (0)
+
+/* The same for listing a directory. Apple's has an error of Carbon's file manager (NSOSStatusErrorDomain, fnfErr)
+   underneath when the directory is not there, and a slash at the end of the URL when it is a file: neither is
+   documented, and Carbon's errors do not exist here. */
+#ifdef __APPLE__
+#define ASSERT_LIST_ERROR(error, theCode, thePath, theErrno) do { \
+    ASSERT_STR_EQ((error).domain.UTF8String, "NSCocoaErrorDomain"); \
+    ASSERT_EQ((error).code, (theCode)); \
+    ASSERT_STR_EQ([(error).userInfo[NSFilePathErrorKey] UTF8String], [(thePath) UTF8String]); \
+    ASSERT_TRUE((error).userInfo[NSUnderlyingErrorKey] != nil); \
+} while (0)
+#else
+#define ASSERT_LIST_ERROR ASSERT_FILE_ERROR
+#endif
 
 /* The data is these bytes */
 #define ASSERT_DATA(data, bytes, count) ASSERT_TRUE([(data) isEqualToData:[NSData dataWithBytes:(bytes) length:(count)]])
@@ -1638,6 +1719,12 @@ static void test_file_manager_as_on_macos(void) {
     ASSERT_FILE_ERROR(error, NSFileWriteFileExistsError, file, EEXIST);
     NSString *underFile = [file stringByAppendingPathComponent:@"sub"];
     ASSERT_TRUE(![files createDirectoryAtPath:underFile withIntermediateDirectories:YES attributes:nil error:&error]);
+    /* (names the file which is in the way, unless only the last directory is to be made) */
+    ASSERT_FILE_ERROR(error, NSFileWriteUnknownError, file, ENOTDIR);
+    ASSERT_TRUE(![files createDirectoryAtPath:[underFile stringByAppendingPathComponent:@"a/b"] withIntermediateDirectories:YES
+                                   attributes:nil error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteUnknownError, file, ENOTDIR);
+    ASSERT_TRUE(![files createDirectoryAtPath:underFile withIntermediateDirectories:NO attributes:nil error:&error]);
     ASSERT_FILE_ERROR(error, NSFileWriteUnknownError, underFile, ENOTDIR);
     NSString *missingParent = [top stringByAppendingPathComponent:@"n/o"];
     ASSERT_TRUE(![files createDirectoryAtPath:missingParent withIntermediateDirectories:NO attributes:nil error:&error]);
@@ -1647,14 +1734,14 @@ static void test_file_manager_as_on_macos(void) {
     BOOL isDirectory = NO;
     ASSERT_TRUE([files fileExistsAtPath:[top stringByAppendingString:@"/d1/d2"] isDirectory:&isDirectory] && isDirectory);
     ASSERT_TRUE(![files createDirectoryAtPath:@"" withIntermediateDirectories:YES attributes:nil error:&error]);
-    ASSERT_EQ(error.code, NSFileNoSuchFileError);
+    ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, @"", ENOENT);
 
     /* listing */
     NSString *nope = [top stringByAppendingPathComponent:@"nope"];
     ASSERT_NIL([files contentsOfDirectoryAtPath:nope error:&error]);
-    ASSERT_FILE_ERROR(error, NSFileReadNoSuchFileError, nope, ENOENT);
+    ASSERT_LIST_ERROR(error, NSFileReadNoSuchFileError, nope, ENOENT);
     ASSERT_NIL([files contentsOfDirectoryAtPath:file error:&error]);
-    ASSERT_FILE_ERROR(error, NSFileReadUnknownError, file, ENOTDIR);
+    ASSERT_LIST_ERROR(error, NSFileReadUnknownError, file, ENOTDIR);
 
     /* removing: what is not there, then the whole tree */
     ASSERT_TRUE(![files removeItemAtPath:nope error:&error]);
@@ -2059,7 +2146,9 @@ void run_foundation_tests(void) {
     RUN_TEST(test_user_defaults_save_by_themselves);
     RUN_TEST(test_user_defaults_keep_the_changes_of_others);
     RUN_TEST(test_user_defaults_values);
+#ifndef __APPLE__
     RUN_TEST(test_user_defaults_files_which_fail);
+#endif
     RUN_TEST(test_user_defaults_of_several_processes);
     RUN_TEST(test_reading_numbers_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_writing_numbers_in_a_locale_with_a_decimal_comma);

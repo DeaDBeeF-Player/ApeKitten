@@ -437,8 +437,15 @@ static void test_url_refused(void) {
     int port = 0;
     TestSocket closed = bind_local(&port);
     ASSERT_TRUE(closed != INVALID_SOCKET);
-    TestFetch *fetch = fetch_url([NSString stringWithFormat:@"http://127.0.0.1:%d/", port]);
+#ifdef __APPLE__
+    /* (the kernel of macOS does not answer for such a port, it refuses only one without a socket: the request would time
+       out) */
     close_socket(closed);
+#endif
+    TestFetch *fetch = fetch_url([NSString stringWithFormat:@"http://127.0.0.1:%d/", port]);
+#ifndef __APPLE__
+    close_socket(closed);
+#endif
     ASSERT_FAILED(fetch, NSURLErrorCannotConnectToHost);
 }
 
@@ -449,7 +456,17 @@ static void test_url_connection_lost(void) {
 static void test_url_invalid(void) {
     ASSERT_FAILED(fetch_url(@"notaurl"), NSURLErrorUnsupportedURL);
     ASSERT_FAILED(fetch_url(@"gopher://127.0.0.1/"), NSURLErrorUnsupportedURL);
-    ASSERT_FAILED(fetch_url(@"http://"), NSURLErrorBadURL);
+    /* An empty host, and no part of the path is taken for it. (macOS asks localhost, so there this holds as long as the
+       machine has no web server of its own on the ports 80 and 443; here nothing is sent) */
+    ASSERT_FAILED(fetch_url(@"http://"), NSURLErrorCannotConnectToHost);
+    ASSERT_FAILED(fetch_url(@"https://"), NSURLErrorCannotConnectToHost);
+    int before = atomic_load(&g_server.requests);
+    ASSERT_FAILED(fetch_url([NSString stringWithFormat:@"http:///127.0.0.1:%d/ok", g_server.port]),
+                  NSURLErrorCannotConnectToHost);
+    ASSERT_EQ(atomic_load(&g_server.requests), before);
+    /* nothing after the scheme */
+    ASSERT_FAILED(fetch_url(@"http:"), NSURLErrorBadURL);
+    ASSERT_FAILED(fetch_url(@"http:/"), NSURLErrorBadURL);
 
     TestFetch *fetch = fetch_create([NSURL URLWithString:@""]); /* nil */
     [fetch.task resume];

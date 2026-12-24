@@ -29,6 +29,8 @@ static id _cr_unarchive_value(id val);
 static __thread BOOL g_requiresSecureCoding;
 /* an object of the archiving which runs said that it cannot be encoded */
 static __thread BOOL g_cannotEncode;
+/* the unarchiving which runs met an object of another class than it was asked for: nothing more is decoded */
+static __thread BOOL g_cannotDecode;
 
 static const char g_base64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -263,15 +265,18 @@ static id _cr_unarchive_value(id val) {
 }
 
 - (id)decodeObjectForKey:(NSString *)key {
-    if (!key) return nil;
+    if (!key || g_cannotDecode) return nil;
     return _cr_unarchive_value([_dict objectForKey:key]);
 }
 
 - (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
     id obj = [self decodeObjectForKey:key];
     /* only an unarchiver which requires secure coding checks the class (as Apple's): a program's class which names
-       another class than the one it archived (a blob of data decoded as an array) decodes in the others */
-    if (obj && aClass && g_requiresSecureCoding && ![obj isKindOfClass:aClass]) {
+       another class than the one it archived decodes in the others. Apple's lets strings, numbers and data through all
+       the same (a blob of data decoded as an array); any other object fails the whole archive. */
+    if (obj && aClass && g_requiresSecureCoding && ![obj isKindOfClass:aClass] && ![obj isKindOfClass:[NSString class]]
+        && ![obj isKindOfClass:[NSNumber class]] && ![obj isKindOfClass:[NSData class]]) {
+        g_cannotDecode = YES;
         return nil;
     }
     return obj;
@@ -359,11 +364,14 @@ static id _cr_unarchive_value(id val) {
 + (id)_unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data secure:(BOOL)secure error:(NSError **)error {
     id raw = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
     if (!raw) return nil;
-    BOOL was = g_requiresSecureCoding;
+    BOOL was = g_requiresSecureCoding, couldNot = g_cannotDecode;
     g_requiresSecureCoding = secure;
+    g_cannotDecode = NO;
     id obj = _cr_unarchive_value(raw);
+    BOOL failed = g_cannotDecode;
     g_requiresSecureCoding = was;
-    if (obj && cls && ![obj isKindOfClass:cls]) {
+    g_cannotDecode = couldNot;
+    if (failed || (obj && cls && ![obj isKindOfClass:cls])) {
         if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4864 userInfo:nil];
         return nil;
     }

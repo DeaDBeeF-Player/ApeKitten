@@ -549,8 +549,21 @@ static int _cr_make_directory(const char *path, BOOL createIntermediates) {
     return err;
 }
 
+/* The file on the way to `path` which is no directory; `path` when there is none */
+static NSString *_cr_file_in_the_way(NSString *path) {
+    for (NSString *at = path; at.length > 0;) {
+        int isDirectory = 0;
+        if (_CRPlatformStat([at UTF8String], &isDirectory) == 0) return isDirectory ? path : at;
+        NSString *parent = at.stringByDeletingLastPathComponent;
+        if (parent.length >= at.length) break;
+        at = parent;
+    }
+    return path;
+}
+
 /* As on macOS: a directory which is there already is an error (NSFileWriteFileExistsError) unless createIntermediates
-   is YES, a file there always is; the errors are those of _CRFileError */
+   is YES, a file there always is; the errors are those of _CRFileError. When the directories on the way are to be made
+   and one of them is a file, the error names that file. */
 - (BOOL)createDirectoryAtPath:(NSString *)path
   withIntermediateDirectories:(BOOL)createIntermediates
                    attributes:(NSDictionary *)attributes
@@ -558,7 +571,7 @@ static int _cr_make_directory(const char *path, BOOL createIntermediates) {
     (void)attributes;
     int err = _cr_make_directory(path ? [path UTF8String] : "", createIntermediates);
     if (err == 0) return YES;
-    if (error) *error = _CRFileError(err, YES, path);
+    if (error) *error = _CRFileError(err, YES, createIntermediates && err == ENOTDIR ? _cr_file_in_the_way(path) : path);
     return NO;
 }
 
