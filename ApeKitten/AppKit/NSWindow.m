@@ -513,6 +513,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _cr_window_registry_add(self);
         _peer = _crb_window_create((__bridge void *)self, contentRect.size,
                                    (style & NSWindowStyleMaskResizable) ? YES : NO);
+        _CRScreensChanged(); /* (the peer may have the address of the one whose scale is kept) */
         if (_peer) {
             [self _applyClosable];
             CGImageRef icon = _CRApplicationIconCGImage();

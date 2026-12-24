@@ -253,6 +253,87 @@ static void test_the_notify_of_gtk_reports_the_new_scale(void) {
     [[NSNotificationCenter defaultCenter] removeObserver:observer];
 }
 
+/* The pixels across the bitmap of a 16 point picture drawn by a handler, which has the scale of the main screen */
+static int pixels_across(NSImage *image) {
+    return cairo_image_surface_get_width((cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil]);
+}
+
+/* The scale of the main screen is kept, so a bitmap does not ask the display each time, until GTK tells of a change of a
+   monitor or the key window is on another one. _CRMonitorScaleForTest: what the monitors say, without a signal. */
+static void test_the_scale_for_bitmaps_is_kept_until_a_monitor_changes(void) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSRectFill(rect);
+        return YES;
+    }];
+    NSWindow *window = make_window();
+    [window makeKeyAndOrderFront:nil];
+    pump(60);
+    GdkDisplay *display = gdk_display_get_default();
+    _CRMonitorScaleForTest = 1.0;
+    _CRScreensChanged();
+    ASSERT_EQ(pixels_across(image), 16);
+#if CR_GTK == 3
+    GdkMonitor *monitor = gdk_display_get_monitor(display, 0);
+#else
+    GListModel *monitors = gdk_display_get_monitors(display);
+    GdkMonitor *monitor = GDK_MONITOR(g_list_model_get_item(monitors, 0));
+#endif
+    if (_crb_screens_watch()) { /* (GTK 3 on Wayland: asked each time) */
+        _CRMonitorScaleForTest = 2.0;
+        ASSERT_EQ(pixels_across(image), 16); /* nobody told of it: the display is not asked */
+        ASSERT_DOUBLE_EQ(_CRMainScreenScale(), 1.0, 0.0);
+    }
+
+    /* a monitor gets another scale */
+    _CRMonitorScaleForTest = 2.0;
+    g_object_notify(G_OBJECT(monitor), "scale-factor");
+    ASSERT_EQ(pixels_across(image), 32);
+
+    /* a monitor comes, and goes */
+    _CRMonitorScaleForTest = 3.0;
+#if CR_GTK == 3
+    g_signal_emit_by_name(display, "monitor-added", monitor);
+#else
+    g_list_model_items_changed(monitors, 0, 0, 1);
+#endif
+    ASSERT_EQ(pixels_across(image), 48);
+    _CRMonitorScaleForTest = 1.0;
+#if CR_GTK == 3
+    g_signal_emit_by_name(display, "monitor-removed", monitor);
+#else
+    g_list_model_items_changed(monitors, 0, 1, 0);
+#endif
+    ASSERT_EQ(pixels_across(image), 16);
+
+    /* the window moves to a monitor with another scale */
+    _CRMonitorScaleForTest = 2.0;
+    g_object_notify(G_OBJECT([window _gtkWindowWidget]), "scale-factor");
+    ASSERT_EQ(pixels_across(image), 32);
+#if CR_GTK == 4
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE([window _gtkWindowWidget]));
+    _CRMonitorScaleForTest = 3.0;
+    g_signal_emit_by_name(surface, "enter-monitor", monitor);
+    ASSERT_EQ(pixels_across(image), 48);
+    _CRMonitorScaleForTest = 1.0;
+    g_signal_emit_by_name(surface, "leave-monitor", monitor);
+    ASSERT_EQ(pixels_across(image), 16);
+    g_object_unref(monitor);
+#endif
+
+    /* the key window is another one, or there is none, and it is on another monitor */
+    _CRMonitorScaleForTest = 3.0;
+    [window close];
+    NSWindow *other = make_window();
+    [other makeKeyAndOrderFront:nil];
+    pump(60);
+    ASSERT_EQ(pixels_across(image), 48);
+
+    _CRMonitorScaleForTest = 0.0;
+    _CRScreensChanged();
+    ASSERT_DOUBLE_EQ(_CRMainScreenScale(), [NSScreen mainScreen].backingScaleFactor, 0.0);
+    [other close];
+}
+
 /* --- CALayer --- */
 
 static void test_layer_contents_scale_follows_the_window_until_set(void) {
@@ -850,6 +931,7 @@ void run_hidpi_tests(void) {
     RUN_TEST(test_the_screen_of_a_window_has_the_scale_of_the_window);
     RUN_TEST(test_a_change_of_scale_tells_the_delegate_the_observers_and_the_views);
     RUN_TEST(test_the_notify_of_gtk_reports_the_new_scale);
+    RUN_TEST(test_the_scale_for_bitmaps_is_kept_until_a_monitor_changes);
     RUN_TEST(test_layer_contents_scale_follows_the_window_until_set);
     RUN_TEST(test_gdk_scale_2_gives_window_and_screen_scale_2);
     RUN_TEST(test_a_window_created_with_gdk_scale_1_reports_1);

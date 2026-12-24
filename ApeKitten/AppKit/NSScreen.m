@@ -16,8 +16,28 @@ static NSRect g_mainFrame = { { 0, 0 }, { 1920, 1080 } };
 static NSRect g_mainVisibleFrame = { { 0, 0 }, { 1920, 1080 } };
 static CGFloat g_mainScale = 1.0;
 
+/* Whether g_mainScale is still the scale of the main screen, and the window it is of. Only the main thread uses them. */
+static BOOL g_mainScaleHolds;
+static CRWindowPeer g_mainScalePeer;
+
 /* Tests: a scale which every screen and window without a scale of its own reports (0: the real one) */
 CGFloat _CRBackingScaleOverride = 0.0;
+CGFloat _CRMonitorScaleForTest = 0.0;
+
+void _CRScreensChanged(void) { g_mainScaleHolds = NO; }
+
+CGFloat _CRMainScreenScale(void) {
+    if (_CRBackingScaleOverride > 0.0) return _CRBackingScaleOverride;
+    if (_CRIsMainThread()) {
+        NSWindow *key = _CRActiveWindow();
+        CRWindowPeer peer = key ? [key _windowPeer] : NULL;
+        if (!g_mainScaleHolds || peer != g_mainScalePeer) (void)[NSScreen mainScreen];
+    }
+    pthread_mutex_lock(&g_screenLock);
+    CGFloat scale = g_mainScale;
+    pthread_mutex_unlock(&g_screenLock);
+    return scale > 0.0 ? scale : 1.0;
+}
 
 enum { kMaxScreens = 16 };
 
@@ -61,7 +81,7 @@ static NSRect _cr_visible_frame_of(NSRect frame) {
     if (_crb_screen_info(peer, &known, &knownScale)) {
         frame = known;
         visibleFrame = _cr_visible_frame_of(known);
-        scale = knownScale;
+        scale = _CRMonitorScaleForTest > 0.0 ? _CRMonitorScaleForTest : knownScale;
     }
     return [self _screenWithFrame:frame visibleFrame:visibleFrame scale:scale];
 }
@@ -76,7 +96,10 @@ static NSRect _cr_visible_frame_of(NSRect frame) {
         return s;
     }
     NSWindow *key = _CRActiveWindow();
-    NSScreen *s = [self _screenForWindowPeer:key ? [key _windowPeer] : NULL];
+    CRWindowPeer peer = key ? [key _windowPeer] : NULL;
+    g_mainScalePeer = peer;
+    g_mainScaleHolds = _crb_screens_watch(); /* (before the question: what changes meanwhile counts) */
+    NSScreen *s = [self _screenForWindowPeer:peer];
     pthread_mutex_lock(&g_screenLock);
     g_mainFrame = s->_frame;
     g_mainVisibleFrame = s->_visibleFrame;

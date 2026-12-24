@@ -7,6 +7,7 @@
    (backend/_crb_image.h). */
 
 #import "_CRImage.h"
+#import "_CRWindow.h"
 #import "backend/_crb_drawing.h"
 #import <math.h>
 #import <pthread.h>
@@ -114,7 +115,7 @@ static pthread_mutex_t g_imageLock = PTHREAD_MUTEX_INITIALIZER;
 /* The scale of the pictures which are made when no destination is known: that of the main screen (the key window's
    monitor), 1 or more. A handler image is as big as its size in points times this, a drawn image (lockFocus) too. */
 static double _cr_default_image_scale(void) {
-    double scale = [[NSScreen mainScreen] backingScaleFactor];
+    double scale = _CRMainScreenScale();
     return scale >= 1.0 ? scale : 1.0;
 }
 

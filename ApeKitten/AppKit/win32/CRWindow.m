@@ -1130,4 +1130,7 @@ int _crb_screens(NSRect *frames, NSRect *visibleFrames, CGFloat *scales, int max
     return list.count;
 }
 
+/* (a window hears of another scale, but no message comes to a program without a window; asking the system is fast) */
+BOOL _crb_screens_watch(void) { return NO; }
+
 #endif /* _WIN32 */

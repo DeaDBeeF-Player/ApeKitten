@@ -172,6 +172,15 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 /* Tests: a scale which every screen and window without a scale of its own reports (0: the real one). Setting it tells
    nobody; -[NSWindow _setBackingScaleFactorOverride:] does. */
 extern CGFloat _CRBackingScaleOverride;
+/* Tests: the scale which the toolkit gives for every monitor from now on (0: the real one). Setting it tells nobody, as
+   if a signal of the toolkit was still to come. */
+extern CGFloat _CRMonitorScaleForTest;
+
+/* The scale factor of [NSScreen mainScreen], without asking the display each time: the scale is kept until the key window
+   is another one or _CRScreensChanged is called. Any thread. */
+extern CGFloat _CRMainScreenScale(void);
+/* A monitor has changed, came or went, or a window is on another one: the scale is asked for again when it is wanted */
+extern void _CRScreensChanged(void);
 
 @interface NSScreen (CRInternal)
 /* The screen (monitor) the window is on; the primary one for NULL or a window which is not shown yet */

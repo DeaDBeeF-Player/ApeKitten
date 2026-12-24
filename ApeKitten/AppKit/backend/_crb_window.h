@@ -156,5 +156,8 @@ extern BOOL _crb_screen_info(CRWindowPeer _Nullable peer, NSRect *_Nonnull frame
    the panels and the task bar; the frame where the system does not tell) and its scale factor, all as above. The count
    given; 0 if there is no screen to ask about. */
 extern int _crb_screens(NSRect *_Nonnull frames, NSRect *_Nonnull visibleFrames, CGFloat *_Nonnull scales, int max);
+/* YES if the backend calls _CRScreensChanged (_CRWindow.h) from now on when a monitor comes, goes or gets another scale
+   and when a window is on another monitor; NO if it cannot tell, then a scale must not be kept */
+extern BOOL _crb_screens_watch(void);
 
 #endif /* APEKITTEN_CRB_WINDOW_H */

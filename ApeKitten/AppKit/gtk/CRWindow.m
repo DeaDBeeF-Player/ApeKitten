@@ -905,8 +905,19 @@ static void _cr_window_surface_layout_cb(GdkSurface *surface, int width, int hei
     _cr_window_tell_size_later(win);
 }
 
+/* "enter-monitor" and "leave-monitor": the window is on another monitor, or on one more or less */
+static void _cr_window_surface_monitor_cb(GdkSurface *surface, GdkMonitor *monitor, gpointer user_data) {
+    (void)surface; (void)monitor; (void)user_data;
+    _CRScreensChanged();
+}
+
 static void _cr_window_realize_cb(GtkWidget *widget, gpointer user_data) {
     GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(widget));
+    _CRScreensChanged(); /* (without a surface the window counted as one on the primary monitor) */
+    if (surface) {
+        g_signal_connect(surface, "enter-monitor", G_CALLBACK(_cr_window_surface_monitor_cb), user_data);
+        g_signal_connect(surface, "leave-monitor", G_CALLBACK(_cr_window_surface_monitor_cb), user_data);
+    }
     if (surface && GDK_IS_TOPLEVEL(surface)) {
         g_signal_connect_after(surface, "layout", G_CALLBACK(_cr_window_surface_layout_cb), user_data);
         g_signal_connect(surface, "notify::state", G_CALLBACK(_cr_window_surface_state_cb), user_data);
@@ -920,6 +931,7 @@ static void _cr_window_realize_cb(GtkWidget *widget, gpointer user_data) {
 static void _cr_window_unrealize_cb(GtkWidget *widget, gpointer user_data) {
     GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(widget));
     if (surface) g_signal_handlers_disconnect_by_data(surface, user_data);
+    _CRScreensChanged();
 }
 
 /* The toplevel is not shown any more (hidden, or unmapped by the window manager) or is again */
@@ -1453,4 +1465,57 @@ int _crb_screens(NSRect *frames, NSRect *visibleFrames, CGFloat *scales, int max
         count++;
     }
     return count;
+}
+
+/* "notify::scale-factor" and "notify::geometry" of a monitor */
+static void _cr_monitor_notify_cb(void) { _CRScreensChanged(); }
+
+static void _cr_watch_monitor(GdkMonitor *monitor) {
+    g_signal_handlers_disconnect_by_func(monitor, (gpointer)_cr_monitor_notify_cb, NULL); /* (never twice) */
+    g_signal_connect(monitor, "notify::scale-factor", G_CALLBACK(_cr_monitor_notify_cb), NULL);
+    g_signal_connect(monitor, "notify::geometry", G_CALLBACK(_cr_monitor_notify_cb), NULL);
+}
+
+#if CR_GTK == 3
+static void _cr_monitor_added_cb(GdkDisplay *display, GdkMonitor *monitor) {
+    (void)display;
+    _cr_watch_monitor(monitor);
+    _CRScreensChanged();
+}
+
+static void _cr_monitor_removed_cb(void) { _CRScreensChanged(); }
+#else
+static void _cr_monitors_changed_cb(GListModel *monitors, guint position, guint removed, guint added) {
+    (void)removed;
+    for (guint i = position; i < position + added; i++) {
+        GdkMonitor *monitor = GDK_MONITOR(g_list_model_get_item(monitors, i));
+        if (!monitor) continue;
+        _cr_watch_monitor(monitor);
+        g_object_unref(monitor);
+    }
+    _CRScreensChanged();
+}
+#endif
+
+BOOL _crb_screens_watch(void) {
+    static GdkDisplay *watched;
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return NO;
+#if CR_GTK == 3
+    /* On X11 all monitors have the same scale. On Wayland they may differ, and GTK 3 does not say when a window leaves one
+       of two monitors; there it asks nobody for the monitor of a window, it knows it. */
+    if (strcmp(G_OBJECT_TYPE_NAME(display), "GdkX11Display") != 0) return NO;
+    if (watched == display) return YES;
+    watched = display;
+    g_signal_connect(display, "monitor-added", G_CALLBACK(_cr_monitor_added_cb), NULL);
+    g_signal_connect(display, "monitor-removed", G_CALLBACK(_cr_monitor_removed_cb), NULL);
+    for (int i = 0; i < gdk_display_get_n_monitors(display); i++) _cr_watch_monitor(gdk_display_get_monitor(display, i));
+#else
+    if (watched == display) return YES;
+    watched = display;
+    GListModel *monitors = gdk_display_get_monitors(display);
+    g_signal_connect(monitors, "items-changed", G_CALLBACK(_cr_monitors_changed_cb), NULL);
+    _cr_monitors_changed_cb(monitors, 0, 0, g_list_model_get_n_items(monitors));
+#endif
+    return YES;
 }
