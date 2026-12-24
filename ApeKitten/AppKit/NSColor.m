@@ -228,7 +228,8 @@ NSImage *_CRColorPattern(NSColor *color) {
     CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.22));
 }
 + (NSColor *)secondarySelectedControlColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.22)); }
-+ (NSColor *)placeholderTextColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.45)); }
+/* (measured on macOS 27: the strength of secondaryLabelColor, light and dark; the backends draw placeholders with it too) */
++ (NSColor *)placeholderTextColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.62)); }
 + (NSColor *)underPageBackgroundColor { CR_DYN(_cr_mix(theme->windowBackground, theme->windowForeground, 0.08)); }
 + (NSColor *)systemGrayColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.50)); }
 

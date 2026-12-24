@@ -461,8 +461,86 @@ static void test_picture_of_the_grown_popover(void) {
     [window close];
 }
 
+/* The colour of the letters in the right half of a field, where a search field has no magnifier */
+static unsigned letters_colour(NSTextField *field, BOOL printed) {
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_view([field _peer])->hwnd;
+    RECT client;
+    GetClientRect(hwnd, &client);
+    CRRender r = { client.right, client.bottom, calloc((size_t)client.right * (size_t)client.bottom, sizeof(unsigned)) };
+    HDC shown = GetDC(hwnd), memory = CreateCompatibleDC(shown);
+    HBITMAP bitmap = CreateCompatibleBitmap(shown, r.width, r.height);
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    if (printed) {
+        SendMessageW(hwnd, WM_PRINTCLIENT, (WPARAM)memory, PRF_CLIENT | PRF_ERASEBKGND);
+    } else {
+        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+        BitBlt(memory, 0, 0, r.width, r.height, shown, 0, 0, SRCCOPY);
+    }
+    for (int y = 0; y < r.height; y++) {
+        for (int x = 0; x < r.width; x++) {
+            COLORREF c = GetPixel(memory, x, y);
+            r.pixels[y * r.width + x] = (unsigned)(GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c));
+        }
+    }
+    SelectObject(memory, old);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(hwnd, shown);
+#else
+    (void)printed;
+    CRRender r = render_view(field);
+#endif
+    unsigned ink = render_strongest_ink(r, NSMakeRect(r.width / 2, 8, r.width / 3, r.height - 16));
+    render_free(r);
+    return ink;
+}
+
+static unsigned rgb_of(NSColor *color) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    return (unsigned)(r * 255 + 0.5) << 16 | (unsigned)(g * 255 + 0.5) << 8 | (unsigned)(b * 255 + 0.5);
+}
+
+/* A placeholder is drawn in NSColor.placeholderTextColor, which is as strong as the secondary label colour (macOS 27,
+   light and dark), and is gone as soon as there is a text */
+static void test_placeholders_have_the_placeholder_colour(void) {
+    render_prepare_colours();
+    NSWindow *window = new_window();
+    [window makeKeyAndOrderFront:nil];
+    int wrong = 0;
+    for (int dark = 0; dark < 2; dark++) {
+        NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        for (int i = 0; i < 5; i++) pump();
+        ASSERT_EQ(rgb_of(NSColor.placeholderTextColor), rgb_of(NSColor.secondaryLabelColor));
+        for (int search = 0; search < 2; search++) {
+            NSTextField *field = search ? [NSSearchField new] : [NSTextField new];
+            field.font = [NSFont boldSystemFontOfSize:36];
+            field.placeholderString = @"HHHHHHHHHHHH";
+            field.frame = NSMakeRect(10, 10, 260, 60);
+            [window.contentView addSubview:field];
+            pump();
+            for (int printed = 0; printed < 2; printed++) {
+                unsigned drawn = letters_colour(field, printed), wanted = rgb_of(NSColor.placeholderTextColor);
+                printf("    %s, %s: drawn %06x, wanted %06x\n", dark ? "dark" : "light", search ? "search" : "field", drawn, wanted);
+                if (render_colour_distance(drawn, wanted) > 24) wrong++;
+            }
+            field.stringValue = @"HHHHHHHHHHHH";
+            pump();
+            unsigned text = letters_colour(field, NO);
+            if (render_colour_distance(text, rgb_of(NSColor.textColor)) > 24) wrong++;
+            [field removeFromSuperview];
+        }
+    }
+    NSApp.appearance = nil;
+    for (int i = 0; i < 5; i++) pump();
+    [window close];
+    ASSERT_EQ(wrong, 0);
+}
+
 void run_popover_fit_tests(void) {
     [NSApplication sharedApplication];
+    RUN_TEST(test_placeholders_have_the_placeholder_colour);
     RUN_TEST(test_auto_layout_content_is_measured);
     RUN_TEST(test_preferred_content_size);
     RUN_TEST(test_content_without_constraints_keeps_its_frame);

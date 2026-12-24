@@ -79,6 +79,12 @@ static void _cr_install_default_style(void) {
         "scale.horizontal { min-height: 20px; padding-top: 0; padding-bottom: 0; }\n"
         "scale.vertical { min-width: 20px; padding-left: 0; padding-right: 0; }\n"
         "entry.search { border-radius: 9999px; }\n"
+        /* (the placeholder of a field: as strong as NSColor.placeholderTextColor) */
+#if CR_GTK == 3
+        "@define-color placeholder_text_color mix(@theme_base_color, @theme_text_color, 0.62);\n"
+#else
+        "entry > text > placeholder { opacity: 0.62; }\n"
+#endif
         "scrolledwindow.cr-groove { border: 2px groove alpha(@theme_text_color, 0.25); }\n" /* (NSGrooveBorder) */
         "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"
         "checkbutton, radiobutton { min-height: 18px; padding-top: 0; padding-bottom: 0; }\n"

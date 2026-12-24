@@ -265,6 +265,7 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     if (code != EN_CHANGE) return;
     NSString *now = _cr_win32_window_text(hwnd);
     if ([now isEqualToString:text]) return;
+    if (placeholder.length && !now.length != !text.length) InvalidateRect(edit, NULL, TRUE);
     text = now;
     if (inert) _cr_win32_control_changed(self);
     if (search) {
@@ -285,6 +286,27 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 
 - (void)focusedByProgram {
     if (!inert) SendMessageW(edit, EM_SETSEL, 0, -1);
+}
+
+/* The placeholder of an empty field, with the focus too. (The EDIT's own, its cue banner, has the system's grey, whatever
+   the theme is.) */
+- (void)nativePart:(HWND)part paintedInto:(HDC)dc {
+    if (part != edit || !placeholder.length || GetWindowTextLengthW(edit) > 0) return;
+    WCHAR *wide = _cr_win32_wstring(placeholder);
+    if (!wide) return;
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [NSColor.placeholderTextColor getRed:&r green:&g blue:&b alpha:&a];
+    RECT line = { 0 };
+    SendMessageW(edit, EM_GETRECT, 0, (LPARAM)&line);
+    HGDIOBJ old = SelectObject(dc, font ? (HGDIOBJ)font : GetStockObject(DEFAULT_GUI_FONT));
+    COLORREF oldColour = SetTextColor(dc, RGB((int)(r * 255), (int)(g * 255), (int)(b * 255)));
+    int oldMode = SetBkMode(dc, TRANSPARENT);
+    UINT place = alignment == NSTextAlignmentCenter ? DT_CENTER : alignment == NSTextAlignmentRight ? DT_RIGHT : DT_LEFT;
+    DrawTextW(dc, wide, -1, &line, DT_SINGLELINE | DT_NOPREFIX | DT_TOP | place);
+    SetBkMode(dc, oldMode);
+    SetTextColor(dc, oldColour);
+    SelectObject(dc, old);
+    free(wide);
 }
 
 /* The height of a line of the EDIT's font, in pixels */
@@ -948,9 +970,7 @@ NSString *_crb_field_placeholder(CRViewPeer peer) {
 void _crb_field_set_placeholder(CRViewPeer peer, NSString *placeholder) {
     _CRWin32Entry *e = _cr_entry(peer);
     e->placeholder = [placeholder copy];
-    WCHAR *wide = _cr_win32_wstring(placeholder ?: @"");
-    SendMessageW(e->edit, EM_SETCUEBANNER, TRUE, (LPARAM)wide); /* TRUE: with the focus too */
-    free(wide);
+    InvalidateRect(e->edit, NULL, TRUE);
 }
 
 NSString *_crb_search_field_placeholder(CRViewPeer peer) {

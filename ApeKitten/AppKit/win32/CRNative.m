@@ -133,6 +133,25 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             break;
         case WM_GETDLGCODE:
             return DefSubclassProc(hwnd, message, wparam, lparam) | DLGC_WANTTAB;
+        case WM_PRINTCLIENT:
+            result = DefSubclassProc(hwnd, message, wparam, lparam);
+            [peer nativePart:hwnd paintedInto:(HDC)wparam];
+            return result;
+        case WM_PAINT: {
+            if (!peer->editsText) break;
+            /* only where the control has painted: text drawn over itself would get darker edges */
+            HRGN region = CreateRectRgn(0, 0, 0, 0);
+            GetUpdateRgn(hwnd, region, FALSE);
+            result = DefSubclassProc(hwnd, message, wparam, lparam);
+            BOOL caret = HideCaret(hwnd);
+            HDC dc = GetDC(hwnd);
+            SelectClipRgn(dc, region);
+            [peer nativePart:hwnd paintedInto:dc];
+            ReleaseDC(hwnd, dc);
+            if (caret) ShowCaret(hwnd);
+            DeleteObject(region);
+            return result;
+        }
         default:
             break;
     }
@@ -450,6 +469,10 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
 }
 
 - (void)focusChanged:(BOOL)focused { (void)focused; }
+- (void)nativePart:(HWND)part paintedInto:(HDC)dc {
+    (void)part;
+    (void)dc;
+}
 - (BOOL)nativeKey:(WPARAM)key {
     (void)key;
     return NO;
