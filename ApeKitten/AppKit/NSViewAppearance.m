@@ -37,7 +37,7 @@ static void _cr_collect(NSView *view, BOOL root, NSMutableArray<NSViewController
     if (!root && (view.isHidden || _cr_collapsed(view))) return;
     NSViewController *controller = [view _owningController];
     if (controller) [out addObject:controller];
-    for (NSView *sub in view.subviews) _cr_collect(sub, NO, out);
+    for (NSView *sub in [view _viewsBelow]) _cr_collect(sub, NO, out);
 }
 
 _CRAppearanceChange *_CRViewSubtreeChange(NSView *view, BOOL appearing) {

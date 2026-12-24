@@ -19,6 +19,8 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
+#import "../ApeKitten/AppKit/_CRView.h"
+#import "../ApeKitten/AppKit/_CRWindow.h"
 #import <QuartzCore/QuartzCore.h>
 #import "render_view.h"
 
@@ -849,6 +851,80 @@ static void test_toolbar_item_views_are_told_of_their_window(void) {
     pump();
 }
 
+@interface CRDocumentView : NSView {
+@public
+    int backingChanges, cursorResets;
+}
+@end
+
+@implementation CRDocumentView
+- (void)viewDidChangeBackingProperties { backingChanges++; }
+- (void)resetCursorRects {
+    cursorResets++;
+    [self addCursorRect:self.bounds cursor:[NSCursor pointingHandCursor]];
+}
+@end
+
+@interface CRDocumentController : NSViewController {
+@public
+    NSMutableString *log;
+}
+@end
+
+@implementation CRDocumentController
+- (void)viewWillAppear { [log appendString:@"+ "]; }
+- (void)viewDidAppear { [log appendString:@"++ "]; }
+- (void)viewWillDisappear { [log appendString:@"- "]; }
+- (void)viewDidDisappear { [log appendString:@"-- "]; }
+@end
+
+/* What the window tells its views reaches the document of a scroll view and the views in it */
+static void test_documents_are_told_what_the_other_views_are_told(void) {
+    NSWindow *window = plain_window();
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    CRDocumentView *document = [[CRDocumentView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    CRDocumentView *inner = [[CRDocumentView alloc] initWithFrame:NSMakeRect(10, 10, 50, 50)];
+    CRDocumentController *controller = [[CRDocumentController alloc] init];
+    NSMutableString *log = controller->log = [NSMutableString string];
+    controller.view = inner;
+    [document addSubview:inner];
+    scroll.documentView = document;
+    [window.contentView addSubview:scroll];
+    ASSERT_TRUE(logged(log, @""));
+
+    [window orderFront:nil];
+    pump();
+    ASSERT_TRUE(logged(log, @"+ ++ "));
+    scroll.hidden = YES;
+    ASSERT_TRUE(logged(log, @"- -- "));
+    scroll.hidden = NO;
+    ASSERT_TRUE(logged(log, @"+ ++ "));
+    [scroll removeFromSuperview];
+    ASSERT_TRUE(logged(log, @"- -- "));
+    [window.contentView addSubview:scroll];
+    pump();
+    ASSERT_TRUE(logged(log, @"+ ++ "));
+
+    int documentChanges = document->backingChanges, innerChanges = inner->backingChanges;
+    [window _setBackingScaleFactorOverride:window.backingScaleFactor + 1.0];
+    ASSERT_EQ(document->backingChanges, documentChanges + 1);
+    ASSERT_EQ(inner->backingChanges, innerChanges + 1);
+    [window _setBackingScaleFactorOverride:0.0];
+
+    NSPoint inInner = NSMakePoint(NSMidX(inner.frame), NSMidY(inner.frame));
+    ASSERT_TRUE([inner _cursorAtPoint:inInner] == [NSCursor pointingHandCursor]);
+    int resets = inner->cursorResets;
+    [inner _cursorAtPoint:inInner];
+    ASSERT_EQ(inner->cursorResets, resets); /* (the rects are kept) */
+    [window resetCursorRects];
+    [inner _cursorAtPoint:inInner];
+    ASSERT_EQ(inner->cursorResets, resets + 1);
+
+    [window orderOut:nil];
+    ASSERT_TRUE(logged(log, @"- -- "));
+    [window close];
+}
+
 static void test_is_descendant_of(void) {
     NSWindow *window = plain_window();
     NSView *outer = told_view(), *document = told_view(), *inner = told_view();
@@ -1037,6 +1113,7 @@ void run_view_order_tests(void) {
     RUN_TEST(test_views_in_containers_are_told_of_their_window);
     RUN_TEST(test_popover_content_is_told_of_its_window);
     RUN_TEST(test_toolbar_item_views_are_told_of_their_window);
+    RUN_TEST(test_documents_are_told_what_the_other_views_are_told);
     RUN_TEST(test_is_descendant_of);
     RUN_TEST(test_positioned_order_of_new_and_of_added_subviews);
     RUN_TEST(test_positioned_order_from_another_superview);

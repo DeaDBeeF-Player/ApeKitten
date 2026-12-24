@@ -35,7 +35,7 @@ static void _cr_popover_appear(NSView *content, BOOL appear) {
         NSViewController *controller = [views[i] _owningController];
         if (appear) [controller _crDidAppear];
         else [controller _crDidDisappear];
-        [views addObjectsFromArray:views[i].subviews];
+        [views addObjectsFromArray:[views[i] _viewsBelow]];
     }
 }
 

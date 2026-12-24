@@ -682,7 +682,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 static void _cr_view_backing_changed(NSView *view) {
     [view viewDidChangeBackingProperties];
     [view setNeedsDisplay:YES];
-    for (NSView *sub in [view subviews]) _cr_view_backing_changed(sub);
+    for (NSView *sub in [view _viewsBelow]) _cr_view_backing_changed(sub);
 }
 
 /* The scale factor may have changed: when it did, tell the delegate, the observers and the views, which draw again.
@@ -860,7 +860,7 @@ static void _cr_view_backing_changed(NSView *view) {
 
 static void _cr_invalidate_cursor_rects_in(NSView *view) {
     view->_cursorRectsValid = NO;
-    for (NSView *sub in view->_subviews) _cr_invalidate_cursor_rects_in(sub);
+    for (NSView *sub in [view _viewsBelow]) _cr_invalidate_cursor_rects_in(sub);
 }
 
 - (void)resetCursorRects {
