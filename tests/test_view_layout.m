@@ -1490,6 +1490,50 @@ static void test_split_view_dragged_divider_counts_hidden_panes(void) {
     ASSERT_EQ(delegate->resized, 1);
 }
 
+/* A pane which leaves the split view while it does not show there shows in its next place */
+static void test_split_view_collapsed_pane_shows_elsewhere(void) {
+    for (int way = 0; way < 3; way++) {
+        NSSplitViewController *controller = nil;
+        NSSplitViewItem *item = nil;
+        NSSplitView *split = nil;
+        NSView *view = nil;
+        NSWindow *window = nil;
+        if (way == 0) { /* the view of a collapsed item */
+            controller = [[NSSplitViewController alloc] init];
+            item = split_item(200);
+            controller.splitViewItems = @[ item, split_item(401) ];
+            split = controller.splitView;
+            view = item.viewController.view;
+            window = show(controller.view, 602, 100);
+            item.collapsed = YES;
+        } else { /* a hidden view */
+            split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
+            split.vertical = YES;
+            view = plain(200, 100);
+            [split addArrangedSubview:view];
+            [split addArrangedSubview:plain(401, 100)];
+            window = window_of_split(split);
+            view.hidden = YES;
+        }
+        pump();
+        BOOL shownBefore = _crb_view_is_visible([view _peer]);
+        if (way == 0) [controller removeSplitViewItem:item];
+        else if (way == 1) [view removeFromSuperview];
+        else [split removeArrangedSubview:view];
+        BOOL stillHidden = way == 0 || !_crb_view_is_visible([view _peer]);
+        NSView *other = plain(300, 100);
+        [other addSubview:view];
+        NSWindow *next = show(other, 300, 100);
+        view.hidden = NO;
+        pump();
+        BOOL shownAfter = _crb_view_is_visible([view _peer]);
+        [next close];
+        [window close];
+        ASSERT_TRUE(!shownBefore);
+        ASSERT_TRUE(stillHidden);
+        ASSERT_TRUE(shownAfter);
+    }
+}
 #endif
 
 /* The pane which came for the one which held its size holds its own */
@@ -2831,6 +2875,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_divider_beside_a_hidden_pane);
 #ifndef __APPLE__
     RUN_TEST(test_split_view_dragged_divider_counts_hidden_panes);
+    RUN_TEST(test_split_view_collapsed_pane_shows_elsewhere);
 #endif
     RUN_TEST(test_split_view_hidden_view_of_an_item_keeps_its_room);
     RUN_TEST(test_split_view_controller_replaces_its_items);

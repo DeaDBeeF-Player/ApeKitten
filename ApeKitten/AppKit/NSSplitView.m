@@ -208,6 +208,12 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     _CRSplitPane *p = [self _paneForView:view];
     if (p) {
         [_panes removeObject:p];
+        /* a pane which did not show here is a view like any other now: only the program's own hiding stays */
+        CRViewPeer peer = [view _peer];
+        if (peer) {
+            _crb_split_view_show_pane(peer, YES);
+            if (view.isHidden) _crb_view_set_visible(peer, NO);
+        }
         [self _relayout];
     }
 }
