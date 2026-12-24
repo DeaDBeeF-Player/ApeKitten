@@ -551,8 +551,10 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)contentView {
+    /* as in AppKit nothing happens when it is the content already (it keeps the focus, and is not told of a move) */
+    if (contentView && contentView == _contentView && contentView->_superview == _frameView) return;
     if (_contentView) {
-        if (_contentView != contentView) _CRViewDropFocus(self, _contentView); /* the same view keeps its focus */
+        _CRViewDropFocus(self, _contentView);
         if (_contentView.superview == _frameView) {
             [_contentView _setSuperview:nil];
         }

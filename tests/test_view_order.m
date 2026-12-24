@@ -925,6 +925,30 @@ static void test_documents_are_told_what_the_other_views_are_told(void) {
     [window close];
 }
 
+/* The content view which is set again stays where it is (AppKit tells it nothing, measured) */
+static void test_the_same_content_view_again_is_no_change(void) {
+    NSWindow *window = plain_window();
+    NSMutableString *log = [NSMutableString string];
+    CRNamedView *o = named_view(@"o", log), *i = named_view(@"i", log);
+    CRDocumentController *controller = [[CRDocumentController alloc] init];
+    controller->log = log;
+    controller.view = o;
+    [o addSubview:i];
+    window.contentView = o;
+    [window orderFront:nil];
+    pump();
+    [log setString:@""];
+    window.contentView = o;
+    pump();
+    ASSERT_TRUE(logged(log, @""));
+    ASSERT_TRUE(window.contentView == o && o.superview != nil && o.window == window && i.window == window);
+    window.contentView = nil;
+    ASSERT_TRUE(window.contentView == nil && o.superview == nil && o.window == nil && i.window == nil);
+    window.contentView = o;
+    ASSERT_TRUE(window.contentView == o && i.window == window);
+    [window close];
+}
+
 static void test_is_descendant_of(void) {
     NSWindow *window = plain_window();
     NSView *outer = told_view(), *document = told_view(), *inner = told_view();
@@ -1114,6 +1138,7 @@ void run_view_order_tests(void) {
     RUN_TEST(test_popover_content_is_told_of_its_window);
     RUN_TEST(test_toolbar_item_views_are_told_of_their_window);
     RUN_TEST(test_documents_are_told_what_the_other_views_are_told);
+    RUN_TEST(test_the_same_content_view_again_is_no_change);
     RUN_TEST(test_is_descendant_of);
     RUN_TEST(test_positioned_order_of_new_and_of_added_subviews);
     RUN_TEST(test_positioned_order_from_another_superview);
