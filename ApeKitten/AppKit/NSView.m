@@ -1097,10 +1097,51 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     [self _documentChanged];
 }
 
+/* Active constraints refer to the view (they belong to the view itself or to one around it) */
+static BOOL _cr_has_constraints(NSView *view) {
+    for (NSView *owner = view; owner; owner = owner->_superview) {
+        for (NSLayoutConstraint *c in owner->_layoutConstraints) {
+            if (c->_firstView == view || c->_secondView == view) return YES;
+        }
+    }
+    return NO;
+}
+
+/* A view which only its frame places, with nothing in it: a new frame changes no other view, so the widget gets its place
+   at once, and no layout is made. (A program moves such a view with every step of a scroll or of a drag; a layout, on
+   Windows one of the whole window, would take longer than the painting.) NO: the layout has to place it. */
+- (BOOL)_placeAlone {
+    NSView *sv = _superview;
+    if (_hidden || !_hasSolvedLayout || _subviews.count > 0 || !self.translatesAutoresizingMaskIntoConstraints) return NO;
+    if (!_crb_view_hosts_subviews(_peer) || _crb_view_has_custom_layout(_peer)) return NO; /* (a control has a least size) */
+    if (_crb_view_has_custom_layout(sv->_peer) || _crb_view_parent(_peer) != sv->_peer) return NO;
+    if ([sv isKindOfClass:[NSStackView class]] || [sv isKindOfClass:[NSGridView class]]) return NO;
+    if (sv->_sizeAheadOfPeer) return NO; /* a layout is under way, or has still to come */
+    NSRect f = _frame;
+    if (f.size.width < 1.0 || f.size.height < 1.0 || f.origin.x != floor(f.origin.x) || f.origin.y != floor(f.origin.y) ||
+        f.size.width != floor(f.size.width) || f.size.height != floor(f.size.height)) {
+        return NO; /* (the layout rounds it) */
+    }
+    NSEdgeInsets insets = self.alignmentRectInsets;
+    if (insets.left != 0.0 || insets.right != 0.0 || insets.top != 0.0 || insets.bottom != 0.0) return NO;
+    NSSize own = [self _layoutIntrinsicContentSize];
+    if (own.width > 0.0 || own.height > 0.0 || _cr_has_constraints(self)) return NO;
+    /* what the layout would find (the superview's next allocation takes it from here) */
+    _solvedX = (int)f.origin.x;
+    _solvedY = (int)(sv.isFlipped ? f.origin.y : _cr_own_size(sv).height - NSMaxY(f));
+    _solvedW = (int)f.size.width;
+    _solvedH = (int)f.size.height;
+    _sizeAheadOfPeer = NO;
+    _originAheadOfPeer = NO;
+    _crb_view_place(_peer, _solvedX, _solvedY, _solvedW, _solvedH);
+    return YES;
+}
+
 /* The program changed the frame: the superview's widget places it again */
 - (void)_placeAgain {
     CRViewPeer parent = _superview ? _superview->_peer : NULL;
     if (!_crb_view_hosts_subviews(parent)) return;
+    if ([self _placeAlone]) return;
     _crb_view_queue_place(parent);
     _CRViewLayoutAsked();
     /* below the root of a layout the places come from the root's solution, so that is made again too */

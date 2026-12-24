@@ -556,11 +556,14 @@ void _crb_view_set_size_request(CRViewPeer peer, int width, int height) {
 
 void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
     _CRWin32View *v = _cr_win32_view(peer);
-    if (!v->visible) return;
+    if (!v->visible || (v->x == x && v->y == y && v->width == width && v->height == height)) return;
     v->x = x;
     v->y = y;
     v->width = width;
     v->height = height;
+    /* (a layout of the window ends with that) */
+    _CRWin32Window *w = _cr_win32_view_window(v);
+    if (w && !w->inLayout) _crb_view_invalidate(peer);
 }
 
 void _crb_view_queue_layout(CRViewPeer peer) {

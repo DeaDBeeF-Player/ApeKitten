@@ -9,6 +9,7 @@
  *    scroll view, in the view's own coordinates, flipped or not; not the whole view. A table with 50,000 rows draws
  *    the rows which show, not all of them. GTK 3 also paints the edges around what shows, which its scroll view keeps
  *    for the next scroll; after a small scroll all of what shows is drawn (GTK 3 and GTK 4).
+ *  - A view which only its frame places, moved with every step of a scroll, makes no layout.
  *  - What a paint, a timer, an idle block or a block of the main queue autoreleases is released when it returns, and
  *    what a handler of the main loop autoreleases when the iteration of the loop ends (not when the program ends).
  * Suite "paintclip" (--suite=paintclip), also part of the Windows test program.
@@ -464,6 +465,189 @@ static void test_paint_table_draws_the_rows_which_show(void) {
     [window close];
 }
 
+/* --- A view which the program moves with every step of a scroll --- */
+
+/* Counts how often a layout asks for its size */
+@interface CRMeasuredView : NSView {
+@public
+    int measured;
+}
+@end
+@implementation CRMeasuredView
+- (NSSize)intrinsicContentSize {
+    measured++;
+    return NSMakeSize(20, 20);
+}
+@end
+
+/* A title over the content, in blue */
+@interface CRStickyTitle : NSView
+@end
+@implementation CRStickyTitle
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor blueColor] setFill];
+    NSRectFill(self.bounds);
+}
+@end
+
+@interface CRStickyFixture : NSObject {
+@public
+    NSWindow *window;
+    NSScrollView *scroll;
+    CRDirtyView *document;
+    CRStickyTitle *title;
+    CRMeasuredView *inside, *beside; /* in the document, and in the window beside the scroll view */
+}
+@end
+@implementation CRStickyFixture
+@end
+
+static CRStickyFixture *sticky_fixture(BOOL flipped) {
+    [NSApplication sharedApplication];
+    CRStickyFixture *f = [[CRStickyFixture alloc] init];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    f->beside = [[CRMeasuredView alloc] init];
+    f->beside.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:f->beside];
+    f->scroll = [[NSScrollView alloc] init];
+    f->scroll.hasVerticalScroller = YES;
+    f->scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:f->scroll];
+    [f->beside.leadingAnchor constraintEqualToAnchor:root.leadingAnchor].active = YES;
+    [f->beside.topAnchor constraintEqualToAnchor:root.topAnchor].active = YES;
+    [f->scroll.leadingAnchor constraintEqualToAnchor:f->beside.trailingAnchor].active = YES;
+    [f->scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor].active = YES;
+    [f->scroll.topAnchor constraintEqualToAnchor:root.topAnchor].active = YES;
+    [f->scroll.bottomAnchor constraintEqualToAnchor:root.bottomAnchor].active = YES;
+    f->document = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 200, 3000)];
+    f->document->flippedView = flipped;
+    f->inside = [[CRMeasuredView alloc] init];
+    f->inside.translatesAutoresizingMaskIntoConstraints = NO;
+    [f->document addSubview:f->inside];
+    [f->inside.leadingAnchor constraintEqualToAnchor:f->document.leadingAnchor].active = YES;
+    [f->inside.topAnchor constraintEqualToAnchor:f->document.topAnchor].active = YES;
+    f->title = [[CRStickyTitle alloc] initWithFrame:NSMakeRect(0, 1000, 100, 22)];
+    [f->document addSubview:f->title];
+    f->scroll.documentView = f->document;
+    f->window = window_with(root, NSMakeSize(300, 200));
+    [f->document scrollPoint:NSMakePoint(0, 1000)];
+    pump();
+    return f;
+}
+
+/* The rows of the scroll view (from the top) in which the title is seen at x = 50: the first and how many */
+static void title_rows(CRStickyFixture *f, int *first, int *count) {
+    CRRender r = render_view(f->scroll);
+    *first = -1;
+    *count = 0;
+    for (int row = 0; row < r.height; row++) {
+        if (render_colour_distance(render_pixel(r, 50, row), 0x0000ff) > 60) continue;
+        if (*first < 0) *first = row;
+        ++*count;
+    }
+    render_free(r);
+}
+
+/* The title goes along with the scroll, as a view in the document whose frame is set at each step. That is no reason to
+   lay out anything: neither the document nor the window. */
+static void check_view_moved_in_a_scroll_makes_no_layout(BOOL flipped) {
+    CRStickyFixture *f = sticky_fixture(flipped);
+    ASSERT_TRUE(f->inside->measured > 0 && f->beside->measured > 0);
+    for (int step = 0; step < 3; step++) {
+        CGFloat y = 1000 + 30 * (step + 1);
+        [f->document scrollPoint:NSMakePoint(0, y)];
+        /* (the scrollbar of GTK 3 has the window laid out while it shows the scroll: only the title counts here) */
+        for (int i = 0; i < 20; i++) {
+            f->inside->measured = f->beside->measured = 0;
+            pump();
+            if (f->beside->measured == 0) break;
+        }
+        ASSERT_EQ(f->beside->measured, 0);
+        f->inside->measured = 0;
+        NSRect shown = f->scroll.documentVisibleRect;
+        ASSERT_DOUBLE_EQ(shown.origin.y, y, 0.5);
+        /* at the top of what shows, and 5 points further down each time */
+        CGFloat from = 5 * step;
+        f->title.frame = NSMakeRect(0, flipped ? y + from : NSMaxY(shown) - 22 - from, 100, 22);
+        pump();
+        ASSERT_EQ(f->inside->measured, 0);
+        ASSERT_EQ(f->beside->measured, 0);
+        ASSERT_NEAR_RECT([f->title convertRect:f->title.bounds toView:f->document], f->title.frame);
+        int first, count;
+        title_rows(f, &first, &count);
+        ASSERT_EQ(first, (int)from);
+        ASSERT_EQ(count, 22);
+    }
+    [f->window close];
+}
+
+static void test_paint_view_moved_in_a_scroll_makes_no_layout_in_a_flipped_view(void) {
+    check_view_moved_in_a_scroll_makes_no_layout(YES);
+}
+
+static void test_paint_view_moved_in_a_scroll_makes_no_layout_in_a_view_which_is_not_flipped(void) {
+    check_view_moved_in_a_scroll_makes_no_layout(NO);
+}
+
+/* The view around a moved one is painted where the moved one was and is now, not as a whole (GTK 3; the other backends
+   paint the whole view) */
+static void test_paint_view_around_a_moved_one_is_painted_in_part(void) {
+#if !defined(CR_GTK) || CR_GTK != 3
+    SKIP_TEST("only GTK 3 paints a part of a widget");
+#else
+    CRStickyFixture *f = sticky_fixture(YES);
+    f->title.frame = NSMakeRect(0, 1010, 100, 22);
+    pump();
+    f->document->draws = 0;
+    f->title.frame = NSMakeRect(0, 1040, 100, 22);
+    pump();
+    ASSERT_TRUE(f->document->draws >= 1);
+    ASSERT_NEAR_RECT(f->document->lastDirty, NSMakeRect(0, 1010, 100, 52));
+    [f->window close];
+#endif
+}
+
+/* A frame which counts for others is laid out: a view tied to the moved one by a constraint follows it, the views in one
+   which gets another size keep to its edges, and a moved view stays where it is in the next layout */
+static void test_paint_view_moved_with_others_tied_to_it_is_laid_out(void) {
+    CRStickyFixture *f = sticky_fixture(YES);
+    NSView *follower = [[NSView alloc] init];
+    follower.translatesAutoresizingMaskIntoConstraints = NO;
+    [f->document addSubview:follower];
+    [follower.leadingAnchor constraintEqualToAnchor:f->title.trailingAnchor constant:4].active = YES;
+    [follower.topAnchor constraintEqualToAnchor:f->inside.bottomAnchor].active = YES;
+    [follower.widthAnchor constraintEqualToConstant:10].active = YES;
+    [follower.heightAnchor constraintEqualToConstant:12].active = YES;
+    pump();
+    f->title.frame = NSMakeRect(0, 1050, 60, 22);
+    pump();
+    ASSERT_NEAR_RECT(follower.frame, NSMakeRect(64, 20, 10, 12));
+    [follower removeFromSuperview];
+
+    NSView *part = [[NSView alloc] initWithFrame:NSMakeRect(50, 0, 10, 22)];
+    part.autoresizingMask = NSViewMinXMargin;
+    [f->title addSubview:part];
+    pump();
+    f->title.frame = NSMakeRect(20, 1060, 90, 22);
+    pump();
+    ASSERT_NEAR_RECT(part.frame, NSMakeRect(80, 0, 10, 22));
+    ASSERT_NEAR_RECT([part convertRect:part.bounds toView:f->document], NSMakeRect(100, 1060, 10, 22));
+    [part removeFromSuperview];
+    pump();
+
+    f->title.frame = NSMakeRect(0, 1035, 100, 22);
+    [f->window setContentSize:NSMakeSize(320, 220)];
+    pump();
+    ASSERT_NEAR_RECT(f->title.frame, NSMakeRect(0, 1035, 100, 22));
+    [f->document scrollPoint:NSMakePoint(0, 1000)];
+    pump();
+    int first, count;
+    title_rows(f, &first, &count);
+    ASSERT_EQ(first, 35);
+    ASSERT_EQ(count, 22);
+    [f->window close];
+}
+
 /* --- Autoreleased objects --- */
 
 static void test_paint_autoreleased_objects_go_with_the_paint(void) {
@@ -565,6 +749,10 @@ void run_paint_clip_tests(void) {
     RUN_TEST(test_paint_enlarged_scroll_view_shows_all_of_a_flipped_view);
     RUN_TEST(test_paint_enlarged_scroll_view_shows_all_of_a_view_which_is_not_flipped);
     RUN_TEST(test_paint_table_draws_the_rows_which_show);
+    RUN_TEST(test_paint_view_moved_in_a_scroll_makes_no_layout_in_a_flipped_view);
+    RUN_TEST(test_paint_view_moved_in_a_scroll_makes_no_layout_in_a_view_which_is_not_flipped);
+    RUN_TEST(test_paint_view_around_a_moved_one_is_painted_in_part);
+    RUN_TEST(test_paint_view_moved_with_others_tied_to_it_is_laid_out);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_paint);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_idle_block);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_timer);

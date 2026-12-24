@@ -41,7 +41,8 @@ extern BOOL _crb_view_height_depends_on_width(CRViewPeer peer);
 
 /* The smallest size the widget is to ask for, -1: its own */
 extern void _crb_view_set_size_request(CRViewPeer peer, int width, int height);
-/* Gives the widget its place in its parent view's widget. Nothing happens for a hidden one. */
+/* Gives the widget its place in its parent view's widget. Nothing happens for a hidden one. Also outside of a layout: what
+   it covered and covers now is painted again. */
 extern void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height);
 /* The size the widget asks for is to be measured again, and the widget placed again */
 extern void _crb_view_queue_layout(CRViewPeer peer);
