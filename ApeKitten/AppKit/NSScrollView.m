@@ -340,9 +340,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     if (self) {
         _clipView = [[NSClipView alloc] initWithFrame:frameRect];
         [_clipView _setSuperview:self];
-        _hasVerticalScroller = YES;
-        _hasHorizontalScroller = NO;
-        [self _syncPolicies];
+        [self _syncPolicies]; /* (as in AppKit it has no scrollers until the program asks for them) */
     }
     return self;
 }

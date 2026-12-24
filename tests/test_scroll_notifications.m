@@ -940,6 +940,83 @@ static void test_scroll_view_without_a_vertical_scroller_scrolls(void) {
     ASSERT_TRUE(wheeled > 0);
 }
 
+@interface CRNotifyRows : NSObject <NSTableViewDataSource>
+@end
+@implementation CRNotifyRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return 50;
+}
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    (void)tableView;
+    (void)column;
+    return [NSString stringWithFormat:@"row %ld", (long)row];
+}
+@end
+
+/* As in AppKit a new scroll view has no scrollers, the one of a scrollable text view has the vertical one. Without them a
+   document which constraints tie to the clip view, and a table, scroll up and down all the same, and do not make the
+   scroll view larger. */
+static void test_new_scroll_view_has_no_scrollers(void) {
+    [NSApplication sharedApplication];
+    NSScrollView *made = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    ASSERT_FALSE(made.hasVerticalScroller);
+    ASSERT_FALSE(made.hasHorizontalScroller);
+    ASSERT_FALSE([NSScrollView new].hasVerticalScroller);
+    ASSERT_TRUE([NSTextView scrollableTextView].hasVerticalScroller);
+    ASSERT_FALSE([NSTextView scrollableTextView].hasHorizontalScroller);
+
+    CRNotifyRows *rows = [[CRNotifyRows alloc] init];
+    for (int k = 0; k < 2; k++) {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 300)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSView *content = window.contentView;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+        scroll.translatesAutoresizingMaskIntoConstraints = NO;
+        NSView *document;
+        if (k == 0) {
+            document = [[CRNotifyFlipped alloc] initWithFrame:NSZeroRect];
+            document.translatesAutoresizingMaskIntoConstraints = NO;
+            scroll.documentView = document;
+            [NSLayoutConstraint activateConstraints:@[
+                [document.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
+                [document.trailingAnchor constraintEqualToAnchor:scroll.contentView.trailingAnchor],
+                [document.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
+                [document.heightAnchor constraintGreaterThanOrEqualToAnchor:scroll.contentView.heightAnchor],
+                [document.heightAnchor constraintGreaterThanOrEqualToConstant:1000],
+            ]];
+        } else {
+            NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+            NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+            column.width = 80;
+            [table addTableColumn:column];
+            table.headerView = nil;
+            table.rowHeight = 20;
+            table.intercellSpacing = NSMakeSize(0, 0);
+            table.dataSource = rows;
+            document = table;
+            scroll.documentView = document;
+        }
+        [content addSubview:scroll];
+        [NSLayoutConstraint activateConstraints:@[
+            [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+            [scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+            [scroll.topAnchor constraintEqualToAnchor:content.topAnchor],
+            [scroll.heightAnchor constraintEqualToConstant:100],
+        ]];
+        [window makeKeyAndOrderFront:nil];
+        pump(200);
+        ASSERT_DOUBLE_EQ(content.frame.size.height, 300, 0.5);
+        ASSERT_DOUBLE_EQ(scroll.contentSize.height, 100, 0.5);
+        ASSERT_TRUE(document.frame.size.height >= 999.5); /* (a table has margins above and below its rows) */
+        [document scrollPoint:NSMakePoint(0, 120)];
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 120, 0.5);
+        [window close];
+    }
+}
+
 /* A header which follows the scroll hears of every position, in the order it was scrolled to */
 static void test_header_follows_the_scroll(void) {
     CRScrollFixture f = make_fixture();
@@ -1250,6 +1327,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_fixed_window_shrinks_to_a_shorter_page);
     RUN_TEST(test_scroll_rect_to_visible);
     RUN_TEST(test_scroll_view_without_a_vertical_scroller_scrolls);
+    RUN_TEST(test_new_scroll_view_has_no_scrollers);
     RUN_TEST(test_header_follows_the_scroll);
     RUN_TEST(test_frame_change_notifications);
     RUN_TEST(test_scroll_view_frame_follows_the_window);

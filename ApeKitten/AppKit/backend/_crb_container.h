@@ -31,7 +31,8 @@ extern void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer _Nullable c
 /* The content (the one which is set) has its natural size on an axis, also when more shows; else it fills what shows, as
    new content does. atBottom: content which is lower than what shows is at the bottom, not at the top. */
 extern void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atBottom);
-/* A scroller which is allowed shows when the content does not fit */
+/* A scroller which is allowed shows when the content does not fit. Without a vertical one the content scrolls up and
+   down all the same. */
 extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical);
 /* Whether the toolkit scrolls to what gets the keyboard focus in the content (NO: the program does). For a toolkit which
    does that; new content starts with YES. */

@@ -79,8 +79,8 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
     (void)forSize;
     int min = CR_SCROLL_MINIMUM, nat = CR_SCROLL_MINIMUM;
-    /* a direction which does not scroll asks for what the content needs, as GTK does */
-    if (content && !(vertical ? allowV : allowH)) {
+    /* a direction which does not scroll asks for what the content needs, as GTK does (up and down it always scrolls) */
+    if (content && !vertical && !allowH) {
         _crb_view_measure((__bridge CRViewPeer)content, vertical, -1, &min, &nat);
         min += 2 * border;
         nat += 2 * border;
@@ -102,7 +102,7 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     viewport->width = innerW;
     viewport->height = innerH;
     if (content && (allowH || fitW) && !itself) _crb_view_measure(c, NO, -1, NULL, &cw);
-    if (content && (allowV || fitH) && !itself) {
+    if (content && !itself) {
         _crb_view_measure(c, YES, fitW || (allowH && cw > innerW) ? cw : innerW, NULL, &ch);
     }
     BOOL needV = allowV && ch > innerH;
@@ -121,12 +121,12 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     viewport->height = vh;
     /* the height for the width the content gets */
     if (content && fitW && !itself && (needV || needH)) _crb_view_measure(c, NO, -1, NULL, &cw);
-    if (content && !itself && ((allowV && needV) || (fitH && needH))) {
+    if (content && !itself && (needV || (fitH && needH))) {
         _crb_view_measure(c, YES, fitW || (allowH && cw > vw) ? cw : vw, NULL, &ch);
     }
     if (content) {
         content->width = fitW || (allowH && cw > vw) ? cw : vw;
-        content->height = fitH || (allowV && ch > vh) ? ch : vh;
+        content->height = fitH || ch > vh ? ch : vh;
     }
     int inset = barInset < vh ? barInset : vh;
     vbar->visible = needV;
@@ -271,7 +271,6 @@ static _CRWin32Scrollbar *_cr_new_bar(_CRWin32Scroll *owner, BOOL vertical) {
 CRViewPeer _crb_scroll_view_create(void) {
     _CRWin32Scroll *s = [[_CRWin32Scroll alloc] init];
     s->expands = YES;
-    s->allowV = YES;
     s->viewport = [[_CRWin32View alloc] init];
     _cr_adopt_part(s, s->viewport);
     s->vbar = _cr_new_bar(s, YES);
