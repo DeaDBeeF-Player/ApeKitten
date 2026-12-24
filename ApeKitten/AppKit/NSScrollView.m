@@ -8,6 +8,7 @@
 #import "_CRContainers.h"
 #import "_CRTables.h"
 #import "_CRViewLayout.h"
+#import "backend/_crb_app.h"
 #import <math.h>
 #import <objc/runtime.h>
 
@@ -244,6 +245,7 @@ void _CRScrollViewViewportChanged(NSView *view) {
     NSSize _clipSizeOfFrame;    /* what of us showed the document when it got its frame: its mask counts from there */
     BOOL _fitsWidth, _fitsHeight; /* the document has a size of its own, it does not fill what shows */
     BOOL _constraining;         /* scrolling to where the clip view wants to be (-constrainBoundsRect:) */
+    BOOL _constrainScheduled;   /* it is asked for the new size soon */
     BOOL _constrainedLast;      /* the last scroll by the user was changed to that */
     NSPoint _toldOrigin;        /* where such a clip view was when its observers were told last */
 }
@@ -628,8 +630,18 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     return !moved || !NSEqualPoints(now, before);
 }
 
-/* What shows has another size: the clip view may want to be elsewhere, which is no scrolling by the user */
+/* What shows has another size: the clip view may want to be elsewhere, which is no scrolling by the user. It is asked once
+   the layout is done: a toolkit may tell of the width before the height is known (GTK 3 does), and an origin which counts
+   from the bottom, chosen with the old height, would be another place with the new one. */
 - (void)_constrainNewSize {
+    if (_constrainScheduled || ![self _clipViewConstrains]) return;
+    _constrainScheduled = YES;
+    __weak NSScrollView *weakSelf = self;
+    _crb_app_perform_when_idle(^{ [weakSelf _constrainSizeNow]; });
+}
+
+- (void)_constrainSizeNow {
+    _constrainScheduled = NO;
     if (![self _constrainShown]) return;
     BOOL was = _programmaticScroll;
     _programmaticScroll = YES;
