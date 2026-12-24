@@ -571,6 +571,14 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     if (contentView && contentView == _contentView && contentView->_superview == _frameView) return;
     if (_contentView) {
         _CRViewDropFocus(self, _contentView);
+        if (_peer && _chromeBuilt) {
+            /* its peer goes first: told that it left, the view asks for its window */
+            BOOL wasChangingResponder = _changingFirstResponder, wasChangingChrome = _changingChrome;
+            _changingFirstResponder = _changingChrome = YES;
+            _crb_window_set_content(_peer, NULL);
+            _changingFirstResponder = wasChangingResponder;
+            _changingChrome = wasChangingChrome;
+        }
         if (_contentView.superview == _frameView) {
             [_contentView _setSuperview:nil];
         }
