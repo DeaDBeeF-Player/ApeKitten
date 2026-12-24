@@ -13,6 +13,7 @@
 #import "test_harness.h"
 #import <objc/runtime.h>
 #include <math.h>
+#include <time.h>
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include <signal.h>
 #include <sys/wait.h>
@@ -20,6 +21,7 @@
 #endif
 #ifndef __APPLE__
 #import "../ApeKitten/AppKit/_CRView.h"
+#import "../ApeKitten/AppKit/_CRViewLayout.h"
 #endif
 #ifdef _WIN32
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -1063,6 +1065,46 @@ static void test_masks_share_the_change_in_proportion(void) {
     ASSERT_FRAME(both, 0, 20, 30, 40);
     ASSERT_FRAME(one, -70, 20, 30, 40);
 }
+
+#ifndef __APPLE__
+/* The least time, of 5 times, for the layout of 200 views in one, placed by masks or by constraints */
+static double layout_time(BOOL masks) {
+    NSView *root = plain(800, 600);
+    for (int i = 0; i < 200; i++) {
+        NSRect frame = NSMakeRect(i % 20 * 40, i / 20 * 25, 38, 22);
+        NSView *view = [[NSView alloc] initWithFrame:frame];
+        [root addSubview:view];
+        if (masks) {
+            view.autoresizingMask = i % 2 ? NSViewWidthSizable : NSViewMinXMargin | NSViewMinYMargin;
+            continue;
+        }
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [NSLayoutConstraint activateConstraints:@[
+            [view.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:frame.origin.x],
+            [view.topAnchor constraintEqualToAnchor:root.topAnchor constant:frame.origin.y],
+            [view.widthAnchor constraintEqualToConstant:38],
+            [view.heightAnchor constraintEqualToConstant:22],
+        ]];
+    }
+    double least = 0;
+    for (int i = 0; i < 5; i++) {
+        struct timespec from, to;
+        clock_gettime(CLOCK_MONOTONIC, &from);
+        _CRViewLayoutAllocate(root, [root _peer], 800 + i, 600 + i);
+        clock_gettime(CLOCK_MONOTONIC, &to);
+        double ms = (double)(to.tv_sec - from.tv_sec) * 1e3 + (double)(to.tv_nsec - from.tv_nsec) / 1e6;
+        if (i == 0 || ms < least) least = ms;
+    }
+    return least;
+}
+
+/* Masks take about as long as constraints (once ten times as long). The limit leaves room for a busy computer. */
+static void test_masks_are_as_fast_as_constraints(void) {
+    double masks = layout_time(YES), constraints = layout_time(NO);
+    if (masks > 5 * constraints) printf("masks %.2f ms, constraints %.2f ms\n", masks, constraints);
+    ASSERT_TRUE(masks <= 5 * constraints);
+}
+#endif
 
 /* A view which goes from one superview to another keeps the frame it has at that time, not the one it had before its old
    superview was resized; what is in it keeps its frame as well */
@@ -3717,6 +3759,9 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_bounds_follow_the_frame_at_once);
     RUN_TEST(test_autoresizing_applies_once_to_a_set_frame);
     RUN_TEST(test_masks_share_the_change_in_proportion);
+#ifndef __APPLE__
+    RUN_TEST(test_masks_are_as_fast_as_constraints);
+#endif
     RUN_TEST(test_moved_view_keeps_its_frame);
     RUN_TEST(test_hidden_views_have_their_frame);
     RUN_TEST(test_hidden_views_keep_their_room);

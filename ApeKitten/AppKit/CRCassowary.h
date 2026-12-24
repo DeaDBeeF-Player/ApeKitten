@@ -102,6 +102,11 @@ typedef struct {
     cr_cell_t *cells;
     int count;
     int cap;
+    /* Only the rows of the objective, which get a cell for almost every soft constraint, have an index: the place of
+       each symbol's cell, counted from 1, 0 for a symbol without one. In the other rows, which are short, a cell is
+       looked for (index NULL). */
+    int *index;
+    uint32_t index_cap;
 } cr_row_t;
 
 typedef struct {
@@ -165,9 +170,46 @@ static cr_row_t *cr_row_new(double constant) {
 static void cr_row_free(cr_row_t *r) {
     if (!r) return;
     free(r->cells);
+    free(r->index);
     free(r);
 }
 
+/* Makes room for the symbol in the row's index. Without memory for it the row goes on without an index. */
+static void cr_row_index_reserve(cr_row_t *r, uint32_t sym) {
+    if (sym < r->index_cap) return;
+    uint32_t ncap = r->index_cap ? r->index_cap * 2 : 64;
+    if (ncap <= sym) ncap = sym + 1;
+    int *ni = (int *)realloc(r->index, (size_t)ncap * sizeof(int));
+    if (!ni) {
+        free(r->index);
+        r->index = NULL;
+        r->index_cap = 0;
+        return;
+    }
+    memset(ni + r->index_cap, 0, (size_t)(ncap - r->index_cap) * sizeof(int));
+    r->index = ni;
+    r->index_cap = ncap;
+}
+
+/* The place of the symbol's cell in the row, -1 if there is none */
+static inline int cr_row_find(const cr_row_t *r, uint32_t sym) {
+    if (r->index) return sym < r->index_cap ? r->index[sym] - 1 : -1;
+    for (int i = 0; i < r->count; i++) {
+        if (r->cells[i].sym == sym) return i;
+    }
+    return -1;
+}
+
+/* Takes a cell out of the row: the last one gets its place */
+static inline void cr_row_drop(cr_row_t *r, int i) {
+    if (r->index) {
+        r->index[r->cells[r->count - 1].sym] = i + 1;
+        r->index[r->cells[i].sym] = 0;
+    }
+    r->cells[i] = r->cells[--r->count];
+}
+
+/* (the copy has no index) */
 static cr_row_t *cr_row_clone(const cr_row_t *src) {
     cr_row_t *r = cr_row_new(src->constant);
     if (!r) return NULL;
@@ -186,24 +228,21 @@ static cr_row_t *cr_row_clone(const cr_row_t *src) {
 
 static double cr_row_coeff(const cr_row_t *r, uint32_t sym) {
     if (!r) return 0.0;
-    for (int i = 0; i < r->count; i++) {
-        if (r->cells[i].sym == sym) return r->cells[i].coeff;
-    }
-    return 0.0;
+    int i = cr_row_find(r, sym);
+    return i >= 0 ? r->cells[i].coeff : 0.0;
 }
 
 static void cr_row_add_cell(cr_row_t *r, uint32_t sym, double coeff) {
     if (cr_near_zero(coeff)) return;
-    for (int i = 0; i < r->count; i++) {
-        if (r->cells[i].sym == sym) {
-            double nv = r->cells[i].coeff + coeff;
-            if (cr_near_zero(nv)) {
-                r->cells[i] = r->cells[--r->count];
-            } else {
-                r->cells[i].coeff = nv;
-            }
-            return;
+    int i = cr_row_find(r, sym);
+    if (i >= 0) {
+        double nv = r->cells[i].coeff + coeff;
+        if (cr_near_zero(nv)) {
+            cr_row_drop(r, i);
+        } else {
+            r->cells[i].coeff = nv;
         }
+        return;
     }
     if (r->count == r->cap) {
         int ncap = r->cap ? r->cap * 2 : 8;
@@ -215,16 +254,14 @@ static void cr_row_add_cell(cr_row_t *r, uint32_t sym, double coeff) {
     r->cells[r->count].sym = sym;
     r->cells[r->count].coeff = coeff;
     r->count++;
+    if (r->index) cr_row_index_reserve(r, sym);
+    if (r->index) r->index[sym] = r->count;
 }
 
 static void cr_row_remove_cell(cr_row_t *r, uint32_t sym) {
     if (!r) return;
-    for (int i = 0; i < r->count; i++) {
-        if (r->cells[i].sym == sym) {
-            r->cells[i] = r->cells[--r->count];
-            return;
-        }
-    }
+    int i = cr_row_find(r, sym);
+    if (i >= 0) cr_row_drop(r, i);
 }
 
 static void cr_row_negate(cr_row_t *r) {
@@ -243,12 +280,10 @@ static void cr_row_add_row(cr_row_t *dst, const cr_row_t *src, double mult) {
 
 static void cr_row_solve_for(cr_row_t *r, uint32_t sym) {
     double coeff = 0.0;
-    for (int i = 0; i < r->count; i++) {
-        if (r->cells[i].sym == sym) {
-            coeff = r->cells[i].coeff;
-            r->cells[i] = r->cells[--r->count];
-            break;
-        }
+    int at = cr_row_find(r, sym);
+    if (at >= 0) {
+        coeff = r->cells[at].coeff;
+        cr_row_drop(r, at);
     }
     if (cr_near_zero(coeff)) return;
     double inv = -1.0 / coeff;
@@ -263,15 +298,16 @@ static void cr_row_solve_for_pair(cr_row_t *r, uint32_t lhs, uint32_t rhs) {
     cr_row_solve_for(r, rhs);
 }
 
-static void cr_row_substitute(cr_row_t *r, uint32_t sym, const cr_row_t *other) {
-    for (int i = 0; i < r->count; i++) {
-        if (r->cells[i].sym == sym) {
-            double coeff = r->cells[i].coeff;
-            r->cells[i] = r->cells[--r->count];
-            cr_row_add_row(r, other, coeff);
-            return;
-        }
-    }
+static void cr_row_replace_cell(cr_row_t *r, int i, const cr_row_t *other) {
+    double coeff = r->cells[i].coeff;
+    cr_row_drop(r, i);
+    cr_row_add_row(r, other, coeff);
+}
+
+/* (inline: it is called for every row, and most do not have the symbol) */
+static inline void cr_row_substitute(cr_row_t *r, uint32_t sym, const cr_row_t *other) {
+    int i = cr_row_find(r, sym);
+    if (i >= 0) cr_row_replace_cell(r, i, other);
 }
 
 /* --- Solver internals --- */
@@ -293,6 +329,7 @@ static cr_row_t *cr_level(cr_solver_t *s, double priority) {
     }
     cr_row_t *row = cr_row_new(0.0);
     if (!row) return NULL;
+    cr_row_index_reserve(row, s->sym_count);
     memmove(s->objective + at + 1, s->objective + at, (size_t)(s->level_count - at) * sizeof(cr_row_t *));
     memmove(s->priorities + at + 1, s->priorities + at, (size_t)(s->level_count - at) * sizeof(double));
     s->objective[at] = row;
