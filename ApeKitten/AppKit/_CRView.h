@@ -30,8 +30,8 @@
     __weak NSWindow *_hostWindow;
     BOOL _keptInToolbar; /* the toolbar is built again: the view is not told of the moves meanwhile */
     BOOL _wantsLayer;
-    CALayer *_layer;
     BOOL _layerIsSet; /* _layer is one the program set, not the view's own (makeBackingLayer) */
+    CALayer *_layer;
     NSArray<NSPasteboardType> *_registeredDraggedTypes;
     /* For a backend which makes its drags from offsets to the point of the press */
     double _dragStartX;
