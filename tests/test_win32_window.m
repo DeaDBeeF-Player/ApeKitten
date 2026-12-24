@@ -569,6 +569,55 @@ static void test_mouse_motion_wheel_and_cursor(void) {
     ASSERT_DOUBLE_EQ(child->scrollX, -1, 0.01); /* to the right: negative */
 }
 
+static HWND g_under;
+static HWND window_under_pointer(void) { return g_under; }
+
+/* A native control is a window of its own, which gets the motion over it: the pointer is still in the areas around it */
+static void test_mouse_tracking_goes_on_over_a_native_control(void) {
+    CRTestView *content, *child;
+    NSWindow *window = window_with_child(&content, &child);
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(100, 10, 80, 24)];
+    [content addSubview:field];
+    [window orderFront:nil];
+    pump();
+    HWND top = _cr_win32_window_hwnd(window);
+    HWND native = _cr_win32_view([field _peer])->hwnd;
+    ASSERT_TRUE(native != NULL && IsChild(top, native));
+    _cr_win32_window_under_pointer = window_under_pointer;
+    [content->log removeAllObjects];
+    [child->log removeAllObjects];
+
+    /* onto the control: the window hears that the pointer left it */
+    g_under = top;
+    SendMessageW(top, WM_MOUSEMOVE, 0, at(window, 30, 20));
+    ASSERT_EQ(count_of(content, @"entered"), 1);
+    ASSERT_EQ(count_of(child, @"entered"), 1);
+    g_under = native;
+    SendMessageW(top, WM_MOUSELEAVE, 0, 0);
+    ASSERT_EQ(count_of(content, @"exited"), 0);
+    int moved = count_of(content, @"moved");
+    SendMessageW(native, WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
+    ASSERT_EQ(count_of(content, @"exited"), 0);
+    ASSERT_EQ(count_of(content, @"moved"), moved + 1);
+    ASSERT_EQ(count_of(child, @"exited"), 1);
+    ASSERT_DOUBLE_EQ(content->lastPoint.x, 100 + 10 / window.backingScaleFactor, 3);
+
+    /* back to the window, and from the control out of it */
+    g_under = top;
+    SendMessageW(native, WM_MOUSELEAVE, 0, 0);
+    SendMessageW(top, WM_MOUSEMOVE, 0, at(window, 90, 80));
+    ASSERT_EQ(count_of(content, @"entered"), 1);
+    ASSERT_EQ(count_of(content, @"exited"), 0);
+    g_under = native;
+    SendMessageW(top, WM_MOUSELEAVE, 0, 0);
+    SendMessageW(native, WM_MOUSEMOVE, 0, MAKELPARAM(12, 10));
+    g_under = NULL;
+    SendMessageW(native, WM_MOUSELEAVE, 0, 0);
+    ASSERT_EQ(count_of(content, @"exited"), 1);
+    _cr_win32_window_under_pointer = NULL;
+    [window close];
+}
+
 /* The text of the window's tool tip, "" for none */
 static NSString *window_tip_text(_CRWin32Window *peer) {
     if (!peer->tipControl) return @"";
@@ -945,6 +994,7 @@ void run_win32_window_tests(void) {
     RUN_TEST(test_mouse_clicks_and_drags);
     RUN_TEST(test_mouse_tracking_loop);
     RUN_TEST(test_mouse_motion_wheel_and_cursor);
+    RUN_TEST(test_mouse_tracking_goes_on_over_a_native_control);
     RUN_TEST(test_tool_tips);
     RUN_TEST(test_keys);
     RUN_TEST(test_menu_key_equivalent);

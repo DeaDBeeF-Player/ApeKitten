@@ -29,6 +29,8 @@ extern void _crb_app_modal_end(void);
 extern BOOL _crb_app_modal_wait(void);
 /* Makes _crb_app_modal_wait return */
 extern void _crb_app_modal_wake(void);
+/* A window of the program is the active one of the desktop: also a panel of the toolkit or a popover, which are no NSWindow */
+extern BOOL _crb_app_is_active(void);
 /* Calls the block from the event loop, once, when the events before it have been handled */
 extern void _crb_app_perform_when_idle(void (^_Nonnull block)(void));
 /* The standard About panel, with the options of -orderFrontStandardAboutPanelWithOptions: ("ApplicationIcon", an

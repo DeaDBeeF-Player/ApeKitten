@@ -50,6 +50,10 @@ BOOL g_cr_mouse_unhandled = NO;
     NSResponder *next = self.nextResponder;
     if (next) [next mouseExited:event];
 }
+- (void)cursorUpdate:(NSEvent *)event {
+    NSResponder *next = self.nextResponder;
+    if (next) [next cursorUpdate:event];
+}
 - (void)rightMouseDown:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
     if (next) [next rightMouseDown:event];

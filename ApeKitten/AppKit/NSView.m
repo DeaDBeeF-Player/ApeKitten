@@ -592,13 +592,17 @@ static BOOL _cr_convert_between(NSView *from, BOOL fromFlipped, NSView *to, BOOL
         _cr_tracking_view_add(self);
         /* as in AppKit the first event of an area which is added under the pointer is that the pointer leaves it: a view
            which replaces its area while the pointer is there is told of the end */
-        ((NSTrackingArea *)trackingArea)->_pointerInside = _CRTrackingAreaHasPointer(self, trackingArea);
+        NSTrackingArea *area = trackingArea;
+        area->_pointerInside = _CRTrackingAreaHasPointer(self, area);
+        area->_assumedInside = !area->_pointerInside && (area.options & NSTrackingAssumeInside);
     }
 }
 - (void)removeTrackingArea:(id)trackingArea {
     if ([_trackingAreas containsObject:trackingArea]) {
-        ((NSTrackingArea *)trackingArea)->_pointerInside = NO;
-        [_trackingAreas removeObject:trackingArea];
+        NSTrackingArea *area = trackingArea;
+        area->_pointerInside = area->_assumedInside = area->_cursorAsked = NO;
+        area->_cursor = nil;
+        [_trackingAreas removeObject:area];
     }
 }
 - (void)updateTrackingAreas {}
@@ -636,6 +640,7 @@ static BOOL _cr_mouse_in_rect(NSPoint p, NSRect r, BOOL flipped) {
     NSPoint local = [self convertPoint:point fromView:nil];
     NSMutableArray *areas = [NSMutableArray array];
     for (NSTrackingArea *area in _trackingAreas) {
+        if (!_CRTrackingAreaIsActive(self, area)) continue;
         if ((area.options & NSTrackingInVisibleRect) || _cr_mouse_in_rect(local, area.rect, self.isFlipped)) {
             [areas addObject:area];
         }
@@ -723,14 +728,27 @@ NSArray<NSView *> *_CRTrackingViews(void) {
     }
 }
 
+/* As in AppKit the view's cursor rects decide where there are any, else the next responder is asked */
+- (void)cursorUpdate:(NSEvent *)event {
+    NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
+    for (_CRCursorRect *entry in [self _currentCursorRects]) {
+        if (NSPointInRect(local, entry->rect)) return;
+    }
+    [super cursorUpdate:event];
+}
+
 /* The cursor of the topmost rect at a point given in the superview's coordinates (as for -hitTest:): the subviews, last
-   (topmost) first, then the view's own rects, the one added last first */
+   (topmost) first, then the cursor which was set in -cursorUpdate: for an area of the view the pointer is in, then the
+   view's own rects, the one added last first */
 - (NSCursor *)_cursorAtPoint:(NSPoint)point {
     NSPoint local;
     if (![self _getLocalPoint:&local fromSuperviewPoint:point]) return nil;
     for (NSInteger i = (NSInteger)_subviews.count - 1; i >= 0; i--) {
         NSCursor *cursor = [_subviews[(NSUInteger)i] _cursorAtPoint:local];
         if (cursor) return cursor;
+    }
+    for (NSTrackingArea *area in _trackingAreas.reverseObjectEnumerator) {
+        if (area->_pointerInside && area->_cursor) return area->_cursor;
     }
     NSArray *rects = [self _currentCursorRects];
     for (NSInteger i = (NSInteger)rects.count - 1; i >= 0; i--) {

@@ -22,6 +22,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #endif
 #ifndef __APPLE__
 #import "../ApeKitten/AppKit/_CREvents.h"
+#import "../ApeKitten/AppKit/_CRWindow.h"
 #endif
 
 #define ASSERT_FALSE(cond) ASSERT_TRUE(!(cond))
@@ -472,6 +473,201 @@ static void test_tracking_areas_are_updated_with_the_view(void) {
     ASSERT_STR_EQ(told_at(window, log, 250, 50), "v out bounds");
     [view updateTrackingAreas];
     ASSERT_STR_EQ(told_at(window, log, 251, 50), "");
+    [window close];
+}
+
+/* A window which is the key one when the test says so */
+@interface CRKeyWindow : NSWindow {
+@public
+    BOOL key;
+}
+@end
+@implementation CRKeyWindow
+- (BOOL)isKeyWindow { return key; }
+@end
+
+static CRKeyWindow *key_window(void) {
+    [NSApplication sharedApplication];
+    CRKeyWindow *window = [[CRKeyWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                         styleMask:NSWindowStyleMaskTitled
+                                                           backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window->key = YES;
+    return window;
+}
+
+static void track_when(NSView *view, NSString *name, NSRect rect, NSTrackingAreaOptions options) {
+    [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:rect options:options owner:view
+                                                      userInfo:@{ @"name" : name }]];
+}
+
+/* The NSTrackingActive... options: an area which does not count has no pointer in it */
+static void test_tracking_areas_count_while_they_are_active(void) {
+    CRKeyWindow *window = key_window();
+    NSMutableArray *log = [NSMutableArray array];
+    CRTrackedView *view = tracked_view(@"v", NSMakeRect(0, 0, 100, 100), window.contentView, log);
+    track_when(view, @"always", view.bounds, NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways);
+    track_when(view, @"app", view.bounds, NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp);
+    track_when(view, @"key", view.bounds, NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow);
+    track_when(view, @"first", view.bounds, NSTrackingMouseEnteredAndExited | NSTrackingActiveWhenFirstResponder);
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+    [window makeFirstResponder:nil];
+
+    _CRTrackingAppActive = 0;
+    window->key = NO;
+    ASSERT_STR_EQ(told_at(window, log, 150, 50), "");
+    ASSERT_STR_EQ(told_at(window, log, 50, 50), "v in always");
+    _CRTrackingAppActive = 1;
+    ASSERT_STR_EQ(told_at(window, log, 51, 50), "v in app");
+    window->key = YES;
+    ASSERT_STR_EQ(told_at(window, log, 52, 50), "v in key");
+    [window makeFirstResponder:view];
+    ASSERT_STR_EQ(told_at(window, log, 53, 50), "v in first");
+    _CRTrackingAppActive = 0;
+    window->key = NO;
+    ASSERT_STR_EQ(told_at(window, log, 54, 50), "v out app, v out key");
+    ASSERT_STR_EQ(told_at(window, log, 150, 50), "v out always, v out first");
+    _CRTrackingAppActive = -1;
+    [window close];
+}
+
+/* A view which sets a cursor when it is asked for one, or leaves it to the next responder */
+@interface CRCursorAreaView : NSView {
+@public
+    NSCursor *cursor, *rectCursor;
+    int asked;
+    NSEventType type;
+}
+@end
+@implementation CRCursorAreaView
+- (void)cursorUpdate:(NSEvent *)event {
+    asked++;
+    type = event.type;
+    if (cursor) [cursor set];
+    else [super cursorUpdate:event];
+}
+- (void)resetCursorRects {
+    if (rectCursor) [self addCursorRect:self.bounds cursor:rectCursor];
+}
+@end
+
+static CRCursorAreaView *cursor_view(NSRect frame, NSView *superview, NSCursor *cursor, NSTrackingAreaOptions when) {
+    CRCursorAreaView *view = [[CRCursorAreaView alloc] initWithFrame:frame];
+    view->cursor = cursor;
+    [superview addSubview:view];
+    if (when) track_when(view, @"cursor", NSZeroRect, NSTrackingCursorUpdate | NSTrackingInVisibleRect | when);
+    return view;
+}
+
+/* The cursor of a point after the pointer went there ("-": none is asked for) */
+static const char *cursor_at(NSWindow *window, double x, double y) {
+    NSPoint point = NSMakePoint(x, y);
+    NSUInteger serial = _CRCursorSetSerial;
+    _CRViewMouseMoved([window.contentView hitTest:point], point);
+    if (serial != _CRCursorSetSerial) return "set by the motion";
+    NSCursor *cursor = [window _cursorRectCursorAtPoint:point];
+    return cursor ? [cursor _cursorName] : "-";
+}
+
+static void test_tracking_areas_ask_for_the_cursor(void) {
+    CRKeyWindow *window = key_window();
+    NSView *root = window.contentView;
+    _CRTrackingAppActive = 1;
+    CRCursorAreaView *outer = cursor_view(NSMakeRect(0, 0, 200, 200), root, [NSCursor pointingHandCursor],
+                                          NSTrackingActiveInKeyWindow);
+    CRCursorAreaView *inner = cursor_view(NSMakeRect(20, 20, 40, 40), outer, [NSCursor crosshairCursor],
+                                          NSTrackingActiveInActiveApp);
+    CRCursorAreaView *silent = cursor_view(NSMakeRect(80, 20, 40, 40), outer, nil, NSTrackingActiveInActiveApp);
+    CRCursorAreaView *rects = cursor_view(NSMakeRect(140, 20, 40, 40), outer, nil, NSTrackingActiveInActiveApp);
+    rects->rectCursor = [NSCursor IBeamCursor];
+    CRCursorAreaView *always = cursor_view(NSMakeRect(220, 20, 40, 40), root, [NSCursor crosshairCursor],
+                                           NSTrackingActiveAlways);
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+
+    ASSERT_STR_EQ(cursor_at(window, 300, 250), "-");
+    ASSERT_EQ(outer->asked, 0);
+    /* asked once, and the cursor stays while the pointer is in the area */
+    ASSERT_STR_EQ(cursor_at(window, 10, 10), "pointer");
+    ASSERT_EQ(outer->type, NSEventTypeCursorUpdate);
+    ASSERT_STR_EQ(cursor_at(window, 11, 10), "pointer");
+    ASSERT_EQ(outer->asked, 1);
+    /* that of the inner view, and the outer one's again behind it */
+    ASSERT_STR_EQ(cursor_at(window, 30, 30), "crosshair");
+    ASSERT_STR_EQ(cursor_at(window, 10, 10), "pointer");
+    ASSERT_EQ(inner->asked, 1);
+    ASSERT_EQ(outer->asked, 1);
+    /* a view which does not answer: the next responder is asked, a cursor rect decides by itself */
+    ASSERT_STR_EQ(cursor_at(window, 90, 30), "pointer");
+    ASSERT_EQ(silent->asked, 1);
+    ASSERT_EQ(outer->asked, 2);
+    ASSERT_STR_EQ(cursor_at(window, 150, 30), "text");
+    ASSERT_EQ(rects->asked, 1);
+    ASSERT_EQ(outer->asked, 2);
+    /* gone, with the area; not supported with NSTrackingActiveAlways */
+    ASSERT_STR_EQ(cursor_at(window, 300, 250), "-");
+    ASSERT_STR_EQ(cursor_at(window, 230, 30), "-");
+    ASSERT_EQ(always->asked, 0);
+    /* an area which stops to count loses its cursor, and asks again later */
+    ASSERT_STR_EQ(cursor_at(window, 10, 10), "pointer");
+    window->key = NO;
+    ASSERT_STR_EQ(cursor_at(window, 11, 10), "-");
+    window->key = YES;
+    ASSERT_STR_EQ(cursor_at(window, 12, 10), "pointer");
+    [outer removeTrackingArea:outer.trackingAreas[0]];
+    ASSERT_STR_EQ(cursor_at(window, 13, 10), "-");
+    _CRTrackingAppActive = -1;
+    [[NSCursor arrowCursor] set];
+    [window close];
+}
+
+/* With a button down an area hears that the pointer leaves; that it comes only with NSTrackingEnabledDuringMouseDrag, else
+   after the release */
+static void test_tracking_areas_while_the_mouse_is_dragged(void) {
+    NSWindow *window = tracking_window();
+    NSView *root = window.contentView;
+    NSMutableArray *log = [NSMutableArray array];
+    CRTrackedView *from = tracked_view(@"from", NSMakeRect(0, 0, 100, 100), root, log);
+    CRTrackedView *to = tracked_view(@"to", NSMakeRect(200, 0, 100, 100), root, log);
+    track(from, @"all", from.bounds, NSTrackingMouseEnteredAndExited);
+    track(to, @"later", to.bounds, NSTrackingMouseEnteredAndExited);
+    track(to, @"at once", to.bounds, NSTrackingMouseEnteredAndExited | NSTrackingEnabledDuringMouseDrag);
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+#define LOGGED [[log componentsJoinedByString:@", "] UTF8String]
+    ASSERT_STR_EQ(told_at(window, log, 50, 50), "from in all");
+    [log removeAllObjects];
+    _CRViewMouseDown(from, 1, 1, 0, NSMakePoint(50, 50));
+    _CRViewMouseDragged(from, 0, NSMakePoint(60, 50), 10, 0);
+    ASSERT_STR_EQ(LOGGED, "");
+    _CRViewMouseDragged(from, 0, NSMakePoint(150, 50), 90, 0);
+    ASSERT_STR_EQ(LOGGED, "from out all");
+    [log removeAllObjects];
+    _CRViewMouseDragged(from, 0, NSMakePoint(250, 50), 100, 0);
+    ASSERT_STR_EQ(LOGGED, "to in at once");
+    [log removeAllObjects];
+    _CRViewMouseUp(from, 1, 1, 0, NSMakePoint(250, 50));
+    ASSERT_STR_EQ(LOGGED, "to in later");
+#undef LOGGED
+    ASSERT_STR_EQ(told_at(window, log, 251, 50), "");
+    ASSERT_STR_EQ(told_at(window, log, 350, 50), "to out later, to out at once");
+    [window close];
+}
+
+/* NSTrackingAssumeInside: the first event is that the pointer leaves, also when it was not there */
+static void test_tracking_area_which_assumes_the_pointer_inside(void) {
+    NSWindow *window = tracking_window();
+    NSMutableArray *log = [NSMutableArray array];
+    CRTrackedView *view = tracked_view(@"v", NSMakeRect(0, 0, 100, 100), window.contentView, log);
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+    told_at(window, log, 150, 50);
+    track(view, @"area", view.bounds, NSTrackingMouseEnteredAndExited | NSTrackingAssumeInside);
+    ASSERT_STR_EQ(told_at(window, log, 151, 50), "");
+    ASSERT_STR_EQ(told_at(window, log, 50, 50), "");
+    ASSERT_STR_EQ(told_at(window, log, 150, 50), "v out area");
+    ASSERT_STR_EQ(told_at(window, log, 50, 50), "v in area");
     [window close];
 }
 #endif
@@ -989,6 +1185,10 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_tracking_areas_count_for_their_rect);
     RUN_TEST(test_tracking_areas_in_a_scroll_view);
     RUN_TEST(test_tracking_areas_are_updated_with_the_view);
+    RUN_TEST(test_tracking_areas_count_while_they_are_active);
+    RUN_TEST(test_tracking_areas_ask_for_the_cursor);
+    RUN_TEST(test_tracking_areas_while_the_mouse_is_dragged);
+    RUN_TEST(test_tracking_area_which_assumes_the_pointer_inside);
 #endif
     RUN_TEST(test_window_tells_of_its_size);
     RUN_TEST(test_fixed_window_shrinks_to_a_shorter_page);

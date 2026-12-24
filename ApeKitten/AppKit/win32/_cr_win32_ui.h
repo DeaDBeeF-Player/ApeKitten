@@ -215,6 +215,16 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
    which a press there would reach */
 NSPoint _cr_win32_input_window_point(_CRWin32Window *w, int px, int py);
 NSView *_cr_win32_input_view_at(_CRWin32Window *w, int px, int py, _CRWin32View *__strong *peer);
+/* The pointer moved over a native control of the window, or left it (hwnd: the control's window; lparam: of the message).
+   The control has the messages, but the tracking areas of the views around it go on there. */
+void _cr_win32_input_native_motion(_CRWin32Window *w, HWND hwnd, WPARAM wparam, LPARAM lparam);
+void _cr_win32_input_native_leave(_CRWin32Window *w);
+/* A native control with a peer has this window */
+BOOL _cr_win32_native_is_peer(HWND hwnd);
+/* NULL: the system's answer. The tests set one, as they cannot move the pointer: the window whose client area it is
+   over, NULL for none. */
+typedef HWND (*_CRWin32WindowUnderPointer)(void);
+extern _CRWin32WindowUnderPointer _cr_win32_window_under_pointer;
 /* A drag session takes the press which is going on: its view gets no release, as in AppKit */
 void _cr_win32_input_take_press(_CRWin32Window *w);
 /* The tool tip of a native control (a peer with an hwnd) follows the peer's toolTip */

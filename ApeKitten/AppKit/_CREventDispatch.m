@@ -9,6 +9,7 @@
  */
 
 #import "_CREvents.h"
+#import "_CRWindow.h"
 #import <objc/runtime.h>
 #import <stdlib.h>
 #import <stdio.h>
@@ -232,6 +233,10 @@ BOOL _CRViewAnswersSecondaryClick(NSView *view) {
            _cr_view_overrides(view, @selector(rightMouseDown:));
 }
 
+static BOOL g_dragged; /* the pointer moved since the button went down */
+static void _cr_tracking_dragged(NSView *root, NSPoint point);
+static void _cr_tracking_update(NSView *root, NSPoint point, NSEvent *moved);
+
 void _CRViewMouseUp(NSView *view, unsigned btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
     NSEvent *ev = [[NSEvent alloc] init];
     _CRPressedButtonsMask &= ~_cr_button_bit(btn);
@@ -260,6 +265,9 @@ void _CRViewMouseUp(NSView *view, unsigned btn, int nPress, NSEventModifierFlags
         [view mouseUp:ev];
         _CRSetCurrentEvent(prevEvent);
     }
+    /* the areas the pointer was dragged into */
+    if (g_dragged && view.window) _cr_tracking_update(_CRTrackingRoot(view), point, nil);
+    g_dragged = NO;
 }
 
 void _CRViewPrimaryDragEnded(NSView *view, NSPoint point) {
@@ -290,6 +298,8 @@ void _CRViewMouseDraggedButton(NSView *view, unsigned btn, NSEventModifierFlags 
     if (btn == CRButtonPrimary) {
         if (_cr_queue_if_tracking(ev)) return;
     }
+    g_dragged = YES;
+    _cr_tracking_dragged(_CRTrackingRoot(view), point);
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     if (btn == CRButtonSecondary) [view rightMouseDragged:ev];
     else if (btn == CRButtonPrimary) [view mouseDragged:ev];
@@ -305,8 +315,58 @@ void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point
    As in AppKit they are rects in the window and have nothing to do with which view a click there would hit: a view
    behind another one has the pointer in its areas too. */
 
+int _CRTrackingAppActive = -1;
+
+/* Whether the area counts now (NSTrackingActive...). Where no window of the program has ever been the active one, there is
+   nothing which says so (a display without a window manager): all areas count. */
+BOOL _CRTrackingAreaIsActive(NSView *view, NSTrackingArea *area) {
+    static BOOL wasActive;
+    NSTrackingAreaOptions options = area.options;
+    if (options & NSTrackingActiveAlways) return YES;
+    NSWindow *window = view.window;
+    if ((options & NSTrackingActiveWhenFirstResponder) && window && window.firstResponder == view) return YES;
+    if (!(options & (NSTrackingActiveInActiveApp | NSTrackingActiveInKeyWindow))) {
+        /* (AppKit refuses an area which does not say when it is active) */
+        return !(options & NSTrackingActiveWhenFirstResponder);
+    }
+    BOOL active = _CRTrackingAppActive < 0 ? _crb_app_is_active() : _CRTrackingAppActive != 0;
+    if (active) wasActive = YES;
+    else if (!wasActive && _CRTrackingAppActive < 0) return YES;
+    if (options & NSTrackingActiveInActiveApp) return active;
+    return active && window.isKeyWindow;
+}
+
+/* The pointer came into the area: its owner says which cursor it has there. It stays until the pointer leaves the area,
+   except over views within which have a cursor of their own (-[NSView _cursorAtPoint:]). */
+static void _cr_tracking_cursor(NSTrackingArea *area, NSWindow *window, NSPoint point) {
+    /* (AppKit does not support it for areas which are always active) */
+    if (area->_cursorAsked || !(area.options & NSTrackingCursorUpdate) || (area.options & NSTrackingActiveAlways)) return;
+    area->_cursorAsked = YES;
+    id owner = area.owner;
+    if (!window || ![owner respondsToSelector:@selector(cursorUpdate:)]) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = window;
+    ev.type = NSEventTypeCursorUpdate;
+    ev.locationInWindow = point;
+    ev.trackingArea = area;
+    NSUInteger serial = _CRCursorSetSerial;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    [owner cursorUpdate:ev];
+    _CRSetCurrentEvent(prevEvent);
+    if (serial == _CRCursorSetSerial) return;
+    if (area->_cursorAsked) area->_cursor = [NSCursor currentCursor]; /* (not when the area was removed meanwhile) */
+    _CRCursorSetSerial = serial; /* it is the area's cursor, not one for this motion */
+}
+
 static void _cr_tracking_crossed(NSTrackingArea *area, NSWindow *window, BOOL entered, NSPoint point) {
     area->_pointerInside = entered;
+    if (!entered) {
+        area->_cursorAsked = NO;
+        area->_cursor = nil;
+    } else if (area->_assumedInside) {
+        area->_assumedInside = NO; /* the owner takes it to be there already */
+        return;
+    }
     id owner = area.owner;
     if (!(area.options & NSTrackingMouseEnteredAndExited) || !window) return;
     NSEvent *ev = [[NSEvent alloc] init];
@@ -362,6 +422,9 @@ static void _cr_tracking_update(NSView *root, NSPoint point, NSEvent *moved) {
     for (NSTrackingArea *area in inside) {
         if (!area->_pointerInside) _cr_tracking_crossed(area, root.window, YES, point);
     }
+    for (NSTrackingArea *area in inside) {
+        if (area->_pointerInside) _cr_tracking_cursor(area, root.window, point);
+    }
     if (!moved) return;
     NSMutableArray *told = [NSMutableArray array];
     for (NSTrackingArea *area in inside.reverseObjectEnumerator) {
@@ -369,6 +432,26 @@ static void _cr_tracking_update(NSView *root, NSPoint point, NSEvent *moved) {
         if (!(area.options & NSTrackingMouseMoved) || !owner || [told containsObject:owner]) continue;
         [told addObject:owner];
         if ([owner respondsToSelector:@selector(mouseMoved:)]) [owner mouseMoved:moved];
+    }
+}
+
+/* With a button down the areas are told that the pointer left them, but only those with NSTrackingEnabledDuringMouseDrag
+   that it came; the others hear of that when the button is up again (_CRViewMouseUp) */
+static void _cr_tracking_dragged(NSView *root, NSPoint point) {
+    NSArray<NSView *> *views = _CRTrackingViews();
+    NSMutableArray<NSTrackingArea *> *inside = [NSMutableArray array];
+    for (NSView *view in views) {
+        if (_CRTrackingRoot(view) == root) [inside addObjectsFromArray:[view _crTrackingAreasAtWindowPoint:point]];
+    }
+    for (NSView *view in views.reverseObjectEnumerator) {
+        if (_CRTrackingRoot(view) != root) continue;
+        for (NSTrackingArea *area in [view _crTrackingAreas]) {
+            if (area->_pointerInside && ![inside containsObject:area]) _cr_tracking_crossed(area, view.window, NO, point);
+        }
+    }
+    for (NSTrackingArea *area in inside) {
+        if (area->_pointerInside || !(area.options & NSTrackingEnabledDuringMouseDrag)) continue;
+        _cr_tracking_crossed(area, root.window, YES, point);
     }
 }
 

@@ -23,6 +23,10 @@ static _CRWin32Control *_cr_peer_of(HWND hwnd) {
     return hwnd ? (__bridge _CRWin32Control *)(void *)GetPropW(hwnd, CR_PEER_PROPERTY) : nil;
 }
 
+BOOL _cr_win32_native_is_peer(HWND hwnd) {
+    return _cr_peer_of(hwnd) != nil;
+}
+
 static LRESULT CALLBACK _cr_parking_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     LRESULT result = 0;
     if (_cr_win32_control_message(nil, message, wparam, lparam, &result)) return result;
@@ -98,6 +102,14 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
     }
     if (!peer) return DefSubclassProc(hwnd, message, wparam, lparam);
     LRESULT result = 0;
+    if (message == WM_MOUSEMOVE || message == WM_MOUSELEAVE) {
+        _CRWin32Window *w = _cr_win32_view_window(peer);
+        if (w && w->hwnd && w->nsWindow) {
+            if (message == WM_MOUSEMOVE) _cr_win32_input_native_motion(w, hwnd, wparam, lparam);
+            else _cr_win32_input_native_leave(w);
+            if (_cr_peer_of(hwnd) != peer) return 0; /* what a view did took the control away */
+        }
+    }
     if ([peer nativeMessage:message wparam:wparam lparam:lparam result:&result]) return result;
     switch (message) {
         case WM_SETFOCUS: {

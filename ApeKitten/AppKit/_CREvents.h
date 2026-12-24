@@ -129,6 +129,9 @@ extern NSButton *_CRFindKeyButton(NSView *root, NSString *key);
 @interface NSTrackingArea () {
 @public
     BOOL _pointerInside; /* as the owner was told */
+    BOOL _assumedInside; /* NSTrackingAssumeInside, and the pointer has not come in yet */
+    BOOL _cursorAsked;   /* the owner got -cursorUpdate: since the pointer is inside */
+    NSCursor *_cursor;   /* the one it set then */
 }
 @end
 
@@ -145,6 +148,10 @@ extern NSButton *_CRFindKeyButton(NSView *root, NSString *key);
 extern NSArray<NSView *> *_CRTrackingViews(void);
 /* The pointer, where it was last, is in this area of the view */
 extern BOOL _CRTrackingAreaHasPointer(NSView *view, NSTrackingArea *area);
+/* The area of the view counts now, as its options (NSTrackingActive...) say */
+extern BOOL _CRTrackingAreaIsActive(NSView *view, NSTrackingArea *area);
+/* Whether the program is taken to be the active one for that; -1: as the backend says. The tests set it. */
+extern int _CRTrackingAppActive;
 /* The outermost view around this one: views with another one are not on the same surface */
 extern NSView *_CRTrackingRoot(NSView *view);
 

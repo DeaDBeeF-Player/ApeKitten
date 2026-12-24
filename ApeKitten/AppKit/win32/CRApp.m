@@ -247,6 +247,11 @@ void _crb_app_modal_wake(void) {
     if (g_appWindow) PostMessageW(g_appWindow, WM_NULL, 0, 0);
 }
 
+/* (NULL while a window of another program is the active one) */
+BOOL _crb_app_is_active(void) {
+    return GetActiveWindow() != NULL;
+}
+
 /* No debugging aids on Windows */
 void _crb_app_debug_install(void) {
 }

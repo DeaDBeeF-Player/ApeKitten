@@ -284,12 +284,17 @@ typedef NS_ENUM(NSInteger, NSLayoutAttribute) {
 } NS_SWIFT_NAME(NSLayoutConstraint.Attribute);
 
 typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {
-    NSTrackingMouseEnteredAndExited = 0x01,
-    NSTrackingMouseMoved            = 0x02,
-    NSTrackingCursorUpdate          = 0x04,
-    NSTrackingActiveInActiveApp     = 0x40,
-    NSTrackingActiveAlways          = 0x80,
-    NSTrackingInVisibleRect         = 0x200
+    NSTrackingMouseEnteredAndExited    = 0x01,
+    NSTrackingMouseMoved               = 0x02,
+    NSTrackingCursorUpdate             = 0x04,  /* cursorUpdate: when the pointer comes in; not with ActiveAlways */
+    /* when the area counts: one of these */
+    NSTrackingActiveWhenFirstResponder = 0x10,
+    NSTrackingActiveInKeyWindow        = 0x20,
+    NSTrackingActiveInActiveApp        = 0x40,
+    NSTrackingActiveAlways             = 0x80,
+    NSTrackingAssumeInside             = 0x100, /* the first event is mouseExited:, wherever the pointer is at first */
+    NSTrackingInVisibleRect            = 0x200,
+    NSTrackingEnabledDuringMouseDrag   = 0x400  /* mouseEntered: with a button down too, not only after the release */
 } NS_SWIFT_NAME(NSTrackingArea.Options);
 
 enum {

@@ -303,6 +303,49 @@ static void _cr_motion(_CRWin32Window *w, WPARAM wparam, int px, int py) {
     _cr_win32_window_set_cursor(w, name ? [NSString stringWithUTF8String:name] : nil);
 }
 
+_CRWin32WindowUnderPointer _cr_win32_window_under_pointer;
+
+static HWND _cr_window_under_pointer(void) {
+    if (_cr_win32_window_under_pointer) return _cr_win32_window_under_pointer();
+    POINT p;
+    if (!GetCursorPos(&p)) return NULL;
+    HWND hwnd = WindowFromPoint(p);
+    RECT client;
+    if (!hwnd || !ScreenToClient(hwnd, &p) || !GetClientRect(hwnd, &client)) return NULL;
+    return PtInRect(&client, p) ? hwnd : NULL;
+}
+
+/* The system says that the pointer left the window also when it went onto a native control in it, and the other way
+   round: the views are told only when it is over neither */
+static BOOL _cr_pointer_is_still_in(_CRWin32Window *w) {
+    HWND under = _cr_window_under_pointer();
+    if (!under || !w->hwnd) return NO;
+    return under == w->hwnd || (IsChild(w->hwnd, under) && _cr_win32_native_is_peer(under));
+}
+
+static void _cr_pointer_left(_CRWin32Window *w) {
+    if (w->pressActive || _cr_pointer_is_still_in(w)) return;
+    _CRWindowPointerLeft((__bridge NSWindow *)w->nsWindow);
+    _cr_update_tip(w, nil);
+    _cr_win32_window_set_cursor(w, nil);
+}
+
+void _cr_win32_input_native_motion(_CRWin32Window *w, HWND hwnd, WPARAM wparam, LPARAM lparam) {
+    /* (with a button down it is the control's drag) */
+    if (w->pressActive || (wparam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2))) return;
+    TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, hwnd, 0 };
+    TrackMouseEvent(&track);
+    POINT p = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+    MapWindowPoints(hwnd, w->hwnd, &p, 1);
+    _CRWin32View *peer = nil;
+    NSView *hit = _cr_view_at(w, p.x, p.y, &peer);
+    if (hit) _CRViewMouseMoved(hit, _cr_window_point(w, p.x, p.y));
+}
+
+void _cr_win32_input_native_leave(_CRWin32Window *w) {
+    _cr_pointer_left(w);
+}
+
 static void _cr_wheel(_CRWin32Window *w, BOOL horizontal, WPARAM wparam, LPARAM lparam) {
     POINT p = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
     ScreenToClient(w->hwnd, &p);
@@ -453,11 +496,7 @@ BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lpar
             return YES;
         case WM_MOUSELEAVE:
             w->trackingLeave = NO;
-            if (!w->pressActive) {
-                _CRWindowPointerLeft((__bridge NSWindow *)w->nsWindow);
-                _cr_update_tip(w, nil);
-                _cr_win32_window_set_cursor(w, nil);
-            }
+            _cr_pointer_left(w);
             return YES;
         case WM_MOUSEWHEEL:
         case WM_MOUSEHWHEEL:

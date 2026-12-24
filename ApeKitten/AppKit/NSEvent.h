@@ -34,6 +34,7 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeKeyDown          = 10,
     NSEventTypeKeyUp            = 11,
     NSEventTypeFlagsChanged     = 12,
+    NSEventTypeCursorUpdate     = 17,
     NSEventTypeScrollWheel      = 22,
     NSEventTypeOtherMouseDown   = 25,
     NSEventTypeOtherMouseUp     = 26,
@@ -109,6 +110,9 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 - (void)mouseMoved:(NSEvent *)event NS_SWIFT_NAME(mouseMoved(with:));
 - (void)mouseEntered:(NSEvent *)event NS_SWIFT_NAME(mouseEntered(with:));
 - (void)mouseExited:(NSEvent *)event NS_SWIFT_NAME(mouseExited(with:));
+/* The pointer came into a tracking area with NSTrackingCursorUpdate: the place to -set the cursor for it. A view with a
+   cursor rect at the point leaves it to that; otherwise the next responder is asked. */
+- (void)cursorUpdate:(NSEvent *)event NS_SWIFT_NAME(cursorUpdate(with:));
 - (void)rightMouseDown:(NSEvent *)event NS_SWIFT_NAME(rightMouseDown(with:));
 - (void)rightMouseUp:(NSEvent *)event NS_SWIFT_NAME(rightMouseUp(with:));
 - (void)rightMouseDragged:(NSEvent *)event NS_SWIFT_NAME(rightMouseDragged(with:));

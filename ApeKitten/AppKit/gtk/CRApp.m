@@ -323,6 +323,16 @@ void _crb_app_modal_wake(void) {
     g_main_context_wakeup(NULL);
 }
 
+BOOL _crb_app_is_active(void) {
+    GList *toplevels = gtk_window_list_toplevels();
+    BOOL active = NO;
+    for (GList *l = toplevels; l && !active; l = l->next) {
+        active = GTK_IS_WINDOW(l->data) && gtk_window_is_active(GTK_WINDOW(l->data));
+    }
+    g_list_free(toplevels);
+    return active;
+}
+
 void _crb_app_run(void) {
     if (!g_mainLoop) {
         g_mainLoop = g_main_loop_new(NULL, FALSE);
