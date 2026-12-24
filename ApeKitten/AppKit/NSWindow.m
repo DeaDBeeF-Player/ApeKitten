@@ -421,7 +421,9 @@ void _CRWindowResizedBySystem(NSWindow *win, int width, int height) {
         if (!strong) return;
         strong->_willResizeWaits = NO;
         if (!strong->_peer || ![strong isVisible]) return;
-        NSSize size = strong.frame.size, wanted = _CRWindowWillResize(strong, size);
+        /* (the size the system gave the window: GTK 4 tells it before the window has it, so it is not in the frame yet) */
+        NSSize size = NSMakeSize(strong->_wantedContentSize.width, strong->_wantedContentSize.height + [strong _chromeHeight]);
+        NSSize wanted = _CRWindowWillResize(strong, size);
         /* (a size below the least one of the content is asked for once: the window then does not change any more) */
         if (!NSEqualSizes(size, wanted)) [strong _setFrameSize:wanted];
     });

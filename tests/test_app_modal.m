@@ -1994,9 +1994,11 @@ static void test_menu_key_equivalents_in_a_modal_session(void) {
    isMainWindow is. While the program is not the active one (here: no window manager gives a window the focus, or Windows
    has taken it away) no window is, and both are nil, also for a window which was shown with makeKeyAndOrderFront:. An
    action without a target still finds the window shown last. */
+#if defined(_WIN32) || CR_GTK == 3
 static void wait_until_inactive(void) {
     for (int i = 0; i < 100 && NSApp.active; i++) pump();
 }
+#endif
 
 static BOOL key_window_is(NSWindow *key, NSArray<NSWindow *> *windows) {
     if (NSApp.keyWindow != key || NSApp.mainWindow != key) return NO;
