@@ -1109,6 +1109,126 @@ static size_t _cr_single_byte(const char *s, size_t n, NSUInteger encoding, unsi
     return count;
 }
 
+static BOOL _cr_encoding_is_utf32(NSUInteger e) {
+    return e == NSUTF32StringEncoding || e == NSUTF32BigEndianStringEncoding || e == NSUTF32LittleEndianStringEncoding;
+}
+
+/* UTF-32 as UTF-16, to be freed; NULL for a value which is no character, or nothing but a part of one */
+static uint16_t *_cr_units_from_utf32(const unsigned char *raw, size_t count, NSUInteger encoding, size_t *length) {
+    BOOL big = encoding != NSUTF32LittleEndianStringEncoding;
+    if (encoding == NSUTF32StringEncoding && count >= 4) {
+        if (memcmp(raw, "\xFF\xFE\0\0", 4) == 0) { raw += 4; count -= 4; big = NO; }
+        else if (memcmp(raw, "\0\0\xFE\xFF", 4) == 0) { raw += 4; count -= 4; }
+    }
+    uint16_t *units = count == 0 || count >= 4 ? (uint16_t *)malloc(count + 1) : NULL;
+    if (!units) return NULL;
+    size_t n = 0;
+    for (; count >= 4; raw += 4, count -= 4) {
+        uint32_t c = big ? (uint32_t)raw[0] << 24 | (uint32_t)raw[1] << 16 | (uint32_t)raw[2] << 8 | raw[3]
+                         : (uint32_t)raw[3] << 24 | (uint32_t)raw[2] << 16 | (uint32_t)raw[1] << 8 | raw[0];
+        if (c > 0x10FFFF || (c >= 0xD800 && c < 0xE000)) {
+            free(units);
+            return NULL;
+        }
+        if (c >= 0x10000) {
+            units[n++] = (uint16_t)(0xD800 + ((c - 0x10000) >> 10));
+            units[n++] = (uint16_t)(0xDC00 + (c & 0x3FF));
+        } else {
+            units[n++] = (uint16_t)c;
+        }
+    }
+    *length = n;
+    return units;
+}
+
+/* The code page (_CRPlatform.h) of an encoding, 0 if it is none */
+static int _cr_code_page(NSUInteger encoding) {
+    static const struct { NSUInteger encoding; int page; } pages[] = {
+        { NSShiftJISStringEncoding, 932 },       { NSISOLatin2StringEncoding, 28592 },
+        { NSWindowsCP1250StringEncoding, 1250 }, { NSWindowsCP1251StringEncoding, 1251 },
+        { NSWindowsCP1252StringEncoding, 1252 }, { NSWindowsCP1253StringEncoding, 1253 },
+        { NSWindowsCP1254StringEncoding, 1254 },
+    };
+    for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
+        if (pages[i].encoding == encoding) return pages[i].page;
+    }
+    return 0;
+}
+
+/* Text of a code page as UTF-16, to be freed. NULL when it has a byte which the encoding does not use: Windows gives a
+   control character or one of private use for most of those. (Latin-2 has the control characters.) */
+static uint16_t *_cr_units_from_code_page(int page, const void *bytes, size_t count, size_t *length) {
+    uint16_t *units = _CRPlatformFromCodePage(page, bytes, count, length);
+    for (size_t i = 0; units && i < *length; i++) {
+        uint16_t c = units[i];
+        if ((c >= 0x80 && c < 0xA0 && page != 28592) || (c >= 0xF8F0 && c <= 0xF8FF) || (c == 0xA0 && page == 932)) {
+            free(units);
+            units = NULL;
+        }
+    }
+    return units;
+}
+
+/* Some characters are in code page 932 more than once. Of the additions of IBM (FA40 to FC4B) macOS writes the copies which
+   NEC made (ED40 to EEFC), both systems here the originals. */
+static void _cr_shift_jis_as_on_macos(unsigned char *s, size_t n) {
+    for (size_t i = 0; i + 1 < n; i++) {
+        if (s[i] < 0x81 || (s[i] >= 0xA0 && s[i] < 0xE0)) continue;
+        unsigned char *c = s + i++;
+        if (c[0] < 0xFA) continue;
+        int index = (c[0] - 0xFA) * 188 + c[1] - 0x40 - (c[1] > 0x7F);
+        if (index < 10 || (index >= 21 && index < 24)) { /* small Roman numerals; a broken bar and quotes */
+            c[0] = 0xEE;
+            c[1] = (unsigned char)(index < 10 ? 0xEF + index : 0xFA + index - 21);
+        } else if (index >= 28) { /* Kanji, in the same order */
+            index -= 28;
+            c[0] = (unsigned char)(0xED + index / 188);
+            c[1] = (unsigned char)(0x40 + index % 188 + (index % 188 >= 0x3F));
+        }
+    }
+}
+
+/* UTF-16 in a code page; nil when that does not have one of the characters: the systems may put a similar one, so the
+   text has to be the same when it is read again */
+static NSData *_cr_data_in_code_page(int page, uint16_t *units, size_t count) {
+    if (count == 0) return [NSData data];
+    for (size_t i = 0; i < count; i++) {
+        if (units[i] >= 0x80 && units[i] < 0xA0) return nil; /* (macOS does not write them in Latin-2 either) */
+        if (units[i] == 0x2014 && page == 932) units[i] = 0x2015; /* the one dash of Shift-JIS stands for both */
+    }
+    size_t n = 0, again = 0;
+    char *bytes = _CRPlatformToCodePage(page, units, count, &n);
+    if (bytes && page == 932) _cr_shift_jis_as_on_macos((unsigned char *)bytes, n);
+    uint16_t *back = bytes ? _cr_units_from_code_page(page, bytes, n, &again) : NULL;
+    BOOL same = back && again == count && memcmp(back, units, count * sizeof(uint16_t)) == 0;
+    NSData *res = same ? [NSData dataWithBytes:bytes length:n] : nil;
+    free(back);
+    free(bytes);
+    return res;
+}
+
+/* UTF-16 (without lone surrogates) as UTF-32 */
+static NSData *_cr_data_in_utf32(const uint16_t *units, size_t count, NSUInteger encoding) {
+    unsigned char *out = (unsigned char *)malloc(count * 4 + 4);
+    if (!out) return nil;
+    size_t n = 0;
+    if (encoding == NSUTF32StringEncoding) {
+        memcpy(out, "\xFF\xFE\0\0", 4);
+        n = 4;
+    }
+    for (size_t i = 0; i < count; i++) {
+        uint32_t c = units[i];
+        if ((c & 0xFC00) == 0xD800 && i + 1 < count) c = 0x10000 + ((c & 0x3FF) << 10) + (units[++i] & 0x3FF);
+        for (int k = 0; k < 4; k++) {
+            int shift = encoding == NSUTF32BigEndianStringEncoding ? 24 - 8 * k : 8 * k;
+            out[n++] = (unsigned char)(c >> shift);
+        }
+    }
+    NSData *res = [NSData dataWithBytes:out length:n];
+    free(out);
+    return res;
+}
+
 - (instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)len encoding:(NSUInteger)encoding {
     return [self initWithData:[NSData dataWithBytes:bytes length:bytes ? len : 0] encoding:encoding];
 }
@@ -1142,6 +1262,16 @@ static size_t _cr_single_byte(const char *s, size_t n, NSUInteger encoding, unsi
         if (!u) return nil;
         for (size_t i = 0; i < rawLen; i++) u[i] = raw[i];
         NSString *res = [self initWithCharacters:(const unichar *)u length:rawLen];
+        free(u);
+        return res;
+    }
+    int page = _cr_code_page(encoding);
+    if (page || _cr_encoding_is_utf32(encoding)) {
+        size_t count = 0;
+        uint16_t *u = page ? _cr_units_from_code_page(page, raw, rawLen, &count)
+                           : _cr_units_from_utf32(raw, rawLen, encoding, &count);
+        if (!u) return nil;
+        NSString *res = [self initWithCharacters:(const unichar *)u length:count];
         free(u);
         return res;
     }
@@ -1195,6 +1325,15 @@ static size_t _cr_single_byte(const char *s, size_t n, NSUInteger encoding, unsi
         free(out);
     } else if (encoding == NSUTF8StringEncoding) {
         res = [NSData dataWithBytes:d.s length:d.n];
+    } else if (_cr_code_page(encoding) || _cr_encoding_is_utf32(encoding)) {
+        size_t units = cr_utf8_to_utf16(d.s, d.n, NULL, 0);
+        uint16_t *u = (uint16_t *)malloc((units + 1) * sizeof(uint16_t));
+        if (u) {
+            cr_utf8_to_utf16(d.s, d.n, u, units);
+            int page = _cr_code_page(encoding);
+            res = page ? _cr_data_in_code_page(page, u, units) : _cr_data_in_utf32(u, units, encoding);
+        }
+        free(u);
     }
     _cr_data_release(&d);
     return res;
@@ -1274,6 +1413,10 @@ static size_t _cr_single_byte(const char *s, size_t n, NSUInteger encoding, unsi
     } else if (enc == CR_ENC_ASCII || enc == CR_ENC_LATIN1) {
         size_t n = _cr_single_byte(d.s, d.n, enc, NULL);
         res = n == (size_t)-1 ? 0 : (NSUInteger)n;
+    } else if (_cr_encoding_is_utf32(enc)) { /* (without the byte order mark, as on macOS) */
+        for (size_t i = 0; i < d.n; i++) res += ((unsigned char)d.s[i] & 0xC0) != 0x80 ? 4 : 0;
+    } else if (_cr_code_page(enc)) {
+        res = [self dataUsingEncoding:enc].length;
     }
     _cr_data_release(&d);
     return res;

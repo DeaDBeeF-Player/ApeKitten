@@ -62,6 +62,38 @@ int _CRPlatformSnprintf(char *buffer, size_t size, const char *format, ...) {
     return length;
 }
 
+/* --- Code pages: iconv, through GLib --- */
+
+static const char *_cr_utf16_name(void) {
+    return G_BYTE_ORDER == G_LITTLE_ENDIAN ? "UTF-16LE" : "UTF-16BE";
+}
+
+static void _cr_code_page_name(int codePage, char name[16]) {
+    if (codePage == 28592) snprintf(name, 16, "ISO-8859-2");
+    else snprintf(name, 16, "CP%d", codePage);
+}
+
+/* (what g_malloc gave can be given to free) */
+uint16_t *_CRPlatformFromCodePage(int codePage, const void *bytes, size_t count, size_t *length) {
+    char name[16];
+    _cr_code_page_name(codePage, name);
+    gsize written = 0;
+    char *text = g_convert(bytes, (gssize)count, _cr_utf16_name(), name, NULL, &written, NULL);
+    *length = written / 2;
+    return (uint16_t *)(void *)text;
+}
+
+char *_CRPlatformToCodePage(int codePage, const uint16_t *units, size_t count, size_t *length) {
+    char name[16];
+    _cr_code_page_name(codePage, name);
+    gsize written = 0;
+    char *text = g_convert((const char *)units, (gssize)(count * 2), name, _cr_utf16_name(), NULL, &written, NULL);
+    *length = written;
+    return text;
+}
+
+/* --- Timers --- */
+
 typedef struct {
     _CRPlatformTimerCallback callback;
     void *context;

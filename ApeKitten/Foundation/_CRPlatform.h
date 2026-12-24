@@ -14,6 +14,7 @@
 
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 
 /* --- Numbers as text ---
@@ -27,6 +28,14 @@ extern int _CRPlatformSnprintf(char *buffer, size_t size, const char *format, ..
 /* For one long double (%Lf and the like): on Windows the one of this compiler (80 bits) is not the one of the C library
    (64 bits) */
 extern int _CRPlatformVsnprintfLongDouble(char *buffer, size_t size, const char *format, va_list ap);
+
+/* --- Code pages ---
+   Text in one of the system's encodings, by its number on Windows: 932 (Shift-JIS), 1250 to 1254, 28592 (ISO Latin-2).
+   The result is to be freed, its length is in *length; NULL when the conversion failed. The systems differ in what they
+   do with bytes and characters which the encoding does not have: the caller has to look at the result. */
+
+extern uint16_t *_CRPlatformFromCodePage(int codePage, const void *bytes, size_t count, size_t *length);
+extern char *_CRPlatformToCodePage(int codePage, const uint16_t *units, size_t count, size_t *length);
 
 /* --- Time --- */
 

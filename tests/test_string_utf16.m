@@ -386,6 +386,122 @@ static void test_string16_single_byte_and_unknown_encodings(void) {
     ASSERT_EQ([@"a\u00e9" lengthOfBytesUsingEncoding:999], 0);
 }
 
+/* The string of these bytes is this text (nil: there is none), and gives the bytes again if `back` */
+static BOOL converts(NSStringEncoding encoding, const char *bytes, NSUInteger count, NSString *text, BOOL back) {
+    NSString *s = [[NSString alloc] initWithBytes:bytes length:count encoding:encoding];
+    if (!text) return s == nil;
+    if (![s isEqualToString:text]) return NO;
+    return !back || ([[text dataUsingEncoding:encoding] isEqualToData:[NSData dataWithBytes:bytes length:count]] &&
+                     [text lengthOfBytesUsingEncoding:encoding] == count);
+}
+
+/* A number for all which the bytes from `first` to `last`, one or two for a character, are read as and written again;
+   *count: how many of them come back as they were */
+static uint32_t table_checksum(NSStringEncoding encoding, unsigned first, unsigned last, int *count) {
+    uint32_t sum = 2166136261u;
+    *count = 0;
+    for (unsigned code = first; code <= last; code++) {
+        unsigned char bytes[2] = { (unsigned char)(code >> 8), (unsigned char)code };
+        NSData *data = [NSData dataWithBytes:code > 0xFF ? bytes : bytes + 1 length:code > 0xFF ? 2 : 1];
+        @autoreleasepool {
+            NSString *s = [[NSString alloc] initWithData:data encoding:encoding];
+            if (s.length != 1 || ![[s dataUsingEncoding:encoding] isEqualToData:data]) continue;
+            sum = (sum ^ code) * 16777619u;
+            sum = (sum ^ [s characterAtIndex:0]) * 16777619u;
+            (*count)++;
+        }
+    }
+    return sum;
+}
+
+/* The encodings which come from the tables of the system (all values, the checksums too, from Apple's Foundation) */
+static void test_string16_code_pages(void) {
+    ASSERT_TRUE(converts(NSShiftJISStringEncoding, "a\x93\xfa\x96\x7b\xb1", 6, @"a\u65e5\u672c\uff71", YES));
+    ASSERT_TRUE(converts(NSISOLatin2StringEncoding, "\xb1\xe8\xd8", 3, @"\u0105\u010d\u0158", YES));
+    ASSERT_TRUE(converts(NSWindowsCP1250StringEncoding, "\xb9\xe8\x80", 3, @"\u0105\u010d\u20ac", YES));
+    ASSERT_TRUE(converts(NSWindowsCP1251StringEncoding, "\xcf\xf0\xb3", 3, @"\u041f\u0440\u0456", YES));
+    ASSERT_TRUE(converts(NSWindowsCP1252StringEncoding, "\x93\xe9\x94", 3, @"\u201c\u00e9\u201d", YES));
+    ASSERT_TRUE(converts(NSWindowsCP1253StringEncoding, "\xc1\xfe\xaf", 3, @"\u0391\u03ce\u2015", YES));
+    ASSERT_TRUE(converts(NSWindowsCP1254StringEncoding, "\xf0\xdd\xfe", 3, @"\u011f\u0130\u015f", YES));
+
+    const struct { NSStringEncoding encoding; unsigned last; int count; uint32_t sum; } tables[] = {
+        { NSShiftJISStringEncoding, 0xFCFF, 9396, 0x13582697 },
+        { NSISOLatin2StringEncoding, 0xFF, 223, 0x0f2d4e5e },
+        { NSWindowsCP1250StringEncoding, 0xFF, 250, 0xfff7307d },
+        { NSWindowsCP1251StringEncoding, 0xFF, 254, 0x85dbcca3 },
+        { NSWindowsCP1252StringEncoding, 0xFF, 250, 0xa8c7b527 },
+        { NSWindowsCP1253StringEncoding, 0xFF, 238, 0x9124e01b },
+        { NSWindowsCP1254StringEncoding, 0xFF, 248, 0xb7ef1795 },
+    };
+    int unlike = 0;
+    for (size_t i = 0; i < sizeof(tables) / sizeof(tables[0]); i++) {
+        int count;
+        uint32_t sum = table_checksum(tables[i].encoding, 1, tables[i].last, &count);
+        if (count == tables[i].count && sum == tables[i].sum) continue;
+        fprintf(stderr, "  encoding %lu: %d characters, checksum %#x\n", (unsigned long)tables[i].encoding, count, sum);
+        unlike++;
+    }
+    ASSERT_EQ(unlike, 0);
+
+    /* read, but written in another way: the additions of IBM, and the long dash, for which there is one code only */
+    ASSERT_TRUE(converts(NSShiftJISStringEncoding, "\xfa\x40\xfa\x5c\xfc\x4b", 6, @"\u2170\u7e8a\u9ed1", NO));
+    ASSERT_TRUE([[@"\u2170\u7e8a\u9ed1" dataUsingEncoding:NSShiftJISStringEncoding]
+        isEqualToData:[NSData dataWithBytes:"\xee\xef\xed\x40\xee\xec" length:6]]);
+    ASSERT_TRUE([[@"\u2014\u2015" dataUsingEncoding:NSShiftJISStringEncoding]
+        isEqualToData:[NSData dataWithBytes:"\x81\x5c\x81\x5c" length:4]]);
+
+    /* bytes which are not used, or half of a character */
+    ASSERT_TRUE(converts(NSWindowsCP1252StringEncoding, "a\x81z", 3, nil, NO));
+    ASSERT_TRUE(converts(NSWindowsCP1253StringEncoding, "a\xaaz", 3, nil, NO));
+    ASSERT_TRUE(converts(NSWindowsCP1251StringEncoding, "a\x98", 2, nil, NO));
+    ASSERT_TRUE(converts(NSShiftJISStringEncoding, "a\x82", 2, nil, NO));
+    ASSERT_TRUE(converts(NSShiftJISStringEncoding, "\x80", 1, nil, NO));
+    ASSERT_TRUE(converts(NSShiftJISStringEncoding, "\xa0", 1, nil, NO));
+    ASSERT_TRUE(converts(NSShiftJISStringEncoding, "\xfd", 1, nil, NO));
+    ASSERT_TRUE(converts(NSISOLatin2StringEncoding, "\x85", 1, @("\xc2\x85"), NO));
+
+    /* characters which the encoding does not have, some of them with a similar one */
+    ASSERT_TRUE([@"\u4e2d" dataUsingEncoding:NSWindowsCP1252StringEncoding] == nil);
+    ASSERT_TRUE([@"\u0100" dataUsingEncoding:NSWindowsCP1252StringEncoding] == nil);
+    ASSERT_TRUE([@"\u00a5" dataUsingEncoding:NSShiftJISStringEncoding] == nil);
+    ASSERT_TRUE([@"\u00e9" dataUsingEncoding:NSShiftJISStringEncoding] == nil);
+    ASSERT_TRUE([@"\u0416" dataUsingEncoding:NSISOLatin2StringEncoding] == nil);
+    ASSERT_TRUE([@("\xc2\x85") dataUsingEncoding:NSISOLatin2StringEncoding] == nil);
+    ASSERT_TRUE([MIXED dataUsingEncoding:NSWindowsCP1250StringEncoding] == nil);
+    ASSERT_EQ([@"a\u4e2d" lengthOfBytesUsingEncoding:NSWindowsCP1252StringEncoding], 0);
+
+    NSData *empty = [@"" dataUsingEncoding:NSShiftJISStringEncoding];
+    ASSERT_TRUE(empty != nil && empty.length == 0);
+    ASSERT_EQ([[NSString alloc] initWithData:empty encoding:NSWindowsCP1250StringEncoding].length, 0);
+}
+
+/* (values from Apple's Foundation) */
+static void test_string16_utf32(void) {
+    NSString *text = @"a\u00e9\U0001F600";
+    const char big[] = "\0\0\0a\0\0\0\xe9\0\1\xf6\0", little[] = "a\0\0\0\xe9\0\0\0\0\xf6\1\0";
+    ASSERT_TRUE(converts(NSUTF32BigEndianStringEncoding, big, 12, text, YES));
+    ASSERT_TRUE(converts(NSUTF32LittleEndianStringEncoding, little, 12, text, YES));
+    ASSERT_TRUE(converts(NSUTF32StringEncoding, big, 12, text, NO));
+    ASSERT_TRUE([[text dataUsingEncoding:NSUTF32StringEncoding]
+        isEqualToData:[NSData dataWithBytes:"\xff\xfe\0\0a\0\0\0\xe9\0\0\0\0\xf6\1\0" length:16]]);
+    ASSERT_EQ([text lengthOfBytesUsingEncoding:NSUTF32StringEncoding], 12);
+    ASSERT_EQ([@"" dataUsingEncoding:NSUTF32StringEncoding].length, 4);
+    ASSERT_EQ([@"" dataUsingEncoding:NSUTF32LittleEndianStringEncoding].length, 0);
+
+    /* the byte order mark */
+    ASSERT_TRUE(converts(NSUTF32StringEncoding, "\xff\xfe\0\0a\0\0\0", 8, @"a", YES) == NO); /* (the length is without it) */
+    ASSERT_TRUE(converts(NSUTF32StringEncoding, "\xff\xfe\0\0a\0\0\0", 8, @"a", NO));
+    ASSERT_TRUE(converts(NSUTF32StringEncoding, "\0\0\xfe\xff\0\0\0a", 8, @"a", NO));
+    ASSERT_TRUE(converts(NSUTF32StringEncoding, "\xff\xfe\0\0", 4, @"", NO));
+    ASSERT_TRUE(converts(NSUTF32LittleEndianStringEncoding, "\xff\xfe\0\0a\0\0\0", 8, @"\ufeffa", YES));
+
+    /* a part of a character at the end is left out, alone it is no text; surrogates and values over 10FFFF are none */
+    ASSERT_TRUE(converts(NSUTF32LittleEndianStringEncoding, "a\0\0\0b\0", 6, @"a", NO));
+    ASSERT_TRUE(converts(NSUTF32StringEncoding, "a\0\0", 3, nil, NO));
+    ASSERT_TRUE(converts(NSUTF32LittleEndianStringEncoding, "\x3d\xd8\0\0\0\xde\0\0", 8, nil, NO));
+    ASSERT_TRUE(converts(NSUTF32BigEndianStringEncoding, "\0\0\0a\0\x11\0\0", 8, nil, NO));
+}
+
 static void test_string16_other_operations(void) {
     /* trimming works on characters, whatever their width */
     NSString *t = [@" \t\u00E9x \n" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -557,6 +673,8 @@ void run_string16_tests(void) {
     RUN_TEST(test_string16_compare_hash_equal);
     RUN_TEST(test_string16_encodings);
     RUN_TEST(test_string16_single_byte_and_unknown_encodings);
+    RUN_TEST(test_string16_code_pages);
+    RUN_TEST(test_string16_utf32);
     RUN_TEST(test_string16_other_operations);
     RUN_TEST(test_string16_json_and_file_urls_keep_characters);
     RUN_TEST(test_string16_constants_and_copies);

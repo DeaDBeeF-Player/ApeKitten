@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
+#include <limits.h>
 #include <locale.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -90,6 +91,30 @@ int _CRPlatformSnprintf(char *buffer, size_t size, const char *format, ...) {
     int length = _CRPlatformVsnprintf(buffer, size, format, ap);
     va_end(ap);
     return length;
+}
+
+/* --- Code pages --- */
+
+uint16_t *_CRPlatformFromCodePage(int codePage, const void *bytes, size_t count, size_t *length) {
+    if (count == 0 || count > INT_MAX) return NULL;
+    int n = MultiByteToWideChar((UINT)codePage, MB_ERR_INVALID_CHARS, bytes, (int)count, NULL, 0);
+    wchar_t *text = n > 0 ? malloc((size_t)n * sizeof(wchar_t)) : NULL;
+    if (!text) return NULL;
+    MultiByteToWideChar((UINT)codePage, MB_ERR_INVALID_CHARS, bytes, (int)count, text, n);
+    *length = (size_t)n;
+    return (uint16_t *)text;
+}
+
+/* A character which the code page does not have becomes a similar one or a question mark */
+char *_CRPlatformToCodePage(int codePage, const uint16_t *units, size_t count, size_t *length) {
+    if (count == 0 || count > INT_MAX) return NULL;
+    const wchar_t *text = (const wchar_t *)units;
+    int n = WideCharToMultiByte((UINT)codePage, 0, text, (int)count, NULL, 0, NULL, NULL);
+    char *bytes = n > 0 ? malloc((size_t)n) : NULL;
+    if (!bytes) return NULL;
+    WideCharToMultiByte((UINT)codePage, 0, text, (int)count, bytes, n, NULL, NULL);
+    *length = (size_t)n;
+    return bytes;
 }
 
 /* --- Timers: thread timers, delivered by the message loop of the thread which made them --- */

@@ -30,6 +30,19 @@ static const NSStringEncoding NSUnicodeStringEncoding = 10;
 static const NSStringEncoding NSUTF16StringEncoding = 10;
 static const NSStringEncoding NSUTF16BigEndianStringEncoding = 0x90000100;
 static const NSStringEncoding NSUTF16LittleEndianStringEncoding = 0x94000100;
+/* NSUTF32StringEncoding writes a byte order mark and little endian, and reads by the mark (big endian without one). A
+   value which is no character makes the string nil. */
+static const NSStringEncoding NSUTF32StringEncoding = 0x8c000100;
+static const NSStringEncoding NSUTF32BigEndianStringEncoding = 0x98000100;
+static const NSStringEncoding NSUTF32LittleEndianStringEncoding = 0x9c000100;
+/* From the tables of the system. Bytes which the encoding does not use make the string nil. */
+static const NSStringEncoding NSShiftJISStringEncoding = 8; /* with the characters of Windows (code page 932) */
+static const NSStringEncoding NSISOLatin2StringEncoding = 9;
+static const NSStringEncoding NSWindowsCP1251StringEncoding = 11; /* Cyrillic */
+static const NSStringEncoding NSWindowsCP1252StringEncoding = 12; /* Western European */
+static const NSStringEncoding NSWindowsCP1253StringEncoding = 13; /* Greek */
+static const NSStringEncoding NSWindowsCP1254StringEncoding = 14; /* Turkish */
+static const NSStringEncoding NSWindowsCP1250StringEncoding = 15; /* Central European */
 
 typedef NS_OPTIONS(NSUInteger, NSDirectoryEnumerationOptions) {
     NSDirectoryEnumerationSkipsHiddenFiles = 1 << 2
