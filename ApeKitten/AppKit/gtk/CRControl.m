@@ -145,7 +145,9 @@ CRViewPeer _crb_check_create(void *view, BOOL radio) {
     GtkWidget *cb = radio ? _cr_gtk_radio_new() : gtk_check_button_new();
     if (radio) g_object_set_data(G_OBJECT(cb), "cr-is-radio", GINT_TO_POINTER(1));
     _cr_check_set_title(cb, "");
-    g_signal_connect(cb, "toggled", G_CALLBACK(_cr_button_clicked_cb), view);
+    /* (a radio button of GTK 3 which is on already is clicked, but not toggled: a click has an action there too, as in
+       AppKit) */
+    g_signal_connect(cb, CR_GTK == 3 && radio ? "clicked" : "toggled", G_CALLBACK(_cr_button_clicked_cb), view);
     return cb;
 }
 
@@ -156,6 +158,12 @@ void _crb_button_perform_click(CRViewPeer peer) {
        been performed when performClick: returns */
     if (GTK_IS_BUTTON(w)) {
         g_signal_emit_by_name(w, "clicked");
+        return;
+    }
+    if (g_object_get_data(G_OBJECT(w), "cr-is-radio") && _cr_gtk_check_get_active(w)) {
+        /* (GTK 4 does nothing for one of a group which is on; AppKit sends the action) */
+        void *view = g_object_get_data(G_OBJECT(w), "cr-nsview");
+        if (view) [(__bridge NSButton *)view _peerClicked];
         return;
     }
     gtk_widget_activate(w);
@@ -308,6 +316,9 @@ static void _cr_radio_toggles_clicked_cb(GtkWidget *w, gpointer user_data) {
 void _crb_radio_set_toggles(CRViewPeer peer) {
 #if CR_GTK == 3
     void *view = g_object_get_data(G_OBJECT(peer), "cr-nsview");
+    /* it is told of the clicks which switch it on by "toggled", of the others by the callback above */
+    g_signal_handlers_disconnect_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
+    g_signal_connect(peer, "toggled", G_CALLBACK(_cr_button_clicked_cb), view);
     g_signal_connect(peer, "clicked", G_CALLBACK(_cr_radio_toggles_clicked_cb), view);
 #else
     /* a check button which is in no group does that (and has the square look: GTK 4 draws a round one only in a group) */

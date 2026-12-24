@@ -126,6 +126,37 @@ static void test_radio_button_with_a_push_type_is_not_exclusive(void) {
     [window close];
 }
 
+/* Each click on a radio button sends the action, also when it is on already; the others of its group send nothing */
+static void test_clicks_on_a_radio_button_which_is_on(void) {
+    for (int count = 1; count < 4; count++) {
+        for (int set = 0; set < 2; set++) {
+            CRButtonTypeTarget *target = [[CRButtonTypeTarget alloc] init];
+            NSMutableArray<NSButton *> *radios = [NSMutableArray array];
+            for (int i = 0; i < count; i++) {
+                [radios addObject:[NSButton radioButtonWithTitle:@"Radio" target:target action:@selector(act:)]];
+            }
+            NSWindow *window = window_with(radios);
+            int sent = 0;
+            for (NSButton *radio in radios) {
+                if (set) radio.state = NSControlStateValueOn;
+                ASSERT_EQ(target->sent, sent);
+                ASSERT_EQ(clicks(radio), 1111);
+                sent += 4;
+                ASSERT_EQ(target->sent, sent);
+                ASSERT_EQ(target->stateSeen, NSControlStateValueOn);
+                for (NSButton *other in radios) {
+                    ASSERT_EQ(other.state, other == radio ? NSControlStateValueOn : NSControlStateValueOff);
+                }
+            }
+            NSButton *last = radios.lastObject;
+            last.enabled = NO;
+            [last performClick:nil];
+            ASSERT_EQ(target->sent, sent);
+            [window close];
+        }
+    }
+}
+
 /* A click changes the state of a push button of any type, before the action is sent */
 static void test_push_button_changes_its_state(void) {
     NSButtonType types[] = { NSButtonTypeMomentaryPushIn, NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff, NSButtonTypeToggle,
@@ -341,8 +372,7 @@ static void test_clicks_with_mixed_states(void) {
                 ASSERT_EQ(b.state, exclusive ? 1 : expected[i]);
                 ASSERT_EQ(target->stateSeen, b.state);
             }
-            /* (GTK sends nothing for a click on a radio button which is on already) */
-            if (!exclusive) ASSERT_EQ(target->sent, 6);
+            ASSERT_EQ(target->sent, 6);
             [window close];
         }
     }
@@ -668,6 +698,7 @@ void run_button_types_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_check_box_with_a_push_type_still_changes_its_state);
     RUN_TEST(test_radio_button_with_a_push_type_is_not_exclusive);
+    RUN_TEST(test_clicks_on_a_radio_button_which_is_on);
     RUN_TEST(test_push_button_changes_its_state);
     RUN_TEST(test_check_boxes_and_radio_buttons_do_not_change_into_each_other);
     RUN_TEST(test_marks_are_pictures);
