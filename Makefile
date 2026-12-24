@@ -87,8 +87,21 @@ RUNTIME_OBJS := \
 	$(BUILD_DIR)/swift_interop.o
 endif
 
+# The translations of ApeKitten's own texts (po/), compiled in with tinytext (a submodule). Without the submodule, or
+# without msgfmt (gettext) and python3, the texts are English.
+TINYTEXT := external/tinytext
+ifneq ($(wildcard $(TINYTEXT)/src/tinytext.h),)
+LOCALIZATION_FLAGS := -DCR_LOCALIZATION=1 -I$(TINYTEXT)/src
+LOCALIZATION_OBJS := $(patsubst $(TINYTEXT)/src/%.c,$(BUILD_DIR)/tinytext_%.o,$(wildcard $(TINYTEXT)/src/*.c)) \
+	$(BUILD_DIR)/translations.o
+else
+$(warning external/tinytext is missing (git submodule update --init): building without translations)
+endif
+
 CORE_OBJS := \
 	$(RUNTIME_OBJS) \
+	$(LOCALIZATION_OBJS) \
+	$(BUILD_DIR)/_CRLocalization.o \
 	$(BUILD_DIR)/Foundation.o \
 	$(BUILD_DIR)/NSCollections.o \
 	$(BUILD_DIR)/NSServices.o \
@@ -246,6 +259,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_search_index.o \
 	$(BUILD_DIR)/test_edit_actions.o \
 	$(BUILD_DIR)/test_undo.o \
+	$(BUILD_DIR)/test_localization.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
 	$(BUILD_DIR)/test_utf.o \
 	$(BUILD_DIR)/test_utf_text.o \
@@ -494,6 +508,21 @@ $(BUILD_DIR)/_CRPlatformPosix.o: ApeKitten/Foundation/posix/_CRPlatformPosix.c |
 
 $(BUILD_DIR)/_CRUtf.o: ApeKitten/Foundation/_CRUtf.c ApeKitten/Foundation/_CRUtf.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRLocalization.o: ApeKitten/Foundation/_CRLocalization.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(LOCALIZATION_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/test_localization.o: tests/test_localization.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(LOCALIZATION_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/tinytext_%.o: $(TINYTEXT)/src/%.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DTINYTEXT_STATIC -c $< -o $@
+
+$(BUILD_DIR)/translations.c: $(wildcard po/*.po) $(TINYTEXT)/tools/tinytext_table.py | $(BUILD_DIR)
+	python3 $(TINYTEXT)/tools/tinytext_table.py --optional --name _CRTranslations -o $@ $(wildcard po/*.po)
+
+$(BUILD_DIR)/translations.o: $(BUILD_DIR)/translations.c
+	$(CC) $(CFLAGS) -DTINYTEXT_STATIC -I$(TINYTEXT)/src -c $< -o $@
 
 # The text functions (case mapping, comparison, search) and their generated Unicode tables (scripts/gen_unicode_data.py)
 $(BUILD_DIR)/_CRUtfText.o: ApeKitten/Foundation/_CRUtfText.c ApeKitten/Foundation/_CRUtf.h ApeKitten/Foundation/_CRUtfData.h | $(BUILD_DIR)

@@ -140,6 +140,7 @@ extern void run_control_geometry_tests(void);
 extern void run_button_types_tests(void);
 extern void run_edit_action_tests(void);
 extern void run_undo_tests(void);
+extern void run_localization_tests(void);
 extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
 extern void run_locale_tests(void);
@@ -261,6 +262,7 @@ static const TestSuite g_suites[] = {
     { "searchindex", 0, run_search_index_tests },
     { "edit", 0, run_edit_action_tests },
     { "undo", 0, run_undo_tests },
+    { "localization", 0, run_localization_tests },
     { "dealloc", 0, run_dealloc_order_tests },
     { "sigterm", 0, run_sigterm_tests },
     { "locale", 0, run_locale_tests },

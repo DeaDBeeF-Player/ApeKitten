@@ -25,6 +25,12 @@ cp -R "$REPO_ROOT/runtime" "$PKG_DIR/runtime"
 cp -R "$REPO_ROOT/ApeKitten" "$PKG_DIR/ApeKitten"
 cp -R "$REPO_ROOT/examples" "$PKG_DIR/examples"
 cp -R "$REPO_ROOT/tests" "$PKG_DIR/tests"
+cp -R "$REPO_ROOT/po" "$PKG_DIR/po"
+mkdir -p "$PKG_DIR/external/tinytext"
+if [ -d "$REPO_ROOT/external/tinytext/src" ]; then
+    cp -R "$REPO_ROOT/external/tinytext/src" "$REPO_ROOT/external/tinytext/tools" "$REPO_ROOT/external/tinytext/LICENSE" \
+        "$PKG_DIR/external/tinytext/"
+fi
 
 find "$PKG_DIR" -name '.DS_Store' -delete
 

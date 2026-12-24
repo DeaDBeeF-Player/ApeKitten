@@ -13,6 +13,7 @@
 #import "../backend/_crb_app.h"
 #import "../backend/_crb_theme.h"
 #import "../_CRAboutCredits.h"
+#import "../../Foundation/_CRLocalization.h"
 #import <AppKit/NSFont.h>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -328,8 +329,8 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     if (name.length > 0) g_about.name = _cr_about_child(L"STATIC", name, label, CRAboutNameID);
     NSString *version = options[@"ApplicationVersion"] ?: options[@"Version"];
     if (version.length > 0) {
-        g_about.version = _cr_about_child(L"STATIC", [NSString stringWithFormat:@"Version %@", version], label,
-                                          CRAboutVersionID);
+        NSString *text = [NSString stringWithFormat:_CRLocalized(@"Version %@"), version];
+        g_about.version = _cr_about_child(L"STATIC", text, label, CRAboutVersionID);
     }
     g_credits = _CRAboutCredits(options);
     if (g_credits.length > 0) {

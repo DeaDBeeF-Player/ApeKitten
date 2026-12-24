@@ -8,6 +8,7 @@
 #import "_CRColorPicker.h"
 #import "backend/_crb_text.h"
 #import "backend/_crb_theme.h"
+#import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 #include <math.h>
 
@@ -264,7 +265,7 @@ static void _cr_text_in(NSString *text, NSRect r, NSColor *colour, double size) 
     [NSBezierPath fillRect:NSMakeRect(r.origin.x + (selected ? half : 0), r.origin.y, half, r.size.height)];
     CGContextRestoreGState(c);
     _cr_frame_colour(c, NSInsetRect(r, 0.5, 0.5), 4.5, 1, [NSColor separatorColor]);
-    NSString *titles[2] = { @"Picker", @"Basic Colors" };
+    NSString *titles[2] = { _CRLocalized(@"Picker"), _CRLocalized(@"Basic Colors") };
     for (int i = 0; i < 2; i++) {
         _cr_text_in(titles[i], NSMakeRect(r.origin.x + i * half, r.origin.y, half, r.size.height),
                     i == selected ? [NSColor alternateSelectedControlTextColor] : [NSColor controlTextColor], 12);
@@ -608,8 +609,8 @@ static NSRect _cr_swatch(NSRect r, int row, int column) {
     [self addSubview:_numberMenu];
     _numberFields = @[ [self addFieldAligned:NSTextAlignmentRight], [self addFieldAligned:NSTextAlignmentRight],
                        [self addFieldAligned:NSTextAlignmentRight] ];
-    _eyedropper.toolTip = @"Pick a color from the screen";
-    _oldAndNew.toolTip = @"Click the old color to go back to it";
+    _eyedropper.toolTip = _CRLocalized(@"Pick a color from the screen");
+    _oldAndNew.toolTip = _CRLocalized(@"Click the old color to go back to it");
     [self keepOldColor];
     [self placeParts];
     [self refresh];

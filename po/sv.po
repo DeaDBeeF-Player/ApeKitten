@@ -1,0 +1,149 @@
+# Swedish translations for ApeKitten package.
+# Copyright (C) 2026 Oleksiy Yakovenko
+# This file is distributed under the same license as the ApeKitten package.
+# Automatically generated, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: ApeKitten\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-24 02:31+0100\n"
+"PO-Revision-Date: 2026-12-24 02:31+0100\n"
+"Last-Translator: Automatically generated\n"
+"Language-Team: none\n"
+"Language: sv\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ApeKitten/AppKit/NSAlert.m
+msgid "Cancel"
+msgstr "Avbryt"
+
+#: ApeKitten/AppKit/NSAlert.m
+msgid "OK"
+msgstr "OK"
+
+#: ApeKitten/AppKit/NSColorPanel.m
+msgid "Color"
+msgstr "Färg"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Save"
+msgstr "Spara"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Select Folder"
+msgstr "Välj mapp"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Open"
+msgstr "Öppna"
+
+#: ApeKitten/AppKit/NSSplitViewController.m
+msgid "Show Sidebar"
+msgstr "Visa sidofält"
+
+#: ApeKitten/AppKit/NSSplitViewController.m
+msgid "Hide Sidebar"
+msgstr "Dölj sidofält"
+
+#: ApeKitten/AppKit/NSTextField.m
+msgid "Typing"
+msgstr "inmatning"
+
+#: ApeKitten/AppKit/NSTextField.m
+msgid "Search"
+msgstr "Sök"
+
+#: ApeKitten/AppKit/NSToolbar.m
+msgid "Show or hide the sidebar"
+msgstr "Visa eller dölj sidofältet"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Hide Toolbar"
+msgstr "Dölj verktygsfält"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Show Toolbar"
+msgstr "Visa verktygsfält"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Exit Full Screen"
+msgstr "Avsluta helskärm"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Enter Full Screen"
+msgstr "Använd helskärm"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Picker"
+msgstr "Väljare"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Basic Colors"
+msgstr "Grundfärger"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Pick a color from the screen"
+msgstr "Hämta en färg från skärmen"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Click the old color to go back to it"
+msgstr "Klicka på den gamla färgen för att gå tillbaka till den"
+
+#: ApeKitten/AppKit/gtk/CRAbout.m ApeKitten/AppKit/win32/CRAbout.m
+#, objc-format
+msgid "Version %@"
+msgstr "Version %@"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Save"
+msgstr "_Spara"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Open"
+msgstr "_Öppna"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m ApeKitten/AppKit/win32/CRPanels.m
+msgid "Supported files"
+msgstr "Filer som stöds"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Cancel"
+msgstr "_Avbryt"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "Cu&t"
+msgstr "Klipp u&t"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "&Copy"
+msgstr "&Kopiera"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "&Paste"
+msgstr "K&listra in"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "Select &All"
+msgstr "M&arkera allt"
+
+#: ApeKitten/Foundation/NSServices.m
+msgid "Undo"
+msgstr "Ångra"
+
+#: ApeKitten/Foundation/NSServices.m
+#, objc-format
+msgid "Undo %@"
+msgstr "Ångra %@"
+
+#: ApeKitten/Foundation/NSServices.m
+msgid "Redo"
+msgstr "Gör om"
+
+#: ApeKitten/Foundation/NSServices.m
+#, objc-format
+msgid "Redo %@"
+msgstr "Gör om %@"

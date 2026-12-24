@@ -1,0 +1,148 @@
+# Indonesian translations for ApeKitten package.
+# Copyright (C) 2026 Oleksiy Yakovenko
+# This file is distributed under the same license as the ApeKitten package.
+# Automatically generated, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: ApeKitten\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-24 02:31+0100\n"
+"PO-Revision-Date: 2026-12-24 02:31+0100\n"
+"Last-Translator: Automatically generated\n"
+"Language-Team: none\n"
+"Language: id\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: ApeKitten/AppKit/NSAlert.m
+msgid "Cancel"
+msgstr "Batal"
+
+#: ApeKitten/AppKit/NSAlert.m
+msgid "OK"
+msgstr "OK"
+
+#: ApeKitten/AppKit/NSColorPanel.m
+msgid "Color"
+msgstr "Warna"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Save"
+msgstr "Simpan"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Select Folder"
+msgstr "Pilih Folder"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Open"
+msgstr "Buka"
+
+#: ApeKitten/AppKit/NSSplitViewController.m
+msgid "Show Sidebar"
+msgstr "Tampilkan Bilah Samping"
+
+#: ApeKitten/AppKit/NSSplitViewController.m
+msgid "Hide Sidebar"
+msgstr "Sembunyikan Bilah Samping"
+
+#: ApeKitten/AppKit/NSTextField.m
+msgid "Typing"
+msgstr "Pengetikan"
+
+#: ApeKitten/AppKit/NSTextField.m
+msgid "Search"
+msgstr "Cari"
+
+#: ApeKitten/AppKit/NSToolbar.m
+msgid "Show or hide the sidebar"
+msgstr "Tampilkan atau sembunyikan bilah samping"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Hide Toolbar"
+msgstr "Sembunyikan Bilah Alat"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Show Toolbar"
+msgstr "Tampilkan Bilah Alat"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Exit Full Screen"
+msgstr "Keluar dari Layar Penuh"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Enter Full Screen"
+msgstr "Masuk ke Layar Penuh"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Picker"
+msgstr "Pemilih"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Basic Colors"
+msgstr "Warna Dasar"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Pick a color from the screen"
+msgstr "Ambil warna dari layar"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Click the old color to go back to it"
+msgstr "Klik warna lama untuk kembali ke warna itu"
+
+#: ApeKitten/AppKit/gtk/CRAbout.m ApeKitten/AppKit/win32/CRAbout.m
+#, objc-format
+msgid "Version %@"
+msgstr "Versi %@"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Save"
+msgstr "_Simpan"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Open"
+msgstr "_Buka"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m ApeKitten/AppKit/win32/CRPanels.m
+msgid "Supported files"
+msgstr "Berkas yang didukung"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Cancel"
+msgstr "Ba_tal"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "Cu&t"
+msgstr "Po&tong"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "&Copy"
+msgstr "&Salin"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "&Paste"
+msgstr "Tem&pel"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "Select &All"
+msgstr "Pilih Semu&a"
+
+#: ApeKitten/Foundation/NSServices.m
+msgid "Undo"
+msgstr "Urungkan"
+
+#: ApeKitten/Foundation/NSServices.m
+#, objc-format
+msgid "Undo %@"
+msgstr "Urungkan %@"
+
+#: ApeKitten/Foundation/NSServices.m
+msgid "Redo"
+msgstr "Ulangi"
+
+#: ApeKitten/Foundation/NSServices.m
+#, objc-format
+msgid "Redo %@"
+msgstr "Ulangi %@"

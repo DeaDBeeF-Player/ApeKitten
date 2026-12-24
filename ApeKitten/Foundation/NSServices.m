@@ -16,6 +16,7 @@
 #import <unistd.h>
 #import "_CRPlatform.h"
 #import "_CRFileErrors.h"
+#import "_CRLocalization.h"
 
 /* --- NSNotification & NSNotificationCenter --- */
 
@@ -1427,11 +1428,13 @@ static void _cr_undo_misuse(const char *what) {
 - (BOOL)redoActionIsDiscardable { return _redoStack.count > 0 && [_redoStack lastObject].discardable; }
 
 - (NSString *)undoMenuTitleForUndoActionName:(NSString *)actionName {
-    return actionName.length ? [@"Undo " stringByAppendingString:actionName] : @"Undo";
+    if (!actionName.length) return _CRLocalized(@"Undo");
+    return [NSString stringWithFormat:_CRLocalized(@"Undo %@"), actionName];
 }
 
 - (NSString *)redoMenuTitleForUndoActionName:(NSString *)actionName {
-    return actionName.length ? [@"Redo " stringByAppendingString:actionName] : @"Redo";
+    if (!actionName.length) return _CRLocalized(@"Redo");
+    return [NSString stringWithFormat:_CRLocalized(@"Redo %@"), actionName];
 }
 
 - (NSString *)undoMenuItemTitle { return [self undoMenuTitleForUndoActionName:self.undoActionName]; }

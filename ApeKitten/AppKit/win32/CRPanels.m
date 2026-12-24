@@ -11,6 +11,7 @@
 #import "_cr_win32_ui.h"
 #import "../backend/_crb_app.h"
 #import "../backend/_crb_panel.h"
+#import "../../Foundation/_CRLocalization.h"
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -74,13 +75,15 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parent, _CRFileDialogRequest *req
     WCHAR *wideFolder = directory.length ? _cr_win32_wstring(directory) : NULL;
     WCHAR *widePatterns = !save && request.extensions.count
         ? _cr_win32_wstring(_cr_file_dialog_patterns(request.extensions)) : NULL;
+    WCHAR *wideFilterName = widePatterns ? _cr_win32_wstring(_CRLocalized(@"Supported files")) : NULL;
     BOOL directories = request.directories, multiple = request.multiple;
     ReleaseCapture();
     BOOL wasTerminating = _CRApplicationIsTerminating();
     g_dialogOpen = YES;
     _cr_win32_signals_retain();
     int chosen = _cr_shell_file_dialog(_cr_owner(parent), save, directories, multiple, wideTitle, wideName,
-                                       widePrompt, wideFolder, widePatterns, _cr_add_path, (__bridge void *)paths);
+                                       widePrompt, wideFolder, wideFilterName, widePatterns, _cr_add_path,
+                                       (__bridge void *)paths);
     _cr_win32_signals_release();
     g_dialogOpen = NO;
     free(wideTitle);
@@ -88,6 +91,7 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parent, _CRFileDialogRequest *req
     free(widePrompt);
     free(wideFolder);
     free(widePatterns);
+    free(wideFilterName);
     if (!wasTerminating && _CRApplicationIsTerminating()) return NSModalResponseCancel;
     return chosen && paths.count ? NSModalResponseOK : NSModalResponseCancel;
 }

@@ -61,6 +61,15 @@ NS_SWIFT_NAME(Bundle)
 - (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName;
 @end
 
+/* APEKITTEN EXTENSION: the language of the texts which ApeKitten itself shows (the titles of the file dialogs, "Search",
+   "Hide Toolbar", "Undo"). A program has no bundle which tells its languages, so a translated program says which one it
+   is in: "de", "pt_BR". Until then, and with nil, the texts are English, as those of AppKit are in a program without
+   translations. Call it on the main thread before the user interface is made: a text which is there already does not
+   change. NO: there is no translation to this language, the texts are English. */
+@interface NSBundle (CRLocalization)
++ (BOOL)crUseLanguage:(nullable NSString *)language;
+@end
+
 #define NSLocalizedString(key, comment) [[NSBundle mainBundle] localizedStringForKey:(key) value:@"" table:nil]
 
 /* The values are kept in "apekitten/<suite name>.json" ("defaults.json" for the standard ones, which all programs share)

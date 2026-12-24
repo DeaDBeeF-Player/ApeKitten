@@ -20,6 +20,7 @@
 #import "../backend/_crb_textview.h"
 #import "../backend/_crb_control.h"
 #import "../backend/_crb_theme.h"
+#import "../../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 #include <richedit.h>
 #include <commdlg.h>
@@ -482,19 +483,21 @@ static void _cr_find_show(_CRWin32Text *target) {
         p.x = p.y = 0;
         ClientToScreen(hwnd, &p);
     }
-    static const struct {
-        const char *action;
-        const WCHAR *title;
-    } items[] = { { "cut:", L"Cu&t" }, { "copy:", L"&Copy" }, { "paste:", L"&Paste" }, { "selectAll:", L"Select &All" } };
+    static const char *const actions[] = { "cut:", "copy:", "paste:", "selectAll:" };
+    /* "&" is before the access key */
+    NSArray<NSString *> *titles = @[ _CRLocalized(@"Cu&t"), _CRLocalized(@"&Copy"), _CRLocalized(@"&Paste"),
+                                     _CRLocalized(@"Select &All") ];
     CR_ACTCTX_SCOPE;
     HMENU menu = CreatePopupMenu();
-    for (unsigned i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
-        AppendMenuW(menu, MF_STRING | ([self canPerform:items[i].action] ? 0 : MF_GRAYED), i + 1, items[i].title);
+    for (unsigned i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
+        WCHAR *title = _cr_win32_wstring(titles[i]);
+        AppendMenuW(menu, MF_STRING | ([self canPerform:actions[i]] ? 0 : MF_GRAYED), i + 1, title);
+        free(title);
     }
     SetFocus(hwnd);
     int chosen = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, NULL);
     DestroyMenu(menu);
-    if (chosen > 0) [self perform:items[chosen - 1].action];
+    if (chosen > 0) [self perform:actions[chosen - 1]];
 }
 
 - (BOOL)nativeKey:(WPARAM)key {

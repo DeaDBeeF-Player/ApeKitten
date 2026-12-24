@@ -6,6 +6,7 @@
 /* NSSplitViewItem and NSSplitViewController, which configure the panes of an NSSplitView; no toolkit header or type */
 
 #import "_CRContainers.h"
+#import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -173,7 +174,7 @@
     if (sel_isEqual(menuItem.action, @selector(toggleSidebar:))) {
         for (NSSplitViewItem *item in _items) {
             if (item.canCollapse) {
-                menuItem.title = item.collapsed ? @"Show Sidebar" : @"Hide Sidebar";
+                menuItem.title = item.collapsed ? _CRLocalized(@"Show Sidebar") : _CRLocalized(@"Hide Sidebar");
                 return YES;
             }
         }

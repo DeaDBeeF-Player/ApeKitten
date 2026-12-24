@@ -14,6 +14,7 @@
 #import "_CRWindow.h"
 #import "backend/_crb_toolbar.h"
 #import "backend/_crb_app.h"
+#import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 #import <stdlib.h>
 
@@ -482,7 +483,7 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
             [button setImage:_cr_sidebar_glyph() forSegment:0];
             [button setImageScaling:NSImageScaleProportionallyUpOrDown forSegment:0];
             [button setWidth:24 forSegment:0];
-            [button setToolTip:@"Show or hide the sidebar" forSegment:0];
+            [button setToolTip:_CRLocalized(@"Show or hide the sidebar") forSegment:0];
             button.target = nil;
             button.action = @selector(toggleSidebar:);
             CRViewPeer bw = [button _peer];

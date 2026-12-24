@@ -8,6 +8,7 @@
 
 #import "_CRWindow.h"
 #import "backend/_crb_alert.h"
+#import "../Foundation/_CRLocalization.h"
 #import <stdio.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -43,13 +44,13 @@
     NSButton *_suppressionButton;
 }
 
-/* The key equivalents and tags are as measured on macOS */
+/* The key equivalents and tags are as measured on macOS. "Cancel" is also known in the language of the program. */
 - (NSButton *)addButtonWithTitle:(NSString *)title {
     if (!_buttons) _buttons = [NSMutableArray array];
     NSButton *button = [[_CRAlertButton alloc] initWithFrame:NSZeroRect];
     button.title = title ?: @"";
     button.tag = NSAlertFirstButtonReturn + (NSInteger)_buttons.count;
-    if ([title isEqualToString:@"Cancel"]) button.keyEquivalent = @"\033";
+    if ([title isEqualToString:@"Cancel"] || [title isEqualToString:_CRLocalized(@"Cancel")]) button.keyEquivalent = @"\033";
     else button.keyEquivalent = _buttons.count == 0 ? @"\r" : @"";
     [_buttons addObject:button];
     return button;
@@ -83,7 +84,7 @@
     spec.critical = self.alertStyle == NSAlertStyleCritical;
     NSMutableArray<NSString *> *titles = [NSMutableArray array];
     for (NSButton *button in _buttons) [titles addObject:button.title];
-    spec.buttons = titles.count ? titles : @[ @"OK" ];
+    spec.buttons = titles.count ? titles : @[ _CRLocalized(@"OK") ];
     spec.suppressionButton = self.showsSuppressionButton ? self.suppressionButton : nil;
     spec.escapeResponse = [self _escapeResponse];
     spec.notShownResponse = [self _notShownResponse];

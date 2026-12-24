@@ -23,8 +23,11 @@ swift/                    Swift programs using ApeKitten with the stock toolchai
 tools/swift-headers/      annotate_headers.py puts Apple's annotations (nullability, NS_SWIFT_NAME, NS_ENUM, ...)
                           into the Foundation and AppKit headers (macOS, needs the SDK); diff_interface.py
                           compares the Swift interface with macOS (README.md)
+po/                       the translations of ApeKitten's own texts (scripts/update-po.sh), compiled into the library
+external/tinytext/        submodule: the library which looks them up (DEVELOPMENT.md, "Translations")
 ApeKitten/
-  Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit)
+  Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit). _CRLocalization.m: the language of ApeKitten's
+                          own texts, which the shared code and both backends get through _CRLocalized(@"...")
   CoreGraphics/           CoreGraphics.h, the CG* functions; the backend implements them (AppKit/gtk/CRCoreGraphics.m).
                           CGBase.h, CGImage.h, CGColorSpace.h, CGContext.h and CGBitmapContext.h, which it
                           includes, hold the declarations with Apple's annotations (each nullability audited as a whole).

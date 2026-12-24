@@ -8,6 +8,7 @@
 
 #import "_cr_internal_gtk.h"
 #import "../backend/_crb_panel.h"
+#import "../../Foundation/_CRLocalization.h"
 
 typedef struct {
     GMainLoop *loop;
@@ -128,7 +129,7 @@ static void _cr_file_dialog_take(GFile *file, NSMutableArray<NSString *> *paths)
 
 /* The label of the accept button for a prompt: GTK takes "_" for a mnemonic, so it is doubled */
 static NSString *_cr_file_dialog_accept_label(_CRFileDialogRequest *r) {
-    if (!r.prompt.length) return r.save ? @"_Save" : @"_Open";
+    if (!r.prompt.length) return r.save ? _CRLocalized(@"_Save") : _CRLocalized(@"_Open");
     return [r.prompt stringByReplacingOccurrencesOfString:@"_" withString:@"__"];
 }
 
@@ -145,7 +146,7 @@ static GFile *_cr_file_dialog_start_folder(_CRFileDialogRequest *r) {
 /* The filter of the extensions, "*.[mM][pP]3" for each: the patterns of GTK are case sensitive. The caller owns it. */
 static GtkFileFilter *_cr_file_dialog_filter(NSArray<NSString *> *extensions) {
     GtkFileFilter *filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "Supported files");
+    gtk_file_filter_set_name(filter, [_CRLocalized(@"Supported files") UTF8String]);
     for (NSString *ext in extensions) {
         NSMutableString *glob = [NSMutableString stringWithString:@"*."];
         for (NSUInteger i = 0; i < ext.length; i++) {
@@ -195,7 +196,8 @@ static GtkFileChooserNative *_cr_file_dialog_new(_CRFileDialogRequest *r, GtkWin
                                   : r.directories ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN;
     NSString *accept = _cr_file_dialog_accept_label(r);
     GtkFileChooserNative *dlg = gtk_file_chooser_native_new([r.title UTF8String], parent, action,
-                                                            [accept UTF8String], "_Cancel");
+                                                            [accept UTF8String],
+                                                            [_CRLocalized(@"_Cancel") UTF8String]);
     GtkFileChooser *chooser = GTK_FILE_CHOOSER(dlg);
     gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
     if (r.save && r.name) gtk_file_chooser_set_current_name(chooser, [r.name UTF8String]);

@@ -14,6 +14,7 @@
 #import "_CRColorPanel.h"
 #import "_CRWindow.h"
 #import "backend/_crb_panel.h"
+#import "../Foundation/_CRLocalization.h"
 #include <math.h>
 
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
@@ -45,7 +46,7 @@ static NSColorPanel *g_panel;
                                                             NSWindowStyleMaskUtilityWindow
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
-        g_panel.title = @"Color";
+        g_panel.title = _CRLocalized(@"Color");
         g_panel.worksWhenModal = YES;
         g_panel.crCentersWhenFirstShown = YES; /* without a color well (else see -_placeBeforeFirstShow) */
         g_panel->_continuous = YES;

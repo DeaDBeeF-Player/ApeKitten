@@ -9,6 +9,7 @@
 #import "_CRTables.h"
 #import "_CRTextLayout.h"
 #import "backend/_crb_text.h"
+#import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <string.h>
@@ -932,7 +933,7 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
         (void)target;
         [weakSelf _undoTypingTo:before];
     }];
-    [um setActionName:@"Typing"];
+    [um setActionName:_CRLocalized(@"Typing")];
     _typingPass = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         NSTextField *field = weakSelf;
@@ -1131,7 +1132,7 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
     self = [super initWithFrame:frameRect];
     if (self) {
         // Like AppKit, a search field uses a search field cell (apps access its cancel/search button cells): +cellClass
-        self.placeholderString = @"Search";
+        self.placeholderString = _CRLocalized(@"Search");
     }
     return self;
 }

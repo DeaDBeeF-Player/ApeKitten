@@ -20,7 +20,8 @@ static void add_item(IShellItem *item, void (*add)(const wchar_t *path, void *da
 }
 
 int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, const wchar_t *title, const wchar_t *name,
-                          const wchar_t *prompt, const wchar_t *folder, const wchar_t *filter,
+                          const wchar_t *prompt, const wchar_t *folder, const wchar_t *filter_name,
+                          const wchar_t *filter,
                           void (*add)(const wchar_t *path, void *data), void *data) {
     CR_ACTCTX_SCOPE;
     IFileDialog *dialog = NULL;
@@ -44,7 +45,7 @@ int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, cons
         }
     }
     if (filter && !save && !folders) {
-        COMDLG_FILTERSPEC spec = { L"Supported files", filter };
+        COMDLG_FILTERSPEC spec = { filter_name, filter };
         dialog->SetFileTypes(1, &spec);
     }
     int chosen = 0;

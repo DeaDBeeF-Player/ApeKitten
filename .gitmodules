@@ -1,0 +1,3 @@
+[submodule "external/tinytext"]
+	path = external/tinytext
+	url = https://github.com/DeaDBeeF-Player/tinytext.git

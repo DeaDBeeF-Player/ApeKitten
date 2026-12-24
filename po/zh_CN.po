@@ -1,0 +1,148 @@
+# Chinese translations for ApeKitten package.
+# Copyright (C) 2026 Oleksiy Yakovenko
+# This file is distributed under the same license as the ApeKitten package.
+# Automatically generated, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: ApeKitten\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-24 02:31+0100\n"
+"PO-Revision-Date: 2026-12-24 02:31+0100\n"
+"Last-Translator: Automatically generated\n"
+"Language-Team: none\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: ApeKitten/AppKit/NSAlert.m
+msgid "Cancel"
+msgstr "取消"
+
+#: ApeKitten/AppKit/NSAlert.m
+msgid "OK"
+msgstr "确定"
+
+#: ApeKitten/AppKit/NSColorPanel.m
+msgid "Color"
+msgstr "颜色"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Save"
+msgstr "保存"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Select Folder"
+msgstr "选择文件夹"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Open"
+msgstr "打开"
+
+#: ApeKitten/AppKit/NSSplitViewController.m
+msgid "Show Sidebar"
+msgstr "显示侧边栏"
+
+#: ApeKitten/AppKit/NSSplitViewController.m
+msgid "Hide Sidebar"
+msgstr "隐藏侧边栏"
+
+#: ApeKitten/AppKit/NSTextField.m
+msgid "Typing"
+msgstr "键入"
+
+#: ApeKitten/AppKit/NSTextField.m
+msgid "Search"
+msgstr "搜索"
+
+#: ApeKitten/AppKit/NSToolbar.m
+msgid "Show or hide the sidebar"
+msgstr "显示或隐藏侧边栏"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Hide Toolbar"
+msgstr "隐藏工具栏"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Show Toolbar"
+msgstr "显示工具栏"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Exit Full Screen"
+msgstr "退出全屏"
+
+#: ApeKitten/AppKit/NSWindow.m
+msgid "Enter Full Screen"
+msgstr "进入全屏"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Picker"
+msgstr "拾色器"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Basic Colors"
+msgstr "基本颜色"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Pick a color from the screen"
+msgstr "从屏幕上拾取颜色"
+
+#: ApeKitten/AppKit/_CRColorPicker.m
+msgid "Click the old color to go back to it"
+msgstr "点击旧颜色可恢复为该颜色"
+
+#: ApeKitten/AppKit/gtk/CRAbout.m ApeKitten/AppKit/win32/CRAbout.m
+#, objc-format
+msgid "Version %@"
+msgstr "版本 %@"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Save"
+msgstr "保存(_S)"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Open"
+msgstr "打开(_O)"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m ApeKitten/AppKit/win32/CRPanels.m
+msgid "Supported files"
+msgstr "支持的文件"
+
+#: ApeKitten/AppKit/gtk/CRPanels.m
+msgid "_Cancel"
+msgstr "取消(_C)"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "Cu&t"
+msgstr "剪切(&T)"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "&Copy"
+msgstr "复制(&C)"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "&Paste"
+msgstr "粘贴(&P)"
+
+#: ApeKitten/AppKit/win32/CRTextView.m
+msgid "Select &All"
+msgstr "全选(&A)"
+
+#: ApeKitten/Foundation/NSServices.m
+msgid "Undo"
+msgstr "撤销"
+
+#: ApeKitten/Foundation/NSServices.m
+#, objc-format
+msgid "Undo %@"
+msgstr "撤销%@"
+
+#: ApeKitten/Foundation/NSServices.m
+msgid "Redo"
+msgstr "重做"
+
+#: ApeKitten/Foundation/NSServices.m
+#, objc-format
+msgid "Redo %@"
+msgstr "重做%@"

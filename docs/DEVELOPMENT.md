@@ -23,7 +23,9 @@ The goal is that real-world macOS applications compile and run unchanged, withou
 - `examples/` — Standalone macOS-compatible sample apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`)
 - `tests/` — Automated regression suite (`apekitten-tests`)
 - `docker/` — `Dockerfile`, persistent dev container manager (`dev.sh`), and test runner (`test.sh`)
-- `scripts/` — Ubuntu VM bootstrap (`bootstrap-ubuntu.sh`) and source export (`export.sh`)
+- `scripts/` — Ubuntu VM bootstrap (`bootstrap-ubuntu.sh`), source export (`export.sh`) and the refresh of the translations (`update-po.sh`)
+- `po/` — Translations of ApeKitten's own texts, see [Translations](#translations)
+- `external/tinytext` — Submodule, the library which looks up the translations (optional)
 - `docs/` — Tracked architecture/environment/process docs (`docs/plans/` is gitignored for local backlogs and notes)
 
 ---
@@ -161,7 +163,16 @@ An application does not have to use this `Makefile`: it can compile the runtime,
 
 - the sources of `runtime/` (or `runtime-apple/`, see `RUNTIME`), `ApeKitten/Foundation/` and `ApeKitten/AppKit/` including the files of the chosen backend (`gtk3/` or `gtk4/`), and the `objc_msgSend_<arch>.S` of the target architecture (aarch64 or x86_64);
 - the flags of the `Makefile`: `-fobjc-runtime=gnustep-2.0 -fobjc-arc -fblocks`, `-DCR_GTK=3` or `-DCR_GTK=4`, `-Iruntime -IApeKitten`, position independent code when it goes into a shared object, and the libraries `-ldispatch -lBlocksRuntime -lcurl -lz -lpthread -lm` next to GTK, Cairo and Pango;
-- the two backends cannot be loaded into one process.
+- the two backends cannot be loaded into one process;
+- for the translations of ApeKitten's own texts (optional): `-DCR_LOCALIZATION=1`, the sources of tinytext compiled with `-DTINYTEXT_STATIC`, its `src/` in the include path, and the C file which `tinytext_table.py --name _CRTranslations` makes from `po/*.po`. A program which has tinytext itself can use its own copy of the sources.
+
+### Translations
+
+ApeKitten shows a few texts of its own ("Search", "Hide Toolbar", "Undo", the titles of the file dialogs). They are English until the program calls `+[NSBundle crUseLanguage:]`. The texts of the program are its own business.
+
+- A text which the user sees goes through `_CRLocalized(@"...")` (`ApeKitten/Foundation/_CRLocalization.h`). Whole sentences only, with `%@` for the parts, not pieces put together.
+- After adding or changing one, run `scripts/update-po.sh` (needs gettext) and translate it in `po/*.po`. `scripts/update-po.sh it` starts a new language.
+- The `Makefile`s compile the translations in with [tinytext](https://github.com/DeaDBeeF-Player/tinytext), the submodule `external/tinytext` (`git submodule update --init`). Without the submodule or without `msgfmt` they build the English version, with a warning.
 
 A build system which lists the sources has to learn about every new source or header file of this repository: keep such a list in step when adding files (list the sources of both backends, so that a source distribution is the same for every configuration).
 
@@ -261,6 +272,7 @@ With the application's sources present at `/tmp/app` inside `apekitten-dev` (set
   - `tests/test_dispatch.m` — `dispatch_once`, serial/global queues, semaphores, `dispatch_main_queue` on GLib, `dispatch_after`, block cancel
   - `tests/test_foundation.m` — `NSObject`, tiny/constant/UTF-16/heap `NSString`, collections, `NSIndexSet`, notifications, JSON, undo, `NSKeyedArchiver`, `NSUserDefaults` disk persistence, extras/geometry, KVC/KVO
   - `tests/test_undo.m` — suite `undo` (GTK and Windows): `NSUndoManager` as AppKit has it (probed on macOS): one undo step per run loop pass, explicit groups, action names set before or after the registration, redo names, levels, removal by target, a manager per window, `windowWillReturnUndoManager:`, the responder chain's `undoManager`, the Undo and Redo menu titles; a text field's typing as steps of its window's manager, and the undo and redo keys
+  - `tests/test_localization.m` — suite `localization` (GTK and Windows): ApeKitten's own texts are English without a language, `+[NSBundle crUseLanguage:]` and its fallbacks, the Undo titles, the search field and the Cancel button of an alert in German
   - `tests/test_foundation_copy.m` — suite `foundationcopy` (Windows `foundation_copy`): `copy`/`mutableCopy` and `isEqual:`/`hash` of the collections, data, URLs, strings and attributed strings as Foundation does them (probed on macOS), and constant strings with characters beyond ASCII
   - `tests/test_copying.m` — suite `copying` (GTK and Windows): which classes can be copied (`copyWithZone:`), copies of immutable objects, of a program's own classes and of blocks, the end of the program for an object which cannot be copied, and the equality of colours (components, colour spaces, semantic colours) as in AppKit
   - `tests/test_foundation_types.m` — suite `foundationtypes` (Windows `foundation_types`): `NSMutableData` and the description of `NSData`, `NSDate` (with the descriptions of Foundation's calendar), `NSIndexPath`, `NSCountedSet`, `NSMutableOrderedSet`, `NSCharacterSet` and `NSMutableCharacterSet` (the standard sets as probed on macOS), `NSMapTable`, `NSPointerArray`, the options of `NSHashTable` and the enumerators of the collections; the file also builds and passes against Apple's Foundation

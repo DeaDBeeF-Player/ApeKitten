@@ -10,6 +10,7 @@
 #import "_CRControls.h"
 #import "backend/_crb_app.h"
 #import "backend/_crb_popover.h"
+#import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -485,11 +486,12 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     if (sel_isEqual(menuItem.action, @selector(toggleToolbarShown:))) {
         if (!_toolbar) return NO;
-        menuItem.title = _toolbar.visible ? @"Hide Toolbar" : @"Show Toolbar";
+        menuItem.title = _toolbar.visible ? _CRLocalized(@"Hide Toolbar") : _CRLocalized(@"Show Toolbar");
     }
     /* "Enter Full Screen" becomes "Exit Full Screen" while the window fills the screen, as in AppKit */
     if (sel_isEqual(menuItem.action, @selector(toggleFullScreen:)) && _peer) {
-        menuItem.title = _crb_window_is_fullscreen(_peer) ? @"Exit Full Screen" : @"Enter Full Screen";
+        menuItem.title = _crb_window_is_fullscreen(_peer) ? _CRLocalized(@"Exit Full Screen")
+                                                          : _CRLocalized(@"Enter Full Screen");
     }
     /* Edit > Undo and Redo say what they undo or redo, as in AppKit */
     if (sel_isEqual(menuItem.action, @selector(undo:))) {

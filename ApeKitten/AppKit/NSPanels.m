@@ -7,6 +7,7 @@
 #import <objc/runtime.h>
 #import "backend/_crb_panel.h"
 #import "_CRWindow.h"
+#import "../Foundation/_CRLocalization.h"
 
 /* -runModal of a file panel is a modal session in AppKit's modal panel mode (timers, see _CRWindow.h); as a sheet it
    is not */
@@ -96,7 +97,7 @@ static NSString *_cr_panel_type_extension(id type) {
     r.save = YES;
     NSString *title = self.title, *message = self.message;
     BOOL hasTitle = title.length > 0, hasMessage = message.length > 0;
-    r.title = hasTitle ? title : hasMessage ? message : @"Save";
+    r.title = hasTitle ? title : hasMessage ? message : _CRLocalized(@"Save");
     r.message = hasTitle && hasMessage ? message : nil;
     r.prompt = self.prompt.length ? self.prompt : nil;
     r.name = self.nameFieldStringValue.length ? self.nameFieldStringValue : nil;
@@ -166,7 +167,9 @@ static BOOL g_fileDialogOpen = NO;
     r.directories = folder;
     r.multiple = _allowsMultipleSelection;
     r.name = nil;
-    if (![self.title length] && ![self.message length]) r.title = folder ? @"Select Folder" : @"Open";
+    if (![self.title length] && ![self.message length]) {
+        r.title = folder ? _CRLocalized(@"Select Folder") : _CRLocalized(@"Open");
+    }
     r.extensions = folder ? @[] : [self _cr_allowedExtensions];
     return r;
 }

@@ -7,6 +7,7 @@
 
 #import "_cr_internal_gtk.h"
 #import "../_CRAboutCredits.h"
+#import "../../Foundation/_CRLocalization.h"
 #import <AppKit/NSFont.h>
 
 static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
@@ -100,7 +101,7 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     }
     NSString *version = options[@"ApplicationVersion"] ?: options[@"Version"];
     if (version.length > 0) {
-        NSString *verText = [NSString stringWithFormat:@"Version %@", version];
+        NSString *verText = [NSString stringWithFormat:_CRLocalized(@"Version %@"), version];
         GtkWidget *verLbl = gtk_label_new([verText UTF8String]);
         _cr_gtk_add_class(verLbl, "cr-about-version");
         _cr_gtk_box_append(header, verLbl);

@@ -62,8 +62,17 @@ VPATH := runtime ApeKitten/Foundation ApeKitten/Foundation/win32 ApeKitten/PDF A
 
 RUNTIME_OBJS := objc_runtime.o objc_pin_win32.o objc_msgSend_x86_64.o dispatch_win32_bridge.o
 FOUNDATION_OBJS := Foundation.o NSCollections.o NSServices.o NSKeyedArchiver.o NSFoundationNet.o NSExtra.o NSFoundationMore.o NSCharacterSet.o \
-	NSKeyValueObserving.o _CRPlatformWin32.o _CRUtf.o _CRUtfText.o _CRUtfData.o
-CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
+	NSKeyValueObserving.o _CRPlatformWin32.o _CRUtf.o _CRUtfText.o _CRUtfData.o _CRLocalization.o
+# The translations of ApeKitten's own texts (po/), compiled in with tinytext (a submodule). Without the submodule, or
+# without msgfmt (gettext) and python3, the texts are English.
+TINYTEXT := external/tinytext
+ifneq ($(wildcard $(TINYTEXT)/src/tinytext.h),)
+LOCALIZATION_FLAGS := -DCR_LOCALIZATION=1 -I$(TINYTEXT)/src
+LOCALIZATION_OBJS := $(patsubst $(TINYTEXT)/src/%.c,tinytext_%.o,$(wildcard $(TINYTEXT)/src/*.c)) translations.o
+else
+$(warning external/tinytext is missing (git submodule update --init): building without translations)
+endif
+CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS) $(LOCALIZATION_OBJS))
 
 # The Win32 backend of AppKit
 BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
@@ -105,7 +114,7 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_win32_dnd.o test_win32_appearance.o test_win32_workspace.o test_win32_sidebar.o test_win32_combo_box.o \
 	test_win32_toolbar.o test_outline_view.o test_paint_clip.o test_selection_shape.o test_context_menu_outline.o test_table_dnd.o test_table_keys.o test_table_header.o test_field_selection.o test_table_attributed.o test_tabs_text.o test_tab_fit.o test_text_smoothing.o test_text_runs.o test_text_layout.o test_label_runs.o test_truncation.o test_font_traits.o test_text_utf16.o test_pasteboard.o test_menu_shortcuts.o test_menu_literal.o test_search_index.o test_win32_pictures.o test_pdficon_stroke.o \
 	test_drag_image.o test_toolbar_metrics.o test_menus_toolbars.o test_button_types.o test_copying.o \
-	test_win32_session.o test_win32_status.o trash_mock.o clipboard_mock.o shell_mock.o)
+	test_localization.o test_win32_session.o test_win32_status.o trash_mock.o clipboard_mock.o shell_mock.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)
@@ -147,6 +156,17 @@ $(BUILD_DIR)/%.o: %.cpp | $(BUILD_DIR)
 
 $(BUILD_DIR)/%.o: %.S | $(BUILD_DIR)
 	$(CC) -c $< -o $@
+
+$(BUILD_DIR)/_CRLocalization.o $(BUILD_DIR)/test_localization.o: OBJCFLAGS += $(LOCALIZATION_FLAGS)
+
+$(BUILD_DIR)/tinytext_%.o: $(TINYTEXT)/src/%.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DTINYTEXT_STATIC -c $< -o $@
+
+$(BUILD_DIR)/translations.c: $(wildcard po/*.po) $(TINYTEXT)/tools/tinytext_table.py | $(BUILD_DIR)
+	python3 $(TINYTEXT)/tools/tinytext_table.py --optional --name _CRTranslations -o $@ $(wildcard po/*.po)
+
+$(BUILD_DIR)/translations.o: $(BUILD_DIR)/translations.c
+	$(CC) $(CFLAGS) -DTINYTEXT_STATIC -I$(TINYTEXT)/src -c $< -o $@
 
 $(MANIFEST_OBJ): ApeKitten/AppKit/win32/app.rc ApeKitten/AppKit/win32/app.manifest | $(BUILD_DIR)
 	cd ApeKitten/AppKit/win32 && $(TOOLS)/bin/x86_64-w64-mingw32-windres app.rc $(abspath $@)
