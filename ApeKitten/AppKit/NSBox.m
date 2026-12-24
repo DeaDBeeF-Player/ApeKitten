@@ -73,6 +73,7 @@ typedef struct {
     CRViewPeer neu = separator ? _crb_separator_create() : [super _createPeer];
     _crb_box_replace_peer(old, neu, self, parent, _hidden, _requestedWidth, _requestedHeight);
     _peer = neu;
+    [self _applyToolTipToPeer];
     [self _layerOpacityChanged];
     [self _invalidateAutoLayout];
 }

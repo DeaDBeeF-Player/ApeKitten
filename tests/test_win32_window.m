@@ -665,6 +665,14 @@ static void test_tool_tips(void) {
     ASSERT_EQ(SendMessageW(buttonPeer->tipControl, TTM_GETTOOLCOUNT, 0, 0), 1);
     button.toolTip = nil;
     ASSERT_TRUE(buttonPeer->tipControl == NULL);
+
+    /* a box has another peer after each change between a line and the other types */
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(100, 50, 50, 20)];
+    box.toolTip = @"box";
+    box.boxType = NSBoxSeparator;
+    ASSERT_TRUE([_cr_win32_view([box _peer])->toolTip isEqualToString:@"box"]);
+    box.boxType = NSBoxPrimary;
+    ASSERT_TRUE([_cr_win32_view([box _peer])->toolTip isEqualToString:@"box"]);
     pump();
 }
 

@@ -254,6 +254,13 @@ static void test_any_view_has_a_tool_tip(void) {
     ASSERT_TRUE([widget_tool_tip(button) isEqualToString:@"a button"]);
     [button setButtonType:NSButtonTypeSwitch]; /* (a new widget) */
     ASSERT_TRUE([widget_tool_tip(button) isEqualToString:@"a button"]);
+
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+    box.toolTip = @"a box";
+    box.boxType = NSBoxSeparator; /* (a new widget each time) */
+    ASSERT_TRUE([widget_tool_tip(box) isEqualToString:@"a box"]);
+    box.boxType = NSBoxPrimary;
+    ASSERT_TRUE([widget_tool_tip(box) isEqualToString:@"a box"]);
 }
 
 /* A long check box title which wraps breaks between words only: the check box is never narrower than its longest word
