@@ -8,6 +8,7 @@
 
 #import "_CRView.h"
 #import "_CRViewLayout.h"
+#import <stdio.h>
 #import <stdlib.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -17,7 +18,15 @@
 @interface NSGridView (CRGridInternal)
 - (void)_gridLayoutChanged;
 - (void)_mergeRow:(NSGridRow *)row cellsInRange:(NSRange)range;
+- (NSGridCell *)_cellHoldingView:(NSView *)view;
+- (void)_cell:(NSGridCell *)cell takesView:(NSView *)view;
 @end
+
+/* (Apple's raises an exception) */
+__attribute__((noreturn)) static void grid_refuse(const char *what) {
+    fprintf(stderr, "[AppKit] NSGridView: %s\n", what);
+    abort();
+}
 
 @implementation NSGridCell {
 @package
@@ -42,6 +51,21 @@
     return empty;
 }
 
+- (NSGridRow *)row { return [_gridView rowAtIndex:_rowIndex]; }
+- (NSGridColumn *)column { return [_gridView columnAtIndex:_colIndex]; }
+
+/* As AppKit (measured on macOS 27): the view becomes a subview of the grid, and the one which was there stays one; a
+   view can be in one cell only */
+- (void)setContentView:(NSView *)contentView {
+    if (contentView == [NSGridCell emptyContentView]) contentView = nil;
+    if (contentView == _contentView) return;
+    NSGridView *grid = _gridView;
+    if (contentView && [grid _cellHoldingView:contentView]) grid_refuse("the view is in another cell of the grid");
+    _contentView = contentView;
+    if (contentView) [grid _cell:self takesView:contentView];
+    [grid _gridLayoutChanged];
+}
+
 - (void)setXPlacement:(NSGridCellPlacement)xPlacement {
     _xPlacement = xPlacement;
     [_gridView _gridLayoutChanged];
@@ -57,8 +81,7 @@
 /* As in AppKit a row or column which is hidden hides the views of its cells, and one which is shown shows them, whatever
    hid them: the program, or the column or row they are in as well. (Merged cells have their view in the first one.) */
 static void grid_hide_view(NSGridCell *cell, BOOL hidden) {
-    NSView *view = cell.contentView;
-    if (view && view != [NSGridCell emptyContentView]) view.hidden = hidden;
+    cell.contentView.hidden = hidden;
 }
 
 @implementation NSGridRow {
@@ -103,11 +126,14 @@ static void grid_hide_view(NSGridCell *cell, BOOL hidden) {
     [_gridView _gridLayoutChanged];
 }
 
+- (NSGridView *)gridView { return _gridView; }
+- (NSInteger)numberOfCells { return (NSInteger)_cells.count; }
+
+/* (merged cells are all the first of them) */
 - (NSGridCell *)cellAtIndex:(NSInteger)index {
-    if (index >= 0 && (NSUInteger)index < _cells.count) {
-        return _cells[(NSUInteger)index];
-    }
-    return nil;
+    if (index < 0 || (NSUInteger)index >= _cells.count) return nil;
+    while (index > 0 && _cells[(NSUInteger)index]->_mergedIntoPrevious) index--;
+    return _cells[(NSUInteger)index];
 }
 
 - (void)mergeCellsInRange:(NSRange)range {
@@ -145,9 +171,14 @@ static void grid_hide_view(NSGridCell *cell, BOOL hidden) {
 - (void)setHidden:(BOOL)hidden {
     if (_hidden == hidden) return;
     _hidden = hidden;
-    for (NSInteger row = 0; row < _gridView.numberOfRows; row++) grid_hide_view([self cellAtIndex:row], hidden);
+    for (NSInteger row = 0; row < _gridView.numberOfRows; row++) {
+        grid_hide_view([_gridView rowAtIndex:row]->_cells[(NSUInteger)_colIndex], hidden);
+    }
     [_gridView _gridLayoutChanged];
 }
+
+- (NSGridView *)gridView { return _gridView; }
+- (NSInteger)numberOfCells { return _gridView.numberOfRows; }
 
 - (NSGridCell *)cellAtIndex:(NSInteger)index {
     NSGridRow *row = [_gridView rowAtIndex:index];
@@ -188,22 +219,8 @@ static void grid_hide_view(NSGridCell *cell, BOOL hidden) {
 
 + (instancetype)gridViewWithNumberOfColumns:(NSInteger)columnCount rows:(NSInteger)rowCount {
     NSGridView *g = [[self alloc] initWithFrame:NSZeroRect];
-    if (columnCount > 0) {
-        for (NSInteger c = 0; c < columnCount; c++) {
-            NSGridColumn *colObj = [[NSGridColumn alloc] init];
-            colObj->_gridView = g;
-            colObj->_colIndex = (int)c;
-            [g->_cols addObject:colObj];
-        }
-        g->_colCount = (int)columnCount;
-    }
-    for (NSInteger r = 0; r < rowCount; r++) {
-        NSMutableArray<NSView *> *row = [NSMutableArray array];
-        for (NSInteger c = 0; c < columnCount; c++) {
-            [row addObject:[NSGridCell emptyContentView]];
-        }
-        [g addRowWithViews:row];
-    }
+    [g _addColumnsUpTo:columnCount];
+    for (NSInteger r = 0; r < rowCount; r++) [g addRowWithViews:@[]];
     return g;
 }
 
@@ -225,52 +242,120 @@ static void grid_hide_view(NSGridCell *cell, BOOL hidden) {
     for (NSUInteger c = range.location + 1; c < end; c++) {
         NSGridCell *other = row->_cells[c];
         other->_mergedIntoPrevious = YES;
-        if (other.contentView && other.contentView != [NSGridCell emptyContentView]) {
-            [other.contentView removeFromSuperview];
-            other.contentView = nil;
+        NSView *view = other.contentView;
+        other.contentView = nil;
+        [view removeFromSuperview];
+    }
+    [self _invalidateAutoLayout];
+}
+
+/* The cell whose view it is, not one which the view is deeper in */
+- (NSGridCell *)_cellHoldingView:(NSView *)view {
+    for (NSGridRow *row in _rows) {
+        for (NSGridCell *cell in row->_cells) {
+            if (cell.contentView == view) return cell;
+        }
+    }
+    return nil;
+}
+
+/* As AppKit (measured on macOS 27): the row and the column say whether the view shows, whatever hid it before */
+- (void)_cell:(NSGridCell *)cell takesView:(NSView *)view {
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    grid_hide_view(cell, cell.row.isHidden || cell.column.isHidden);
+    if (view.superview != self) [self addSubview:view];
+}
+
+/* As AppKit: the cell of a subview which leaves the grid is empty */
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    [self _cellHoldingView:subview].contentView = nil;
+}
+
+/* Every row has a cell in every column */
+- (void)_addMissingCellsToRow:(NSGridRow *)row {
+    while (row->_cells.count < _cols.count) {
+        NSGridCell *cell = [[NSGridCell alloc] init];
+        cell->_gridView = self;
+        cell->_rowIndex = row->_rowIndex;
+        cell->_colIndex = (int)row->_cells.count;
+        [row->_cells addObject:cell];
+    }
+}
+
+- (void)_addColumnsUpTo:(NSInteger)count {
+    if (count <= _colCount) return;
+    while ((NSInteger)_cols.count < count) {
+        NSGridColumn *column = [[NSGridColumn alloc] init];
+        column->_gridView = self;
+        column->_colIndex = (int)_cols.count;
+        [_cols addObject:column];
+    }
+    _colCount = (int)_cols.count;
+    for (NSGridRow *row in _rows) [self _addMissingCellsToRow:row];
+}
+
+/* After rows or columns came or went */
+- (void)_numberCells {
+    _rowCount = (int)_rows.count;
+    _colCount = (int)_cols.count;
+    for (int c = 0; c < _colCount; c++) _cols[(NSUInteger)c]->_colIndex = c;
+    for (int r = 0; r < _rowCount; r++) {
+        NSGridRow *row = _rows[(NSUInteger)r];
+        row->_rowIndex = r;
+        for (int c = 0; c < (int)row->_cells.count; c++) {
+            NSGridCell *cell = row->_cells[(NSUInteger)c];
+            cell->_rowIndex = r;
+            cell->_colIndex = c;
         }
     }
     [self _invalidateAutoLayout];
 }
 
 - (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views {
-    NSGridRow *rowObj = [[NSGridRow alloc] init];
-    rowObj->_gridView = self;
-    rowObj->_rowIndex = _rowCount;
-    [_rows addObject:rowObj];
-    if (!views) {
-        _rowCount++;
-        return rowObj;
-    }
+    return [self insertRowAtIndex:_rowCount withViews:views];
+}
 
-    NSView *empty = [NSGridCell emptyContentView];
-    if ((int)views.count > _colCount) {
-        while ((int)_cols.count < (int)views.count) {
-            NSGridColumn *colObj = [[NSGridColumn alloc] init];
-            colObj->_gridView = self;
-            colObj->_colIndex = (int)_cols.count;
-            [_cols addObject:colObj];
-        }
-        _colCount = (int)views.count;
-    }
+- (NSGridRow *)insertRowAtIndex:(NSInteger)index withViews:(NSArray<NSView *> *)views {
+    if (index < 0 || index > _rowCount) grid_refuse("there is no place for a row at that index");
+    [self _addColumnsUpTo:(NSInteger)views.count];
+    NSGridRow *row = [[NSGridRow alloc] init];
+    row->_gridView = self;
+    [self _addMissingCellsToRow:row];
+    [_rows insertObject:row atIndex:(NSUInteger)index];
+    [self _numberCells];
+    NSUInteger column = 0;
+    for (NSView *view in views) row->_cells[column++].contentView = view;
+    return row;
+}
 
-    int col = 0;
-    for (NSView *v in views) {
-        NSGridCell *cell = [[NSGridCell alloc] init];
-        cell->_gridView = self;
-        cell->_rowIndex = _rowCount;
-        cell->_colIndex = col;
-        if (v && v != empty) {
-            cell.contentView = v;
-            if (_cols[(NSUInteger)col].isHidden) grid_hide_view(cell, YES);
-            [self addSubview:v];
-        }
-        [rowObj->_cells addObject:cell];
-        col++;
+- (void)removeRowAtIndex:(NSInteger)index {
+    NSGridRow *row = [self rowAtIndex:index];
+    if (!row) grid_refuse("there is no row at that index");
+    for (NSGridCell *cell in row->_cells) {
+        if (cell->_colSpan > 1) grid_refuse("a row with a merged cell cannot be removed");
     }
-    _rowCount++;
-    [self _invalidateAutoLayout];
-    return rowObj;
+    for (NSGridCell *cell in row->_cells) cell->_gridView = nil;
+    [row->_cells removeAllObjects];
+    row->_gridView = nil;
+    [_rows removeObjectAtIndex:(NSUInteger)index];
+    [self _numberCells];
+}
+
+- (void)removeColumnAtIndex:(NSInteger)index {
+    NSGridColumn *column = [self columnAtIndex:index];
+    if (!column) grid_refuse("there is no column at that index");
+    for (NSGridRow *row in _rows) {
+        NSGridCell *cell = row->_cells[(NSUInteger)index];
+        if (cell->_colSpan > 1 || cell->_mergedIntoPrevious) grid_refuse("a column with a merged cell cannot be removed");
+    }
+    for (NSGridRow *row in _rows) {
+        row->_cells[(NSUInteger)index]->_gridView = nil;
+        [row->_cells removeObjectAtIndex:(NSUInteger)index];
+    }
+    column->_gridView = nil;
+    [_cols removeObjectAtIndex:(NSUInteger)index];
+    [self _numberCells];
 }
 
 - (NSGridColumn *)columnAtIndex:(NSInteger)index {
@@ -283,19 +368,29 @@ static void grid_hide_view(NSGridCell *cell, BOOL hidden) {
     return _rows[(NSUInteger)index];
 }
 
+- (NSInteger)indexOfRow:(NSGridRow *)row {
+    return (NSInteger)[_rows indexOfObject:row];
+}
+
+- (NSInteger)indexOfColumn:(NSGridColumn *)column {
+    return (NSInteger)[_cols indexOfObject:column];
+}
+
+- (NSGridCell *)cellAtColumnIndex:(NSInteger)columnIndex rowIndex:(NSInteger)rowIndex {
+    return [[self rowAtIndex:rowIndex] cellAtIndex:columnIndex];
+}
+
 - (NSGridCell *)cellForView:(NSView *)view {
-    if (!view) return nil;
-    for (NSGridRow *row in _rows) {
-        for (NSGridCell *cell in row->_cells) {
-            if (cell.contentView == view) return cell;
-        }
+    for (; view && view != self; view = view.superview) {
+        NSGridCell *cell = [self _cellHoldingView:view];
+        if (cell) return cell;
     }
     return nil;
 }
 
 /* (a hidden view keeps its place, one in a hidden row or column has none) */
 - (BOOL)_leavesOutHiddenView:(NSView *)view {
-    NSGridCell *cell = [self cellForView:view];
+    NSGridCell *cell = [self _cellHoldingView:view];
     return cell && ([self rowAtIndex:cell->_rowIndex].isHidden || [self columnAtIndex:cell->_colIndex].isHidden);
 }
 

@@ -3304,6 +3304,187 @@ static void test_grid_hides_the_views_of_a_hidden_column(void) {
     [window close];
 }
 
+/* A view which is set in a cell comes into the grid; the one before stays a subview without a place */
+static void test_grid_cell_takes_a_view(void) {
+    NSView *a = sized(10, 10), *b = sized(20, 20), *c = sized(30, 30), *d = sized(40, 40);
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a, b ], @[ c, d ] ]];
+    NSWindow *window = show_grid(grid, 0, 0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 76, 1.0);
+    NSGridCell *cell = [grid cellForView:a];
+    NSView *n = sized(70, 70);
+    n.translatesAutoresizingMaskIntoConstraints = YES;
+    cell.contentView = n;
+    pump();
+    ASSERT_TRUE(n.superview == grid && a.superview == grid);
+    ASSERT_TRUE(!n.translatesAutoresizingMaskIntoConstraints);
+    ASSERT_TRUE([grid cellForView:n] == cell && ![grid cellForView:a]);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 116, 1.0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, 116, 1.0);
+    ASSERT_IN_GRID(grid, n, 0, 0, 70, 70);
+    ASSERT_IN_GRID(grid, d, 76, 76, 40, 40);
+
+    cell.contentView = nil;
+    pump();
+    ASSERT_TRUE(n.superview == grid);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 76, 1.0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, 66, 1.0);
+    cell.contentView = [NSGridCell emptyContentView];
+    ASSERT_TRUE(!cell.contentView);
+
+    /* one of another view, also of another grid, leaves that; one which is removed leaves the cell */
+    NSView *home = plain(50, 50), *guest = sized(33, 33);
+    [home addSubview:guest];
+    cell.contentView = guest;
+    pump();
+    ASSERT_EQ(home.subviews.count, 0);
+    ASSERT_IN_GRID(grid, guest, 0, 0, 33, 33);
+    [guest removeFromSuperview];
+    ASSERT_TRUE(!cell.contentView);
+    NSGridView *other = [NSGridView gridViewWithNumberOfColumns:1 rows:1];
+    [other cellAtColumnIndex:0 rowIndex:0].contentView = b;
+    ASSERT_TRUE(b.superview == other);
+    ASSERT_TRUE(![grid cellAtColumnIndex:1 rowIndex:0].contentView);
+    [window close];
+}
+
+/* The row and the column of a cell say whether a view which comes shows, whatever the program said before */
+static void test_grid_cell_hides_its_new_view(void) {
+    for (int column = 0; column < 2; column++) {
+        NSView *a = sized(10, 10), *n = sized(70, 70), *hidden = sized(20, 20);
+        NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a, sized(20, 20) ], @[ sized(30, 30), sized(40, 40) ] ]];
+        NSGridCell *cell = [grid cellForView:a];
+        NSWindow *window = show_grid(grid, 0, 0);
+        if (column) [grid columnAtIndex:0].hidden = YES;
+        else [grid rowAtIndex:0].hidden = YES;
+        cell.contentView = n;
+        pump();
+        ASSERT_TRUE(a.hidden && n.hidden);
+        ASSERT_DOUBLE_EQ(grid.frame.size.width, column ? 40 : 76, 1.0);
+        ASSERT_DOUBLE_EQ(grid.frame.size.height, column ? 66 : 40, 1.0);
+        cell.contentView = nil;
+        ASSERT_TRUE(n.hidden);
+        cell.contentView = n;
+        if (column) [grid columnAtIndex:0].hidden = NO;
+        else [grid rowAtIndex:0].hidden = NO;
+        pump();
+        ASSERT_TRUE(!n.hidden && a.hidden);
+        ASSERT_IN_GRID(grid, n, 0, 0, 70, 70);
+        hidden.hidden = YES;
+        cell.contentView = hidden;
+        ASSERT_TRUE(!hidden.hidden);
+        [window close];
+    }
+    NSView *a = sized(10, 10), *b = sized(10, 10);
+    a.hidden = b.hidden = YES;
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a ] ]];
+    [grid addRowWithViews:@[ b ]];
+    ASSERT_TRUE(!a.hidden && !b.hidden);
+}
+
+static void test_grid_rows_columns_and_cells(void) {
+    NSView *a = sized(10, 10), *b = sized(20, 20), *inside = plain(5, 5);
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a, b ], @[ sized(30, 30), sized(40, 40) ] ]];
+    NSGridCell *cell = [grid cellAtColumnIndex:1 rowIndex:0];
+    ASSERT_TRUE(cell && cell.contentView == b);
+    ASSERT_TRUE(cell.row == [grid rowAtIndex:0] && cell.column == [grid columnAtIndex:1]);
+    ASSERT_TRUE([[grid columnAtIndex:1] cellAtIndex:0] == cell);
+    ASSERT_TRUE([grid rowAtIndex:1].gridView == grid && [grid columnAtIndex:1].gridView == grid);
+    ASSERT_EQ([grid indexOfRow:[grid rowAtIndex:1]], 1);
+    ASSERT_EQ([grid indexOfColumn:[grid columnAtIndex:1]], 1);
+    ASSERT_TRUE([grid indexOfRow:[[NSGridView gridViewWithNumberOfColumns:1 rows:1] rowAtIndex:0]] == NSNotFound);
+    [b addSubview:inside];
+    ASSERT_TRUE([grid cellForView:inside] == cell);
+    ASSERT_TRUE(![grid cellForView:grid]);
+
+    /* every row has a cell in every column */
+    NSGridRow *one = [grid addRowWithViews:@[ sized(5, 5) ]];
+    ASSERT_EQ(one.numberOfCells, 2);
+    ASSERT_TRUE([one cellAtIndex:1] && ![one cellAtIndex:1].contentView);
+    [grid addRowWithViews:@[ sized(5, 5), sized(5, 5), sized(5, 5) ]];
+    ASSERT_EQ(grid.numberOfColumns, 3);
+    ASSERT_EQ(one.numberOfCells, 3);
+    ASSERT_EQ([grid columnAtIndex:2].numberOfCells, 4);
+    ASSERT_EQ([grid addRowWithViews:@[]].numberOfCells, 3);
+
+    /* merged cells are one */
+    [one mergeCellsInRange:NSMakeRange(0, 2)];
+    ASSERT_TRUE([grid cellAtColumnIndex:1 rowIndex:2] == [grid cellAtColumnIndex:0 rowIndex:2]);
+    ASSERT_TRUE([one cellAtIndex:2] != [one cellAtIndex:0]);
+}
+
+static void test_grid_removes_rows_and_columns(void) {
+    NSView *a = sized(10, 10), *b = sized(20, 20), *c = sized(30, 30), *d = sized(40, 40), *e = sized(50, 50), *f = sized(60, 60);
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a, b ], @[ c, d ], @[ e, f ] ]];
+    NSWindow *window = show_grid(grid, 0, 0);
+    NSGridRow *removed = [grid rowAtIndex:1], *last = [grid rowAtIndex:2];
+    [grid removeRowAtIndex:1];
+    pump();
+    ASSERT_EQ(grid.numberOfRows, 2);
+    ASSERT_TRUE([grid rowAtIndex:1] == last && [grid indexOfRow:removed] == NSNotFound);
+    ASSERT_TRUE(!removed.gridView && removed.numberOfCells == 0);
+    ASSERT_TRUE(c.superview == grid && ![grid cellForView:c]);
+    ASSERT_TRUE([grid cellAtColumnIndex:0 rowIndex:1].contentView == e && [grid cellForView:e].row == last);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 116, 1.0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, 86, 1.0);
+    ASSERT_IN_GRID(grid, e, 0, 26, 50, 50);
+
+    /* its views can come back */
+    NSGridRow *row = [grid insertRowAtIndex:1 withViews:@[ c ]];
+    pump();
+    ASSERT_EQ([grid indexOfRow:row], 1);
+    ASSERT_IN_GRID(grid, c, 0, 26, 30, 30);
+    ASSERT_IN_GRID(grid, e, 0, 62, 50, 50);
+    [grid rowAtIndex:1].hidden = YES;
+    [grid removeRowAtIndex:1];
+    ASSERT_TRUE(c.hidden);
+
+    [grid removeColumnAtIndex:0];
+    pump();
+    ASSERT_EQ(grid.numberOfColumns, 1);
+    ASSERT_TRUE([grid cellAtColumnIndex:0 rowIndex:0].contentView == b && [grid cellForView:b].column == [grid columnAtIndex:0]);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 60, 1.0);
+    ASSERT_IN_GRID(grid, b, 0, 0, 20, 20);
+    ASSERT_IN_GRID(grid, f, 0, 26, 60, 60);
+    [grid removeColumnAtIndex:0];
+    ASSERT_EQ(grid.numberOfRows, 2);
+    ASSERT_EQ(grid.numberOfColumns, 0);
+    [grid removeRowAtIndex:0];
+    [grid removeRowAtIndex:0];
+    pump();
+    ASSERT_EQ(grid.numberOfRows, 0);
+    [window close];
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+static void test_grid_refuses_what_appkit_raises_for(void) {
+    for (int i = 0; i < 8; i++) {
+        fflush(NULL);
+        pid_t child = fork();
+        if (child == 0) {
+            fclose(stderr);
+            NSView *a = sized(10, 10), *b = sized(20, 20);
+            NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a, b ], @[ sized(10, 10), sized(20, 20) ] ]];
+            if (i > 3 && i < 7) [[grid rowAtIndex:0] mergeCellsInRange:NSMakeRange(0, 2)];
+            switch (i) {
+                case 0: [grid cellForView:a].contentView = b; break;
+                case 1: [grid addRowWithViews:@[ a ]]; break;
+                case 2: [grid removeRowAtIndex:2]; break;
+                case 3: [grid insertRowAtIndex:3 withViews:@[]]; break;
+                case 4: [grid removeRowAtIndex:0]; break;
+                case 5: [grid removeColumnAtIndex:1]; break;
+                case 6: [grid removeRowAtIndex:1]; _exit(0);
+                case 7: [grid cellForView:a].contentView = a; _exit(0);
+            }
+            _exit(1);
+        }
+        int status = 0;
+        ASSERT_TRUE(child > 0 && waitpid(child, &status, 0) == child);
+        if (i < 6) ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+        else ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+}
+#endif
+
 /* A view with a size of its own which it hugs with one priority */
 @interface CROwnSizeView : NSView {
 @public
@@ -3570,6 +3751,13 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_grid_places_views_at_the_top);
     RUN_TEST(test_grid_keeps_the_room_of_hidden_views);
     RUN_TEST(test_grid_hides_the_views_of_a_hidden_column);
+    RUN_TEST(test_grid_cell_takes_a_view);
+    RUN_TEST(test_grid_cell_hides_its_new_view);
+    RUN_TEST(test_grid_rows_columns_and_cells);
+    RUN_TEST(test_grid_removes_rows_and_columns);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    RUN_TEST(test_grid_refuses_what_appkit_raises_for);
+#endif
     RUN_TEST(test_views_which_hug_less_are_stretched);
     RUN_TEST(test_stack_in_a_stack_takes_the_room);
     RUN_TEST(test_grid_shares_the_extra_width);

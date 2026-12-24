@@ -640,14 +640,23 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 - (void)toggleSidebar:(nullable id)sender;
 @end
 
+@class NSGridView;
+@class NSGridRow;
+@class NSGridColumn;
+
 @interface NSGridCell : NSObject
 @property (class, readonly, strong) NSView *emptyContentView;
+/* A view which is set becomes a subview of the grid; the one before stays a subview, but the grid no longer places it */
 @property (nullable, nonatomic, strong) NSView *contentView;
+@property (nullable, nonatomic, readonly, weak) NSGridRow *row;
+@property (nullable, nonatomic, readonly, weak) NSGridColumn *column;
 @property (nonatomic, assign) NSGridCellPlacement xPlacement;
 @property (nonatomic, assign) NSGridCellPlacement yPlacement;
 @end
 
 @interface NSGridRow : NSObject
+@property (nullable, nonatomic, readonly, weak) NSGridView *gridView;
+@property (nonatomic, readonly) NSInteger numberOfCells;
 @property (nonatomic, assign) NSGridRowAlignment yAlignment;
 @property (nonatomic, assign) NSGridRowAlignment rowAlignment;
 @property (nonatomic, assign) CGFloat topPadding;
@@ -658,6 +667,8 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @end
 
 @interface NSGridColumn : NSObject
+@property (nullable, nonatomic, readonly, weak) NSGridView *gridView;
+@property (nonatomic, readonly) NSInteger numberOfCells;
 @property (nonatomic, assign) NSGridCellPlacement xPlacement;
 @property (nonatomic, assign) CGFloat width;
 @property (nonatomic, assign) CGFloat leadingPadding;

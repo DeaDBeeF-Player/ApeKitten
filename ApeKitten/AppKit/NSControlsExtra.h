@@ -161,8 +161,16 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 + (instancetype)gridViewWithViews:(NSArray<NSArray<NSView *> *> *)rows;
 + (instancetype)gridViewWithNumberOfColumns:(NSInteger)columnCount rows:(NSInteger)rowCount;
 - (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views;
+- (NSGridRow *)insertRowAtIndex:(NSInteger)index withViews:(NSArray<NSView *> *)views;
+/* The views of a row or column which is removed stay subviews of the grid, which no longer places them */
+- (void)removeRowAtIndex:(NSInteger)index;
+- (void)removeColumnAtIndex:(NSInteger)index;
 - (NSGridColumn *)columnAtIndex:(NSInteger)index;
 - (NSGridRow *)rowAtIndex:(NSInteger)index;
+- (NSInteger)indexOfColumn:(NSGridColumn *)column;
+- (NSInteger)indexOfRow:(NSGridRow *)row;
+- (NSGridCell *)cellAtColumnIndex:(NSInteger)columnIndex rowIndex:(NSInteger)rowIndex;
+/* The cell of the view or of one which it is in */
 - (nullable NSGridCell *)cellForView:(NSView *)view;
 @end
 
