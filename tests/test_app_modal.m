@@ -8,6 +8,7 @@
  * and modal sessions (-runModalForWindow:). Suite "appmodal" (--suite=appmodal), also part of the Windows test program.
  */
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 #import "test_harness.h"
 #import "../ApeKitten/AppKit/_CREvents.h"
 #import "../ApeKitten/AppKit/_CRMenus.h"
@@ -2211,6 +2212,145 @@ static void test_main_window_stays_while_a_panel_or_a_sheet_is_key(void) {
     pump();
 }
 
+/* --- Who gets an action without a target (all measured on macOS) --- */
+
+@interface NSObject (CRChainTest)
+- (void)chainTestAction:(id)sender;
+@end
+
+static __unsafe_unretained id g_answering, g_performed; /* the only one which answers the action; who got it */
+
+#define CHAIN_MEMBER(name, base)                                                                              \
+    @interface name : base                                                                                    \
+    @end                                                                                                      \
+    @implementation name                                                                                      \
+    -(BOOL)respondsToSelector : (SEL)selector {                                                               \
+        if (sel_isEqual(selector, @selector(chainTestAction:))) return g_answering == self;                   \
+        return [super respondsToSelector:selector];                                                           \
+    }                                                                                                         \
+    -(BOOL)acceptsFirstResponder { return YES; }                                                              \
+    -(void)chainTestAction : (id)sender {                                                                     \
+        (void)sender;                                                                                         \
+        g_performed = self;                                                                                   \
+    }                                                                                                         \
+    -(BOOL)validateMenuItem : (NSMenuItem *)item {                                                            \
+        item.title = @"asked";                                                                                \
+        return NO;                                                                                            \
+    }                                                                                                         \
+    @end
+CHAIN_MEMBER(CRChainView, NSView)
+CHAIN_MEMBER(CRChainWindow, NSWindow)
+CHAIN_MEMBER(CRChainPanel, NSPanel)
+CHAIN_MEMBER(CRChainController, NSWindowController)
+CHAIN_MEMBER(CRChainDelegate, NSObject)
+
+/* A window with a first responder in its content view: @[ first responder, content, window, controller, delegate ] */
+static NSArray *chain_of(Class class, NSUInteger style) {
+    NSWindow *window = [[class alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                styleMask:style
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *content = [[CRChainView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSView *first = [[CRChainView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+    [content addSubview:first];
+    window.contentView = content;
+    CRChainController *controller = [[CRChainController alloc] initWithWindow:window];
+    CRChainDelegate *delegate = [[CRChainDelegate alloc] init];
+    window.delegate = (id)delegate;
+    [window orderFront:nil];
+    [window makeFirstResponder:first];
+    return @[ first, content, window, controller, delegate ];
+}
+
+/* For each of the members a letter: "-" -targetForAction: does not find it, "t" it does, but the action is not sent to
+   it and an item is not validated by it, "S" it is; "?" these do not agree. */
+static NSString *reached(NSArray *members) {
+    NSMutableString *result = [NSMutableString string];
+    for (id member in members) {
+        g_answering = member;
+        g_performed = nil;
+        BOOL found = [NSApp targetForAction:@selector(chainTestAction:)] == member;
+        BOOL sent = [NSApp sendAction:@selector(chainTestAction:) to:nil from:nil];
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(chainTestAction:) keyEquivalent:@""];
+        _CRMenuItemValidate(item, nil);
+        BOOL asked = [item.title isEqualToString:@"asked"];
+        NSToolbarItem *tool = [[NSToolbarItem alloc] initWithItemIdentifier:@"tool"];
+        tool.action = @selector(chainTestAction:);
+        [tool validate];
+        BOOL agree = sent == (g_performed == member) && sent == asked && sent == tool.enabled && (found || !sent);
+        [result appendString:!agree ? @"?" : sent ? @"S" : found ? @"t" : @"-"];
+    }
+    g_answering = nil;
+    return result;
+}
+
+#define ASSERT_REACHED(members, expected) ASSERT_STR_EQ([reached(members) UTF8String], expected)
+
+static void test_actions_reach_the_main_window_behind_a_panel(void) {
+    close_shown_windows();
+    lose_focus();
+    _CRTrackingAppActive = -1;
+    const NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+    id savedDelegate = NSApp.delegate;
+    CRChainDelegate *appDelegate = [[CRChainDelegate alloc] init];
+    NSApp.delegate = (id)appDelegate;
+    NSArray *app = @[ appDelegate ];
+    NSArray *mainOnes = chain_of([CRChainWindow class], style), *panelOnes = chain_of([CRChainPanel class], style);
+    NSArray *sheetOnes = chain_of([CRChainPanel class], NSWindowStyleMaskTitled);
+    NSWindow *main = mainOnes[2], *panel = panelOnes[2], *sheet = sheetOnes[2];
+    [sheet orderOut:nil];
+    give_focus(main);
+    ASSERT_KEY_AND_MAIN(main, main);
+    ASSERT_REACHED(mainOnes, "SSSSS");
+    ASSERT_REACHED(panelOnes, "-----");
+    ASSERT_REACHED(app, "S");
+    give_focus(panel);
+    ASSERT_KEY_AND_MAIN(panel, main);
+    ASSERT_REACHED(panelOnes, "SSSSS");
+    ASSERT_REACHED(mainOnes, "SSSSS");
+    ASSERT_REACHED(app, "S");
+
+    /* a view of the main window which is not in the chain of its first responder */
+    NSView *other = [[CRChainView alloc] initWithFrame:NSMakeRect(60, 0, 50, 50)];
+    [main.contentView addSubview:other];
+    ASSERT_REACHED(@[ other ], "-");
+
+    /* a modal session for the panel: neither the main window nor the program */
+    __block NSString *panelInside = nil, *mainInside = nil, *appInside = nil;
+    run_modal(panel, ^{
+        give_focus(panel);
+        panelInside = reached(panelOnes);
+        mainInside = reached(mainOnes);
+        appInside = reached(app);
+        [NSApp stopModal];
+    });
+    ASSERT_STR_EQ([panelInside UTF8String], "SSSSS");
+    ASSERT_STR_EQ([mainInside UTF8String], "ttttt");
+    ASSERT_STR_EQ([appInside UTF8String], "t");
+    /* for the main window: the program is reached */
+    run_modal(main, ^{
+        give_focus(main);
+        mainInside = reached(mainOnes);
+        appInside = reached(app);
+        [NSApp stopModal];
+    });
+    ASSERT_STR_EQ([mainInside UTF8String], "SSSSS");
+    ASSERT_STR_EQ([appInside UTF8String], "S");
+
+    /* a sheet: the main window itself, not what is in it and its delegate */
+    [main beginSheet:sheet completionHandler:nil];
+    give_focus(sheet);
+    ASSERT_KEY_AND_MAIN(sheet, main);
+    ASSERT_REACHED(sheetOnes, "SSSSS");
+    ASSERT_REACHED(mainOnes, "ttStt");
+    ASSERT_REACHED(app, "S");
+    [main endSheet:sheet];
+    for (NSWindow *window in @[ sheet, panel, main ]) [window close];
+    NSApp.delegate = savedDelegate;
+    pump();
+}
+
 /* Another program gets the focus, and the user comes back: to the panel, and to the main window there was. The focus
    going from one window to another one is not that, also with a gap between. */
 static void test_application_is_active_while_a_window_has_the_focus(void) {
@@ -2404,6 +2544,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_can_become_main_window);
 #if defined(_WIN32) || CR_GTK == 3
     RUN_TEST(test_main_window_stays_while_a_panel_or_a_sheet_is_key);
+    RUN_TEST(test_actions_reach_the_main_window_behind_a_panel);
     RUN_TEST(test_application_is_active_while_a_window_has_the_focus);
     RUN_TEST(test_application_is_inactive_when_its_key_window_is_gone);
 #endif

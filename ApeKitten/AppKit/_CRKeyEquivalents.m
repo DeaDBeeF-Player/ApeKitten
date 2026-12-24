@@ -156,7 +156,7 @@ static NSMenuItem *_cr_find_typed_key_item(NSMenu *menu, CRKey key, NSEventModif
 static BOOL _cr_item_works_in_modal_session(NSMenuItem *item) {
     NSWindow *modal = _CRModalWindow();
     if (!modal) return YES;
-    id target = item.target ?: [NSApp targetForAction:item.action];
+    id target = item.target ?: _CRTargetForAction(item.action, nil);
     if (!target) return NO;
     if ([target respondsToSelector:@selector(worksWhenModal)] && [(NSPanel *)target worksWhenModal]) return YES;
     if (target == modal.delegate) return YES;

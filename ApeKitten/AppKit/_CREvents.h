@@ -128,7 +128,8 @@ extern void _CRMenuItemPerform(NSMenuItem *item, NSView *contextView);
 extern void _CRMenuItemValidate(NSMenuItem *item, NSView *contextView);
 /* Whether an item is left out of the menus here (a macOS feature with no counterpart) */
 extern BOOL _CRMenuItemUnavailable(NSMenuItem *item);
-/* Who answers an action with no target; contextView is the view a context menu was opened on, or nil */
+/* Who gets an action with no target when it is sent now, nil also for one whom a modal session or a sheet keeps from it
+   (-targetForAction: names that one as well); contextView is the view a context menu was opened on, or nil */
 extern id _CRTargetForAction(SEL action, NSView *contextView);
 /* The button of a view tree with the given key equivalent ("\033" is Escape, "\r" the default button) */
 extern NSButton *_CRFindKeyButton(NSView *root, NSString *key);

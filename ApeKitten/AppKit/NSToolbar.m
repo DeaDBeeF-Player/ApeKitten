@@ -84,7 +84,7 @@ NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbar
 
 - (void)validate {
     if (_view || !_action) return; /* AppKit leaves an item with a view of its own (or without an action) alone */
-    id target = _target ?: [NSApp targetForAction:_action];
+    id target = _target ?: _CRTargetForAction(_action, nil);
     BOOL enabled;
     if ([target respondsToSelector:@selector(validateToolbarItem:)]) {
         enabled = [target validateToolbarItem:self];

@@ -100,7 +100,9 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (void)abortModal; /* NSModalResponseAbort */
 @property (nullable, nonatomic, readonly, strong) NSWindow *modalWindow;
 - (BOOL)sendAction:(SEL)action to:(nullable id)target from:(nullable id)sender;
-/* Who would answer an action with no target: views, their controllers, the window, its delegate, the program */
+/* Who would answer an action with no target: views, their controllers, the window, its controller and delegate, of the
+   key window and then of the main one, the program, its delegate. (Sent to nil, an action does not reach the windows
+   which a modal session or a sheet blocks, as in AppKit.) */
 - (nullable id)targetForAction:(SEL)action;
 - (void)orderFrontStandardAboutPanel:(nullable id)sender;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)optionsDictionary;

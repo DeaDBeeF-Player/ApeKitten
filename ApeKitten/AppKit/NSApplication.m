@@ -403,23 +403,19 @@ static id _cr_find_in_chain(NSResponder *responder, SEL action) {
     return nil;
 }
 
-static id _cr_find_in_window_and_app(NSWindow *window, SEL action) {
-    if (window) {
-        if ([window respondsToSelector:action]) return window;
-        id wd = window.delegate;
-        if (wd && [wd respondsToSelector:action]) return wd;
-    }
-    if ([NSApp respondsToSelector:action]) return NSApp;
-    id ad = NSApp.delegate;
-    if (ad && [ad respondsToSelector:action]) return ad;
-    return nil;
+/* The end of a window's chain: the window, its controller, its delegate */
+static id _cr_find_in_window(NSWindow *window, SEL action) {
+    if ([window respondsToSelector:action]) return window;
+    id controller = window.windowController;
+    if ([controller respondsToSelector:action]) return controller;
+    id delegate = window.delegate;
+    return [delegate respondsToSelector:action] ? delegate : nil;
 }
 
-/* As in AppKit, an item of a context menu starts the chain at the view the menu was opened on */
-id _CRTargetForAction(SEL action, NSView *contextView) {
-    if (!action) return nil;
-    if (!contextView) return [NSApp targetForAction:action];
-    return _cr_find_in_chain(contextView, action) ?: _cr_find_in_window_and_app(contextView.window, action);
+static id _cr_find_in_app(SEL action) {
+    if ([NSApp respondsToSelector:action]) return NSApp;
+    id delegate = NSApp.delegate;
+    return [delegate respondsToSelector:action] ? delegate : nil;
 }
 
 /* For the menu bar and the like, whose chain starts at the first responder. ApeKitten does not always know the
@@ -441,24 +437,49 @@ static id _cr_find_in_views(NSView *view, SEL action, int depth) {
     return nil;
 }
 
-- (id)targetForAction:(SEL)action {
+/* As AppKit (measured): the responder chain of the key window, then that of the main window if it is another one, then
+   the program and its delegate. The answer to -targetForAction: is that, whatever the windows are busy with; when an
+   action is sent, or an item validated (`sends`), a modal session for another window than the main one leaves only the
+   key window, and a sheet of the main window leaves of that one only the window itself. */
+static id _cr_find_target(SEL action, BOOL sends) {
     if (!action) return nil;
-    NSWindow *window = _CRActiveWindow();
-    if (window) {
-        id found = _cr_find_in_chain(window.firstResponder, action);
+    NSWindow *key = _CRActiveWindow(), *main = _CRMainWindow();
+    if (key) {
+        id found = _cr_find_in_chain(key.firstResponder, action);
         if (found) return found;
-        if (window.contentViewController && [window.contentViewController respondsToSelector:action]) {
-            return window.contentViewController;
-        }
-        found = _cr_find_in_views(window.contentView, action, 0);
+        if ([key.contentViewController respondsToSelector:action]) return key.contentViewController;
+        found = _cr_find_in_views(key.contentView, action, 0) ?: _cr_find_in_window(key, action);
         if (found) return found;
     }
-    return _cr_find_in_window_and_app(window, action);
+    NSWindow *modal = sends ? _CRModalWindow() : nil;
+    if (modal && modal != (main ?: key)) return nil;
+    if (main && main != key) {
+        /* (only the chain, not a search in all of its views: AppKit has none, and here the key window comes first) */
+        if (sends && main.attachedSheet) {
+            if ([main respondsToSelector:action]) return main;
+        } else {
+            id found = _cr_find_in_chain(main.firstResponder, action) ?: _cr_find_in_window(main, action);
+            if (found) return found;
+        }
+    }
+    return _cr_find_in_app(action);
+}
+
+/* As in AppKit, an item of a context menu starts the chain at the view the menu was opened on */
+id _CRTargetForAction(SEL action, NSView *contextView) {
+    if (!action) return nil;
+    if (!contextView) return _cr_find_target(action, YES);
+    return _cr_find_in_chain(contextView, action) ?: _cr_find_in_window(contextView.window, action) ?:
+           _cr_find_in_app(action);
+}
+
+- (id)targetForAction:(SEL)action {
+    return _cr_find_target(action, NO);
 }
 
 - (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender {
     if (!action) return NO;
-    id receiver = target ?: [self targetForAction:action];
+    id receiver = target ?: _cr_find_target(action, YES);
     if (receiver && [receiver respondsToSelector:action]) {
         /* an action returns nothing: called as such, not with -performSelector:, whose caller would retain whatever
            is left in the return register */
