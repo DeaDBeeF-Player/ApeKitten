@@ -10,7 +10,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
-@class CALayer, NSFont, NSView;
+@class CALayer, NSColor, NSFont, NSImage, NSView;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -25,10 +25,21 @@ extern BOOL _CRIsMainThread(void);
 /* Takes back every transform applied to the current graphics context since it was made */
 extern void _CRGraphicsContextResetCTM(void);
 
-/* The colour set in the current graphics context with -[NSColor setFill] or -setStroke; NO without a context */
-extern BOOL _CRGetCurrentColor(BOOL stroke, CGFloat rgba[_Nonnull 4]);
+/* The colour of the current graphics context: what -[NSColor setFill] or -setStroke set */
 extern void _CRSetCurrentColor(BOOL stroke, const CGFloat rgba[_Nonnull 4]);
-
+/* The same with a colour which is a pattern (+[NSColor colorWithPatternImage:]) */
+extern void _CRSetCurrentPattern(BOOL stroke, NSColor *pattern);
+/* Fills or strokes the current path of the current graphics context with that colour. The pattern begins at the bottom left
+   corner of what is drawn into (the view, the image), upright, whatever transform the program made: so it is in AppKit in a
+   view of a window, flipped or not. */
+extern void _CRFillCurrentPath(BOOL evenOdd);
+extern void _CRStrokeCurrentPath(void);
+/* Fills or strokes the current path of c with a pattern whose first picture stands upright on `bottom` at x = 0 in the space
+   of `base`, a transform of _crb_get_ctm in which y points down if it is flipped */
+extern void _CRPaintPathWithPattern(CGContextRef c, BOOL stroke, BOOL evenOdd, NSColor *pattern, CGAffineTransform base,
+                                    BOOL flipped, CGFloat bottom, CGFloat alpha);
+/* The picture of a colour which is a pattern, or nil */
+extern NSImage *_Nullable _CRColorPattern(NSColor *_Nullable color);
 
 /* Paints the layer tree of a view, whose size is width x height, into c (y axis pointing down) */
 extern void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef c, int width, int height);

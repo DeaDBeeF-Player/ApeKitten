@@ -1413,6 +1413,197 @@ static void test_layer_opacity_under_a_clip(void) {
     CGImageRelease(mask);
 }
 
+/* --- Patterns: where the pictures lie is measured with AppKit (the backing store of a view, Core Animation) --- */
+
+/* 12 x 8 points, clear but for a red bar at the bottom left and a blue one at the top left, 4 x 2 each */
+static NSColor *pattern_colour(void) {
+    return [NSColor colorWithPatternImage:[NSImage imageWithSize:NSMakeSize(12, 8) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        (void)r;
+        [rgb(1, 0, 0) setFill];
+        NSRectFill(NSMakeRect(0, 0, 4, 2));
+        [rgb(0, 0, 1) setFill];
+        NSRectFill(NSMakeRect(0, 6, 4, 2));
+        return YES;
+    }]];
+}
+
+/* What is drawn into 32 x 16 points at a scale, one letter for each point: R, B, '.' for clear, '?'; the rows from the top */
+static NSString *drawn_points(double scale, void (^draw)(CGContextRef c)) {
+    CGContextRef c = CGBitmapContextCreateARGB32((size_t)(32 * scale), (size_t)(16 * scale));
+    CGContextScaleCTM(c, scale, scale);
+    draw(c);
+    CGImageRef picture = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    cairo_surface_flush((cairo_surface_t *)picture);
+    NSMutableString *rows = [NSMutableString string];
+    for (int y = 0; y < 16; y++) {
+        for (int x = 0; x < 32; x++) {
+            uint32_t k = bitmap_pixel((cairo_surface_t *)picture, (int)((x + 0.5) * scale), (int)((y + 0.5) * scale));
+            unsigned a = k >> 24, r = (k >> 16) & 255, b = k & 255;
+            /* (a picture which is enlarged is smooth at its edges: most of the colour counts) */
+            [rows appendString:a < 0x60 ? @"." : a > 0x80 && r > 2 * b ? @"R" : a > 0x80 && b > 2 * r ? @"B" : @"?"];
+        }
+        [rows appendString:@"\n"];
+    }
+    CGImageRelease(picture);
+    return rows;
+}
+
+/* The same in the drawing context of a view */
+static NSString *drawn_in_view(double scale, BOOL flipped, void (^draw)(void)) {
+    return drawn_points(scale, ^(CGContextRef c) {
+        _CRGraphicsContextPush(c, 16, flipped);
+        draw();
+        _CRGraphicsContextPop();
+    });
+}
+
+/* What that is of the pattern: each letter of `rows` is a row with bars, 4 points wide, at `shift` and every 12 points from
+   there, as far as they are within `left` and `right` */
+static NSString *bars(const char *rows, int left, int right, int shift) {
+    NSMutableString *s = [NSMutableString string];
+    for (const char *row = rows; *row; row++) {
+        for (int x = 0; x < 32; x++) {
+            BOOL bar = x >= left && x < right && (x + 12 - shift) % 12 < 4;
+            [s appendFormat:@"%c", bar ? *row : '.'];
+        }
+        [s appendString:@"\n"];
+    }
+    return s;
+}
+
+#define ASSERT_POINTS(seen, expected) \
+    do { \
+        NSString *seen_ = (seen), *expected_ = (expected); \
+        if (![seen_ isEqualToString:expected_]) { \
+            printf("  drawn:\n%s  expected:\n%s", seen_.UTF8String, expected_.UTF8String); \
+            ASSERT_TRUE(NO); \
+        } \
+    } while (0)
+
+static const char *const PATTERN_ROWS = "BB....RRBB....RR";
+
+/* A pattern begins at the bottom left corner of the view, upright, flipped or not, whatever transform the program made */
+static void test_pattern_colour_in_a_view(void) {
+    const double scales[] = { 1, 1.25, 2 };
+    for (int i = 0; i < 3; i++) {
+        for (int flipped = 0; flipped < 2; flipped++) {
+            NSColor *pattern = pattern_colour();
+            NSString *whole = bars(PATTERN_ROWS, 0, 32, 0);
+            ASSERT_POINTS(drawn_in_view(scales[i], flipped, ^{
+                [pattern set];
+                NSRectFill(NSMakeRect(0, 0, 32, 16));
+            }), whole);
+            ASSERT_POINTS(drawn_in_view(scales[i], flipped, ^{
+                [pattern setFill];
+                NSAffineTransform *t = [NSAffineTransform transform];
+                [t scaleXBy:2 yBy:2];
+                [t concat];
+                [[NSBezierPath bezierPathWithRect:NSMakeRect(0, 0, 16, 8)] fill];
+            }), whole);
+            ASSERT_POINTS(drawn_in_view(scales[i], flipped, ^{
+                [pattern setFill];
+                CGContextTranslateCTM([NSGraphicsContext currentContext].CGContext, 16, 0);
+                NSRectFill(NSMakeRect(0, 0, 32, 16));
+            }), bars(PATTERN_ROWS, 16, 32, 0));
+            /* a stroke; its inside, x from 4 to 28, stays clear */
+            ASSERT_POINTS(drawn_in_view(scales[i], flipped, ^{
+                [pattern setStroke];
+                NSBezierPath *path = [NSBezierPath bezierPathWithRect:NSMakeRect(2, -10, 28, 36)];
+                path.lineWidth = 4;
+                [path stroke];
+            }), bars(PATTERN_ROWS, 0, 4, 0));
+        }
+    }
+}
+
+/* The pattern is a part of the graphics state, for fills and strokes apart, and another colour takes its place */
+static void test_pattern_colour_in_the_graphics_state(void) {
+    NSColor *pattern = pattern_colour();
+    NSString *whole = bars(PATTERN_ROWS, 0, 32, 0);
+    __block NSString *rows = nil;
+    rows = drawn_in_view(1, NO, ^{
+        [pattern setFill];
+        [NSGraphicsContext saveGraphicsState];
+        [rgb(1, 0, 0) set];
+        [NSGraphicsContext restoreGraphicsState];
+        [rgb(0, 1, 0) setStroke];
+        NSRectFill(NSMakeRect(0, 0, 32, 16));
+    });
+    ASSERT_POINTS(rows, whole);
+    rows = drawn_in_view(1, NO, ^{
+        [pattern set];
+        [rgb(1, 0, 0) set];
+        NSRectFill(NSMakeRect(0, 0, 32, 16));
+    });
+    ASSERT_EQ([rows componentsSeparatedByString:@"R"].count, 32 * 16 + 1);
+    /* faded, and under a clip: a colour of a pixel is that of the picture once */
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(24, 16)];
+    [image lockFocus];
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    CGContextSetAlpha(c, 0.5);
+    CGContextClipToRect(c, CGRectMake(0, 0, 14, 16));
+    [pattern setFill];
+    NSRectFill(NSMakeRect(0, 0, 24, 16));
+    [rgb(0, 1, 0) setFill];
+    CGContextSetAlpha(c, 1);
+    NSRectFill(NSMakeRect(4, 0, 2, 16));
+    [image unlockFocus];
+    ASSERT_NEAR_PIXEL(image, 1, 15, 0x80800000u);
+    ASSERT_NEAR_PIXEL(image, 1, 8, 0x80000080u);
+    ASSERT_NEAR_PIXEL(image, 13, 15, 0x80800000u);
+    ASSERT_EQ(image_pixel(image, 14, 15), 0);
+    ASSERT_EQ(image_pixel(image, 1, 12), 0);
+    ASSERT_NEAR_PIXEL(image, 5, 12, 0xFF00FF00u);
+    /* a colour of its own: the picture is a copy, and there are no components */
+    ASSERT_DOUBLE_EQ(pattern.patternImage.size.width, 12, 0.001);
+    ASSERT_TRUE([pattern isEqual:pattern] && ![pattern isEqual:pattern_colour()] && ![pattern isEqual:NSColor.clearColor]);
+    ASSERT_TRUE([pattern colorUsingColorSpace:NSColorSpace.sRGBColorSpace] == nil);
+    ASSERT_TRUE([pattern colorWithAlphaComponent:0.5] == nil && [pattern shadowWithLevel:0.5] == nil);
+    ASSERT_TRUE([rgb(1, 0, 0) blendedColorWithFraction:0.5 ofColor:pattern] == nil);
+}
+
+@interface FlippedLayerView : NSView
+@end
+
+@implementation FlippedLayerView
+- (BOOL)isFlipped { return YES; }
+@end
+
+/* The background and the border of a layer: the pattern begins at the bottom left corner of each layer, in a flipped view
+   at its top left corner, upright in both */
+static void test_pattern_colour_of_layers(void) {
+    const double scales[] = { 1, 1.25, 2 };
+    for (int i = 0; i < 3; i++) {
+        for (int flipped = 0; flipped < 2; flipped++) {
+            NSView *view = flipped ? [[FlippedLayerView alloc] initWithFrame:NSMakeRect(0, 0, 32, 16)]
+                                   : [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 32, 16)];
+            double scale = scales[i];
+            NSString *(^painted)(CALayer *) = ^(CALayer *root) {
+                return drawn_points(scale, ^(CGContextRef c) { _CRViewPaintLayerTree(view, root, c, 32, 16); });
+            };
+            NSColor *colour = pattern_colour();
+            CGColorRef pattern = (__bridge CGColorRef)colour;
+            CALayer *root = [CALayer layer];
+            root.backgroundColor = pattern;
+            ASSERT_POINTS(painted(root), bars(PATTERN_ROWS, 0, 32, 0));
+            root.backgroundColor = NULL;
+            CALayer *sub = [CALayer layer];
+            sub.frame = CGRectMake(4, 4, 24, 12); /* (whole pixels at every scale) */
+            sub.backgroundColor = pattern;
+            [root addSublayer:sub];
+            ASSERT_POINTS(painted(root), bars(flipped ? "....BB....RRBB.." : "..RRBB....RR....", 4, 28, 4));
+            [sub removeFromSuperlayer];
+            root.borderColor = pattern;
+            root.borderWidth = 4;
+            NSArray<NSString *> *rows = [painted(root) componentsSeparatedByString:@"\n"];
+            ASSERT_TRUE([rows[0] isEqualToString:@"BBBB........BBBB........BBBB...."]);
+            ASSERT_TRUE([rows[6] isEqualToString:@"RRRR............................"]);
+            ASSERT_TRUE([rows[15] isEqualToString:@"RRRR........RRRR........RRRR...."]);
+        }
+    }
+}
+
 /* The number of pixels with ink (alpha of 0x40 or more) in the rows [from, to) from the top */
 static int ink_in_rows(CGImageRef picture, int from, int to) {
     cairo_surface_t *s = (cairo_surface_t *)picture;
@@ -1915,6 +2106,9 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_layer_opacity_fades_what_the_view_draws);
     RUN_TEST(test_layer_order_of_what_the_view_draws);
     RUN_TEST(test_layer_opacity_under_a_clip);
+    RUN_TEST(test_pattern_colour_in_a_view);
+    RUN_TEST(test_pattern_colour_in_the_graphics_state);
+    RUN_TEST(test_pattern_colour_of_layers);
     RUN_TEST(test_layers_are_upright_in_a_view_which_is_not_flipped);
     RUN_TEST(test_scale_of_zero_ends_with_the_state);
     RUN_TEST(test_text_and_images_through_a_mask);

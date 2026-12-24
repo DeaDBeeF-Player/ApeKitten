@@ -89,6 +89,13 @@ and the button's other looks have no effect, and `behavior` and `autosaveName` a
 
 ## Drawing
 
+### `ApeKitten/AppKit/NSColor.h`: `+[NSColor colorWithPatternImage:]`
+
+Fills and strokes (`set`, `setFill`, `setStroke`) and the `backgroundColor` and `borderColor` of a layer show the picture,
+which repeats from the bottom left corner of the view or layer, as in AppKit. Text, the shadow of a layer, and the
+`backgroundColor` of windows, fields and text views stay clear with such a colour. Its components are 0, where AppKit
+raises.
+
 ### `ApeKitten/AppKit/NSAppKitCompat.h`, `gtk/CRCoreGraphics.m`: `NSCompositingOperationPlusDarker`
 
 `-[NSImage drawInRect:fromRect:operation:fraction:]` knows every `NSCompositingOperation`. With GTK

@@ -1625,6 +1625,64 @@ void _cr_gfx_paint_path(struct CGContext *c, int even_odd, int stroke, const dou
     clear_path(c);
 }
 
+static int wrap(double at, int size) {
+    int k = (int)fmod(at, size);
+    return k < 0 ? k + size : k;
+}
+
+/* The colour of the repeated picture at a point in its pixels: that of the pixel there, or mixed from the four around */
+static uint32_t sample_tile(const CGImage *tile, double u, double v, int exact) {
+    if (exact) return tile->px[(size_t)wrap(floor(v), tile->h) * tile->row + (size_t)wrap(floor(u), tile->w)];
+    double left = floor(u - 0.5), top = floor(v - 0.5), fx = u - 0.5 - left, fy = v - 0.5 - top;
+    int x0 = wrap(left, tile->w), x1 = x0 + 1 < tile->w ? x0 + 1 : 0;
+    int y0 = wrap(top, tile->h), y1 = y0 + 1 < tile->h ? y0 + 1 : 0;
+    const uint32_t *upper = tile->px + (size_t)y0 * tile->row, *lower = tile->px + (size_t)y1 * tile->row;
+    uint32_t result = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        double k = (1 - fy) * ((1 - fx) * ((upper[x0] >> shift) & 255) + fx * ((upper[x1] >> shift) & 255)) +
+                   fy * ((1 - fx) * ((lower[x0] >> shift) & 255) + fx * ((lower[x1] >> shift) & 255));
+        result |= (uint32_t)(k + 0.5) << shift;
+    }
+    return result;
+}
+
+/* The shape is painted into a group in white, its pixels take the colours of the picture, and the group is painted: so it
+   has the soft edges, the clip and the masks of any other shape. */
+void _cr_gfx_paint_path_pattern(struct CGContext *c, int even_odd, int stroke, struct CGImage *tile,
+                                const double place[6], double alpha) {
+    if (!c) return;
+    Mat m = {place[0], place[1], place[2], place[3], place[4], place[5]}, to_tile;
+    int exact = fabs(m.a - 1) < 1e-6 && fabs(m.d - 1) < 1e-6 && fabs(m.b) < 1e-6 && fabs(m.c) < 1e-6;
+    if (exact) { /* a picture at its own size goes pixel for pixel */
+        Mat whole = {1, 0, 0, 1, floor(m.tx + 0.5), floor(m.ty + 0.5)};
+        m = whole;
+    }
+    Group *outer = c->group;
+    if (tile && tile != c->target && invert(m, &to_tile) && alpha > 0.0) _cr_gfx_begin_group(c);
+    if (c->group != outer) {
+        if (c->group->target) {
+            const double white[4] = {1, 1, 1, 1};
+            if (stroke) stroke_current(c, white);
+            else fill_current(c, white, even_odd);
+            flush(c);
+            CGImage *layer = c->target;
+            for (int y = 0; y < layer->h; y++) {
+                uint32_t *row = layer->px + (size_t)y * layer->row;
+                for (int x = 0; x < layer->w; x++) {
+                    unsigned coverage = row[x] >> 24;
+                    if (!coverage) continue;
+                    double u = to_tile.a * (x + 0.5) + to_tile.c * (y + 0.5) + to_tile.tx;
+                    double v = to_tile.b * (x + 0.5) + to_tile.d * (y + 0.5) + to_tile.ty;
+                    uint32_t k = sample_tile(tile, u, v, exact);
+                    row[x] = scale_pixel(tile->opaque ? k | 0xff000000u : k, coverage);
+                }
+            }
+        }
+        _cr_gfx_end_group(c, alpha);
+    }
+    clear_path(c);
+}
+
 /* The transform from the pixels of an image which is drawn in the rectangle to the device */
 static Mat image_matrix(CGContext *c, double x, double y, double w, double h, const CGImage *image, int upright) {
     Mat m = c->cur.ctm;

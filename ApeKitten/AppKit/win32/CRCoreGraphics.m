@@ -152,6 +152,12 @@ void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(
 void _crb_eofill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 1, 0, rgba); }
 void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 0, 1, rgba); }
 
+void _crb_paint_path_pattern(CGContextRef c, BOOL stroke, BOOL evenOdd, CGImageRef tile, CGAffineTransform place,
+                             CGFloat alpha) {
+    const double m[6] = { place.a, place.b, place.c, place.d, place.tx, place.ty };
+    _cr_gfx_paint_path_pattern(c, evenOdd, stroke, tile, m, alpha);
+}
+
 void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
     _cr_gfx_draw_image(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, image, 0, 1.0);
 }

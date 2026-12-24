@@ -135,12 +135,11 @@ static NSWindingRule g_defaultWindingRule = NSWindingRuleNonZero;
 
 + (void)fillRect:(NSRect)rect {
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
-    CGFloat rgba[4];
-    if (!cg || !_CRGetCurrentColor(NO, rgba)) {
+    if (!cg) {
         return;
     }
     CGContextAddRect(cg, NSRectToCGRect(rect));
-    _crb_fill_path(cg, rgba);
+    _CRFillCurrentPath(NO);
 }
 
 + (void)strokeRect:(NSRect)rect {
@@ -288,8 +287,7 @@ static void _cr_include_curve(double range[2], double p0, double p1, double p2, 
 
 - (void)stroke {
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
-    CGFloat rgba[4];
-    if (!cg || _count == 0 || !_CRGetCurrentColor(YES, rgba)) {
+    if (!cg || _count == 0) {
         return;
     }
     CGContextSaveGState(cg); /* the line attributes of the path are not left behind in the context */
@@ -301,19 +299,17 @@ static void _cr_include_curve(double range[2], double p0, double p1, double p2, 
     CGContextSetLineJoin(cg, kCGLineJoinRound);
     CGContextSetLineCap(cg, kCGLineCapRound);
     [self _replayOn:cg];
-    _crb_stroke_path(cg, rgba);
+    _CRStrokeCurrentPath();
     CGContextRestoreGState(cg);
 }
 
 - (void)fill {
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
-    CGFloat rgba[4];
-    if (!cg || _count == 0 || !_CRGetCurrentColor(NO, rgba)) {
+    if (!cg || _count == 0) {
         return;
     }
     [self _replayOn:cg];
-    if (_windingRule == NSWindingRuleEvenOdd) _crb_eofill_path(cg, rgba);
-    else _crb_fill_path(cg, rgba);
+    _CRFillCurrentPath(_windingRule == NSWindingRuleEvenOdd);
 }
 
 @end

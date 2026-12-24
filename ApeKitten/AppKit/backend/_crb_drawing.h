@@ -22,6 +22,11 @@ extern int _crb_context_text_flags(CGContextRef _Nullable c);
 extern void _crb_fill_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 extern void _crb_eofill_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 extern void _crb_stroke_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
+/* The same with a picture which repeats in both directions, with an opacity which is multiplied with the context's alpha.
+   `place` leads from the pixels of the picture, the first row at y = 0, to the space of _crb_get_ctm: the pattern lies
+   there, whatever the transform is now. */
+extern void _crb_paint_path_pattern(CGContextRef _Nullable c, BOOL stroke, BOOL evenOdd, CGImageRef _Nullable tile,
+                                    CGAffineTransform place, CGFloat alpha);
 
 /* Lines are one device pixel wide, whatever the transform and the scale of the window, until CGContextSetLineWidth: the
    line width 0 of NSBezierPath (with CoreGraphics' own width of 0 nothing is drawn). A part of the graphics state. */

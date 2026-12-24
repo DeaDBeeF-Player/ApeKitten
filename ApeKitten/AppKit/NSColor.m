@@ -4,12 +4,15 @@
  */
 
 #import <AppKit/NSColor.h>
+#import <AppKit/NSImage.h>
 #import <AppKit/NSAppKitCompat.h>
 #import "_CRDrawing.h"
 #import "backend/_crb_theme.h"
 #import <dispatch/dispatch.h>
 #import <math.h>
 #import <pthread.h>
+#import <stdio.h>
+#import <stdlib.h>
 #import <string.h>
 
 BOOL _CRThemeIsDark(void) {
@@ -38,12 +41,14 @@ typedef enum {
     _CRColorSRGB,
     _CRColorDevice, /* colorWithDeviceRed: */
     _CRColorGray,   /* colorWithWhite: and the named colours which AppKit has in its grey colour space */
-    _CRColorDynamic /* a semantic colour: its components change with the theme, so it is equal to itself only */
+    _CRColorDynamic, /* a semantic colour: its components change with the theme, so it is equal to itself only */
+    _CRColorPatternImage /* colorWithPatternImage:, equal to itself only too */
 } _CRColorKind;
 
 @interface NSColor () {
     CGFloat _r, _g, _b, _a;
     _CRColorKind _kind;
+    NSImage *_pattern;
 }
 - (NSColor *)_crWithKind:(_CRColorKind)kind;
 @end
@@ -123,9 +128,25 @@ void _CRColorsRefresh(void) {
     return [self colorWithRed:r green:g blue:b alpha:a];
 }
 
-+ (NSColor *)colorWithPatternImage:(id)image {
-    (void)image;
-    return [self clearColor];
+/* The picture as it is now: what the program draws into it later does not count */
++ (NSColor *)colorWithPatternImage:(NSImage *)image {
+    NSColor *c = [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:0.0];
+    c->_kind = _CRColorPatternImage;
+    c->_pattern = [image copy];
+    return c;
+}
+
+NSImage *_CRColorPattern(NSColor *color) {
+    return [color isKindOfClass:[NSColor class]] ? color->_pattern : nil;
+}
+
+- (NSImage *)patternImage {
+    if (_kind != _CRColorPatternImage) {
+        /* (Apple's raises NSInvalidArgumentException) */
+        fprintf(stderr, "[AppKit] patternImage: the colour is not a pattern\n");
+        abort();
+    }
+    return _pattern;
 }
 
 + (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha {
@@ -246,6 +267,7 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 + (NSColor *)controlAccentColor { return [self selectedContentBackgroundColor]; }
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
+    if (_kind == _CRColorPatternImage) return (NSColor *_Nonnull)nil;
     NSColor *c = [NSColor colorWithRed:_r green:_g blue:_b alpha:alpha];
     c->_kind = _kind == _CRColorDynamic ? _CRColorSRGB : _kind;
     return c;
@@ -254,6 +276,7 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 /* The one colour space is sRGB. A semantic colour gives the colour it has now, which does not change any more. */
 - (NSColor *)colorUsingColorSpace:(id)space {
     (void)space;
+    if (_kind == _CRColorPatternImage) return nil;
     return _kind == _CRColorSRGB ? self : [self _crWithKind:_CRColorSRGB];
 }
 
@@ -270,12 +293,13 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
     if (object == self) return YES;
     if (![object isKindOfClass:[NSColor class]]) return NO;
     NSColor *o = object;
-    return _kind != _CRColorDynamic && _kind == o->_kind && (float)_r == (float)o->_r && (float)_g == (float)o->_g &&
+    if (_kind == _CRColorDynamic || _kind == _CRColorPatternImage) return NO;
+    return _kind == o->_kind && (float)_r == (float)o->_r && (float)_g == (float)o->_g &&
         (float)_b == (float)o->_b && (float)_a == (float)o->_a;
 }
 
 - (NSUInteger)hash {
-    if (_kind == _CRColorDynamic) return [super hash];
+    if (_kind == _CRColorDynamic || _kind == _CRColorPatternImage) return [super hash];
     float parts[4] = { (float)_r, (float)_g, (float)_b, (float)_a };
     uint64_t h = 1469598103934665603ULL; /* FNV-1a */
     for (int i = 0; i < 4; i++) {
@@ -288,11 +312,13 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 }
 
 - (NSColor *)shadowWithLevel:(CGFloat)val {
+    if (_kind == _CRColorPatternImage) return nil;
     CGFloat f = 1.0 - (val < 0.0 ? 0.0 : (val > 1.0 ? 1.0 : val));
     return [NSColor colorWithRed:_r * f green:_g * f blue:_b * f alpha:_a];
 }
 
 - (NSColor *)highlightWithLevel:(CGFloat)val {
+    if (_kind == _CRColorPatternImage) return nil;
     CGFloat f = (val < 0.0 ? 0.0 : (val > 1.0 ? 1.0 : val));
     return [NSColor colorWithRed:_r + (1.0 - _r) * f
                            green:_g + (1.0 - _g) * f
@@ -302,6 +328,7 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 
 - (NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color {
     if (!color) return self;
+    if (_kind == _CRColorPatternImage || color->_kind == _CRColorPatternImage) return nil;
     CGFloat f = (fraction < 0.0 ? 0.0 : (fraction > 1.0 ? 1.0 : fraction));
     CGFloat inv = 1.0 - f;
     return [NSColor colorWithRed:_r * inv + color.redComponent * f
@@ -350,14 +377,18 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
     if (alpha) *alpha = _a;
 }
 
-- (void)setFill {
+- (void)_crSetForStroke:(BOOL)stroke {
     CGFloat rgba[4] = { _r, _g, _b, _a };
-    _CRSetCurrentColor(NO, rgba);
+    if (_kind == _CRColorPatternImage) _CRSetCurrentPattern(stroke, self);
+    else _CRSetCurrentColor(stroke, rgba);
+}
+
+- (void)setFill {
+    [self _crSetForStroke:NO];
 }
 
 - (void)setStroke {
-    CGFloat rgba[4] = { _r, _g, _b, _a };
-    _CRSetCurrentColor(YES, rgba);
+    [self _crSetForStroke:YES];
 }
 
 - (void)set {

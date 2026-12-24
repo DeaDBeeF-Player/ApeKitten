@@ -32,6 +32,22 @@ static void _cr_layer_color(id color, double alpha, CGFloat rgba[4]) {
     rgba[3] = a * alpha;
 }
 
+/* Fills or strokes the current path with a layer's colour. A pattern begins at the corner of the layer which is the origin
+   of its space (the bottom left one in a view which is not flipped, else the top left one), upright: `base` is the
+   transform of that space. (measured with Core Animation) */
+static void _cr_layer_paint_path(CGContextRef cg, BOOL stroke, id color, CGAffineTransform base, double alpha) {
+    NSImage *pattern = _CRColorPattern(color);
+    if (pattern) {
+        BOOL flipped = CGContextIsFlipped(cg) != 0;
+        _CRPaintPathWithPattern(cg, stroke, NO, color, base, flipped, flipped ? pattern.size.height : 0, alpha);
+        return;
+    }
+    CGFloat rgba[4];
+    _cr_layer_color(color, alpha, rgba);
+    if (stroke) _crb_stroke_path(cg, rgba);
+    else _crb_fill_path(cg, rgba);
+}
+
 void _CRContextAddRoundedRect(CGContextRef cg, CGFloat w, CGFloat h, CGFloat radius) {
     CGContextBeginPath(cg);
     if (radius <= 0.0) {
@@ -203,6 +219,7 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
     CGFloat rgba[4];
     CGContextSaveGState(cg);
     CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y);
+    CGAffineTransform base = _crb_get_ctm(cg);
     id bg = [layer _backgroundColorObject];
     id contents = layer.contents;
 
@@ -223,8 +240,7 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
     }
     if (bg) {
         _CRContextAddRoundedRect(cg, w, h, layer.cornerRadius);
-        _cr_layer_color(bg, alpha, rgba);
-        _crb_fill_path(cg, rgba);
+        _cr_layer_paint_path(cg, NO, bg, base, alpha);
     }
 
     CGContextSaveGState(cg);
@@ -272,8 +288,7 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
         CGContextTranslateCTM(cg, bw / 2, bw / 2);
         _CRContextAddRoundedRect(cg, w - bw, h - bw, layer.cornerRadius > bw / 2 ? layer.cornerRadius - bw / 2 : 0);
         CGContextSetLineWidth(cg, bw);
-        _cr_layer_color(border, alpha, rgba);
-        _crb_stroke_path(cg, rgba);
+        _cr_layer_paint_path(cg, YES, border, base, alpha);
         CGContextRestoreGState(cg);
     }
     CGContextRestoreGState(cg);

@@ -3,7 +3,9 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
+#import <AppKit/NSColor.h>
 #import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSImage.h>
 #import "_CRDrawing.h"
 #import "backend/_crb_drawing.h"
 #import <pthread.h>
@@ -21,7 +23,11 @@ typedef struct {
 @public
     CGContextRef _cg;
     CGAffineTransform _baseCTM; /* as the context was made, with the flip of an unflipped view */
+    CGFloat _height;
     _CRGraphicsState _stateStack[CR_MAX_GSTATE_DEPTH];
+    /* In place of the colours of the state, where the program set a pattern (ARC keeps no objects in the C structs) */
+    NSColor *_fillPatterns[CR_MAX_GSTATE_DEPTH];
+    NSColor *_strokePatterns[CR_MAX_GSTATE_DEPTH];
     int _stateTop;
     BOOL _ownsCG; /* the pop releases _cg */
 }
@@ -97,6 +103,7 @@ static BOOL _cr_push(CGContextRef c, CGFloat height, BOOL flipped, BOOL ownsCG) 
     NSGraphicsContext *ctx = [[NSGraphicsContext alloc] init];
     ctx->_cg = c;
     ctx->_baseCTM = _crb_get_ctm(c);
+    ctx->_height = height;
     ctx->_stateTop = 0;
     ctx->_stateStack[0] = (_CRGraphicsState){ { 0.0, 0.0, 0.0, 1.0 }, { 0.0, 0.0, 0.0, 1.0 } };
     ctx->_ownsCG = ownsCG;
@@ -130,12 +137,11 @@ void _CRGraphicsContextResetCTM(void) {
     }
 }
 
-BOOL _CRGetCurrentColor(BOOL stroke, CGFloat rgba[4]) {
+void _CRSetCurrentPattern(BOOL stroke, NSColor *pattern) {
     NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
-    if (!ctx) return NO;
-    const _CRGraphicsState *s = &ctx->_stateStack[ctx->_stateTop];
-    for (int i = 0; i < 4; i++) rgba[i] = stroke ? s->stroke[i] : s->fill[i];
-    return YES;
+    if (!ctx) return;
+    if (stroke) ctx->_strokePatterns[ctx->_stateTop] = pattern;
+    else ctx->_fillPatterns[ctx->_stateTop] = pattern;
 }
 
 void _CRSetCurrentColor(BOOL stroke, const CGFloat rgba[4]) {
@@ -143,6 +149,48 @@ void _CRSetCurrentColor(BOOL stroke, const CGFloat rgba[4]) {
     if (!ctx) return;
     _CRGraphicsState *s = &ctx->_stateStack[ctx->_stateTop];
     for (int i = 0; i < 4; i++) (stroke ? s->stroke : s->fill)[i] = rgba[i];
+    if (stroke) ctx->_strokePatterns[ctx->_stateTop] = nil;
+    else ctx->_fillPatterns[ctx->_stateTop] = nil;
+}
+
+void _CRPaintPathWithPattern(CGContextRef c, BOOL stroke, BOOL evenOdd, NSColor *pattern, CGAffineTransform base,
+                             BOOL flipped, CGFloat bottom, CGFloat alpha) {
+    NSImage *image = _CRColorPattern(pattern);
+    NSSize size = image.size;
+    CGImageRef tile = image ? [image CGImageForProposedRect:NULL context:nil hints:nil] : NULL;
+    double w = tile ? (double)CGImageGetWidth(tile) : 0, h = tile ? (double)CGImageGetHeight(tile) : 0;
+    if (!(w > 0) || !(h > 0) || !(size.width > 0) || !(size.height > 0)) {
+        CGContextBeginPath(c);
+        return;
+    }
+    /* the first row of pixels is the upper end of the picture */
+    double sx = size.width / w, sy = (flipped ? size.height : -size.height) / h;
+    double top = flipped ? bottom - size.height : bottom + size.height;
+    CGAffineTransform place = { base.a * sx, base.b * sx, base.c * sy, base.d * sy, base.c * top + base.tx,
+                                base.d * top + base.ty };
+    _crb_paint_path_pattern(c, stroke, evenOdd, tile, place, alpha);
+}
+
+/* NO: the colour is not a pattern */
+static BOOL _cr_paint_current_pattern(NSGraphicsContext *ctx, BOOL stroke, BOOL evenOdd) {
+    NSColor *pattern = stroke ? ctx->_strokePatterns[ctx->_stateTop] : ctx->_fillPatterns[ctx->_stateTop];
+    if (!pattern) return NO;
+    BOOL flipped = CGContextIsFlipped(ctx->_cg) != 0;
+    _CRPaintPathWithPattern(ctx->_cg, stroke, evenOdd, pattern, ctx->_baseCTM, flipped, flipped ? ctx->_height : 0, 1.0);
+    return YES;
+}
+
+void _CRFillCurrentPath(BOOL evenOdd) {
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (!ctx || !ctx->_cg || _cr_paint_current_pattern(ctx, NO, evenOdd)) return;
+    if (evenOdd) _crb_eofill_path(ctx->_cg, ctx->_stateStack[ctx->_stateTop].fill);
+    else _crb_fill_path(ctx->_cg, ctx->_stateStack[ctx->_stateTop].fill);
+}
+
+void _CRStrokeCurrentPath(void) {
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (!ctx || !ctx->_cg || _cr_paint_current_pattern(ctx, YES, NO)) return;
+    _crb_stroke_path(ctx->_cg, ctx->_stateStack[ctx->_stateTop].stroke);
 }
 
 @implementation NSGraphicsContext
@@ -173,6 +221,8 @@ void _CRSetCurrentColor(BOOL stroke, const CGFloat rgba[4]) {
     }
     if (_stateTop + 1 < CR_MAX_GSTATE_DEPTH) {
         _stateStack[_stateTop + 1] = _stateStack[_stateTop];
+        _fillPatterns[_stateTop + 1] = _fillPatterns[_stateTop];
+        _strokePatterns[_stateTop + 1] = _strokePatterns[_stateTop];
         _stateTop++;
     }
 }

@@ -103,6 +103,9 @@ void _cr_gfx_add_arc(struct CGContext *c, double x, double y, double radius, dou
 void _cr_gfx_draw_path(struct CGContext *c, int fill, int even_odd, int stroke);
 /* The same with a colour of its own (fill, or stroke) */
 void _cr_gfx_paint_path(struct CGContext *c, int even_odd, int stroke, const double rgba[4]);
+/* The same with a picture which repeats (_crb_paint_path_pattern): place leads from its pixels to those of the target */
+void _cr_gfx_paint_path_pattern(struct CGContext *c, int even_odd, int stroke, struct CGImage *tile,
+                                const double place[6], double alpha);
 
 /* The first row of the image is at the end of the rectangle with the greatest y; with `upright` at the top, also where y
    points down (_cr_gfx_is_flipped) */

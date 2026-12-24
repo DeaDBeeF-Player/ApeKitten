@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 
+@class NSImage;
+
 NS_ASSUME_NONNULL_BEGIN
 
 @interface NSColor : NSObject <NSCopying>
@@ -22,7 +24,12 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithDeviceRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithColorSpace:(id)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents;
-+ (NSColor *)colorWithPatternImage:(id)image;
+/* Fills, strokes, and the background and border of layers show the picture, which repeats. APEKITTEN STUB (partly): text and
+   the backgrounds of windows, fields and text views stay clear with such a colour; its components are 0 (AppKit raises), and
+   it has no colour in another space, with another alpha, nor mixed with another one (nil, as in AppKit). */
++ (NSColor *)colorWithPatternImage:(NSImage *)image;
+/* Ends the program for a colour which is no pattern (AppKit raises) */
+@property (readonly, strong) NSImage *patternImage;
 + (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
 + (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
 @property (class, readonly, strong) NSArray<NSColor *> *controlAlternatingRowBackgroundColors;

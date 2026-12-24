@@ -654,6 +654,45 @@ void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) {
     _cr_cg_stroke(c);
 }
 
+void _crb_paint_path_pattern(CGContextRef c, BOOL stroke, BOOL evenOdd, CGImageRef tile, CGAffineTransform place,
+                             CGFloat alpha) {
+    if (!c) return;
+    alpha *= _crb_context_alpha(c);
+    if (!tile || !_cr_invertible(place) || !(alpha > 0.0)) {
+        cairo_new_path(c);
+        return;
+    }
+    cairo_save(c);
+    if (alpha < 1.0) {
+        cairo_push_group(c);
+        cairo_reset_clip(c); /* (its soft edges count once, when the group is painted) */
+    }
+    cairo_matrix_t user, pixels;
+    cairo_get_matrix(c, &user);
+    cairo_matrix_init(&pixels, place.a, place.b, place.c, place.d, place.tx, place.ty);
+    cairo_matrix_invert(&pixels);
+    cairo_pattern_t *pattern = cairo_pattern_create_for_surface(tile);
+    cairo_pattern_set_matrix(pattern, &pixels);
+    cairo_pattern_set_extend(pattern, CAIRO_EXTEND_REPEAT);
+    /* the pattern keeps the transform of the time when it becomes the source */
+    cairo_identity_matrix(c);
+    cairo_set_source(c, pattern);
+    cairo_set_matrix(c, &user);
+    cairo_pattern_destroy(pattern);
+    if (stroke) {
+        _cr_cg_prepare_stroke(c);
+        _cr_cg_stroke(c);
+    } else {
+        cairo_set_fill_rule(c, evenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
+        _cr_cg_fill(c, 0);
+    }
+    if (alpha < 1.0) {
+        cairo_pop_group_to_source(c);
+        cairo_paint_with_alpha(c, alpha);
+    }
+    cairo_restore(c);
+}
+
 void CGContextStrokePath(CGContextRef c) {
     if (!c) return;
     _cr_cg_apply_color(c, 1);
