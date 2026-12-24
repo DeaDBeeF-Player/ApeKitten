@@ -62,6 +62,14 @@ static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
         gtk_widget_snapshot_child(widget, c, snapshot);
     }
     if (clips) gtk_snapshot_pop(snapshot);
+    if (_cr_view_has_border(widget, w, h)) {
+        @autoreleasepool {
+            graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
+            cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+            _cr_view_paint_border(widget, cr, w, h);
+            cairo_destroy(cr);
+        }
+    }
 }
 
 static void _cr_al_dispose(GObject *object) {

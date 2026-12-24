@@ -200,19 +200,33 @@ static BOOL _cr_layer_is_one_piece(CALayer *layer) {
            !_cr_layer_has_custom_drawing(layer);
 }
 
+/* The border of a layer of the size w x h at the origin of the context */
+static void _cr_paint_layer_border(CALayer *layer, CGContextRef cg, double w, double h, double alpha) {
+    id border = [layer _borderColorObject];
+    double bw = layer.borderWidth;
+    if (!border || !(bw > 0.0)) return;
+    CGAffineTransform base = _crb_get_ctm(cg);
+    CGContextSaveGState(cg);
+    CGContextTranslateCTM(cg, bw / 2, bw / 2);
+    _CRContextAddRoundedRect(cg, w - bw, h - bw, layer.cornerRadius > bw / 2 ? layer.cornerRadius - bw / 2 : 0);
+    CGContextSetLineWidth(cg, bw);
+    _cr_layer_paint_path(cg, YES, border, base, alpha);
+    CGContextRestoreGState(cg);
+}
+
 /* Paints a layer and its sublayers with an opacity (that of the layer): shadow (blurred when shadowRadius > 0),
    background, contents, delegate drawLayer:inContext: / drawInContext:, text, what the view draws (content, for the
-   root layer of a view), sublayers, and border.
+   root layer of a view), sublayers, and (with `bordered`) border.
    A sublayer's frame is in its parent's coordinates; the space of the context is the layer tree's (y up for a view
    that is not flipped, set up by the caller). */
-static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int depth, double alpha,
+static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int depth, double alpha, BOOL bordered,
                             void (^content)(void)) {
     if (!layer || layer.hidden || alpha <= 0.0 || depth > 32) return;
     double w = rect.size.width, h = rect.size.height;
     if (w <= 0 || h <= 0) return;
     if (alpha < 1.0 && (content || !_cr_layer_is_one_piece(layer))) {
         _crb_begin_group(cg);
-        _cr_paint_layer(layer, cg, rect, depth, 1.0, content);
+        _cr_paint_layer(layer, cg, rect, depth, 1.0, bordered, content);
         _crb_end_group(cg, alpha);
         return;
     }
@@ -277,29 +291,50 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
         [layer.delegate layoutSublayersOfLayer:layer];
     }
     for (CALayer *sub in layer.sublayers) {
-        _cr_paint_layer(sub, cg, sub.frame, depth + 1, sub.opacity, nil);
+        _cr_paint_layer(sub, cg, sub.frame, depth + 1, sub.opacity, YES, nil);
     }
     CGContextRestoreGState(cg);
 
-    id border = [layer _borderColorObject];
-    if (border && layer.borderWidth > 0.0) {
-        double bw = layer.borderWidth;
-        CGContextSaveGState(cg);
-        CGContextTranslateCTM(cg, bw / 2, bw / 2);
-        _CRContextAddRoundedRect(cg, w - bw, h - bw, layer.cornerRadius > bw / 2 ? layer.cornerRadius - bw / 2 : 0);
-        CGContextSetLineWidth(cg, bw);
-        _cr_layer_paint_path(cg, YES, border, base, alpha);
-        CGContextRestoreGState(cg);
-    }
+    if (bordered) _cr_paint_layer_border(layer, cg, w, h, alpha);
     CGContextRestoreGState(cg);
 }
 
+/* From the space of a view's peer, y down, to that of the view's layers; YES if that turns it. The caller saves the state. */
+static BOOL _cr_enter_layer_space(NSView *view, CGContextRef cg, int h) {
+    BOOL flipped = CGContextIsFlipped(cg) != 0, turned = ![view isFlipped];
+    if (turned) {
+        CGContextTranslateCTM(cg, 0, h);
+        CGContextScaleCTM(cg, 1, -1);
+    }
+    _crb_set_flipped(cg, turned ? !flipped : flipped);
+    return turned;
+}
+
+static void _cr_paint_view_layers(NSView *view, CALayer *root, CGContextRef cg, int w, int h, CGFloat opacity,
+                                  BOOL bordered, void (^content)(void));
+
 void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef cg, int w, int h) {
-    _CRViewPaintLayerTreeAndContent(view, root, cg, w, h, root.opacity, nil);
+    _cr_paint_view_layers(view, root, cg, w, h, root.opacity, YES, nil);
 }
 
 void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef cg, int w, int h, CGFloat opacity,
                                      void (^content)(void)) {
+    _cr_paint_view_layers(view, root, cg, w, h, opacity, YES, content);
+}
+
+void _CRViewPaintLayersUnderSubviews(NSView *view, CALayer *root, CGContextRef cg, int w, int h, void (^content)(void)) {
+    _cr_paint_view_layers(view, root, cg, w, h, 1.0, NO, content);
+}
+
+void _CRViewPaintLayerBorder(NSView *view, CALayer *root, CGContextRef cg, int w, int h) {
+    CGContextSaveGState(cg);
+    _cr_enter_layer_space(view, cg, h);
+    _cr_paint_layer_border(root, cg, w, h, 1.0);
+    CGContextRestoreGState(cg);
+}
+
+static void _cr_paint_view_layers(NSView *view, CALayer *root, CGContextRef cg, int w, int h, CGFloat opacity,
+                                  BOOL bordered, void (^content)(void)) {
     if (getenv("APEKITTEN_DEBUG_LAYERS")) {
         fprintf(stderr, "layer paint %s %dx%d sublayers=%lu\n", class_getName(object_getClass(view)), w, h,
                 (unsigned long)root.sublayers.count);
@@ -317,12 +352,7 @@ void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef c
         [del layoutSublayersOfLayer:root];
     }
     CGContextSaveGState(cg);
-    BOOL flipped = CGContextIsFlipped(cg) != 0, turned = ![view isFlipped];
-    if (turned) {
-        CGContextTranslateCTM(cg, 0, h);
-        CGContextScaleCTM(cg, 1, -1);
-    }
-    _crb_set_flipped(cg, turned ? !flipped : flipped);
+    BOOL flipped = CGContextIsFlipped(cg) != 0, turned = _cr_enter_layer_space(view, cg, h);
     /* the view draws in the space the context came with */
     void (^drawing)(void) = !content ? nil : ^{
         _cr_layer_painting = wasPainting;
@@ -336,7 +366,7 @@ void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef c
         CGContextRestoreGState(cg);
         _cr_layer_painting = YES;
     };
-    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, opacity, drawing);
+    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, opacity, bordered, drawing);
     CGContextRestoreGState(cg);
     _cr_layer_painting = wasPainting;
 }

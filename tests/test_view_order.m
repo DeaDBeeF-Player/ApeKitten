@@ -1195,6 +1195,45 @@ static void test_masks_to_bounds_clips_the_subviews(void) {
     [window close];
 }
 
+/* The border of a view's layer lies over the subviews and what they draw, whichever way y points; a part of a subview
+   outside of the view shows, unless the layer clips */
+static void test_the_border_lies_over_the_subviews(void) {
+    for (int flipped = 0; flipped < 2; flipped++) {
+        CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+        Class cls = flipped ? [CROrderFlippedView class] : [CROrderView class];
+        CROrderView *box = [[cls alloc] initWithFrame:NSMakeRect(20, 20, 100, 60)];
+        box->fill = [NSColor redColor];
+        CROrderView *sub = view_at(0, 0, 130, 60, [NSColor greenColor]);
+        [sub addSubview:view_at(0, 0, 50, 60, [NSColor blueColor])];
+        [box addSubview:sub];
+        [content addSubview:box];
+        box.wantsLayer = YES;
+        box.layer.borderColor = [NSColor blackColor].CGColor;
+        box.layer.borderWidth = 6;
+        NSWindow *window = show_window(content);
+        ASSERT_SHOWS(content, 22, 50, 0x000000); /* the four edges */
+        ASSERT_SHOWS(content, 117, 50, 0x000000);
+        ASSERT_SHOWS(content, 50, 22, 0x000000);
+        ASSERT_SHOWS(content, 50, 77, 0x000000);
+        ASSERT_SHOWS(content, 90, 22, 0x000000);
+        ASSERT_SHOWS(content, 90, 77, 0x000000);
+        ASSERT_SHOWS(content, 50, 50, 0x0000FF);
+        ASSERT_SHOWS(content, 90, 50, 0x00FF00);
+#if CR_GTK == 4 /* (the others clip the subviews to the view) */
+        ASSERT_SHOWS(content, 135, 50, 0x00FF00);
+#endif
+        box.layer.masksToBounds = YES;
+        pump();
+        ASSERT_SHOWS(content, 22, 50, 0x000000);
+        ASSERT_SHOWS(content, 117, 50, 0x000000);
+        ASSERT_SHOWS(content, 135, 50, 0xFFFFFF);
+        box.layer.borderWidth = 0;
+        pump();
+        ASSERT_SHOWS(content, 22, 50, 0x0000FF);
+        [window close];
+    }
+}
+
 #ifndef _WIN32
 /* A control is a widget of the toolkit, and gets another one when it changes its kind */
 static void test_layer_opacity_of_a_control(void) {
@@ -1254,6 +1293,7 @@ void run_view_order_tests(void) {
     RUN_TEST(test_set_layer_shows_in_place_of_what_the_view_draws);
     RUN_TEST(test_drawing_takes_the_place_of_the_layer_contents);
     RUN_TEST(test_masks_to_bounds_clips_the_subviews);
+    RUN_TEST(test_the_border_lies_over_the_subviews);
 #ifndef _WIN32
     RUN_TEST(test_layer_opacity_of_a_control);
 #endif

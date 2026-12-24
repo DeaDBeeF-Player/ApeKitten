@@ -49,6 +49,10 @@ extern void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef c, i
    (_crb_view_set_opacity) passes 1. content is not called if the root layer is hidden or the opacity 0. */
 extern void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef c, int width, int height,
                                             CGFloat opacity, void (^_Nullable content)(void));
+/* The same, not faded and without the border of the root layer; and that border, which lies over the subviews */
+extern void _CRViewPaintLayersUnderSubviews(NSView *view, CALayer *root, CGContextRef c, int width, int height,
+                                            void (^_Nullable content)(void));
+extern void _CRViewPaintLayerBorder(NSView *view, CALayer *root, CGContextRef c, int width, int height);
 
 extern NSString *_CRSystemFontFamily(void);
 /* A font of a family (nil: the system's) with the traits of backend/_crb_text.h (CRFontTraits: bold, italic, medium,

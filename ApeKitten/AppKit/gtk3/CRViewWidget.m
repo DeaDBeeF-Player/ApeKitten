@@ -78,6 +78,13 @@ static gboolean _cr_al_draw(GtkWidget *widget, cairo_t *cr) {
     _cr_view_clip_children(widget, cr, w, h);
     gtk_container_forall(GTK_CONTAINER(widget), _cr_al_draw_child, args);
     cairo_restore(cr);
+    if (_cr_view_has_border(widget, w, h)) {
+        @autoreleasepool {
+            cairo_save(cr);
+            _cr_view_paint_border(widget, cr, w, h);
+            cairo_restore(cr);
+        }
+    }
     return FALSE;
 }
 

@@ -189,6 +189,8 @@ void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible)
     if (v->view && v->hostsSubviews) _CRViewClipToLayer((__bridge NSView *)v->view, context, v->width, v->height);
     for (_CRWin32View *child in [v->children copy]) _cr_win32_view_paint(child, context, part);
     CGContextRestoreGState(context);
+    /* (the native controls in v are over the border too) */
+    if (v->view && v->hostsSubviews) _CRViewDrawBorder((__bridge NSView *)v->view, context, v->width, v->height);
     [v paintOverChildrenInContext:context];
     if (opacity < 1) _crb_end_group(context, opacity);
     CGContextRestoreGState(context);

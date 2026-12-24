@@ -1226,8 +1226,17 @@ void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int heig
     };
     CALayer *rootLayer = view.layer;
     /* what drawRect: draws is a part of the layer: over its background, under its sublayers */
-    if (rootLayer) _CRViewPaintLayerTreeAndContent(view, rootLayer, c, width, height, 1.0, draw);
+    if (rootLayer) _CRViewPaintLayersUnderSubviews(view, rootLayer, c, width, height, draw);
     else if (draw) draw();
+}
+
+BOOL _CRViewHasBorder(NSView *view, int width, int height) {
+    CALayer *layer = view.layer;
+    return layer.borderWidth > 0.0 && layer.borderColor && _CRViewNeedsDraw(view, NO, width, height);
+}
+
+void _CRViewDrawBorder(NSView *view, CGContextRef c, int width, int height) {
+    if (_CRViewHasBorder(view, width, height)) _CRViewPaintLayerBorder(view, view.layer, c, width, height);
 }
 
 /* --- Which views take the keyboard focus by themselves ---

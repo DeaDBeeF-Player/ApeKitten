@@ -401,6 +401,14 @@ void _cr_view_clip_children(GtkWidget *widget, cairo_t *cr, int w, int h) {
     _CRViewClipToLayer(_cr_view_of_view_widget(widget), cr, w, h);
 }
 
+gboolean _cr_view_has_border(GtkWidget *widget, int w, int h) {
+    return _CRViewHasBorder(_cr_view_of_view_widget(widget), w, h) ? TRUE : FALSE;
+}
+
+void _cr_view_paint_border(GtkWidget *widget, cairo_t *cr, int w, int h) {
+    _CRViewDrawBorder(_cr_view_of_view_widget(widget), cr, w, h);
+}
+
 /* --- Points and widgets of a view, in GTK's terms --- */
 
 @implementation NSView (CRGtkGeometry)

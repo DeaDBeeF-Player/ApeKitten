@@ -96,5 +96,8 @@ extern void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int width, int height
 extern gboolean _cr_view_clips_children(GtkWidget *widget, int width, int height, double *radius);
 /* Clips cr, which has its origin at the top left of the widget, to that shape if it does */
 extern void _cr_view_clip_children(GtkWidget *widget, cairo_t *cr, int width, int height);
+/* The border of the view's layer, which is painted after the children: whether there is one, and painting it */
+extern gboolean _cr_view_has_border(GtkWidget *widget, int width, int height);
+extern void _cr_view_paint_border(GtkWidget *widget, cairo_t *cr, int width, int height);
 
 #endif /* APEKITTEN_CR_BACKEND_H */
