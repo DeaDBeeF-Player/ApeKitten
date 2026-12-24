@@ -905,6 +905,18 @@ static void _cr_window_surface_layout_cb(GdkSurface *surface, int width, int hei
     if (w == s->allocatedWidth && h == s->allocatedHeight) return;
     s->allocatedWidth = w;
     s->allocatedHeight = h;
+    if (!gtk_window_get_resizable(GTK_WINDOW(s->window)) && !gtk_window_is_fullscreen(GTK_WINDOW(s->window))) {
+        /* a window which its content has made larger stays so when the content needs less again, as in AppKit; GTK would
+           give one which cannot be resized its former size */
+        int leastWidth = 0, leastHeight = 0;
+        _cr_gtk_measure(s->rootBox, GTK_ORIENTATION_HORIZONTAL, -1, &leastWidth, NULL);
+        _cr_gtk_measure(s->rootBox, GTK_ORIENTATION_VERTICAL, w, &leastHeight, NULL);
+        if (s->wantedWidth > 0 && s->wantedHeight > 0 && (leastWidth > s->wantedWidth || leastHeight > s->wantedHeight)) {
+            s->wantedWidth = MAX(s->wantedWidth, leastWidth);
+            s->wantedHeight = MAX(s->wantedHeight, leastHeight);
+            _cr_window_apply_wanted_size(s);
+        }
+    }
     _cr_window_tell_size_later(win);
 }
 

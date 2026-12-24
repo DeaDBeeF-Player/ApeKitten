@@ -75,8 +75,9 @@ static SIZE _cr_outer_size(_CRWin32Window *w, int width, int height) {
 }
 
 /* The smallest client area the content and the toolbar ask for, in points: the content's constraints', as GTK keeps to
-   them, and the width of the toolbar's items */
-static void _cr_content_minimum(_CRWin32Window *w, int *width, int *height) {
+   them, and the width of the toolbar's items. The height is the one for a client area `across` wide (text which wraps
+   needs less of it in a wide window). */
+static void _cr_content_minimum(_CRWin32Window *w, int across, int *width, int *height) {
     *width = 0;
     *height = 0;
     int bar = 0;
@@ -88,7 +89,8 @@ static void _cr_content_minimum(_CRWin32Window *w, int *width, int *height) {
     CRViewPeer content = (__bridge CRViewPeer)w->content;
     _crb_view_measure(content, NO, -1, width, NULL);
     if (bar > *width) *width = bar;
-    _crb_view_measure(content, YES, *width > 0 ? *width : -1, height, NULL);
+    if (across < *width) across = *width;
+    _crb_view_measure(content, YES, across > 0 ? across : -1, height, NULL);
     if (*height > 0) *height += (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
 }
 
@@ -118,7 +120,7 @@ static void _cr_window_layout(_CRWin32Window *w) {
         int width = _cr_points(w, client.right), height = _cr_points(w, client.bottom);
         if (w->content && width > 0 && height > 0 && !IsZoomed(w->hwnd) && !IsIconic(w->hwnd) && !w->fullScreen) {
             int minW, minH;
-            _cr_content_minimum(w, &minW, &minH);
+            _cr_content_minimum(w, width, &minW, &minH);
             if (minW > width || minH > height) {
                 SIZE outer = _cr_outer_size(w, _cr_pixels(w, minW > width ? minW : width),
                                             _cr_pixels(w, minH > height ? minH : height));
@@ -432,7 +434,9 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
         case WM_GETMINMAXINFO: {
             MINMAXINFO *info = (MINMAXINFO *)lparam;
             int minW = 0, minH = 0;
-            if (w->root) _cr_content_minimum(w, &minW, &minH);
+            RECT now = { 0, 0, 0, 0 };
+            if (w->hwnd) GetClientRect(w->hwnd, &now);
+            if (w->root) _cr_content_minimum(w, _cr_points(w, now.right), &minW, &minH);
             if (w->minWidth > minW) minW = w->minWidth;
             if (w->minHeight > minH) minH = w->minHeight;
             /* as on GTK, the menu bar keeps to one line */
@@ -714,7 +718,7 @@ void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
     _CRWin32Window *w = _cr_peer(peer);
     if (!w->hwnd || width <= 0 || height <= 0) return;
     int minW, minH;
-    _cr_content_minimum(w, &minW, &minH);
+    _cr_content_minimum(w, width, &minW, &minH);
     if (minW > width) width = minW;
     if (minH > height) height = minH;
     SIZE outer = _cr_outer_size(w, _cr_pixels(w, width), _cr_pixels(w, height));

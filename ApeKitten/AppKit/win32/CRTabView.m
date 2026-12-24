@@ -67,11 +67,12 @@
 }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
-    (void)forSize;
     CGFloat c[4], a[4];
     [self contentInsets:c alignment:a];
     int page = 0;
-    if (shown) _crb_view_measure((__bridge CRViewPeer)shown, vertical, -1, &page, NULL);
+    /* (the height of a page with text which wraps depends on its width) */
+    int across = vertical && forSize > 0 ? MAX(forSize - (int)(c[1] + c[3]), 1) : -1;
+    if (shown) _crb_view_measure((__bridge CRViewPeer)shown, vertical, across, &page, NULL);
     int size = page + (int)(vertical ? c[0] + c[2] : c[1] + c[3]);
     if (!vertical && ![self bare]) {
         double scale = _cr_win32_peer_scale(self);

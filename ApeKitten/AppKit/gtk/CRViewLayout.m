@@ -154,8 +154,11 @@ void _cr_al_measure_impl(GtkWidget *widget, GtkOrientation orientation, int for_
     *natural = 0;
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     if (!self->objc_container) return;
-    _CRViewLayoutMeasure((__bridge NSView *)self->objc_container, widget, orientation == GTK_ORIENTATION_VERTICAL,
-                         for_size, minimum, natural);
+    NSView *view = (__bridge NSView *)self->objc_container;
+    /* GTK's notebook has room for the largest of its pages; in AppKit only the page which is shown counts, the others
+       are in no view */
+    if (!view.superview && gtk_widget_get_ancestor(widget, GTK_TYPE_NOTEBOOK)) return;
+    _CRViewLayoutMeasure(view, widget, orientation == GTK_ORIENTATION_VERTICAL, for_size, minimum, natural);
 }
 
 void _cr_al_allocate_impl(GtkWidget *widget, int width, int height) {

@@ -155,6 +155,93 @@ static void test_all_tabs_of_a_455_wide_tab_view_are_in_reach(void) {
     [window close];
 }
 
+/* A page with a view at its top which is as wide as the page */
+static NSTabViewItem *page_with(NSView *view, CGFloat margin) {
+    NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 474, 264)];
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [page addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+        [view.topAnchor constraintEqualToAnchor:page.topAnchor],
+        [view.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:margin],
+        [view.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-margin],
+        [view.bottomAnchor constraintLessThanOrEqualToAnchor:page.bottomAnchor constant:-20],
+    ]];
+    NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:@"page"];
+    item.label = @"Page";
+    item.view = page;
+    return item;
+}
+
+static NSTabViewItem *page_of_height(CGFloat height) {
+    NSView *view = [[NSView alloc] initWithFrame:NSZeroRect];
+    [view.heightAnchor constraintEqualToConstant:height].active = YES;
+    return page_with(view, 0);
+}
+
+static NSTabViewItem *page_of_text(void) {
+    return page_with([NSTextField wrappingLabelWithString:
+        @"This table defines the mapping between the content types of network streams and the decoders. For example, "
+        @"files can have the content type \"audio/x-mpeg\", and need to be decoded by the first decoder, or by the "
+        @"second one, which knows some more formats."], 17);
+}
+
+/* A window of 520 x 334 with a tab view of these pages, 20 points from the edges */
+static NSWindow *window_of_pages(NSArray<NSTabViewItem *> *pages, NSTabView **tabs) {
+    /* (not resizable: GTK 3 lets no other window be lower than its content is at its least width) */
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 334)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 520, 334)];
+    NSTabView *t = [[NSTabView alloc] initWithFrame:NSZeroRect];
+    t.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:t];
+    for (NSTabViewItem *item in pages) [t addTabViewItem:item];
+    [NSLayoutConstraint activateConstraints:@[
+        [t.topAnchor constraintEqualToAnchor:root.topAnchor constant:20],
+        [t.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
+        [t.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20],
+        [t.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-20],
+    ]];
+    window.contentView = root;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    pump();
+    *tabs = t;
+    return window;
+}
+
+/* Only the page which is shown makes a window larger; the window stays large when a smaller page follows (measured on
+   macOS 27) */
+static void test_a_page_makes_the_window_larger_when_it_is_shown(void) {
+    NSTabView *tabs = nil;
+    NSWindow *window = window_of_pages(@[ page_of_height(100), page_of_height(500) ], &tabs);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, 334, 1.0);
+    [tabs selectTabViewItemAtIndex:1];
+    pump();
+    pump();
+    CGFloat large = window.contentView.frame.size.height;
+    ASSERT_TRUE(large >= 540);
+    [tabs selectTabViewItemAtIndex:0];
+    pump();
+    pump();
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, large, 1.0);
+    [window close];
+}
+
+/* A text which wraps is as high as it is at the width of the page, not at the least width it could have */
+static void test_a_page_with_wrapping_text_keeps_the_window(void) {
+    NSTabView *tabs = nil;
+    NSWindow *window = window_of_pages(@[ page_of_height(100), page_of_text() ], &tabs);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, 334, 1.0);
+    [tabs selectTabViewItemAtIndex:1];
+    pump();
+    pump();
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, 334, 1.0);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.width, 520, 1.0);
+    [window close];
+}
+
 #ifdef _WIN32
 
 static HWND hwnd_of(NSView *view) {
@@ -256,6 +343,8 @@ void run_tabsfit_tests(void) {
     RUN_TEST(test_headerless_table_in_bordered_scroll_starts_at_the_corner);
     RUN_TEST(test_headerless_table_without_border_keeps_the_inset);
     RUN_TEST(test_all_tabs_of_a_455_wide_tab_view_are_in_reach);
+    RUN_TEST(test_a_page_makes_the_window_larger_when_it_is_shown);
+    RUN_TEST(test_a_page_with_wrapping_text_keeps_the_window);
 #ifdef _WIN32
     RUN_TEST(test_native_tab_control_has_no_arrows_and_holds_all_tabs);
 #endif

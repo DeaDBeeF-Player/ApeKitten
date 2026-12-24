@@ -195,6 +195,9 @@
             [_subviews addObject:page];
             [page _setSuperview:self];
         }
+        /* only the shown page asks for room: both are measured again */
+        if ([old _peer]) _crb_view_queue_layout([old _peer]);
+        if ([page _peer]) _crb_view_queue_layout([page _peer]);
     }
     if (_peer && index >= 0) {
         _updating = YES;

@@ -324,6 +324,15 @@ static void _cr_measure_widget(NSView *v, BOOL vertical, int *minimum, int *natu
     _crb_view_measure([v _peer], vertical, -1, minimum, natural);
 }
 
+/* No larger than its content. Of views which hug it equally the first one of the tree is stretched, as AppKit does it
+   (macOS 27, whatever the kinds of the views are): the later ones weigh a little more within their priority. */
+static void _cr_ctx_add_hugging(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd, cr_var_t size, int natural, double priority,
+                                cr_cons_t *constraint) {
+    double weight = 1.0 + 1e-4 * (double)(nd - ctx->nodes);
+    cr_term_t term = { size, weight };
+    cr_add_constraint(ctx->solver, &term, 1, -weight * natural, CR_LE, priority, constraint);
+}
+
 static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     NSView *v = nd->view;
     CRViewPeer peer = [v _peer];
@@ -374,8 +383,10 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
                 if (!hasH) { hasH = YES; minH = gMinH; natH = gNatH > gMinH ? gNatH : gMinH; }
             }
         } else if ([v isKindOfClass:[NSTabView class]]) {
-            /* NSTabView enforces its tab pages' minimum size, but stretches freely to fill
-               available space (never hugging against sibling buttons/controls). */
+            /* NSTabView enforces the minimum size of the page it shows, but stretches freely to fill
+               available space (never hugging against sibling buttons/controls). The page may have text which
+               wraps: how high it is at least depends on the width. */
+            nd->isWrapping = !hasH;
             int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
             _cr_measure_widget(v, NO, &gMinW, &gNatW);
             _cr_measure_widget(v, YES, &gMinH, &gNatH);
@@ -457,7 +468,7 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     }
     if (hasW && natW > 0) {
         cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_GE, crH, NULL);
-        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_LE, hugH, NULL);
+        _cr_ctx_add_hugging(ctx, nd, nd->vW, natW, hugH, NULL);
     }
 
     if (minH > 0) {
@@ -465,7 +476,7 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     }
     if (hasH && natH > 0) {
         cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_GE, crV, &nd->cCrH);
-        cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_LE, hugV, &nd->cHugH);
+        _cr_ctx_add_hugging(ctx, nd, nd->vH, natH, hugV, &nd->cHugH);
     }
 }
 
@@ -637,6 +648,11 @@ static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
             _crb_view_measure(peer, YES, measureW, &minH2, &natH2);
         }
         int h2 = natH2 > 0 ? natH2 : minH2;
+        if ([nd->view isKindOfClass:[NSTabView class]]) {
+            /* (a least height only, see _cr_ctx_measure_leaf; of the frame, the solver has the alignment rect) */
+            minH2 -= (int)(insets.top + insets.bottom);
+            h2 = 0;
+        }
         if (h2 == nd->natH && minH2 == nd->minH) continue;
 
         if (nd->cMinH) { cr_remove_constraint(ctx->solver, nd->cMinH); nd->cMinH = 0; }
@@ -656,7 +672,7 @@ static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
         }
         if (h2 > 0) {
             cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_GE, crV, &nd->cCrH);
-            cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_LE, hugV, &nd->cHugH);
+            _cr_ctx_add_hugging(ctx, nd, nd->vH, h2, hugV, &nd->cHugH);
         }
     }
 }

@@ -2987,6 +2987,69 @@ static void test_a_window_grows_for_constraints_above_500(void) {
     ASSERT_DOUBLE_EQ(window_width_with(field(), 120), 120, 1.0);
 }
 
+/* Two views with equal hugging priorities share a row or a column: the one which was added first is stretched, whichever
+   side it is on and whatever it is (measured on macOS 27 with checkboxes, color wells, push and popup buttons) */
+static void test_the_first_of_equal_views_is_stretched(void) {
+    for (int kind = 0; kind < 3; kind++) {
+        for (int secondFirst = 0; secondFirst < 2; secondFirst++) {
+            NSView *left = [NSButton checkboxWithTitle:@"Check" target:nil action:NULL], *right = nil;
+            if (kind == 0) right = [[NSColorWell alloc] initWithFrame:NSZeroRect];
+            else if (kind == 1) right = button(@"Push");
+            else right = [NSButton checkboxWithTitle:@"Other" target:nil action:NULL];
+            NSWindow *window = resizable_window(434, 100);
+            NSView *content = window.contentView;
+            left.translatesAutoresizingMaskIntoConstraints = right.translatesAutoresizingMaskIntoConstraints = NO;
+            [content addSubview:secondFirst ? right : left];
+            [content addSubview:secondFirst ? left : right];
+            [NSLayoutConstraint activateConstraints:@[
+                [left.topAnchor constraintEqualToAnchor:content.topAnchor],
+                [left.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+                [right.centerYAnchor constraintEqualToAnchor:left.centerYAnchor],
+                [right.leadingAnchor constraintEqualToAnchor:left.trailingAnchor constant:8],
+                [right.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+            ]];
+            [window makeKeyAndOrderFront:nil];
+            pump();
+            CGFloat leftWidth = left.frame.size.width, rightWidth = right.frame.size.width;
+            CGFloat leftOwn = left.intrinsicContentSize.width, rightOwn = right.intrinsicContentSize.width;
+            [window close];
+            ASSERT_TRUE(leftOwn > 10 && rightOwn > 10);
+            ASSERT_DOUBLE_EQ(leftWidth, secondFirst ? leftOwn : 434 - 8 - rightOwn, 1.5);
+            ASSERT_DOUBLE_EQ(rightWidth, secondFirst ? 434 - 8 - leftOwn : rightOwn, 1.5);
+        }
+    }
+}
+
+/* The height of a popup button is that of its font: an item in a script which another, taller font shows changes
+   nothing, neither in the menu nor when it is the chosen one (which fonts there are depends on the system: a title of
+   two lines is higher everywhere) */
+static void test_popup_buttons_are_equally_high(void) {
+    NSWindow *window = resizable_window(400, 200);
+    NSView *content = window.contentView;
+    NSPopUpButton *popups[2];
+    for (int i = 0; i < 2; i++) {
+        popups[i] = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        [popups[i] addItemWithTitle:@"English"];
+        popups[i].translatesAutoresizingMaskIntoConstraints = NO;
+        [content addSubview:popups[i]];
+        [popups[i].leadingAnchor constraintEqualToAnchor:content.leadingAnchor].active = YES;
+    }
+    [popups[1] addItemsWithTitles:@[ @"日本語", @"ไทย", @"Two\nlines" ]];
+    [popups[0].topAnchor constraintEqualToAnchor:content.topAnchor].active = YES;
+    [popups[1].topAnchor constraintEqualToAnchor:popups[0].bottomAnchor constant:8].active = YES;
+    [window makeKeyAndOrderFront:nil];
+    CGFloat heights[4], first = 0;
+    for (int i = 0; i < 4; i++) {
+        [popups[1] selectItemAtIndex:i];
+        pump();
+        heights[i] = popups[1].frame.size.height;
+        first = popups[0].frame.size.height;
+    }
+    [window close];
+    ASSERT_TRUE(first > 10);
+    for (int i = 0; i < 4; i++) ASSERT_DOUBLE_EQ(heights[i], first, 0.5);
+}
+
 /* The width and height of the window's content as small as the window gets */
 static NSSize least_size(NSWindow *window) {
     [window setContentSize:NSMakeSize(1, 1)];
@@ -3913,6 +3976,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_round_buttons_hug_their_size);
     RUN_TEST(test_form_beside_a_list_keeps_its_width);
     RUN_TEST(test_help_button_stays_round_when_its_row_is_pushed);
+    RUN_TEST(test_the_first_of_equal_views_is_stretched);
+    RUN_TEST(test_popup_buttons_are_equally_high);
     RUN_TEST(test_a_window_grows_for_constraints_above_500);
     RUN_TEST(test_a_window_is_no_smaller_than_its_split_panes_need);
     RUN_TEST(test_split_panes_come_back_after_a_small_window);
