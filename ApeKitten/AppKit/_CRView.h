@@ -32,6 +32,7 @@
     BOOL _keptInToolbar; /* the toolbar is built again: the view is not told of the moves meanwhile */
     BOOL _wantsLayer;
     BOOL _layerIsSet; /* _layer is one the program set, not the view's own (makeBackingLayer) */
+    BOOL _clipsToBounds; /* without a layer, whose masksToBounds says it */
     CALayer *_layer;
     NSArray<NSPasteboardType> *_registeredDraggedTypes;
     /* For a backend which makes its drags from offsets to the point of the press */
@@ -90,6 +91,9 @@
 - (void)_layerOpacityChanged;
 /* Makes the view's own layer if the view wants one and has none */
 - (void)_makeWantedLayer;
+/* The part of the view itself which its enclosing scroll view shows, in the view's coordinates (the bounds with none):
+   what a paint needs of it. (-visibleRect can be more.) */
+- (NSRect)_crShownRect;
 @end
 
 /* The view's controller, which takes part in the chain of actions with a nil target */
@@ -219,9 +223,10 @@ extern BOOL _CRViewNeedsDraw(NSView *view, BOOL hasDraw, int width, int height);
 /* How much the view's layer lets show of the view and all that is in it, 0 (also for a hidden layer) to 1; 1 without a
    layer */
 extern CGFloat _CRViewLayerOpacity(NSView *view);
-/* Whether the view's layer clips the subviews (masksToBounds) to its size, with corners of `radius` */
+/* Whether the view clips the subviews (clipsToBounds, masksToBounds of its layer) to its size, with corners of `radius` */
 extern BOOL _CRViewLayerClipsSubviews(NSView *view, int width, int height, CGFloat *radius);
-/* Clips c, which has its origin at the top left of the view, to that shape; does nothing if the layer does not clip */
+/* Clips c, which has its origin at the top left of the view, to that shape; does nothing if there is no layer which clips
+   (for a backend which cuts every view off at its bounds) */
 extern void _CRViewClipToLayer(NSView *view, CGContextRef c, int width, int height);
 /* Paints the layer tree and drawRect: (under the sublayers) into c, which has its origin at the top left of the view, y
    pointing down. drawRect: is left out for a view with a layer which the program set. The subviews come after, painted by

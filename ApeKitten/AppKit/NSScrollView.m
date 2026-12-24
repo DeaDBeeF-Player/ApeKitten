@@ -75,6 +75,26 @@ void _CRScrollViewViewportChanged(NSView *view) {
 }
 
 @implementation NSClipView
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) _clipsToBounds = YES;
+    return self;
+}
+
+/* What shows of the scroll view, moved by how far the document is scrolled. (Not through the peers: a text which scrolls
+   itself does not tell them.) */
+- (NSRect)visibleRect {
+    NSScrollView *scroll = [_superview isKindOfClass:[NSScrollView class]] ? (NSScrollView *)_superview : nil;
+    if (!scroll || !self.window) return [super visibleRect];
+    if (self.isHiddenOrHasHiddenAncestor) return NSZeroRect;
+    NSRect bounds = self.bounds, frame = self.frame, shown = scroll.visibleRect;
+    shown.origin.x += bounds.origin.x - frame.origin.x;
+    shown.origin.y = self.isFlipped == scroll.isFlipped ? shown.origin.y - frame.origin.y + bounds.origin.y
+                                                        : NSMaxY(frame) - NSMaxY(shown) + bounds.origin.y;
+    return self.clipsToBounds ? NSIntersectionRect(shown, bounds) : shown;
+}
+
 /* As in AppKit it is flipped when its document is; a subclass may say more */
 - (BOOL)isFlipped { return self.documentView.isFlipped; }
 

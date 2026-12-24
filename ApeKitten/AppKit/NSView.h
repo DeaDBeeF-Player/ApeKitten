@@ -152,8 +152,14 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 /* Scrolls the enclosing scroll view by the least that shows the rect (the view's coordinates); NO when nothing moved
    (the rect shows already, or there is no scroll view) */
 - (BOOL)scrollRectToVisible:(NSRect)rect NS_SWIFT_NAME(scrollToVisible(_:));
-/* The part of the view which shows in its enclosing scroll view, in the view's coordinates (the bounds with none) */
+/* What is not cut off by the window's content and by the views around it which clip (those of a scroll view do), in the
+   view's coordinates. As in AppKit this is cut to the view itself only if the view clips: it can be more than the bounds.
+   Without a window there is no limit but the views which clip; nothing shows of a hidden view. */
 @property (nonatomic, readonly) NSRect visibleRect;
+/* Whether what is in the view is cut off at its bounds: NO, except for clip views and the rows of tables. The same as
+   masksToBounds of the view's layer, if it has one. (What a view draws itself is always cut off here, and on some
+   backends its subviews are too, whatever this says.) */
+@property (nonatomic, assign) BOOL clipsToBounds;
 - (instancetype)animator;
 @property (readonly, getter=isFlipped) BOOL flipped;
 - (void)drawRect:(NSRect)dirtyRect;

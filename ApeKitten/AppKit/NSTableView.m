@@ -132,6 +132,12 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
 /* A row: it places its cell views at their frames (which the table sets), and tells them the background style */
 @implementation NSTableRowView
 
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) _clipsToBounds = YES; /* as in AppKit */
+    return self;
+}
+
 - (BOOL)isFlipped { return YES; }
 
 - (NSBackgroundStyle)interiorBackgroundStyle {
@@ -571,9 +577,9 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     [self _heightsChanged]; /* the margin above the rows, and how much of the scroll view is left for them */
 }
 
-/* As in AppKit all that shows, with the part above the first row which is under the header */
-- (NSRect)visibleRect {
-    return _headerView && self.enclosingScrollView.documentView == self ? [self _visibleRect] : [super visibleRect];
+/* All that shows, with the part above the first row which is under the header */
+- (NSRect)_crShownRect {
+    return _headerView && self.enclosingScrollView.documentView == self ? [self _visibleRect] : [super _crShownRect];
 }
 
 /* The columns or their titles changed: the header is drawn again, and the places where it resizes are others */

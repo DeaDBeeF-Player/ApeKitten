@@ -995,12 +995,90 @@ static void test_scroll_rect_to_visible(void) {
     ASSERT_DOUBLE_EQ(shown.origin.y, f.scroll.documentVisibleRect.origin.y, 0.5);
     ASSERT_DOUBLE_EQ(shown.size.height, height, 0.5);
     NSView *loose = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 30)];
-#ifdef __APPLE__
-    loose.clipsToBounds = YES; /* (a view which does not clip, the default since macOS 14, shows without limits there) */
-#endif
+    loose.clipsToBounds = YES; /* (one which does not clip shows without limits) */
     ASSERT_TRUE(NSEqualRects(loose.visibleRect, loose.bounds));
     ASSERT_FALSE([loose scrollRectToVisible:NSMakeRect(0, 0, 10, 10)]);
     [f.window close];
+}
+
+/* What shows of a view is cut to the views which clip and to the window, not to a view which does not clip, the default;
+   the layer of a view clips when the view does (the numbers are those of macOS) */
+static void test_visible_rect_and_clips_to_bounds(void) {
+    [NSApplication sharedApplication];
+#define VISIBLE(view, x, y, w, h) ASSERT_TRUE(NSEqualRects((view).visibleRect, NSMakeRect(x, y, w, h)))
+    NSView *a = [[NSView alloc] initWithFrame:NSMakeRect(20, 20, 100, 100)];
+    NSView *b = [[NSView alloc] initWithFrame:NSMakeRect(10, 10, 50, 50)];
+    ASSERT_FALSE(a.clipsToBounds);
+    ASSERT_FALSE([[NSScrollView alloc] initWithFrame:a.frame].clipsToBounds);
+    ASSERT_FALSE([[NSTableView alloc] initWithFrame:a.frame].clipsToBounds);
+    ASSERT_TRUE([[NSClipView alloc] initWithFrame:a.frame].clipsToBounds);
+    ASSERT_TRUE([[NSTableRowView alloc] initWithFrame:a.frame].clipsToBounds);
+    [a addSubview:b];
+    ASSERT_TRUE(b.visibleRect.size.width > 1e300); /* no window, no limit */
+    a.clipsToBounds = YES;
+    VISIBLE(b, -10, -10, 100, 100);
+    a.clipsToBounds = NO;
+
+    /* (without a title bar: there is more than the content to show in on macOS) */
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:0
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    [window.contentView addSubview:a];
+    [window orderFront:nil];
+    pump(200);
+    VISIBLE(window.contentView, 0, 0, 300, 200);
+    VISIBLE(a, -20, -20, 300, 200);
+    VISIBLE(b, -30, -30, 300, 200);
+    a.hidden = YES;
+    VISIBLE(b, 0, 0, 0, 0);
+    a.hidden = NO;
+    a.clipsToBounds = YES;
+    VISIBLE(a, 0, 0, 100, 100);
+    VISIBLE(b, -10, -10, 100, 100);
+    b.clipsToBounds = YES;
+    VISIBLE(b, 0, 0, 50, 50);
+    b.frame = NSMakeRect(200, 200, 50, 50);
+    pump(50);
+    VISIBLE(b, 0, 0, 0, 0);
+    b.clipsToBounds = NO;
+    VISIBLE(b, -200, -200, 100, 100);
+
+    /* the document of a scroll view, larger and smaller than what shows, and a view in it */
+    for (int small = 0; small < 2; small++) {
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(150, 50, 100, 100)];
+        CGFloat side = small ? 30 : 400;
+        NSView *document = [[CRNotifyFlipped alloc] initWithFrame:NSMakeRect(0, 0, side, side)];
+        NSView *inside = [[NSView alloc] initWithFrame:NSMakeRect(20, 20, 10, 10)];
+        [document addSubview:inside];
+        scroll.documentView = document;
+        [window.contentView addSubview:scroll];
+        pump(200);
+        VISIBLE(scroll.contentView, 0, 0, 100, 100);
+        VISIBLE(document, 0, 0, 100, 100);
+        VISIBLE(inside, -20, -70, 100, 100);
+        [document scrollPoint:NSMakePoint(200, 200)];
+        if (!small) {
+            VISIBLE(document, 200, 200, 100, 100);
+            VISIBLE(inside, 180, -270, 100, 100);
+        }
+        document.clipsToBounds = YES;
+        if (small) VISIBLE(document, 0, 0, 30, 30);
+        [scroll removeFromSuperview];
+    }
+    [window close];
+
+    NSView *c = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    c.clipsToBounds = YES;
+    c.wantsLayer = YES;
+    ASSERT_TRUE(c.layer.masksToBounds);
+    c.clipsToBounds = NO;
+    ASSERT_FALSE(c.layer.masksToBounds);
+    c.layer.masksToBounds = YES;
+    ASSERT_TRUE(c.clipsToBounds);
+    c.layer = [CALayer layer];
+    ASSERT_TRUE(c.layer.masksToBounds);
+    c.layer = nil;
+    ASSERT_TRUE(c.clipsToBounds);
 }
 
 /* As in AppKit a scroll view without a vertical scroller scrolls all the same: it is as high as its constraints say, not
@@ -1520,6 +1598,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_window_tells_of_its_size);
     RUN_TEST(test_fixed_window_shrinks_to_a_shorter_page);
     RUN_TEST(test_scroll_rect_to_visible);
+    RUN_TEST(test_visible_rect_and_clips_to_bounds);
     RUN_TEST(test_scroll_view_without_a_vertical_scroller_scrolls);
     RUN_TEST(test_new_scroll_view_has_no_scrollers);
     RUN_TEST(test_scroll_view_without_a_horizontal_scroller_scrolls);

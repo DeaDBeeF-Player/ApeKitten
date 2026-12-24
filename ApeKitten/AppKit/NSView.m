@@ -15,6 +15,7 @@
 #import "backend/_crb_drawing.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#import <float.h>
 #import <math.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -683,7 +684,7 @@ static BOOL _cr_convert_between(NSView *from, BOOL fromFlipped, NSView *to, BOOL
    what shows of the view is not what it was the last time */
 - (void)_crUpdateTrackingAreas {
     if (!_cr_overrides_update_tracking_areas(self)) return;
-    NSRect visible = self.visibleRect;
+    NSRect visible = [self _crShownRect];
     NSWindow *window = self.window;
     if (_trackingUpdated && NSEqualRects(_frame, _trackingStampFrame) && NSEqualRects(visible, _trackingStampVisible) &&
         window == _trackingStampWindow) return;
@@ -846,7 +847,30 @@ NSArray<NSView *> *_CRTrackingViews(void) {
 }
 - (void)scrollPoint:(NSPoint)point { [self.enclosingScrollView _crScrollPoint:point inView:self]; }
 
+/* From the outside to the inside: what shows of the superview, cut to this view if it clips (measured on macOS). The
+   content view, and a view which the window shows beside it, is cut to its bounds in any case: there is nothing else. */
 - (NSRect)visibleRect {
+    if (self.isHiddenOrHasHiddenAncestor) return NSZeroRect;
+    NSView *above = _window ? nil : self.superview;
+    BOOL limited = self.window != nil;
+    NSRect visible = NSMakeRect(-DBL_MAX / 2, -DBL_MAX / 2, DBL_MAX, DBL_MAX);
+    if (above) {
+        NSRect shown = above.visibleRect;
+        if (NSIsEmptyRect(shown)) return NSZeroRect;
+        if (shown.size.width < DBL_MAX) visible = [self convertRect:shown fromView:above];
+    }
+    return (limited && !above) || self.clipsToBounds ? NSIntersectionRect(visible, self.bounds) : visible;
+}
+
+- (BOOL)clipsToBounds { return _layer ? _layer.masksToBounds : _clipsToBounds; }
+- (void)setClipsToBounds:(BOOL)clipsToBounds {
+    if (self.clipsToBounds == clipsToBounds) return;
+    _clipsToBounds = clipsToBounds;
+    _layer.masksToBounds = clipsToBounds;
+    [self setNeedsDisplay:YES];
+}
+
+- (NSRect)_crShownRect {
     NSScrollView *scroll = self.enclosingScrollView;
     if (!scroll || !scroll.documentView) return self.bounds;
     NSRect shown = [self convertRect:scroll.documentVisibleRect fromView:scroll.documentView];
@@ -1174,6 +1198,7 @@ static BOOL _cr_lay_out_what_needs(NSView *view) {
     if (_layer) {
         _layer.frame = _frame;
         _layer.bounds = [self bounds];
+        if (_clipsToBounds) _layer.masksToBounds = YES;
         [_layer _setHostView:self];
         [self _layerOpacityChanged];
     }
@@ -1185,7 +1210,12 @@ static BOOL _cr_lay_out_what_needs(NSView *view) {
 
 - (void)setLayer:(CALayer *)layer {
     /* (the layer which the view has already stays what it is, also when that is the view's own) */
-    if (layer != _layer) _layerIsSet = layer != nil;
+    if (layer != _layer) {
+        _layerIsSet = layer != nil;
+        /* as in AppKit the new layer of a view which clips does so too, and the view goes on without one */
+        _clipsToBounds = self.clipsToBounds;
+        if (_clipsToBounds) layer.masksToBounds = YES;
+    }
     _layer = layer;
     [_layer _setHostView:self];
     [self _layerOpacityChanged];
@@ -1290,15 +1320,15 @@ CGFloat _CRViewLayerOpacity(NSView *view) {
 }
 
 BOOL _CRViewLayerClipsSubviews(NSView *view, int width, int height, CGFloat *radius) {
+    if (!view.clipsToBounds) return NO;
     CALayer *layer = view.layer;
-    if (!layer.masksToBounds) return NO;
     *radius = fmin(fmax(layer.cornerRadius, 0.0), fmin(width, height) / 2.0);
     return YES;
 }
 
 void _CRViewClipToLayer(NSView *view, CGContextRef c, int width, int height) {
     CGFloat radius;
-    if (!_CRViewLayerClipsSubviews(view, width, height, &radius)) return;
+    if (!view.layer || !_CRViewLayerClipsSubviews(view, width, height, &radius)) return;
     _CRContextAddRoundedRect(c, width, height, radius);
     CGContextClip(c);
 }
@@ -1319,7 +1349,7 @@ static NSRect _CRViewDirtyRect(NSView *view, CGContextRef c, int width, int heig
     NSRect dirty = NSMakeRect(0.0, 0.0, (CGFloat)width, (CGFloat)height);
     dirty = _CRRectIntersection(dirty, NSRectFromCGRect(CGContextGetClipBoundingBox(c)));
     if (!_crb_view_paint_keeps_hidden_parts() && view.enclosingScrollView) {
-        dirty = _CRRectIntersection(dirty, view.visibleRect);
+        dirty = _CRRectIntersection(dirty, [view _crShownRect]);
     }
     return dirty;
 }
