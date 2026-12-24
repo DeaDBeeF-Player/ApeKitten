@@ -121,11 +121,13 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)didAddSubview:(NSView *)subview;
 /* Called before a subview is taken out of the view (removeFromSuperview, or when it moves to another view) */
 - (void)willRemoveSubview:(NSView *)subview;
-/* Called when the view (or one above it) was put into or taken out of a superview or a window; a view is in a window
-   when the window's content view is that view or above it */
+/* Called when the view (or one above it) is put into or taken out of a superview or a window; a view is in a window
+   when the window's content view is that view or above it. As in AppKit the window is told of at every change of the
+   superview, also when it stays the same one. */
+- (void)viewWillMoveToSuperview:(nullable NSView *)newSuperview NS_SWIFT_NAME(viewWillMove(toSuperview:));
+- (void)viewDidMoveToSuperview;
 - (void)viewWillMoveToWindow:(nullable NSWindow *)newWindow NS_SWIFT_NAME(viewWillMove(toWindow:));
 - (void)viewDidMoveToWindow;
-- (void)viewDidMoveToSuperview;
 - (BOOL)autoscroll:(NSEvent *)event NS_SWIFT_NAME(autoscroll(with:));
 /* The owner of a tracking area gets mouseEntered:, mouseExited:, mouseMoved: and cursorUpdate: (as its options say) for
    the area's rect, in the view's coordinates, or with NSTrackingInVisibleRect for all that shows of the view. As in

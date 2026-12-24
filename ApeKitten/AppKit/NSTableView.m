@@ -291,8 +291,8 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
 }
 
 /* A table in a scroll view which already has a size keeps its columns as they are while they leave room in it */
-- (void)_setSuperview:(NSView *)sv {
-    [super _setSuperview:sv];
+- (void)_moveToSuperview:(NSView *)sv leaves:(BOOL)leaves arrives:(BOOL)arrives {
+    [super _moveToSuperview:sv leaves:leaves arrives:arrives];
     if ([sv isKindOfClass:[NSScrollView class]]) {
         _designedClipWidth = sv.frame.size.width;
         if (_style == NSTableViewStyleAutomatic) [self _heightsChanged]; /* the margins depend on the scroll view's border */

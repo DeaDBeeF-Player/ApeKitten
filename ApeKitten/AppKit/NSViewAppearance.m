@@ -22,9 +22,13 @@ static BOOL _cr_collapsed(NSView *view) {
     return [parent isKindOfClass:[NSSplitView class]] && [(NSSplitView *)parent isSubviewCollapsed:view];
 }
 
+BOOL _CRViewHidesInSuperview(NSView *view) {
+    return view.isHidden || _cr_collapsed(view);
+}
+
 BOOL _CRViewIsShown(NSView *view) {
     for (NSView *v = view; v; v = v->_superview) {
-        if (v.isHidden || _cr_collapsed(v)) return NO;
+        if (_CRViewHidesInSuperview(v)) return NO;
         if ([[v _owningController] _crIsPresentInPopover]) return YES;
         if (!v->_superview) return [v->_window _crViewsAreShown];
     }
@@ -34,7 +38,7 @@ BOOL _CRViewIsShown(NSView *view) {
 /* The controllers of the views in the subtree which can be seen when view can, the outer ones first. view itself is
    taken as it will be: it may still be hidden. */
 static void _cr_collect(NSView *view, BOOL root, NSMutableArray<NSViewController *> *out) {
-    if (!root && (view.isHidden || _cr_collapsed(view))) return;
+    if (!root && _CRViewHidesInSuperview(view)) return;
     NSViewController *controller = [view _owningController];
     if (controller) [out addObject:controller];
     for (NSView *sub in [view _viewsBelow]) _cr_collect(sub, NO, out);

@@ -58,7 +58,11 @@
 }
 /* The peer of a new view; subclasses which are controls make their own */
 - (CRViewPeer)_createPeer;
+/* For containers which keep the view outside of their subviews, or put it there themselves: tells the view and the views
+   in it of the superview and the window */
 - (void)_setSuperview:(NSView *)sv;
+/* The same, for all moves (see NSView.m); subclasses override it to follow a change of the superview */
+- (void)_moveToSuperview:(NSView *)sv leaves:(BOOL)leaves arrives:(BOOL)arrives;
 /* The subview went to this index among the subviews (-addSubview:positioned:relativeTo:) */
 - (void)_restackSubview:(NSView *)view atIndex:(NSUInteger)index;
 /* The subview was hidden or shown */
@@ -155,6 +159,8 @@
 - (BOOL)_crTellsControllers;
 @end
 
+/* Whether the view does not show in its superview: it is hidden or a collapsed pane */
+extern BOOL _CRViewHidesInSuperview(NSView *view);
 /* Whether the view can be seen */
 extern BOOL _CRViewIsShown(NSView *view);
 /* Before a change after which the view can (shown) or cannot be seen: sends viewWillAppear or viewWillDisappear to the

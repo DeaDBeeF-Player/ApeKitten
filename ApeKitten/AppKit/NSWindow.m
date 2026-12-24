@@ -698,15 +698,18 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
             _changingFirstResponder = wasChangingResponder;
             _changingChrome = wasChangingChrome;
         }
-        if (_contentView.superview == _frameView) {
-            [_contentView _setSuperview:nil];
+        NSView *old = _contentView;
+        if (old->_superview == _frameView) {
+            old->_window = nil; /* (it is still in the window by the frame view) */
+            [old _setSuperview:nil];
+        } else {
+            [old _setWindow:nil];
         }
-        [_contentView _setWindow:nil];
     }
     _contentView = contentView;
     if (_contentView) {
-        [_contentView removeFromSuperview]; /* it may be in another view, or be the content of another window */
-        [_contentView _setSuperview:_frameView]; /* first: it tells controllers of the view appearing */
+        /* it may come out of another view, or be the content of another window */
+        [_contentView _moveToSuperview:_frameView leaves:YES arrives:NO];
         [_contentView _setWindow:self];
     }
     if (_peer && _chromeBuilt) {

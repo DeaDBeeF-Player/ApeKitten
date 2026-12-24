@@ -574,6 +574,212 @@ static NSWindow *plain_window(void) {
     return window;
 }
 
+/* Tells all of a move, with the window (1, 2 or none) and the superview which it has then */
+static __weak NSWindow *g_first, *g_second;
+
+static NSString *window_name(NSWindow *window) {
+    return !window ? @"-" : window == g_first ? @"1" : window == g_second ? @"2" : @"?";
+}
+
+@interface CRToldView : NSView {
+@public
+    NSMutableString *log;
+    NSString *name;
+}
+@end
+
+static NSString *view_name(NSView *view) {
+    return !view ? @"-" : [view isKindOfClass:[CRToldView class]] ? ((CRToldView *)view)->name : @"x";
+}
+
+@implementation CRToldView
+- (void)tell:(NSString *)what {
+    [log appendFormat:@"%@.%@(%@%@) ", name, what, window_name(self.window), view_name(self.superview)];
+}
+- (void)viewWillMoveToSuperview:(NSView *)newSuperview {
+    [super viewWillMoveToSuperview:newSuperview];
+    [self tell:[@"willSuper:" stringByAppendingString:view_name(newSuperview)]];
+}
+- (void)viewDidMoveToSuperview { [self tell:@"didSuper"]; }
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+    [super viewWillMoveToWindow:newWindow];
+    [self tell:[@"will:" stringByAppendingString:window_name(newWindow)]];
+}
+- (void)viewDidMoveToWindow { [self tell:@"did"]; }
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    [self tell:[@"loses:" stringByAppendingString:view_name(subview)]];
+}
+@end
+
+@interface CRToldController : NSViewController
+@end
+
+@implementation CRToldController
+- (void)viewWillAppear { [(CRToldView *)self.view tell:@"+"]; }
+- (void)viewDidAppear { [(CRToldView *)self.view tell:@"++"]; }
+- (void)viewWillDisappear { [(CRToldView *)self.view tell:@"-"]; }
+- (void)viewDidDisappear { [(CRToldView *)self.view tell:@"--"]; }
+@end
+
+static CRToldView *all_told_view(NSString *name, NSMutableString *log) {
+    CRToldView *view = [[CRToldView alloc] initWithFrame:NSMakeRect(0, 0, 60, 40)];
+    view->name = name;
+    view->log = log;
+    return view;
+}
+
+/* A view which goes from one superview to another is told once, from window to window (the order, the windows and the
+   superviews at each call as measured on macOS) */
+static void test_views_move_directly_between_superviews(void) {
+    NSWindow *one = plain_window(), *two = plain_window();
+    g_first = one;
+    g_second = two;
+    NSMutableString *log = [NSMutableString string];
+    CRToldView *p = all_told_view(@"p", log), *q = all_told_view(@"q", log), *r = all_told_view(@"r", log);
+    CRToldView *v = all_told_view(@"v", log), *i = all_told_view(@"i", log), *o = all_told_view(@"o", log);
+    [one.contentView addSubview:p];
+    [one.contentView addSubview:q];
+    [two.contentView addSubview:r];
+    [log setString:@""];
+
+    [v addSubview:i];
+    ASSERT_TRUE(logged(log, @"i.willSuper:v(--) i.didSuper(-v) "));
+    [p addSubview:v];
+    ASSERT_TRUE(logged(log, @"v.willSuper:p(--) v.didSuper(-p) v.will:1(-p) i.will:1(-v) i.did(1v) v.did(1p) "));
+    [q addSubview:v]; /* in the same window: told of it all the same */
+    ASSERT_TRUE(logged(log, @"v.willSuper:q(1p) p.loses:v(1x) v.didSuper(1q) v.will:1(1q) i.will:1(1v) i.did(1v) "
+                             "v.did(1q) "));
+    [r addSubview:v positioned:NSWindowBelow relativeTo:nil];
+    ASSERT_TRUE(logged(log, @"v.willSuper:r(1q) q.loses:v(1x) v.didSuper(1r) v.will:2(1r) i.will:2(1v) i.did(2v) "
+                             "v.did(2r) "));
+    ASSERT_TRUE(p.subviews.count == 0 && q.subviews.count == 0 && r.subviews.count == 1);
+    [o addSubview:v]; /* out of the window */
+    ASSERT_TRUE(logged(log, @"v.willSuper:o(2r) r.loses:v(2x) v.didSuper(2o) v.will:-(2o) i.will:-(2v) i.did(-v) "
+                             "v.did(-o) "));
+    [p addSubview:v];
+    ASSERT_TRUE(logged(log, @"v.willSuper:p(-o) o.loses:v(--) v.didSuper(-p) v.will:1(-p) i.will:1(-v) i.did(1v) "
+                             "v.did(1p) "));
+    [v removeFromSuperview];
+    ASSERT_TRUE(logged(log, @"v.willSuper:-(1p) p.loses:v(1x) v.didSuper(1-) v.will:-(1-) i.will:-(1v) i.did(-v) "
+                             "v.did(--) "));
+
+    one.contentView = v;
+    [log setString:@""];
+    two.contentView = v;
+    ASSERT_TRUE(logged(log, @"r.will:-(2x) r.did(-x) v.willSuper:x(1x) v.didSuper(1x) v.will:2(1x) i.will:2(1v) i.did(2v) "
+                             "v.did(2x) "));
+    ASSERT_TRUE(one.contentView == nil && two.contentView == v);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    one.contentView = scroll;
+    [log setString:@""];
+    scroll.documentView = v;
+    ASSERT_TRUE(logged(log, @"v.willSuper:x(2x) v.didSuper(2x) v.will:1(2x) i.will:1(2v) i.did(1v) v.did(1x) "));
+    ASSERT_TRUE(two.contentView == nil && v.superview == scroll.contentView);
+    [one close];
+    [two close];
+}
+
+/* A subview which is added again stays what it is when it is the last one, and is told nothing; else it goes to the top
+   and is told of a move, but keeps its constraints and the focus (measured on macOS) */
+static void test_adding_a_subview_again(void) {
+    NSWindow *window = plain_window();
+    g_first = window;
+    g_second = nil;
+    [window orderFront:nil];
+    pump();
+    NSMutableString *log = [NSMutableString string];
+    CRToldView *p = all_told_view(@"p", log), *v = all_told_view(@"v", log), *z = all_told_view(@"z", log);
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 40, 24)];
+    [window.contentView addSubview:p];
+    [v addSubview:field];
+    [p addSubview:v];
+    NSLayoutConstraint *constraint = [v.widthAnchor constraintLessThanOrEqualToAnchor:p.widthAnchor];
+    constraint.active = YES;
+    [window makeFirstResponder:field];
+    [log setString:@""];
+
+    [p addSubview:v];
+    ASSERT_TRUE(logged(log, @""));
+    [p addSubview:z];
+    [log setString:@""];
+    [p addSubview:v positioned:NSWindowBelow relativeTo:z];
+    ASSERT_TRUE(logged(log, @""));
+    ASSERT_ORDER(p, v, z);
+    [p addSubview:v];
+    ASSERT_TRUE(logged(log, @"v.willSuper:p(1p) p.loses:v(1x) v.didSuper(1p) v.will:1(1p) v.did(1p) "));
+    ASSERT_ORDER(p, z, v);
+    ASSERT_TRUE(constraint.active && [p->_layoutConstraints containsObject:constraint]);
+    ASSERT_TRUE(window.firstResponder == field);
+    [window close];
+}
+
+/* A controller is told that its view will appear or disappear between the superview and the window */
+static void test_controllers_are_told_after_the_superview(void) {
+    NSWindow *one = plain_window(), *two = plain_window();
+    g_first = one;
+    g_second = two;
+    [one orderFront:nil];
+    [two orderFront:nil];
+    pump();
+    NSMutableString *log = [NSMutableString string];
+    CRToldView *p = all_told_view(@"p", log), *q = all_told_view(@"q", log), *r = all_told_view(@"r", log);
+    CRToldView *v = all_told_view(@"v", log), *i = all_told_view(@"i", log);
+    CRToldController *outer = [[CRToldController alloc] init], *inner = [[CRToldController alloc] init];
+    outer.view = v;
+    inner.view = i;
+    [v addSubview:i];
+    [one.contentView addSubview:p];
+    [one.contentView addSubview:q];
+    [two.contentView addSubview:r];
+    [log setString:@""];
+
+    [p addSubview:v];
+    ASSERT_TRUE(logged(log, @"v.willSuper:p(--) v.didSuper(-p) v.+(-p) v.will:1(-p) i.+(-v) i.will:1(-v) i.did(1v) "
+                             "v.did(1p) "));
+    pump();
+    ASSERT_TRUE(logged(log, @"i.++(1v) v.++(1p) "));
+    [q addSubview:v]; /* it can be seen before and after */
+    pump();
+    ASSERT_TRUE(logged(log, @"v.willSuper:q(1p) p.loses:v(1x) v.didSuper(1q) v.will:1(1q) i.will:1(1v) i.did(1v) "
+                             "v.did(1q) "));
+    [r addSubview:v];
+    ASSERT_TRUE(logged(log, @"v.willSuper:r(1q) q.loses:v(1x) v.didSuper(1r) v.-(1r) v.--(1r) v.+(1r) v.will:2(1r) "
+                             "i.-(1v) i.--(1v) i.+(1v) i.will:2(1v) i.did(2v) v.did(2r) "));
+    pump();
+    ASSERT_TRUE(logged(log, @"i.++(2v) v.++(2r) "));
+    [v removeFromSuperview];
+    pump();
+    ASSERT_TRUE(logged(log, @"v.willSuper:-(2r) r.loses:v(2x) v.didSuper(2-) v.-(2-) v.will:-(2-) i.-(2v) i.will:-(2v) "
+                             "i.did(-v) i.--(-v) v.did(--) v.--(--) "));
+
+    p.hidden = YES;
+    [p addSubview:v];
+    pump();
+    ASSERT_TRUE(logged(log, @"v.willSuper:p(--) v.didSuper(-p) v.will:1(-p) i.will:1(-v) i.did(1v) v.did(1p) "));
+    [q addSubview:v];
+    ASSERT_TRUE([log containsString:@"v.+("] && [log containsString:@"i.++("] && ![log containsString:@".-"]);
+    [log setString:@""];
+    [p addSubview:v];
+    ASSERT_TRUE([log containsString:@"v.-("] && [log containsString:@"i.--("] && ![log containsString:@".+"]);
+    [log setString:@""];
+
+    [q addSubview:v];
+    pump();
+    [log setString:@""];
+    two.contentView = v;
+    two.contentView = nil;
+    [log setString:@""];
+    two.contentView = v;
+    pump();
+    [log setString:@""];
+    two.contentView = nil;
+    ASSERT_TRUE(logged(log, @"v.willSuper:-(2x) v.didSuper(2-) v.-(2-) v.will:-(2-) i.-(2v) i.will:-(2v) i.did(-v) "
+                             "i.--(-v) v.did(--) v.--(--) "));
+    [one close];
+    [two close];
+}
+
 /* The content view of a window comes out of where it was before: a view, a scroll view or another window; and a content
    view which goes elsewhere leaves its window without one (measured on macOS) */
 static void test_content_view_leaves_where_it_was(void) {
@@ -594,8 +800,7 @@ static void test_content_view_leaves_where_it_was(void) {
     pump();
     ASSERT_EQ(outer.subviews.count, 0);
     ASSERT_TRUE(b.contentView == view && view.window == b && inner.window == b && outer.window == a);
-    ASSERT_TRUE(was_told(view, @[ @"did-no-superview", @"will-nil", @"did-nil", @"did-superview", @"will-window",
-                                  @"did-window" ]));
+    ASSERT_TRUE(was_told(view, @[ @"did-superview", @"will-window", @"did-window" ]));
 
     a.contentView = view; /* from window to window */
     pump();
@@ -1316,6 +1521,9 @@ void run_view_order_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_views_are_told_of_their_window_and_superview);
     RUN_TEST(test_views_are_told_of_their_window_in_appkits_order);
+    RUN_TEST(test_views_move_directly_between_superviews);
+    RUN_TEST(test_adding_a_subview_again);
+    RUN_TEST(test_controllers_are_told_after_the_superview);
     RUN_TEST(test_content_view_leaves_where_it_was);
     RUN_TEST(test_documents_are_told_of_their_window);
     RUN_TEST(test_views_in_containers_are_told_of_their_window);

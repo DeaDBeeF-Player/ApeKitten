@@ -367,15 +367,12 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
 }
 
 - (void)setDocumentView:(NSView *)documentView {
-    if (documentView != _documentView) {
-        if (_documentView && _documentView->_superview == self) [_documentView removeFromSuperview];
-        [documentView removeFromSuperview]; /* it may be in another view */
-    }
+    BOOL other = documentView != _documentView;
+    if (other && _documentView && _documentView->_superview == self) [_documentView removeFromSuperview];
     _documentView = documentView;
     _clipView.documentView = documentView;
-    if (documentView) {
-        [documentView _setSuperview:self];
-    }
+    /* (another one may come out of another view) */
+    [documentView _moveToSuperview:self leaves:other arrives:NO];
     [self _takeHeaderHeight];
     if (_peer && ![self _holdTable]) {
         _crb_scroll_view_set_content(_peer, documentView ? [documentView _peer] : NULL);

@@ -178,13 +178,8 @@
     }
 }
 
-- (void)_setSuperview:(NSView *)sv {
-    [super _setSuperview:sv];
-    [self _updateRadioGroup];
-}
-
-- (void)removeFromSuperview {
-    [super removeFromSuperview];
+- (void)_moveToSuperview:(NSView *)sv leaves:(BOOL)leaves arrives:(BOOL)arrives {
+    [super _moveToSuperview:sv leaves:leaves arrives:arrives];
     [self _updateRadioGroup];
 }
 
