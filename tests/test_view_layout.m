@@ -1472,6 +1472,94 @@ static void test_split_view_insert_moves_an_arranged_view(void) {
     }
 }
 
+/* While all subviews are arranged, a view which is taken out of the panes leaves the split view too, else it stays */
+static void test_split_view_remove_takes_the_view_out(void) {
+    for (int all = 0; all < 2; all++) {
+        NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+        split.vertical = YES;
+        split.arrangesAllSubviews = all;
+        NSView *a = plain(100, 100), *b = plain(200, 100), *stranger = plain(10, 10), *home = plain(10, 10);
+        [split addArrangedSubview:a];
+        [split addArrangedSubview:b];
+        [home addSubview:stranger];
+        NSWindow *window = show(split, 602, 100);
+        [split removeArrangedSubview:a];
+        ASSERT_TRUE(a.superview == (all ? nil : split));
+        ASSERT_TRUE([split.arrangedSubviews isEqualToArray:@[ b ]]);
+        ASSERT_EQ(split.subviews.count, all ? 1 : 2);
+        if (all) {
+            [split removeArrangedSubview:stranger];
+            [split removeArrangedSubview:a]; /* once more */
+            ASSERT_TRUE(stranger.superview == home);
+        }
+        [split addArrangedSubview:a];
+        ASSERT_TRUE([split.arrangedSubviews isEqualToArray:@[ b, a ]]);
+        ASSERT_TRUE(a.superview == split);
+        [window close];
+    }
+}
+
+@interface CRLayoutNarrowLimits : NSObject <NSSplitViewDelegate>
+@end
+@implementation CRLayoutNarrowLimits
+- (CGFloat)splitView:(NSSplitView *)split constrainMinCoordinate:(CGFloat)proposed ofSubviewAt:(NSInteger)index {
+    (void)split; (void)index;
+    return proposed + 30;
+}
+- (CGFloat)splitView:(NSSplitView *)split constrainMaxCoordinate:(CGFloat)proposed ofSubviewAt:(NSInteger)index {
+    (void)split; (void)index;
+    return proposed - 40;
+}
+@end
+
+static BOOL divider_goes(NSSplitView *split, NSInteger index, CGFloat from, CGFloat to) {
+    CGFloat least = [split minPossiblePositionOfDividerAtIndex:index], most = [split maxPossiblePositionOfDividerAtIndex:index];
+    if (fabs(least - from) <= 0.5 && fabs(most - to) <= 0.5) return YES;
+    fprintf(stderr, "    divider %d goes from %g to %g, expected %g to %g\n", (int)index, least, most, from, to);
+    return NO;
+}
+
+/* Between the start of the pane before the divider and the end of the one after it; the delegate does not matter, and a
+   hidden pane counts with the frame it had */
+static void test_split_view_possible_positions(void) {
+    const NSSplitViewDividerStyle styles[] = { NSSplitViewDividerStyleThin, NSSplitViewDividerStyleThick,
+                                               NSSplitViewDividerStylePaneSplitter };
+    for (int i = 0; i < 6; i++) {
+        BOOL vertical = i < 3;
+        NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+        split.vertical = vertical;
+        split.dividerStyle = styles[i % 3];
+        CGFloat t = split.dividerThickness, total = 600 + 2 * t;
+        for (int k = 1; k < 4; k++) [split addArrangedSubview:vertical ? plain(100 * k, 100) : plain(100, 100 * k)];
+        CRLayoutNarrowLimits *limits = [[CRLayoutNarrowLimits alloc] init];
+        split.delegate = limits;
+        NSWindow *window = show(split, vertical ? total : 200, vertical ? 200 : total);
+        ASSERT_TRUE(divider_goes(split, 0, 0, 300));
+        ASSERT_TRUE(divider_goes(split, 1, 100 + t, total - t));
+        ASSERT_TRUE(divider_goes(split, 2, -1, -1));
+        ASSERT_TRUE(divider_goes(split, -1, -1, -1));
+        [split setPosition:150 ofDividerAtIndex:0];
+        ASSERT_TRUE(divider_goes(split, 0, 0, 300));
+        ASSERT_TRUE(divider_goes(split, 1, 150 + t, total - t));
+        for (int k = 0; k < 3; k++) {
+            NSView *hidden = split.arrangedSubviews[(NSUInteger)k];
+            hidden.hidden = YES;
+            [split adjustSubviews];
+            pump();
+            for (int d = 0; d < 2; d++) {
+                NSRect before = split.arrangedSubviews[(NSUInteger)d].frame, after = split.arrangedSubviews[(NSUInteger)d + 1].frame;
+                ASSERT_TRUE(divider_goes(split, d, vertical ? NSMinX(before) : NSMinY(before),
+                                         (vertical ? NSMaxX(after) : NSMaxY(after)) - t));
+            }
+            hidden.hidden = NO;
+            [split adjustSubviews];
+            pump();
+        }
+        split.delegate = nil;
+        [window close];
+    }
+}
+
 #if !defined(_WIN32) && !defined(__APPLE__)
 /* An index before the first or after the last place ends the program (on macOS it raises NSRangeException) */
 static void test_split_view_insert_out_of_range(void) {
@@ -3370,6 +3458,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_panes_follow_the_order_of_the_subviews);
     RUN_TEST(test_split_view_arranged_panes_keep_their_order);
     RUN_TEST(test_split_view_insert_moves_an_arranged_view);
+    RUN_TEST(test_split_view_remove_takes_the_view_out);
+    RUN_TEST(test_split_view_possible_positions);
 #if !defined(_WIN32) && !defined(__APPLE__)
     RUN_TEST(test_split_view_insert_out_of_range);
 #endif

@@ -54,6 +54,8 @@ extern NSString *const NSScrollViewDidEndLiveScrollNotification NS_SWIFT_NAME(NS
 @property (nonatomic, readonly, copy) NSArray<NSView *> *arrangedSubviews;
 @property (nonatomic, readonly) CGFloat dividerThickness;
 - (BOOL)isSubviewCollapsed:(NSView *)subview;
+- (CGFloat)minPossiblePositionOfDividerAtIndex:(NSInteger)dividerIndex;
+- (CGFloat)maxPossiblePositionOfDividerAtIndex:(NSInteger)dividerIndex;
 - (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)dividerIndex;
 - (void)addArrangedSubview:(NSView *)view;
 - (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index;

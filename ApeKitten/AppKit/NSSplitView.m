@@ -201,10 +201,10 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
    place) */
 - (void)willRemoveSubview:(NSView *)subview {
     [super willRemoveSubview:subview];
-    [self removeArrangedSubview:subview];
+    [self _removePaneForView:subview];
 }
 
-- (void)removeArrangedSubview:(NSView *)view {
+- (void)_removePaneForView:(NSView *)view {
     _CRSplitPane *p = [self _paneForView:view];
     if (p) {
         [_panes removeObject:p];
@@ -216,6 +216,13 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
         }
         [self _relayout];
     }
+}
+
+/* As AppKit (measured on macOS 27): while all subviews are arranged, one which no longer is one leaves the split view;
+   else it stays as a subview */
+- (void)removeArrangedSubview:(NSView *)view {
+    if (_arrangesAllSubviews && [self _paneForView:view] && view.superview == self) [view removeFromSuperview];
+    else [self _removePaneForView:view];
 }
 
 - (void)adjustSubviews {
@@ -626,6 +633,22 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     } else {
         [self _moveDivider:dividerIndex toPosition:position userDrag:NO];
     }
+}
+
+/* As AppKit (measured on macOS 27): between the start of the pane before the divider and the end of the pane after it, less
+   the divider. It is only what the frames say: a hidden pane counts with the frame it had, and neither the delegate nor the
+   least sizes of the panes matter. -1 for a divider which there is not. (Under a controller AppKit gives other numbers,
+   which depend on the limits of the first and the last item.) */
+- (CGFloat)minPossiblePositionOfDividerAtIndex:(NSInteger)dividerIndex {
+    if (dividerIndex < 0 || (NSUInteger)dividerIndex + 1 >= _panes.count) return -1.0;
+    NSRect before = _panes[(NSUInteger)dividerIndex]->view.frame;
+    return _vertical ? NSMinX(before) : NSMinY(before);
+}
+
+- (CGFloat)maxPossiblePositionOfDividerAtIndex:(NSInteger)dividerIndex {
+    if (dividerIndex < 0 || (NSUInteger)dividerIndex + 1 >= _panes.count) return -1.0;
+    NSRect after = _panes[(NSUInteger)dividerIndex + 1]->view.frame;
+    return (_vertical ? NSMaxX(after) : NSMaxY(after)) - self.dividerThickness;
 }
 
 /* Where the delegate allows a divider to be, of what lo and hi allow */
