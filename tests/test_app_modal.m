@@ -13,6 +13,7 @@
 #import "../ApeKitten/AppKit/_CREvents.h"
 #import "../ApeKitten/AppKit/_CRMenus.h"
 #import "../ApeKitten/AppKit/backend/_crb_alert.h"
+#include <float.h>
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -2875,6 +2876,137 @@ static void test_window_delegate_chooses_the_size_the_user_gives(void) {
     pump();
 }
 
+/* --- The largest size (all measured on macOS) --- */
+
+static void test_least_and_largest_size_of_frame_and_content_are_one_limit(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(300, 200);
+    window.toolbar = [[NSToolbar alloc] initWithIdentifier:@"LimitTest"];
+    pump();
+    CGFloat chrome = window.frame.size.height - window.contentView.frame.size.height;
+    ASSERT_TRUE(window.maxSize.width > 1e30 && window.maxSize.height > 1e30 && window.contentMaxSize.height > 1e30);
+    window.maxSize = NSMakeSize(500, 400);
+    ASSERT_DOUBLE_EQ(window.contentMaxSize.width, 500, 0.01);
+    ASSERT_DOUBLE_EQ(window.contentMaxSize.height, 400 - chrome, 0.01);
+    window.contentMaxSize = NSMakeSize(450, 300);
+    ASSERT_DOUBLE_EQ(window.maxSize.width, 450, 0.01);
+    ASSERT_DOUBLE_EQ(window.maxSize.height, 300 + chrome, 0.01);
+    window.contentMinSize = NSMakeSize(120, 80);
+    ASSERT_DOUBLE_EQ(window.minSize.height, 80 + chrome, 0.01);
+    window.minSize = NSMakeSize(130, 90);
+    ASSERT_DOUBLE_EQ(window.contentMinSize.width, 130, 0.01);
+    ASSERT_DOUBLE_EQ(window.contentMinSize.height, 90 - chrome, 0.01);
+    [window close];
+    pump();
+}
+
+static void test_largest_size_does_not_limit_the_program(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(300, 200);
+    window.maxSize = NSMakeSize(250, 180);
+    pump();
+    ASSERT_WINDOW_SIZE(window, 300.0, 200.0);
+    [window setFrame:NSMakeRect(100, 100, 400, 350) display:YES];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 400.0, 350.0);
+    [window setContentSize:NSMakeSize(350, 300)];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 350.0, 300.0);
+    [window orderOut:nil];
+    pump();
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 350.0, 300.0);
+    [window close];
+    pump();
+}
+
+#if defined(_WIN32) || CR_GTK == 3
+static void test_largest_size_limits_the_user(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(300, 200);
+    window.maxSize = NSMakeSize(450, 350);
+    user_resizes(window, 700, 600);
+    ASSERT_WINDOW_SIZE(window, 450.0, 350.0);
+    user_resizes(window, 400, 300);
+    ASSERT_WINDOW_SIZE(window, 400.0, 300.0);
+    /* one direction only */
+    window.maxSize = NSMakeSize(1000, 300);
+    user_resizes(window, 600, 500);
+    ASSERT_WINDOW_SIZE(window, 600.0, 300.0);
+    /* the least size wins */
+    window.minSize = NSMakeSize(380, 280);
+    window.maxSize = NSMakeSize(300, 200);
+    user_resizes(window, 390, 290);
+    pump();
+    user_resizes(window, 700, 600);
+    ASSERT_WINDOW_SIZE(window, 390.0, 290.0); /* (what it had: not larger again) */
+    /* no limit any more */
+    window.maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
+    user_resizes(window, 640, 480);
+    ASSERT_WINDOW_SIZE(window, 640.0, 480.0);
+    [window close];
+    pump();
+}
+#endif
+
+static void test_content_which_needs_more_wins_over_the_largest_size(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(300, 200);
+    window.maxSize = NSMakeSize(320, 260);
+    NSView *content = window.contentView, *view = [[NSView alloc] initWithFrame:NSZeroRect];
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:view];
+    NSLayoutConstraint *width = [view.widthAnchor constraintGreaterThanOrEqualToConstant:500];
+    [NSLayoutConstraint activateConstraints:@[
+        [view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [view.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [view.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        width,
+        [view.heightAnchor constraintGreaterThanOrEqualToConstant:400],
+    ]];
+    pump();
+    [window setFrame:NSMakeRect(100, 100, 300, 250) display:YES];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 500.0, 400.0);
+    /* it needs still more while the window is shown */
+    width.constant = 560;
+    pump();
+    [window setFrame:NSMakeRect(100, 100, 300, 250) display:YES];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 560.0, 400.0);
+    [window close];
+    pump();
+}
+
+static void test_zoom_and_saved_frame_keep_to_the_largest_size(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(300, 200);
+    CRSizeDelegate *delegate = [CRSizeDelegate new];
+    window.minSize = NSMakeSize(200, 150);
+    window.maxSize = NSMakeSize(450, 350);
+    window.delegate = delegate;
+    [window zoom:nil];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 450.0, 350.0);
+    ASSERT_TRUE(delegate->count >= 1);
+    [window zoom:nil];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 300.0, 200.0);
+    window.delegate = nil;
+
+    NSString *key = @"NSWindow Frame ApeKittenTestLimits";
+    CGFloat screenHeight = NSScreen.mainScreen.frame.size.height;
+    [[NSUserDefaults standardUserDefaults] setObject:@[ @120, @(screenHeight - 100.0), @700, @600 ] forKey:key];
+    [window setFrameUsingName:@"ApeKittenTestLimits"];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 450.0, 350.0);
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
+    [window close];
+    pump();
+}
+
 void run_app_modal_tests(void) {
     printf("=== Window list, screen coordinates, modal sessions ===\n");
     @autoreleasepool {
@@ -2892,6 +3024,13 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_application_is_active_while_a_menu_is_open);
 #endif
     RUN_TEST(test_window_delegate_chooses_the_size_the_user_gives);
+    RUN_TEST(test_least_and_largest_size_of_frame_and_content_are_one_limit);
+    RUN_TEST(test_largest_size_does_not_limit_the_program);
+#if defined(_WIN32) || CR_GTK == 3
+    RUN_TEST(test_largest_size_limits_the_user);
+#endif
+    RUN_TEST(test_content_which_needs_more_wins_over_the_largest_size);
+    RUN_TEST(test_zoom_and_saved_frame_keep_to_the_largest_size);
     RUN_TEST(test_windows_are_listed_in_creation_order);
     RUN_TEST(test_windows_forget_released_windows);
     RUN_TEST(test_shown_window_is_kept_until_closed);

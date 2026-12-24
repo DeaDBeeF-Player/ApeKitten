@@ -120,6 +120,7 @@
     BOOL layoutPosted, inLayout, layoutAgain;
     BOOL painting, backReady; /* the back buffer: is being painted; shows the layout which goes to the screen now */
     int minWidth, minHeight;
+    int maxWidth, maxHeight; /* 0: none */
     /* input */
     NSView *pressView; /* the view which got the mouse down which has not been released yet */
     unsigned pressButton;

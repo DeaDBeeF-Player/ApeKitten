@@ -42,6 +42,9 @@ extern void _CRApplyThemeClass(GtkWidget *window);
     int allocatedWidth, allocatedHeight; /* the window's last size: only another size is told to the shared code */
 #if CR_GTK == 4
     int wantedWidth, wantedHeight; /* the size without what GTK draws around it, not known before the window is realized */
+#else
+    int maxWidth, maxHeight;       /* the largest size, 0: none */
+    int givenMaxWidth, givenMaxHeight; /* ... as GTK has it, 0: it was not given one */
 #endif
 }
 @end
@@ -1125,6 +1128,60 @@ void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
     gtk_widget_set_size_request(s->rootBox, width, height);
 }
 
+#if CR_GTK == 3
+/* GTK 3 takes the largest size from the program, for the user and for itself, and would cut off a content which needs
+   more: so it gets what the content needs now, if that is more */
+static void _cr_window_apply_max_size(_CRGtkWindow *s) {
+    if (!s->window || !s->rootBox || !gtk_window_get_resizable(GTK_WINDOW(s->window))) return;
+    int width = G_MAXSHORT, height = G_MAXSHORT;
+    if (s->maxWidth > 0) {
+        int least = 0;
+        _cr_gtk_measure(s->rootBox, GTK_ORIENTATION_HORIZONTAL, -1, &least, NULL);
+        width = MAX(s->maxWidth, least);
+    }
+    if (s->maxHeight > 0) {
+        int least = 0;
+        _cr_gtk_measure(s->rootBox, GTK_ORIENTATION_VERTICAL, -1, &least, NULL);
+        height = MAX(s->maxHeight, least);
+    }
+    if (width == s->givenMaxWidth && height == s->givenMaxHeight) return;
+    s->givenMaxWidth = width;
+    s->givenMaxHeight = height;
+    GdkGeometry geometry;
+    memset(&geometry, 0, sizeof(geometry));
+    geometry.max_width = width;
+    geometry.max_height = height;
+    gtk_window_set_geometry_hints(GTK_WINDOW(s->window), NULL, &geometry, GDK_HINT_MAX_SIZE);
+}
+
+/* The content may need another size: before GTK works out the size of the window */
+static void _cr_window_check_resize_cb(GtkContainer *container, gpointer user_data) {
+    (void)container;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    _CRGtkWindow *s = win ? _cr_state(win) : nil;
+    if (s) _cr_window_apply_max_size(s);
+}
+#endif
+
+/* APEKITTEN STUB: GTK 4 has no largest size (docs/STUBS.md) */
+void _crb_window_set_max_size(CRWindowPeer peer, int width, int height) {
+#if CR_GTK == 3
+    _CRGtkWindow *s = _cr_peer(peer);
+    if (!s->window) return;
+    if (!s->givenMaxWidth && (width || height)) {
+        g_signal_connect(s->window, "check-resize", G_CALLBACK(_cr_window_check_resize_cb),
+                         g_object_get_data(G_OBJECT(s->window), "cr-nswindow"));
+    }
+    s->maxWidth = width;
+    s->maxHeight = height;
+    if (s->givenMaxWidth || width || height) _cr_window_apply_max_size(s);
+#else
+    (void)peer;
+    (void)width;
+    (void)height;
+#endif
+}
+
 void _crb_window_size(CRWindowPeer peer, int *width, int *height) {
     *width = _cr_gtk_width(_cr_peer(peer)->rootBox);
     *height = _cr_gtk_height(_cr_peer(peer)->rootBox);
@@ -1224,6 +1281,10 @@ void _crb_window_toggle_zoom(CRWindowPeer peer) {
     GtkWindow *w = GTK_WINDOW(_cr_peer(peer)->window);
     if (gtk_window_is_maximized(w)) gtk_window_unmaximize(w);
     else gtk_window_maximize(w);
+}
+
+BOOL _crb_window_is_zoomed(CRWindowPeer peer) {
+    return gtk_window_is_maximized(GTK_WINDOW(_cr_peer(peer)->window)) ? YES : NO;
 }
 
 void _crb_window_toggle_fullscreen(CRWindowPeer peer) {

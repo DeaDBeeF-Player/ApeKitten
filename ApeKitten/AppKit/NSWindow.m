@@ -13,6 +13,7 @@
 #import "../Foundation/_CRLocalization.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#import <float.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -90,7 +91,12 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSMutableArray *_toolbarItems;
     __weak NSView *_toolbarBar; /* the view with the items; _toolbarItems keeps it */
     __weak NSResponder *_firstResponderView;
-    NSSize _minSize;
+    NSSize _minSize, _maxSize;           /* as the program gave them last: of the frame, or of the content */
+    BOOL _minIsContent, _maxIsContent;   /* ... of the content (-contentMinSize, -contentMaxSize) */
+    BOOL _minWasSet, _maxWasSet;
+    BOOL _limitsWait;                    /* the backend gets the limits again from the event loop */
+    NSRect _frameBeforeZoom;             /* a window with a largest size was zoomed to _zoomedSize; zero: it is not */
+    NSSize _zoomedSize;
     /* the content area the program asked for, or the user gave the window since; the menu bar and toolbar come on top */
     NSSize _wantedContentSize;
     NSSize _toldFrameSize; /* the size of the frame which -windowDidResize: was sent for last */
@@ -141,6 +147,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (void)_applyToolbarVisibility;
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
+- (void)_applySizeLimits;
 - (void)_updateViewsShown;
 - (void)_updateOcclusionState;
 - (void)_setOrderedIn:(BOOL)orderedIn;
@@ -414,6 +421,16 @@ void _CRWindowResized(NSWindow *win, int width, int height) {
     }
     CGFloat contentHeight = height - [win _chromeHeight];
     if (width > 0 && contentHeight > 0.0) win->_wantedContentSize = NSMakeSize(width, contentHeight);
+    /* (a window which the program made larger than its largest size does not grow again; not from inside the layout) */
+    if (!win->_maxWasSet || win->_limitsWait) return;
+    win->_limitsWait = YES;
+    __weak NSWindow *weak = win;
+    _crb_app_perform_when_idle(^{
+        NSWindow *strong = weak;
+        if (!strong) return;
+        strong->_limitsWait = NO;
+        [strong _applySizeLimits];
+    });
 }
 
 NSSize _CRWindowWillResize(NSWindow *win, NSSize size) {
@@ -510,6 +527,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _styleMask = style;
         _askedOrigin = contentRect.origin;
         _releasedWhenClosed = ![self isKindOfClass:[NSPanel class]]; /* AppKit's defaults (see the header) */
+        _maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
         _cr_window_registry_add(self);
         _peer = _crb_window_create((__bridge void *)self, contentRect.size,
                                    (style & NSWindowStyleMaskResizable) ? YES : NO);
@@ -586,6 +604,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
    GTK4 automatically enforces the content view's Cassowary minimum size as a floor. */
 - (void)_applyWantedContentSize {
     if (!_peer || _wantedContentSize.width <= 0.0 || _wantedContentSize.height <= 0.0) return;
+    if (_maxWasSet || _minIsContent) [self _applySizeLimits]; /* (the chrome may have changed) */
     _crb_window_set_size(_peer, (int)_wantedContentSize.width,
                          (int)(_wantedContentSize.height + [self _chromeHeight]));
     /* (now where the toolkit has done it at once, else it tells when it has) */
@@ -701,12 +720,70 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     }
 }
 
-- (NSSize)minSize { return _minSize; }
+/* --- The least and the largest size ---
+   As in AppKit (measured) -minSize and -contentMinSize are one limit, the one which was set last counts, and the other one
+   follows from it; so are -maxSize and -contentMaxSize. The least size wins over the largest one, and what the content
+   needs over both. The largest size does not change the window by itself, and the program may make the window larger: it
+   is for the user, for a zoom and for a saved frame. */
+
+- (NSSize)minSize {
+    return _minIsContent ? NSMakeSize(_minSize.width, _minSize.height + [self _chromeHeight]) : _minSize;
+}
+
 - (void)setMinSize:(NSSize)minSize {
     _minSize = minSize;
-    if (_peer) {
-        _crb_window_set_min_size(_peer, (int)minSize.width, (int)minSize.height);
-    }
+    _minIsContent = NO;
+    _minWasSet = YES;
+    [self _applySizeLimits];
+}
+
+- (NSSize)contentMinSize {
+    return _minIsContent ? _minSize : NSMakeSize(_minSize.width, MAX(_minSize.height - [self _chromeHeight], 0.0));
+}
+
+- (void)setContentMinSize:(NSSize)size {
+    _minSize = size;
+    _minIsContent = _minWasSet = YES;
+    [self _applySizeLimits];
+}
+
+- (NSSize)maxSize {
+    return _maxIsContent ? NSMakeSize(_maxSize.width, _maxSize.height + [self _chromeHeight]) : _maxSize;
+}
+
+- (void)setMaxSize:(NSSize)maxSize {
+    _maxSize = maxSize;
+    _maxIsContent = NO;
+    _maxWasSet = YES;
+    [self _applySizeLimits];
+}
+
+- (NSSize)contentMaxSize {
+    return _maxIsContent ? _maxSize : NSMakeSize(_maxSize.width, _maxSize.height - [self _chromeHeight]);
+}
+
+- (void)setContentMaxSize:(NSSize)size {
+    _maxSize = size;
+    _maxIsContent = _maxWasSet = YES;
+    [self _applySizeLimits];
+}
+
+/* Gives the limits to the backend. The size which the window was asked to have is allowed too: the backends would hold
+   the program to the largest size as well. */
+- (void)_applySizeLimits {
+    if (!_peer) return;
+    NSSize min = self.minSize, max = self.maxSize;
+    if (_minWasSet) _crb_window_set_min_size(_peer, (int)min.width, (int)min.height);
+    if (!_maxWasSet) return;
+    const CGFloat none = 30000.0; /* more than a window can have */
+    CGFloat width = MAX(MAX(max.width, min.width), MAX(_wantedContentSize.width, 1.0));
+    CGFloat height = MAX(MAX(max.height, min.height), MAX(_wantedContentSize.height + [self _chromeHeight], 1.0));
+    _crb_window_set_max_size(_peer, width < none ? (int)width : 0, height < none ? (int)height : 0);
+}
+
+- (NSSize)_sizeInLimits:(NSSize)size {
+    NSSize min = self.minSize, max = self.maxSize;
+    return NSMakeSize(MAX(MIN(size.width, max.width), min.width), MAX(MIN(size.height, max.height), min.height));
 }
 
 - (NSView *)contentView { return _contentView; }
@@ -796,7 +873,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     CGFloat width = w > 1 ? (CGFloat)w : (_wantedContentSize.width > 0.0 ? _wantedContentSize.width : _minSize.width);
     CGFloat height = h > 1 ? (CGFloat)h
                            : (_wantedContentSize.height > 0.0 ? _wantedContentSize.height + [self _chromeHeight]
-                                                              : _minSize.height);
+                                                              : self.minSize.height);
     return NSMakeRect(origin.x, origin.y, width, height);
 }
 
@@ -1240,6 +1317,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 - (void)_setFrameSize:(NSSize)size {
     if (!_peer || size.width <= 0 || size.height <= 0) return;
     _wantedContentSize = NSMakeSize(size.width, size.height - [self _chromeHeight]);
+    if (_maxWasSet) [self _applySizeLimits];
     _crb_window_set_size(_peer, (int)size.width, (int)size.height);
     _CRWindowFrameSizeChanged(self);
 }
@@ -1389,7 +1467,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     double width = [saved[2] doubleValue], height = [saved[3] doubleValue];
     if (width <= 0.0 || height <= 0.0) return NO;
     if (_styleMask & NSWindowStyleMaskResizable) {
-        [self _setFrameSize:NSMakeSize(width, height)];
+        [self _setFrameSize:_maxWasSet ? [self _sizeInLimits:NSMakeSize(width, height)] : NSMakeSize(width, height)];
     }
     int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
     _crb_window_move_to(_peer, topLeft, w, h);
@@ -1700,9 +1778,44 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
     if (_peer && _miniaturized) _crb_window_present(_peer); /* the toolkits restore a minimized window when presenting */
 }
 
+/* Whether the window has a largest size which is less than what it could have on its screen */
+- (BOOL)_zoomIsLimited:(NSRect *)outArea {
+    NSRect area;
+    if (!_peer || !_maxWasSet || _sheetParent || !(_styleMask & NSWindowStyleMaskResizable) ||
+        _crb_window_is_fullscreen(_peer) || _crb_window_is_zoomed(_peer) || !_cr_usable_area(self.frame, &area)) {
+        return NO;
+    }
+    area.size.height -= MAX([self _placementOffset].y, 0.0); /* the title bar */
+    if (outArea) *outArea = area;
+    NSSize max = self.maxSize;
+    return max.width < area.size.width || max.height < area.size.height;
+}
+
 - (void)zoom:(id)sender {
     (void)sender;
-    if (_peer) _crb_window_toggle_zoom(_peer);
+    if (!_peer) return;
+    NSRect area;
+    if (![self _zoomIsLimited:&area]) {
+        _crb_window_toggle_zoom(_peer);
+        return;
+    }
+    /* As in AppKit, up to the largest size and back again; the top left stays where it is as far as there is room */
+    NSRect frame = self.frame, wanted;
+    BOOL back = _zoomedSize.width > 0.0 && fabs(frame.size.width - _zoomedSize.width) < 1.0 &&
+                fabs(frame.size.height - _zoomedSize.height) < 1.0;
+    NSSize size = _CRWindowWillResize(self, back ? _frameBeforeZoom.size : [self _sizeInLimits:area.size]);
+    if (back) {
+        wanted = _frameBeforeZoom;
+        wanted.size = size;
+        _zoomedSize = NSZeroSize;
+    } else {
+        _frameBeforeZoom = frame;
+        _zoomedSize = size;
+        CGFloat top = MAX(MIN(NSMaxY(frame), NSMaxY(area)), NSMinY(area) + size.height);
+        wanted = NSMakeRect(MAX(MIN(frame.origin.x, NSMaxX(area) - size.width), NSMinX(area)), top - size.height,
+                            size.width, size.height);
+    }
+    [self setFrame:wanted display:YES];
 }
 
 - (void)performMiniaturize:(id)sender {

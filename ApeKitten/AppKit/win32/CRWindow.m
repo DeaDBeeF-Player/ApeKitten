@@ -443,8 +443,21 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
                 if (minW > 0 || bar > 0) info->ptMinTrackSize.x = outer.cx;
                 if (minH > 0) info->ptMinTrackSize.y = outer.cy;
             }
+            /* (not in full screen, which has no borders to drag) */
+            if ((w->maxWidth > 0 || w->maxHeight > 0) && w->hwnd && !w->fullScreen) {
+                SIZE outer = _cr_outer_size(w, _cr_pixels(w, w->maxWidth), _cr_pixels(w, w->maxHeight));
+                if (w->maxWidth > 0) info->ptMaxTrackSize.x = MAX(outer.cx, info->ptMinTrackSize.x);
+                if (w->maxHeight > 0) info->ptMaxTrackSize.y = MAX(outer.cy, info->ptMinTrackSize.y);
+            }
             return 0;
         }
+        case WM_SYSCOMMAND:
+            /* the button to maximize, a double click on the title bar: up to the largest size, where the window is */
+            if ((wparam & 0xFFF0) == SC_MAXIMIZE && [window _zoomIsLimited:NULL]) {
+                [window zoom:nil];
+                return 0;
+            }
+            break;
         case WM_DPICHANGED: {
             const RECT *r = (const RECT *)lparam;
             SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
@@ -715,6 +728,12 @@ void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
     w->minHeight = height;
 }
 
+void _crb_window_set_max_size(CRWindowPeer peer, int width, int height) {
+    _CRWin32Window *w = _cr_peer(peer);
+    w->maxWidth = width;
+    w->maxHeight = height;
+}
+
 void _crb_window_size(CRWindowPeer peer, int *width, int *height) {
     _CRWin32Window *w = _cr_peer(peer);
     RECT client = { 0, 0, 0, 0 };
@@ -778,6 +797,10 @@ void _crb_window_minimize(CRWindowPeer peer) {
 void _crb_window_toggle_zoom(CRWindowPeer peer) {
     HWND hwnd = _cr_peer(peer)->hwnd;
     ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+}
+
+BOOL _crb_window_is_zoomed(CRWindowPeer peer) {
+    return IsZoomed(_cr_peer(peer)->hwnd) != 0;
 }
 
 void _crb_window_toggle_fullscreen(CRWindowPeer peer) {

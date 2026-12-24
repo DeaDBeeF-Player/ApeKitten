@@ -50,6 +50,9 @@ extern void _crb_window_set_icon(CRWindowPeer _Nonnull peer, CGImageRef _Nullabl
    them inside its window. */
 extern void _crb_window_set_size(CRWindowPeer _Nonnull peer, int width, int height);
 extern void _crb_window_set_min_size(CRWindowPeer _Nonnull peer, int width, int height);
+/* The largest size the user can give the window, 0: no limit in this direction. The room which the content needs wins
+   over it. Not every toolkit can do it: then the user can make the window larger. */
+extern void _crb_window_set_max_size(CRWindowPeer _Nonnull peer, int width, int height);
 /* The size it has; 0 before it has one */
 extern void _crb_window_size(CRWindowPeer _Nonnull peer, int *_Nonnull width, int *_Nonnull height);
 
@@ -72,6 +75,7 @@ extern void _crb_window_set_owner(CRWindowPeer _Nonnull peer, CRWindowPeer _Null
 extern BOOL _crb_window_is_active(CRWindowPeer _Nonnull peer);
 extern void _crb_window_minimize(CRWindowPeer _Nonnull peer);
 extern void _crb_window_toggle_zoom(CRWindowPeer _Nonnull peer);
+extern BOOL _crb_window_is_zoomed(CRWindowPeer _Nonnull peer);
 extern void _crb_window_toggle_fullscreen(CRWindowPeer _Nonnull peer);
 /* The window fills the screen now (as far as the window manager has made it so) */
 extern BOOL _crb_window_is_fullscreen(CRWindowPeer _Nonnull peer);

@@ -87,6 +87,16 @@ Status items are the icons of the taskbar on Windows (`docs/WINDOWS.md`). On Lin
 is ever shown: `visible` answers NO (`gtk/CRStatus.m`). On both, `length`, the title of the button (but as the tool tip)
 and the button's other looks have no effect, and `behavior` and `autosaveName` are not declared.
 
+### `ApeKitten/AppKit/NSWindow.h`, `gtk/CRWindow.m`: `maxSize`, `contentMaxSize` with GTK 4
+
+GTK 4 has no largest size of a window, and gives a program no way to tell the window manager one. The user can make such a
+window larger, by dragging its edge and by maximizing it. `zoom:` and a saved frame keep to the largest size, as with
+GTK 3 and on Windows, where the user is limited too. With GTK 3 a window manager may ignore the limit.
+
+With all toolkits: the title bar is not in the frame, so it is not in the largest size either. On Windows a
+`windowWillResize:toSize:` cannot answer with more than the largest size (AppKit takes the answer). With GTK the least size
+makes a smaller window larger at once (AppKit waits for the user to resize it).
+
 ## Drawing
 
 ### `ApeKitten/AppKit/NSColor.h`: `+[NSColor colorWithPatternImage:]`

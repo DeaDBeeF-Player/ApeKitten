@@ -68,8 +68,16 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, weak) id delegate;
 /* The controller which has the window (set by NSWindowController); it is in the responder chain after the window */
 @property (nonatomic, weak) NSResponder *windowController;
+/* The least and the largest size, of the frame and of the content: one limit, the one which is set last counts and the
+   other one follows from it. As in AppKit the least size wins over the largest one, and what the content needs over both.
+   The largest size limits the user, -zoom: and a saved frame, not the program (-setFrame:display:, -setContentSize:, the
+   size the window was made with), and setting it does not change the window; a window which the program made larger can
+   have the program's size until the user makes it smaller. The least size also limits the program (not in AppKit).
+   APEKITTEN STUB: with GTK 4 the user can make a window larger than its largest size (docs/STUBS.md). */
 @property (nonatomic, assign) NSSize minSize;
 @property (nonatomic, assign) NSSize maxSize;
+@property (nonatomic, assign) NSSize contentMinSize;
+@property (nonatomic, assign) NSSize contentMaxSize;
 @property (nonatomic, assign) NSWindowStyleMask styleMask;
 @property (nonatomic, readonly) NSRect frame;
 @property (nonatomic, readonly) CGFloat backingScaleFactor;

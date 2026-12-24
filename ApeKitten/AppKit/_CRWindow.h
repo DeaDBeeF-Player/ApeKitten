@@ -140,6 +140,8 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 - (BOOL)_crKeepsApplicationOpen;
 /* YES: a transient popover stays open while this window is used. NO for all but the colour panel. */
 - (BOOL)_crLeavesPopoversOpen;
+/* YES: -zoom: makes the window as large as its -maxSize lets it (area, if not NULL: what it could have), not maximized */
+- (BOOL)_zoomIsLimited:(NSRect *)area;
 /* Tests: this window reports the scale (0: the real one) as if its monitor had it, and tells its views and observers
    of the change as when it moves to another monitor */
 - (void)_setBackingScaleFactorOverride:(CGFloat)scale;
