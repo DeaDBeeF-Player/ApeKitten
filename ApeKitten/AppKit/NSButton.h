@@ -33,7 +33,7 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 /* On a check box or radio button the image takes the place of the mark, and the alternate image shows while the button
    is on. While it shows the mark they are pictures of the mark, off and on (in the style of this library, not of the
    system's control). The mark does not come back when the images are removed: only the title is left, as in AppKit. A push
-   button shows only the image. */
+   button shows only the image, but one of the type NSButtonTypeToggle shows the alternate image while it is not off. */
 @property (nullable, nonatomic, strong) NSImage *image;
 @property (nullable, nonatomic, strong) NSImage *alternateImage;
 /* A click changes it, also that of a push button (which shows it only with the types PushOnPushOff and OnOff: it looks

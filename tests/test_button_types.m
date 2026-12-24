@@ -692,6 +692,73 @@ static void test_pictures_of_check_boxes_and_radio_buttons_show(void) {
     [window close];
 }
 
+/* A push button of the type NSButtonTypeToggle shows its alternate image while it is not off, also while it is disabled; one
+   of another type never does (measured on macOS, as the widths) */
+static void test_alternate_image_of_a_push_button(void) {
+    render_prepare_colours();
+    NSButtonType types[] = { NSButtonTypeToggle, NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff,
+                             NSButtonTypeMomentaryChange, NSButtonTypeOnOff, NSButtonTypeMomentaryPushIn };
+    NSControlStateValue states[] = { NSControlStateValueOff, NSControlStateValueOn, NSControlStateValueMixed,
+                                     NSControlStateValueOff };
+    for (int i = 0; i < 6; i++) {
+        /* bit 0: an image, bit 1: no border, bit 2: a title, bit 3: the type is set last */
+        for (int look = 0; look < 16; look++) {
+            BOOL image = look & 1, plain = look & 2, toggles = types[i] == NSButtonTypeToggle;
+            if (!toggles && look != 1 && look != 4) continue;
+            NSButton *b = [NSButton buttonWithTitle:look & 4 ? @"Push" : @"" target:nil action:NULL];
+            NSWindow *window = window_with(@[ b ]);
+            if (!(look & 8)) [b setButtonType:types[i]];
+            b.allowsMixedState = YES;
+            b.bordered = !plain;
+            CGFloat empty = b.intrinsicContentSize.width, widths[4];
+            if (image) b.image = square([NSColor redColor]);
+            b.alternateImage = square([NSColor blueColor]);
+            if (look & 8) [b setButtonType:types[i]];
+            for (int s = 0; s < 4; s++) {
+                b.state = states[s];
+                BOOL alternate = toggles && states[s] != NSControlStateValueOff;
+                ASSERT_SHOWS(b, image && !alternate, alternate);
+                widths[s] = b.intrinsicContentSize.width;
+            }
+            /* the room for a picture which does not show is kept only without a border */
+            if (!image) {
+                ASSERT_DOUBLE_EQ(widths[0], plain && toggles ? widths[1] : empty, 0.5);
+                ASSERT_DOUBLE_EQ(widths[3], widths[0], 0.5);
+            }
+            b.state = NSControlStateValueOn;
+            b.title = @"Other";
+            ASSERT_SHOWS(b, image && !toggles, toggles);
+            [window close];
+        }
+    }
+
+    /* it follows clicks, the type, the bezel and the pictures */
+    NSButton *b = [NSButton buttonWithTitle:@"" target:nil action:NULL];
+    NSWindow *window = window_with(@[ b ]);
+    b.image = square([NSColor redColor]);
+    b.alternateImage = square([NSColor blueColor]);
+    [b performClick:nil];
+    ASSERT_SHOWS(b, YES, NO);
+    [b setButtonType:NSButtonTypeToggle];
+    ASSERT_SHOWS(b, NO, YES);
+    [b performClick:nil];
+    ASSERT_SHOWS(b, YES, NO);
+    [b performClick:nil];
+    ASSERT_SHOWS(b, NO, YES);
+    [b setButtonType:NSButtonTypeMomentaryPushIn];
+    ASSERT_SHOWS(b, YES, NO);
+    [b setButtonType:NSButtonTypeToggle];
+    b.alternateImage = nil;
+    ASSERT_SHOWS(b, YES, NO);
+    b.image = nil;
+    b.alternateImage = square([NSColor blueColor]);
+    ASSERT_SHOWS(b, NO, YES);
+    b.bezelStyle = NSBezelStyleHelpButton; /* a question mark in every state */
+    ASSERT_SHOWS(b, NO, NO);
+    ASSERT_EQ(changed_by_state(b, NSControlStateValueOn, NSControlStateValueOff), 0);
+    [window close];
+}
+
 #endif
 
 void run_button_types_tests(void) {
@@ -713,5 +780,6 @@ void run_button_types_tests(void) {
     RUN_TEST(test_check_boxes_and_radio_buttons_keep_their_look);
     RUN_TEST(test_marks_are_drawn);
     RUN_TEST(test_pictures_of_check_boxes_and_radio_buttons_show);
+    RUN_TEST(test_alternate_image_of_a_push_button);
 #endif
 }

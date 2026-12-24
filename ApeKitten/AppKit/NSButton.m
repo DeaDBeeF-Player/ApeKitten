@@ -28,6 +28,7 @@
                              the button keeps the state itself */
     BOOL _pushes;         /* it got a push type: the picture does not follow the state, a radio button is not exclusive */
     BOOL _looksOn;        /* a push button of the types which look pressed while they are on */
+    BOOL _toggles;        /* a push button of the type NSButtonTypeToggle: shows the alternate image while it is not off */
     /* Off, on or mixed. A mixed state is kept while mixed states are not allowed, and is on for the program and on the
        screen. (The peer knows when a radio button was switched off by another one of its group: see -_keptState) */
     NSControlStateValue _state;
@@ -100,6 +101,7 @@
         _crb_view_set_size_request(_peer, 24, 24);
         if (!_image && !_isCheckbox) _crb_button_set_label(_peer, @"?");
     }
+    if (_toggles && _alternateImage) [self _updateImageContent]; /* (a help button does not show it) */
 }
 
 + (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action {
@@ -221,6 +223,7 @@
     if (_peer && !_isCheckbox) {
         _crb_button_set_framed(_peer, bordered);
         [self _applyOnLook];
+        if (_toggles && _alternateImage) [self _updateImageContent];
     }
 }
 
@@ -267,6 +270,11 @@
     if (!_isCheckbox) {
         _looksOn = type == NSButtonTypePushOnPushOff || type == NSButtonTypeOnOff;
         [self _applyOnLook];
+        BOOL toggles = type == NSButtonTypeToggle;
+        if (_toggles != toggles) {
+            _toggles = toggles;
+            if (_alternateImage) [self _imagesChanged];
+        }
         return;
     }
     BOOL pushes = !marked && type != NSButtonTypeToggle;
@@ -326,7 +334,7 @@
     if (!_peer) return;
     if (_isCheckbox && !_showsPicture) {
         _crb_check_set_title(_peer, shown);
-    } else if (_image || _showsPicture) {
+    } else if (_showsPicture || [self _pictureForState]) {
         [self _updateImageContent];
     } else {
         _crb_button_set_label(_peer, (_bezelStyle == NSBezelStyleHelpButton && shown.length == 0) ? @"?" : shown);
@@ -334,11 +342,13 @@
     [self _widgetSizeChanged];
 }
 
-/* The picture of a check box or radio button: the alternate one when it is not off, if there is one. Room is left where
-   there is only a picture for the other state; nil when there is none any more. */
+/* The picture which shows. That of a check box or radio button and of a push button which toggles is the alternate one
+   when it is not off, if there is one. Room is left where there is only a picture for the other state (but not in a push
+   button with a border, measured on macOS); nil when there is none any more. */
 - (NSImage *)_pictureForState {
-    if (_alternateImage && _state != NSControlStateValueOff && !_pushes) return _alternateImage;
-    if (_image || !_alternateImage) return _image;
+    BOOL alternates = _isCheckbox ? !_pushes : _toggles && _bezelStyle != NSBezelStyleHelpButton;
+    if (_alternateImage && _state != NSControlStateValueOff && alternates) return _alternateImage;
+    if (_image || !_alternateImage || (!_isCheckbox && (_bordered || !alternates))) return _image;
     NSImage *room = [[NSImage alloc] initWithSize:_alternateImage.size];
     [room lockFocus];
     [room unlockFocus];
@@ -348,7 +358,9 @@
 /* A push button with a picture shows it, with the title next to it when there is one */
 - (void)_updateImageContent {
     if (!_peer || (_isCheckbox && !_showsPicture)) return;
-    _crb_button_set_content(_peer, _showsPicture ? [self _pictureForState] : _image, _title);
+    NSImage *picture = [self _pictureForState];
+    BOOL question = !picture && !_isCheckbox && _bezelStyle == NSBezelStyleHelpButton && _title.length == 0;
+    _crb_button_set_content(_peer, picture, question ? @"?" : _title);
 }
 
 /* The pictures of a check box or radio button take the place of its mark, for good: without them it is only the title, as on
@@ -394,6 +406,10 @@
         if (_isRadio && !_pushes && state == NSControlStateValueOn) [self _switchOffMixedOfGroup];
     } else if (changed) {
         [self _applyOnLook];
+        if (_toggles && _alternateImage) {
+            [self _updateImageContent];
+            [self _widgetSizeChanged];
+        }
     }
 }
 
@@ -464,7 +480,7 @@ static NSImage *_cr_mark_image(BOOL radio, BOOL on) {
 }
 - (void)setAlternateImage:(NSImage *)alternateImage {
     _alternateImage = alternateImage;
-    if (_isCheckbox) [self _imagesChanged];
+    if (_isCheckbox || _toggles) [self _imagesChanged];
 }
 
 - (void)_themeChanged {
