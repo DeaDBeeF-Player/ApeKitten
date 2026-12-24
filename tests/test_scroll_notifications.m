@@ -640,6 +640,55 @@ static void test_scroll_rect_to_visible(void) {
     [f.window close];
 }
 
+/* As in AppKit a scroll view without a vertical scroller scrolls all the same: it is as high as its constraints say, not
+   as its document, and the window does not grow with it. (On GTK the user's wheel too: it goes by the same setting.) */
+static void test_scroll_view_without_a_vertical_scroller_scrolls(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 300) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *content = window.contentView;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.hasVerticalScroller = NO;
+    scroll.hasHorizontalScroller = NO;
+    NSView *document = [[CRNotifyFlipped alloc] initWithFrame:NSMakeRect(0, 0, 280, 1000)];
+    scroll.documentView = document;
+    [content addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [scroll.heightAnchor constraintEqualToConstant:100],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+    NSSize windowSize = content.frame.size, size = scroll.frame.size, shown = scroll.documentVisibleRect.size;
+    CGFloat documentHeight = document.frame.size.height;
+    [document scrollPoint:NSMakePoint(0, 120)];
+    CGFloat scrolled = scroll.documentVisibleRect.origin.y;
+    [document scrollRectToVisible:NSMakeRect(0, 990, 10, 10)];
+    CGFloat atEnd = scroll.documentVisibleRect.origin.y;
+    CGFloat wheeled = 1000;
+#if !defined(_WIN32) && !defined(__APPLE__) && CR_GTK == 3
+    [document scrollPoint:NSZeroPoint];
+    _cr_gtk_test_scroll([document _gtkWidget], 50, 40, 0.0, 3.0);
+    pump(100);
+    wheeled = scroll.documentVisibleRect.origin.y;
+#endif
+    printf("    window %g x %g, scroll view %g x %g, shows %g x %g, document %g high, scrolled to %g, end %g, wheel %g\n",
+           windowSize.width, windowSize.height, size.width, size.height, shown.width, shown.height, documentHeight, scrolled,
+           atEnd, wheeled);
+    [window close];
+    ASSERT_DOUBLE_EQ(windowSize.height, 300, 0.5);
+    ASSERT_DOUBLE_EQ(size.height, 100, 0.5);
+    ASSERT_DOUBLE_EQ(shown.height, 100, 0.5);
+    ASSERT_DOUBLE_EQ(documentHeight, 1000, 0.5);
+    ASSERT_DOUBLE_EQ(scrolled, 120, 0.5);
+    ASSERT_DOUBLE_EQ(atEnd, 900, 0.5);
+    ASSERT_TRUE(wheeled > 0);
+}
+
 /* A header which follows the scroll hears of every position, in the order it was scrolled to */
 static void test_header_follows_the_scroll(void) {
     CRScrollFixture f = make_fixture();
@@ -944,6 +993,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_window_tells_of_its_size);
     RUN_TEST(test_fixed_window_shrinks_to_a_shorter_page);
     RUN_TEST(test_scroll_rect_to_visible);
+    RUN_TEST(test_scroll_view_without_a_vertical_scroller_scrolls);
     RUN_TEST(test_header_follows_the_scroll);
     RUN_TEST(test_frame_change_notifications);
     RUN_TEST(test_scroll_view_frame_follows_the_window);

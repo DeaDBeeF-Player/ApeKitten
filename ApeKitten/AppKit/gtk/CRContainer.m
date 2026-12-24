@@ -90,10 +90,13 @@ void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atB
     gtk_widget_set_valign(content, !height ? GTK_ALIGN_FILL : atBottom ? GTK_ALIGN_END : GTK_ALIGN_START);
 }
 
+/* Without a vertical scroller the content scrolls all the same, as in AppKit (with GTK_POLICY_NEVER the scrolled window
+   wants the height of its content, and the content gets the height of what shows). Without a horizontal one it does not
+   scroll sideways, unlike in AppKit. */
 void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(peer),
                                    horizontal ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER,
-                                   vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
+                                   vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_EXTERNAL);
 }
 
 /* (the scrolled window makes a new viewport for new content, or connects the old one to its adjustments again) */

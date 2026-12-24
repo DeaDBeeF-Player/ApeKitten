@@ -923,7 +923,7 @@ void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forS
         document = YES;
         NSScrollView *sv = (NSScrollView *)view->_superview;
         CGFloat size = 0.0;
-        scrolls = vertical ? sv.hasVerticalScroller : sv.hasHorizontalScroller;
+        scrolls = vertical || sv.hasHorizontalScroller; /* (up and down also without a scroller, as in AppKit) */
         if ([sv _documentSize:&size vertical:vertical]) {
             /* its frame says it (the scrolled area takes the minimum; one which cannot scroll must not push) */
             *natural = (int)ceil(size);
