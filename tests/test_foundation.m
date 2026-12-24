@@ -628,6 +628,23 @@ static void test_keyed_archiver_class_of_the_root(void) {
     ASSERT_TRUE([loose.blob isEqualToData:mutableData]);
 }
 
+static NSUserDefaults *defaults_of(NSString *suite) {
+    return [[NSUserDefaults alloc] initWithSuiteName:suite];
+}
+
+#ifndef __APPLE__
+/* (the files are ApeKitten's own; those of macOS belong to a process of the system) */
+static NSString *defaults_file(NSString *suite) {
+    return [NSString stringWithFormat:@"%s/config/apekitten/%@.json", cr_test_scratch_dir(), suite];
+}
+
+/* What is on the disk */
+static NSDictionary *saved_defaults(NSString *suite) {
+    NSData *data = [NSData dataWithContentsOfFile:defaults_file(suite)];
+    return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+}
+#endif
+
 static void test_user_defaults_persistence(void) {
     NSString *suite = @"apekitten_test_suite_persist";
     NSUserDefaults *ud1 = [[NSUserDefaults alloc] initWithSuiteName:suite];
@@ -640,7 +657,10 @@ static void test_user_defaults_persistence(void) {
     [ud1 setDouble:3.5 forKey:@"dblKey"];
     ASSERT_TRUE([ud1 synchronize]);
 
-    /* Reload from disk in a fresh instance */
+#ifndef __APPLE__
+    NSDictionary *saved = saved_defaults(suite);
+    ASSERT_TRUE([saved isEqual:@{ @"strKey" : @"hello", @"intKey" : @42, @"boolKey" : @YES, @"dblKey" : @3.5 }]);
+#endif
     NSUserDefaults *ud2 = [[NSUserDefaults alloc] initWithSuiteName:suite];
     ASSERT_STR_EQ([[ud2 stringForKey:@"strKey"] UTF8String], "hello");
     ASSERT_EQ([ud2 integerForKey:@"intKey"], 42);
@@ -653,14 +673,37 @@ static void test_user_defaults_persistence(void) {
     [ud2 synchronize];
 }
 
-static NSUserDefaults *defaults_of(NSString *suite) {
-    return [[NSUserDefaults alloc] initWithSuiteName:suite];
+/* Two objects for one suite have the same values at once, saved or not; those of another suite are others. What is
+   registered through any object is there in all of them. (measured on macOS) */
+static void test_user_defaults_objects_of_a_suite_share_their_values(void) {
+    NSString *suite = @"shared-values";
+    NSUserDefaults *a = defaults_of(suite), *b = defaults_of(suite), *other = defaults_of(@"shared-values-other");
+    [a setObject:@"by a" forKey:@"key"];
+    ASSERT_STR_EQ([b stringForKey:@"key"].UTF8String, "by a");
+    [b setObject:@"by b" forKey:@"key"];
+    ASSERT_STR_EQ([a stringForKey:@"key"].UTF8String, "by b");
+    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"key"].UTF8String, "by b");
+    ASSERT_TRUE([other objectForKey:@"key"] == nil);
+    [b removeObjectForKey:@"key"];
+    ASSERT_TRUE([a objectForKey:@"key"] == nil);
+    ASSERT_TRUE([defaults_of(suite) objectForKey:@"key"] == nil);
+    @autoreleasepool { /* (an object may go before its changes are saved) */
+        [defaults_of(suite) setInteger:7 forKey:@"gone"];
+    }
+    ASSERT_EQ([a integerForKey:@"gone"], 7);
+
+    [a registerDefaults:@{ @"shared-values-registered" : @"registered" }];
+    for (NSUserDefaults *defaults in @[ a, b, defaults_of(suite), other, [NSUserDefaults standardUserDefaults] ]) {
+        ASSERT_STR_EQ([defaults stringForKey:@"shared-values-registered"].UTF8String, "registered");
+    }
+    [b setObject:@"set" forKey:@"shared-values-registered"];
+    ASSERT_STR_EQ([a stringForKey:@"shared-values-registered"].UTF8String, "set");
+    ASSERT_STR_EQ([other stringForKey:@"shared-values-registered"].UTF8String, "registered");
+    [a removeObjectForKey:@"shared-values-registered"];
+    ASSERT_STR_EQ([b stringForKey:@"shared-values-registered"].UTF8String, "registered");
 }
 
-static NSString *defaults_file(NSString *suite) {
-    return [NSString stringWithFormat:@"%s/config/apekitten/%@.json", cr_test_scratch_dir(), suite];
-}
-
+#ifndef __APPLE__
 /* Nobody calls -synchronize: the changes are on the disk soon, those which come together at once */
 static void test_user_defaults_save_by_themselves(void) {
     NSString *suite = @"saves-by-itself";
@@ -674,38 +717,43 @@ static void test_user_defaults_save_by_themselves(void) {
     NSInteger last = 0;
     for (int i = 0; i < 100 && last != 199; i++) {
         usleep(50000);
-        last = [defaults_of(suite) integerForKey:@"key19"];
+        last = [saved_defaults(suite)[@"key19"] integerValue];
     }
     ASSERT_EQ(last, 199);
-    ASSERT_EQ([defaults_of(suite) integerForKey:@"key0"], 180);
+    ASSERT_EQ([saved_defaults(suite)[@"key0"] integerValue], 180);
 }
 
-/* Two objects (as two programs would) with changes of their own: neither undoes the other's */
+/* Another program saves while this one has changes of its own: neither undoes the other's */
 static void test_user_defaults_keep_the_changes_of_others(void) {
-    NSString *suite = @"two-objects";
-    NSUserDefaults *a = defaults_of(suite);
-    [a setObject:@"old" forKey:@"both"];
-    [a setObject:@"old" forKey:@"removed"];
-    ASSERT_TRUE([a synchronize]);
-    NSUserDefaults *b = defaults_of(suite);
-    [a setObject:@"a" forKey:@"fromA"];
-    [b setObject:@"b" forKey:@"fromB"];
-    [b removeObjectForKey:@"removed"];
-    [b setObject:@"b" forKey:@"both"];
-    ASSERT_TRUE([b synchronize]);
-#ifndef __APPLE__
-    /* (Apple's objects for one suite share their values within a process; here each has its own until it saves) */
-    ASSERT_STR_EQ([a stringForKey:@"both"].UTF8String, "old");
-#endif
-    ASSERT_TRUE([a synchronize]);
-    ASSERT_STR_EQ([a stringForKey:@"both"].UTF8String, "b"); /* sees what the other saved */
-    ASSERT_TRUE([a objectForKey:@"removed"] == nil);
-    NSUserDefaults *c = defaults_of(suite);
-    ASSERT_STR_EQ([c stringForKey:@"fromA"].UTF8String, "a");
-    ASSERT_STR_EQ([c stringForKey:@"fromB"].UTF8String, "b");
-    ASSERT_STR_EQ([c stringForKey:@"both"].UTF8String, "b");
-    ASSERT_TRUE([c objectForKey:@"removed"] == nil);
+    NSString *suite = @"two-programs";
+    NSUserDefaults *defaults = defaults_of(suite);
+    [defaults setObject:@"old" forKey:@"both"];
+    [defaults setObject:@"old" forKey:@"removed"];
+    ASSERT_TRUE([defaults synchronize]);
+    [defaults setObject:@"here" forKey:@"fromHere"];
+    /* what the other program does: "removed" is gone, "both" is another one */
+    NSData *theirs = [NSJSONSerialization dataWithJSONObject:@{ @"fromThere" : @"there", @"both" : @"there" } options:0 error:NULL];
+    ASSERT_TRUE([theirs writeToFile:defaults_file(suite) atomically:YES]);
+    ASSERT_STR_EQ([defaults stringForKey:@"both"].UTF8String, "old");
+    ASSERT_TRUE([defaults synchronize]);
+    NSDictionary *all = @{ @"fromHere" : @"here", @"fromThere" : @"there", @"both" : @"there" };
+    ASSERT_TRUE([saved_defaults(suite) isEqual:all]);
+    ASSERT_STR_EQ([defaults stringForKey:@"both"].UTF8String, "there"); /* sees what the other saved */
+    ASSERT_STR_EQ([defaults stringForKey:@"fromThere"].UTF8String, "there");
+    ASSERT_TRUE([defaults objectForKey:@"removed"] == nil);
+
+    /* a new object reads the file again: all objects see what is in it, and a change which is not saved stays */
+    [defaults setObject:@"not saved" forKey:@"fromHere"];
+    theirs = [NSJSONSerialization dataWithJSONObject:@{ @"fromHere" : @"there", @"both" : @"later" } options:0 error:NULL];
+    ASSERT_TRUE([theirs writeToFile:defaults_file(suite) atomically:YES]);
+    NSUserDefaults *another = defaults_of(suite);
+    for (NSUserDefaults *each in @[ defaults, another ]) {
+        ASSERT_STR_EQ([each stringForKey:@"both"].UTF8String, "later");
+        ASSERT_STR_EQ([each stringForKey:@"fromHere"].UTF8String, "not saved");
+        ASSERT_TRUE([each objectForKey:@"fromThere"] == nil);
+    }
 }
+#endif
 
 /* A value belongs to the defaults once it is set, and one which cannot be saved does not keep the others from it. (The
    files here are JSON, which has no dates and no NaN; the property lists of macOS have both) */
@@ -725,20 +773,18 @@ static void test_user_defaults_values(void) {
     ASSERT_TRUE([defaults synchronize]);
     ASSERT_TRUE([defaults objectForKey:@"date"] == date);
     NSUserDefaults *again = defaults_of(suite);
-#ifdef __APPLE__
     ASSERT_TRUE([[again objectForKey:@"date"] isEqual:date]);
     ASSERT_TRUE(isnan([again doubleForKey:@"nan"]));
-#else
-    ASSERT_TRUE([again objectForKey:@"date"] == nil);
-    ASSERT_TRUE([again objectForKey:@"nan"] == nil);
+#ifndef __APPLE__
+    NSDictionary *nested = @{ @"list" : @[ @"x", @{ @"y" : @YES } ] };
+    ASSERT_TRUE([saved_defaults(suite) isEqual:@{ @"array" : @[ @1.5 ], @"nested" : nested }]);
 #endif
     ASSERT_DOUBLE_EQ([[again arrayForKey:@"array"][0] doubleValue], 1.5, 0.0);
     ASSERT_TRUE([[again dictionaryForKey:@"nested"] isEqual:@{ @"list" : @[ @"x", @{ @"y" : @YES } ] }]);
 }
 
 #ifndef __APPLE__
-/* A file which holds something else is made again; a place where none can be written keeps the changes for later. (The
-   files are ApeKitten's own; those of macOS belong to a process of the system) */
+/* A file which holds something else is made again; a place where none can be written keeps the changes for later */
 static void test_user_defaults_files_which_fail(void) {
     NSString *suite = @"broken";
     NSUserDefaults *defaults = defaults_of(suite);
@@ -746,11 +792,10 @@ static void test_user_defaults_files_which_fail(void) {
     ASSERT_TRUE([defaults synchronize]);
     NSString *path = defaults_file(suite);
     ASSERT_TRUE([[@"{\"before\":\"ke" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path atomically:NO]);
-    ASSERT_TRUE([defaults_of(suite) objectForKey:@"before"] == nil);
+    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"before"].UTF8String, "kept"); /* (this process still knows it) */
     [defaults setObject:@"new" forKey:@"after"];
     ASSERT_TRUE([defaults synchronize]);
-    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"before"].UTF8String, "kept");
-    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"after"].UTF8String, "new");
+    ASSERT_TRUE([saved_defaults(suite) isEqual:@{ @"before" : @"kept", @"after" : @"new" }]);
 
     NSFileManager *files = [NSFileManager defaultManager];
     ASSERT_TRUE([files removeItemAtPath:path error:NULL]);
@@ -760,8 +805,7 @@ static void test_user_defaults_files_which_fail(void) {
     ASSERT_STR_EQ([defaults stringForKey:@"after"].UTF8String, "later");
     ASSERT_TRUE([files removeItemAtPath:path error:NULL]);
     ASSERT_TRUE([defaults synchronize]);
-    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"after"].UTF8String, "later");
-    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"before"].UTF8String, "kept");
+    ASSERT_TRUE([saved_defaults(suite) isEqual:@{ @"before" : @"kept", @"after" : @"later" }]);
 }
 #endif
 
@@ -2359,10 +2403,11 @@ void run_foundation_tests(void) {
     RUN_TEST(test_keyed_archiver_secure_class_check);
     RUN_TEST(test_keyed_archiver_class_of_the_root);
     RUN_TEST(test_user_defaults_persistence);
-    RUN_TEST(test_user_defaults_save_by_themselves);
-    RUN_TEST(test_user_defaults_keep_the_changes_of_others);
+    RUN_TEST(test_user_defaults_objects_of_a_suite_share_their_values);
     RUN_TEST(test_user_defaults_values);
 #ifndef __APPLE__
+    RUN_TEST(test_user_defaults_save_by_themselves);
+    RUN_TEST(test_user_defaults_keep_the_changes_of_others);
     RUN_TEST(test_user_defaults_files_which_fail);
 #endif
     RUN_TEST(test_user_defaults_of_several_processes);

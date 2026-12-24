@@ -74,9 +74,10 @@ NS_SWIFT_NAME(Bundle)
 
 /* The values are kept in "apekitten/<suite name>.json" ("defaults.json" for the standard ones, which all programs share)
    in the user's configuration directory. As on macOS a change is saved by itself: shortly after it, and when the program
-   ends (-[NSApplication run] returns, main returns or exit() is called; not after a crash or _exit()). Any thread may use
-   an object. A value is copied when it is set. Saved are strings, numbers, and arrays and dictionaries of them; any other
-   value is kept until the program ends (macOS saves dates and data too, and raises for the rest). */
+   ends (-[NSApplication run] returns, main returns or exit() is called; not after a crash or _exit()). All objects of a
+   suite in the process share their values, and what was registered is seen in every suite. Any thread may use an object.
+   A value is copied when it is set. Saved are strings, numbers, and arrays and dictionaries of them; any other value is
+   kept until the program ends (macOS saves dates and data too, and raises for the rest). */
 NS_SWIFT_NAME(UserDefaults)
 @interface NSUserDefaults : NSObject
 @property (class, readonly, strong) NSUserDefaults *standardUserDefaults;
