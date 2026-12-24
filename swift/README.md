@@ -97,10 +97,13 @@ native Swift class: 5
 held by an NSArray: 1
 deinit count at the end: 10103
 ---
-table has 3 rows, asked 1 times for the count and 3 times for a value, clicked 1 by Click, clicked 2 by Click, did finish launching
+table has 3 rows, asked 2 times for the count and 0 times for a value, clicked 1 by Click, clicked 2 by Click, did finish launching
 clicks: 2
 drawn: 320.0x240.0 flipped true context true
 ```
+
+(The table asks for the count when it gets its data source and once more in `reloadData`; it has no column and is in no
+window, so it needs no value. macOS gives the same numbers.)
 
 Why it works with the Apple runtime and not with the gnustep one: swiftc emits Apple's class layout
 (`OBJC_CLASS_$_X`, `OBJC_METACLASS_$_NSObject`, `_objc_empty_cache`, `objc_msgSendSuper2`, the sections

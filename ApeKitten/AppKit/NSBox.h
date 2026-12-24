@@ -47,7 +47,7 @@ typedef NS_ENUM(NSUInteger, NSTitlePosition) {
    no room for one. */
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, assign) NSTitlePosition titlePosition;
-@property (null_resettable, nonatomic, strong) NSFont *titleFont; /* default: the small system font, 11 */
+@property (nonatomic, strong) NSFont *titleFont; /* default: the small system font, 11 */
 /* In the box's coordinates, from the bottom left; titleRect is empty when no title shows */
 @property (nonatomic, readonly) NSRect titleRect;
 @property (nonatomic, readonly) NSRect borderRect;

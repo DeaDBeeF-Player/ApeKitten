@@ -88,7 +88,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 - (void)removeTabViewItem:(NSTabViewItem *)tabViewItem;
 - (void)selectTabViewItemAtIndex:(NSInteger)index NS_SWIFT_NAME(selectTabViewItem(at:));
 - (void)selectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
-- (void)selectTabViewItemWithIdentifier:(id)identifier;
+- (void)selectTabViewItemWithIdentifier:(id)identifier NS_SWIFT_NAME(selectTabViewItem(withIdentifier:));
 - (void)selectFirstTabViewItem:(nullable id)sender;
 - (void)selectLastTabViewItem:(nullable id)sender;
 - (void)selectNextTabViewItem:(nullable id)sender;
@@ -104,7 +104,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 - (BOOL)tabView:(NSTabView *)tabView shouldSelectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
 - (void)tabView:(NSTabView *)tabView willSelectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
 - (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
-- (void)tabViewDidChangeNumberOfTabViewItems:(NSTabView *)tabView;
+- (void)tabViewDidChangeNumberOfTabViewItems:(NSTabView *)tabView NS_SWIFT_NAME(tabViewDidChangeNumberOfTabViewItems(_:));
 @end
 
 @interface NSSegmentedControl : NSControl
@@ -179,7 +179,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;
 @property (nullable, nonatomic, strong) NSColor *textColor;
-@property (nullable, nonatomic, strong) NSColor *backgroundColor;
+@property (nonatomic, strong) NSColor *backgroundColor;
 @property (null_unspecified, nonatomic, strong) NSColor *insertionPointColor;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign, getter=isVerticallyResizable) BOOL verticallyResizable;

@@ -116,12 +116,12 @@ NS_SWIFT_NAME(JSONSerialization)
 + (nullable id)JSONObjectWithData:(NSData *)data options:(NSJSONReadingOptions)opt error:(NSError **)error;
 @end
 
-NS_SWIFT_NAME(UndoManager)
 /* Registrations are collected into groups, as in AppKit. With groupsByEvent (the default) a registration outside of a
    group opens one, and it ends when the run loop comes back (the next pass of the main queue): all the registrations
    of one event are one undo step. Differences: -prepareWithInvocationTarget: (there is no message forwarding), the
    undo notifications and the exceptions AppKit raises for a wrong sequence of calls (ApeKitten has no exceptions: the
    call is ignored and a line goes to stderr). */
+NS_SWIFT_NAME(UndoManager)
 @interface NSUndoManager : NSObject
 @property (readonly) BOOL canUndo;
 @property (readonly) BOOL canRedo;
@@ -186,9 +186,9 @@ extern NSString *const NSShadowAttributeName NS_SWIFT_NAME(shadow);
 /* The values of NSUnderlineStyleAttributeName and NSStrikethroughStyleAttributeName (NSNumber, the style | pattern | by-word) */
 typedef NS_OPTIONS(NSInteger, NSUnderlineStyle) {
     NSUnderlineStyleNone = 0x00,
-    NSUnderlineStyleSingle = 0x01,
-    NSUnderlineStyleThick = 0x02,
-    NSUnderlineStyleDouble = 0x09,
+    NSUnderlineStyleSingle NS_SWIFT_NAME(single) = 0x01,
+    NSUnderlineStyleThick NS_SWIFT_NAME(thick) = 0x02,
+    NSUnderlineStyleDouble NS_SWIFT_NAME(double) = 0x09,
     NSUnderlinePatternSolid = 0x0000,
     NSUnderlinePatternDot = 0x0100,
     NSUnderlinePatternDash = 0x0200,
@@ -200,7 +200,7 @@ typedef NS_OPTIONS(NSInteger, NSUnderlineStyle) {
 typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
     NSAttributedStringEnumerationReverse = (1UL << 1),
     NSAttributedStringEnumerationLongestEffectiveRangeNotRequired = (1UL << 20)
-};
+} NS_SWIFT_NAME(NSAttributedString.EnumerationOptions);
 
 /* Properties are readwrite on NSParagraphStyle too (Apple: readonly there): code written for AppKit only sets them
    on an NSMutableParagraphStyle, so the superset compiles the same. copy gives an immutable copy, mutableCopy a

@@ -18,6 +18,10 @@
 #import "_CRFileErrors.h"
 #import "_CRLocalization.h"
 
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 /* --- NSNotification & NSNotificationCenter --- */
 
 @implementation NSNotification

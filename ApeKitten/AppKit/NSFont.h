@@ -13,9 +13,9 @@ NS_ASSUME_NONNULL_BEGIN
 /* As in AppKit's NSFontDescriptor.h (only the traits that mean something here) */
 typedef uint32_t NSFontDescriptorSymbolicTraits;
 enum {
-    NSFontDescriptorTraitItalic = 1u << 0,
-    NSFontDescriptorTraitBold = 1u << 1,
-    NSFontDescriptorTraitMonoSpace = 1u << 10
+    NSFontDescriptorTraitItalic NS_SWIFT_NAME(italic) = 1u << 0,
+    NSFontDescriptorTraitBold NS_SWIFT_NAME(bold) = 1u << 1,
+    NSFontDescriptorTraitMonoSpace NS_SWIFT_NAME(monoSpace) = 1u << 10
 };
 
 /* What a font is made of: a family (nil: the system font), a size and traits. fontAttributes and the other keys of
@@ -25,7 +25,7 @@ enum {
 @property (readonly) NSFontDescriptorSymbolicTraits symbolicTraits;
 @property (readonly) CGFloat pointSize;
 /* The family; the name of the system font's family for the system font */
-@property (readonly, copy) NSString *postscriptName;
+@property (nullable, readonly, copy) NSString *postscriptName;
 
 + (NSFontDescriptor *)fontDescriptorWithName:(NSString *)fontName size:(CGFloat)size;
 - (NSFontDescriptor *)fontDescriptorWithSymbolicTraits:(NSFontDescriptorSymbolicTraits)symbolicTraits;

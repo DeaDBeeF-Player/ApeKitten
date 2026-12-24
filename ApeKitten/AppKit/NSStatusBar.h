@@ -15,8 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSStatusItem;
 
 /* (every item is one icon wide here) */
-static const CGFloat NSVariableStatusItemLength = -1.0;
-static const CGFloat NSSquareStatusItemLength = -2.0;
+static const CGFloat NSVariableStatusItemLength NS_SWIFT_NAME(NSStatusItem.variableLength) = -1.0;
+static const CGFloat NSSquareStatusItemLength NS_SWIFT_NAME(NSStatusItem.squareLength) = -2.0;
 
 /* The icons in the notification area of the taskbar (the "system tray") on Windows. APEKITTEN STUB: on Linux items can be
    made, but none is ever shown. */

@@ -29,7 +29,7 @@ typedef NSUInteger NSMapTableOptions;
  */
 @interface NSMapTable<KeyType, ObjectType> : NSObject <NSCopying, NSFastEnumeration>
 
-- (instancetype)initWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions capacity:(NSUInteger)initialCapacity;
+- (instancetype)initWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions capacity:(NSUInteger)initialCapacity NS_DESIGNATED_INITIALIZER;
 + (NSMapTable<KeyType, ObjectType> *)mapTableWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions;
 + (NSMapTable<KeyType, ObjectType> *)strongToStrongObjectsMapTable;
 + (NSMapTable<KeyType, ObjectType> *)weakToStrongObjectsMapTable;

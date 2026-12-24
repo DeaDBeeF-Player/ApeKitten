@@ -17,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NS_OPTIONS(NSUInteger, NSDataSearchOptions) {
     NSDataSearchBackwards = 1UL << 0,
     NSDataSearchAnchored = 1UL << 1
-};
+} NS_SWIFT_NAME(NSData.SearchOptions);
 
 /* Taken and ignored: a file is always read into memory */
 typedef NS_OPTIONS(NSUInteger, NSDataReadingOptions) {
@@ -71,7 +71,7 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 /* The range of the first (the last, with NSDataSearchBackwards) place in `searchRange` where the bytes of `dataToFind`
    are; with NSDataSearchAnchored only at the start (the end, backwards) of `searchRange`; {NSNotFound, 0} when not
    found, and for empty `dataToFind` */
-- (NSRange)rangeOfData:(NSData *)dataToFind options:(NSDataSearchOptions)mask range:(NSRange)searchRange;
+- (NSRange)rangeOfData:(NSData *)dataToFind options:(NSDataSearchOptions)mask range:(NSRange)searchRange NS_SWIFT_NAME(range(of:options:in:));
 /* NO also when closing the file fails (what was buffered could not be written) */
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile;
 - (BOOL)writeToFile:(NSString *)path options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr;
@@ -97,7 +97,7 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 - (nullable instancetype)initWithLength:(NSUInteger)length;
 
 - (void)increaseLengthBy:(NSUInteger)extraLength;
-- (void)appendBytes:(nullable const void *)bytes length:(NSUInteger)length;
+- (void)appendBytes:(const void *)bytes length:(NSUInteger)length NS_SWIFT_NAME(append(_:length:));
 - (void)appendData:(NSData *)other;
 /* The bytes of the range become `replacementLength` bytes from `replacementBytes` (the data grows or shrinks; NULL
    bytes with a length give zero bytes; length 0 deletes the range) */

@@ -22,14 +22,14 @@ NS_ASSUME_NONNULL_BEGIN
  * pointer is the identity); the others are taken as OpaquePersonality. CopyIn copies the objects which are put in.
  */
 typedef NS_OPTIONS(NSUInteger, NSPointerFunctionsOptions) {
-    NSPointerFunctionsStrongMemory = (0UL << 0),
+    NSPointerFunctionsStrongMemory NS_SWIFT_NAME(strongMemory) = (0UL << 0),
     NSPointerFunctionsZeroingWeakMemory = (1UL << 0),
     NSPointerFunctionsOpaqueMemory = (2UL << 0),
     NSPointerFunctionsMallocMemory = (3UL << 0),
     NSPointerFunctionsMachVirtualMemory = (4UL << 0),
     NSPointerFunctionsWeakMemory = (5UL << 0),
 
-    NSPointerFunctionsObjectPersonality = (0UL << 8),
+    NSPointerFunctionsObjectPersonality NS_SWIFT_NAME(objectPersonality) = (0UL << 8),
     NSPointerFunctionsOpaquePersonality = (1UL << 8),
     NSPointerFunctionsObjectPointerPersonality = (2UL << 8),
     NSPointerFunctionsCStringPersonality = (3UL << 8),

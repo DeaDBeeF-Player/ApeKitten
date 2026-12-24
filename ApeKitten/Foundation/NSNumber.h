@@ -66,9 +66,9 @@ NS_ASSUME_NONNULL_BEGIN
  * Apple raises NSInvalidArgumentException for nil or an object which is not a number; this library has no exceptions
  * and answers NSOrderedSame.
  */
-- (NSComparisonResult)compare:(nullable NSNumber *)otherNumber;
+- (NSComparisonResult)compare:(NSNumber *)otherNumber;
 /* compare: is NSOrderedSame (so NaN equals NaN, and 2^53+1 equals 2^53.0); NO for nil (Apple raises) */
-- (BOOL)isEqualToNumber:(nullable NSNumber *)number;
+- (BOOL)isEqualToNumber:(NSNumber *)number;
 
 @end
 

@@ -173,6 +173,7 @@ NULL_TEXT_RE = re.compile(r"\b(?:nullable_result|nullable|nonnull|null_unspecifi
                           r"_Nullable_result|_Nullable|_Null_unspecified|__nonnull|__nullable|__null_unspecified)\b")
 KEYWORD = {"N": "nonnull", "O": "nullable", "U": "null_unspecified"}
 UNDERSCORE = {"N": "_Nonnull", "O": "_Nullable", "U": "_Null_unspecified"}
+SCALAR = {"S": "U", "Scalar": "U"}      # further names of U in the API notes
 
 
 def strip_angles(t):
@@ -843,7 +844,8 @@ def nulls_from_note(note, nparams):
                 params[i] = p["Nullability"]
             elif p.get("Type"):
                 params[i] = nullability_of(p["Type"]) or params[i]
-    return ret, params
+    # S (scalar) is another name of U for clang. Apple also has it for a pointer: the zone of +allocWithZone:
+    return SCALAR.get(ret, ret), [SCALAR.get(x, x) for x in params]
 
 
 def swift_name_ok(kind, name, known):
@@ -1601,6 +1603,11 @@ class Annotator:
             sn = note.get("SwiftName") or (self.N.entry("Typedefs", name) or {}).get("SwiftName") or \
                 (ae.swift_name if ae else None)
             if not sn or sn == name or not swift_name_ok("Tags", sn, self.known):
+                continue
+            # The importer of the Linux toolchain does not find the class of another module (a warning in every
+            # compile, NSString.DrawingOptions in AppKit)
+            outer = self.K.ifaces.get(("class", sn.split(".")[0])) if "." in sn else None
+            if outer is not None and outer.module != e.module:
                 continue
             for src in self.srcs.values():
                 m = re.search(r"\b(?:NS_ENUM|NS_OPTIONS|NS_CLOSED_ENUM)\s*\(\s*[A-Za-z_][\w ]*\s*,\s*%s\s*\)\s*\{" % name,

@@ -10,6 +10,9 @@
 #include <stdarg.h>
 #include <stdlib.h>
 
+/* -init is not overridden: a gradient without colours is of no use (NS_DESIGNATED_INITIALIZER as in Apple's headers) */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 static BOOL is_empty(NSRect rect) {
     return !(rect.size.width > 0 && rect.size.height > 0);
 }

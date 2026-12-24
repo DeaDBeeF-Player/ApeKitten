@@ -95,7 +95,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 
 @interface NSMutableSet<ObjectType> : NSSet<ObjectType>
 + (instancetype)setWithCapacity:(NSUInteger)numItems;
-- (instancetype)initWithCapacity:(NSUInteger)numItems;
+- (instancetype)initWithCapacity:(NSUInteger)numItems NS_DESIGNATED_INITIALIZER;
 - (void)addObject:(ObjectType)object;
 - (void)addObjectsFromArray:(NSArray<ObjectType> *)array;
 - (void)removeObject:(ObjectType)object;
@@ -142,7 +142,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (NSUInteger)indexOfObject:(ObjectType)object;
 - (NSEnumerator<ObjectType> *)objectEnumerator;
 - (NSEnumerator<ObjectType> *)reverseObjectEnumerator;
-- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate NS_SWIFT_NAME(indexes(ofObjectsPassingTest:));
 - (NSArray<ObjectType> *)sortedArrayUsingComparator:(NSComparator)cmptr;
 - (BOOL)isEqualToOrderedSet:(NSOrderedSet<ObjectType> *)other;
 - (BOOL)isSubsetOfOrderedSet:(NSOrderedSet<ObjectType> *)other;
@@ -159,7 +159,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
  */
 @interface NSMutableOrderedSet<ObjectType> : NSOrderedSet<ObjectType>
 + (instancetype)orderedSetWithCapacity:(NSUInteger)numItems;
-- (instancetype)initWithCapacity:(NSUInteger)numItems;
+- (instancetype)initWithCapacity:(NSUInteger)numItems NS_DESIGNATED_INITIALIZER;
 - (void)addObject:(ObjectType)object;
 - (void)addObjectsFromArray:(NSArray<ObjectType> *)array;
 - (void)insertObject:(ObjectType)object atIndex:(NSUInteger)idx;
@@ -199,7 +199,7 @@ typedef NSUInteger NSHashTableOptions;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
 @property (nullable, nonatomic, readonly) ObjectType anyObject;
 @property (readonly, copy) NSSet<ObjectType> *setRepresentation;
-- (instancetype)initWithOptions:(NSPointerFunctionsOptions)options capacity:(NSUInteger)initialCapacity;
+- (instancetype)initWithOptions:(NSPointerFunctionsOptions)options capacity:(NSUInteger)initialCapacity NS_DESIGNATED_INITIALIZER;
 + (NSHashTable<ObjectType> *)hashTableWithOptions:(NSPointerFunctionsOptions)options;
 + (NSHashTable<ObjectType> *)weakObjectsHashTable;
 - (NSEnumerator<ObjectType> *)objectEnumerator;

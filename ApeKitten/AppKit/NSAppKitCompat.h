@@ -89,7 +89,7 @@ typedef NS_ENUM(NSUInteger, NSCompositingOperation) {
     NSCompositingOperationDestinationIn = 7,
     NSCompositingOperationDestinationOut = 8,
     NSCompositingOperationDestinationAtop = 9,
-    NSCompositingOperationXOR = 10,
+    NSCompositingOperationXOR NS_SWIFT_NAME(xor) = 10,
     NSCompositingOperationPlusDarker = 11, /* APEKITTEN STUB: with GTK this is NSCompositingOperationMultiply */
     NSCompositingOperationHighlight = 12, /* the same as NSCompositingOperationSourceOver */
     NSCompositingOperationPlusLighter = 13,
@@ -471,20 +471,20 @@ extern NSString *const NSControlTextDidBeginEditingNotification NS_SWIFT_NAME(NS
 extern NSString *const NSControlTextDidChangeNotification NS_SWIFT_NAME(NSControl.textDidChangeNotification);
 extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSControl.textDidEndEditingNotification);
 /* The key of the userInfo of the end of editing notification: what moved the user on (an NSNumber of an NSTextMovement) */
-extern NSString *const NSTextMovementUserInfoKey;
+extern NSString *const NSTextMovementUserInfoKey NS_SWIFT_NAME(NSText.movementUserInfoKey);
 
 /* How an edit of a text ended: the number under NSTextMovementUserInfoKey (0 for what is none of the others, as losing
    the focus) */
 typedef NS_ENUM(NSInteger, NSTextMovement) {
-    NSTextMovementReturn = 0x10,
-    NSTextMovementTab = 0x11,
-    NSTextMovementBacktab = 0x12,
-    NSTextMovementLeft = 0x13,
-    NSTextMovementRight = 0x14,
-    NSTextMovementUp = 0x15,
-    NSTextMovementDown = 0x16,
-    NSTextMovementCancel = 0x17,
-    NSTextMovementOther = 0
+    NSTextMovementReturn NS_SWIFT_NAME(return) = 0x10,
+    NSTextMovementTab NS_SWIFT_NAME(tab) = 0x11,
+    NSTextMovementBacktab NS_SWIFT_NAME(backtab) = 0x12,
+    NSTextMovementLeft NS_SWIFT_NAME(left) = 0x13,
+    NSTextMovementRight NS_SWIFT_NAME(right) = 0x14,
+    NSTextMovementUp NS_SWIFT_NAME(up) = 0x15,
+    NSTextMovementDown NS_SWIFT_NAME(down) = 0x16,
+    NSTextMovementCancel NS_SWIFT_NAME(cancel) = 0x17,
+    NSTextMovementOther NS_SWIFT_NAME(other) = 0
 };
 enum {
     NSIllegalTextMovement = 0,
@@ -573,22 +573,22 @@ extern NSString *const NSComboBoxWillDismissNotification NS_SWIFT_NAME(NSComboBo
 @property (nullable, readonly, strong) id objectValueOfSelectedItem;
 - (void)addItemWithObjectValue:(id)object NS_SWIFT_NAME(addItem(withObjectValue:));
 - (void)addItemsWithObjectValues:(NSArray *)objects NS_SWIFT_NAME(addItems(withObjectValues:));
-- (void)insertItemWithObjectValue:(id)object atIndex:(NSInteger)index;
-- (void)removeItemWithObjectValue:(id)object;
+- (void)insertItemWithObjectValue:(id)object atIndex:(NSInteger)index NS_SWIFT_NAME(insertItem(withObjectValue:at:));
+- (void)removeItemWithObjectValue:(id)object NS_SWIFT_NAME(removeItem(withObjectValue:));
 - (void)removeItemAtIndex:(NSInteger)index;
 - (void)removeAllItems;
 - (void)selectItemAtIndex:(NSInteger)index;
 - (void)deselectItemAtIndex:(NSInteger)index;
-- (void)selectItemWithObjectValue:(nullable id)object;
+- (void)selectItemWithObjectValue:(nullable id)object NS_SWIFT_NAME(selectItem(withObjectValue:));
 - (id)itemObjectValueAtIndex:(NSInteger)index;
-- (NSInteger)indexOfItemWithObjectValue:(id)object;
+- (NSInteger)indexOfItemWithObjectValue:(id)object NS_SWIFT_NAME(indexOfItem(withObjectValue:));
 @end
 
 /* APEKITTEN STUB (partly): the cell of an NSTextField (see NSCell.h); text colour, background, placeholder are the field's
    (a cell of no field keeps them), bezelStyle and the attributed placeholder are only kept, setUpFieldEditorAttributes:
    changes nothing */
 @interface NSTextFieldCell : NSActionCell
-- (instancetype)initTextCell:(NSString *)string;
+- (instancetype)initTextCell:(NSString *)string NS_DESIGNATED_INITIALIZER;
 @property (nullable, nonatomic, strong) NSColor *backgroundColor;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nullable, nonatomic, strong) NSColor *textColor;
@@ -739,7 +739,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
     NSGradientDrawsBeforeStartingLocation = 1 << 0,
     NSGradientDrawsAfterEndingLocation = 1 << 1
-};
+} NS_SWIFT_NAME(NSGradient.DrawingOptions);
 
 @interface NSGradient : NSObject <NSCopying>
 - (nullable instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
@@ -751,11 +751,11 @@ typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
    is the part that is drawn. There are only RGB colour spaces. */
 - (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray
                             atLocations:(nullable const CGFloat *)locations
-                             colorSpace:(NSColorSpace *)colorSpace;
+                             colorSpace:(NSColorSpace *)colorSpace NS_DESIGNATED_INITIALIZER;
 @property (readonly, strong) NSColorSpace *colorSpace;
 @property (readonly) NSInteger numberOfColorStops;
 /* The stops are ordered by location */
-- (void)getColor:(NSColor *_Nullable *_Nullable)color location:(nullable CGFloat *)location atIndex:(NSInteger)index;
+- (void)getColor:(NSColor * _Nonnull * _Nullable)color location:(nullable CGFloat *)location atIndex:(NSInteger)index;
 - (NSColor *)interpolatedColorAtLocation:(CGFloat)location;
 /* angle: in degrees, counterclockwise from the x axis in the coordinates of the current context */
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;

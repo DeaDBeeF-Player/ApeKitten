@@ -46,7 +46,7 @@ NS_SWIFT_NAME(Timer)
                           target:(id)t
                         selector:(SEL)s
                         userInfo:(nullable id)ui
-                         repeats:(BOOL)rep;
+                         repeats:(BOOL)rep NS_SWIFT_NAME(init(fireAt:interval:target:selector:userInfo:repeats:)) NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithFireDate:(NSDate *)date
                         interval:(NSTimeInterval)interval
                          repeats:(BOOL)repeats

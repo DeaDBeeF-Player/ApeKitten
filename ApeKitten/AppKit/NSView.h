@@ -123,7 +123,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)willRemoveSubview:(NSView *)subview;
 /* Called when the view (or one above it) was put into or taken out of a superview or a window; a view is in a window
    when the window's content view is that view or above it */
-- (void)viewWillMoveToWindow:(nullable NSWindow *)newWindow;
+- (void)viewWillMoveToWindow:(nullable NSWindow *)newWindow NS_SWIFT_NAME(viewWillMove(toWindow:));
 - (void)viewDidMoveToWindow;
 - (void)viewDidMoveToSuperview;
 - (BOOL)autoscroll:(NSEvent *)event NS_SWIFT_NAME(autoscroll(with:));
@@ -149,7 +149,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)scrollPoint:(NSPoint)point;
 /* Scrolls the enclosing scroll view by the least that shows the rect (the view's coordinates); NO when nothing moved
    (the rect shows already, or there is no scroll view) */
-- (BOOL)scrollRectToVisible:(NSRect)rect;
+- (BOOL)scrollRectToVisible:(NSRect)rect NS_SWIFT_NAME(scrollToVisible(_:));
 /* The part of the view which shows in its enclosing scroll view, in the view's coordinates (the bounds with none) */
 @property (nonatomic, readonly) NSRect visibleRect;
 - (instancetype)animator;

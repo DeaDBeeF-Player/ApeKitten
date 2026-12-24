@@ -87,9 +87,9 @@ enum {
 @end
 
 /* APEKITTEN STUB: declared for the names; no ApeKitten view posts them (fields post the NSControlText... ones) */
-extern NSString *const NSTextDidBeginEditingNotification;
-extern NSString *const NSTextDidEndEditingNotification;
-extern NSString *const NSTextDidChangeNotification;
+extern NSString *const NSTextDidBeginEditingNotification NS_SWIFT_NAME(NSText.didBeginEditingNotification);
+extern NSString *const NSTextDidEndEditingNotification NS_SWIFT_NAME(NSText.didEndEditingNotification);
+extern NSString *const NSTextDidChangeNotification NS_SWIFT_NAME(NSText.didChangeNotification);
 
 NS_ASSUME_NONNULL_END
 

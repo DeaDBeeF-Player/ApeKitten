@@ -18,7 +18,7 @@ extern NSPasteboardType const NSPasteboardTypeFileURL;
 extern NSPasteboardName const NSPasteboardNameGeneral;
 extern NSPasteboardName const NSPasteboardNameDrag;
 
-typedef NSString *NSPasteboardReadingOptionKey NS_TYPED_ENUM;
+typedef NSString *NSPasteboardReadingOptionKey NS_TYPED_ENUM NS_SWIFT_NAME(NSPasteboard.ReadingOptionKey);
 
 @class NSPasteboard;
 @class NSView;
@@ -71,9 +71,9 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 @property (nullable, readonly, weak) id draggingSource;
 @end
 
-typedef NSString *NSDraggingImageComponentKey NS_TYPED_ENUM;
-extern NSDraggingImageComponentKey const NSDraggingImageComponentIconKey;
-extern NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey;
+typedef NSString *NSDraggingImageComponentKey NS_TYPED_ENUM NS_SWIFT_NAME(NSDraggingItem.ImageComponentKey);
+extern NSDraggingImageComponentKey const NSDraggingImageComponentIconKey NS_SWIFT_NAME(icon);
+extern NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey NS_SWIFT_NAME(label);
 
 /* One piece of the picture of a dragging item. The frame is in the coordinates of the item's draggingFrame (its origin
    is the bottom left corner of that frame, y grows up, as in AppKit). APEKITTEN STUB: the contents are an NSImage; a

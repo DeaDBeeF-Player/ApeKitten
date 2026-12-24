@@ -60,7 +60,7 @@ NS_ROOT_CLASS
 + (void)load;
 + (void)initialize;
 + (instancetype)alloc NS_SWIFT_UNAVAILABLE("use object initializers instead");
-+ (instancetype)allocWithZone:(nullable NSZone *)zone NS_SWIFT_UNAVAILABLE("use object initializers instead");
++ (instancetype)allocWithZone:(null_unspecified NSZone *)zone NS_SWIFT_UNAVAILABLE("use object initializers instead");
 + (instancetype)new NS_SWIFT_UNAVAILABLE("use object initializers instead");
 + (null_unspecified Class)class NS_SWIFT_UNAVAILABLE("use 'self' instead");
 + (BOOL)isSubclassOfClass:(Class)aClass;
@@ -73,8 +73,8 @@ NS_ROOT_CLASS
 - (id)copy;
 - (id)mutableCopy;
 /* A class is its own copy, so it can be the key of a dictionary */
-+ (id)copyWithZone:(nullable NSZone *)zone NS_SWIFT_UNAVAILABLE("");
-+ (id)mutableCopyWithZone:(nullable NSZone *)zone NS_SWIFT_UNAVAILABLE("");
++ (null_unspecified id)copyWithZone:(null_unspecified NSZone *)zone NS_SWIFT_UNAVAILABLE("");
++ (null_unspecified id)mutableCopyWithZone:(null_unspecified NSZone *)zone NS_SWIFT_UNAVAILABLE("");
 
 @end
 

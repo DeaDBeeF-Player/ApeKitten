@@ -36,7 +36,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nullable, readonly) SEL selector;
 /* The comparator it was made with (as it is: the order of a descending descriptor is not reversed in it); nil for
    a descriptor made with a selector */
-@property (nullable, readonly) NSComparator comparator;
+@property (readonly) NSComparator comparator;
 @property (readonly, strong) id reversedSortDescriptor;
 
 - (NSComparisonResult)compareObject:(id)object1 toObject:(id)object2;

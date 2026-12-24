@@ -41,9 +41,9 @@ NS_ASSUME_NONNULL_BEGIN
 /* The user scrolls (wheel, scroll bar, keys): the first change posts WillStartLiveScroll, every change DidLiveScroll,
    and a pause in the scrolling DidEndLiveScroll; the object is the scroll view. Scrolling by the program
    (-[NSView scrollPoint:], -[NSClipView scrollToPoint:]) posts none of them, as on AppKit. */
-extern NSString *const NSScrollViewWillStartLiveScrollNotification;
-extern NSString *const NSScrollViewDidLiveScrollNotification;
-extern NSString *const NSScrollViewDidEndLiveScrollNotification;
+extern NSString *const NSScrollViewWillStartLiveScrollNotification NS_SWIFT_NAME(NSScrollView.willStartLiveScrollNotification);
+extern NSString *const NSScrollViewDidLiveScrollNotification NS_SWIFT_NAME(NSScrollView.didLiveScrollNotification);
+extern NSString *const NSScrollViewDidEndLiveScrollNotification NS_SWIFT_NAME(NSScrollView.didEndLiveScrollNotification);
 
 @interface NSSplitView : NSView
 @property (nonatomic, assign, getter=isVertical) BOOL vertical;
@@ -96,7 +96,7 @@ extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier NS_SWI
 @end
 
 @protocol NSToolbarItemValidation <NSObject>
-- (BOOL)validateToolbarItem:(NSToolbarItem *)item;
+- (BOOL)validateToolbarItem:(NSToolbarItem *)item NS_SWIFT_NAME(validateToolbarItem(_:));
 @end
 
 @class NSToolbar;

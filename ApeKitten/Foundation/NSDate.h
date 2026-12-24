@@ -37,18 +37,18 @@ static const NSTimeInterval NSTimeIntervalSince1970 = 978307200.0;
 + (instancetype)dateWithTimeIntervalSinceReferenceDate:(NSTimeInterval)ti;
 + (instancetype)dateWithTimeInterval:(NSTimeInterval)secsToBeAdded sinceDate:(NSDate *)date;
 
-- (instancetype)init; /* now */
-- (instancetype)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)ti;
+- (instancetype)init NS_DESIGNATED_INITIALIZER; /* now */
+- (instancetype)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)ti NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithTimeIntervalSinceNow:(NSTimeInterval)secs;
 - (instancetype)initWithTimeIntervalSince1970:(NSTimeInterval)secs;
 - (instancetype)initWithTimeInterval:(NSTimeInterval)secsToBeAdded sinceDate:(NSDate *)date;
 
-- (NSTimeInterval)timeIntervalSinceDate:(NSDate *)anotherDate;
+- (NSTimeInterval)timeIntervalSinceDate:(NSDate *)anotherDate NS_SWIFT_NAME(timeIntervalSince(_:));
 - (instancetype)dateByAddingTimeInterval:(NSTimeInterval)ti;
 /* The receiver when the dates are equal */
 - (NSDate *)earlierDate:(NSDate *)anotherDate;
 - (NSDate *)laterDate:(NSDate *)anotherDate;
-- (NSComparisonResult)compare:(nullable NSDate *)other;
+- (NSComparisonResult)compare:(NSDate *)other;
 - (BOOL)isEqualToDate:(NSDate *)otherDate;
 
 @end

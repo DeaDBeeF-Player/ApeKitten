@@ -20,9 +20,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (instancetype)indexPathWithIndex:(NSUInteger)index;
 + (instancetype)indexPathWithIndexes:(nullable const NSUInteger *)indexes length:(NSUInteger)length;
-- (instancetype)init; /* the empty path */
+- (instancetype)init NS_DESIGNATED_INITIALIZER; /* the empty path */
 - (instancetype)initWithIndex:(NSUInteger)index;
-- (instancetype)initWithIndexes:(nullable const NSUInteger *)indexes length:(NSUInteger)length;
+- (instancetype)initWithIndexes:(nullable const NSUInteger *)indexes length:(NSUInteger)length NS_DESIGNATED_INITIALIZER;
 
 - (NSIndexPath *)indexPathByAddingIndex:(NSUInteger)index;
 - (NSIndexPath *)indexPathByRemovingLastIndex;

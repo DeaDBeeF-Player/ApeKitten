@@ -50,7 +50,7 @@ typedef uint32_t UTF32Char;
 - (BOOL)characterIsMember:(unichar)aCharacter;
 - (BOOL)longCharacterIsMember:(UTF32Char)theLongChar;
 /* Has the set a member in the plane (0 ... 16)? */
-- (BOOL)hasMemberInPlane:(uint8_t)thePlane;
+- (BOOL)hasMemberInPlane:(uint8_t)thePlane NS_SWIFT_NAME(hasMemberInPlane(_:));
 - (BOOL)isSupersetOfSet:(NSCharacterSet *)theOtherSet;
 @property (readonly, copy) NSCharacterSet *invertedSet;
 

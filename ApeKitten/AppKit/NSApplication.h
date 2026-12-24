@@ -79,7 +79,7 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 /* The icon of the program: on Windows the icon of every window (title bar, task bar, Alt+Tab), in the sizes the
    system asks for, also of the windows made later. nil (the default) takes the icon of the program's file. On Linux the
    windows have the icon of the theme with the program's name; this does not change it. */
-@property (nullable, nonatomic, strong) NSImage *applicationIconImage;
+@property (null_unspecified, nonatomic, strong) NSImage *applicationIconImage;
 
 + (NSApplication *)sharedApplication;
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy;
@@ -124,8 +124,8 @@ extern NSApplication *_Null_unspecified NSApp;
 /* Run loop modes: a timer which was added (-[NSRunLoop addTimer:forMode:]) only for the modal panel mode fires only in a
    modal session, one only for the event tracking mode only while the mouse is tracked (see NSServices.m). ApeKitten has no
    other use for them. */
-extern NSRunLoopMode const NSModalPanelRunLoopMode;
-extern NSRunLoopMode const NSEventTrackingRunLoopMode;
+extern NSRunLoopMode const NSModalPanelRunLoopMode NS_SWIFT_NAME(modalPanel);
+extern NSRunLoopMode const NSEventTrackingRunLoopMode NS_SWIFT_NAME(eventTracking);
 
 NS_ASSUME_NONNULL_END
 
