@@ -1100,6 +1100,50 @@ static void test_toolbar_item_views_are_told_of_their_window(void) {
     pump();
 }
 
+/* The views in the toolbar and in a popover hear of a change of the scale factor as those in the content view do */
+static void test_toolbar_and_popover_hear_of_another_scale(void) {
+    NSWindow *window = plain_window();
+    g_first = window;
+    g_second = nil;
+    NSMutableString *log = [NSMutableString string];
+    CRScaledView *t = scaled_view(@"t", log), *i = scaled_view(@"i", log), *c = scaled_view(@"c", log);
+    [t addSubview:i];
+    CRViewToolbarDelegate *delegate = [[CRViewToolbarDelegate alloc] init];
+    delegate->views = @{ @"t" : t };
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"scaled"];
+    toolbar.delegate = delegate;
+    window.toolbar = toolbar;
+    [window orderFront:nil];
+    pump();
+    ASSERT_TRUE([log hasSuffix:@"t.scale(1x) i.scale(1t) "]); /* (it came into the window) */
+    [log setString:@""];
+    CGFloat scale = window.backingScaleFactor;
+    [window _setBackingScaleFactorOverride:scale + 1];
+    ASSERT_TRUE(logged(log, @"t.scale(1x) i.scale(1t) "));
+
+    NSPopover *popover = [[NSPopover alloc] init];
+    popover.animates = NO;
+    popover.contentSize = NSMakeSize(80, 60);
+    NSViewController *controller = [[NSViewController alloc] init];
+    controller.view = c;
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSMakeRect(10, 10, 10, 10) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    ASSERT_TRUE([log containsString:@"c.scale("]); /* (it came into the window) */
+    [log setString:@""];
+    NSWindow *shows = c.window; /* (the popover may have a window of its own) */
+    [shows _setBackingScaleFactorOverride:shows.backingScaleFactor + 1];
+    ASSERT_TRUE([log containsString:@"c.scale("]);
+    [popover close];
+    pump();
+    window.toolbar = nil;
+    [log setString:@""];
+    [window _setBackingScaleFactorOverride:scale + 5];
+    ASSERT_TRUE(![log containsString:@"t.scale"]);
+    [window close];
+    pump();
+}
+
 @interface CRDocumentView : NSView {
 @public
     int backingChanges, cursorResets;
@@ -1585,6 +1629,7 @@ void run_view_order_tests(void) {
     RUN_TEST(test_views_in_containers_are_told_of_their_window);
     RUN_TEST(test_popover_content_is_told_of_its_window);
     RUN_TEST(test_toolbar_item_views_are_told_of_their_window);
+    RUN_TEST(test_toolbar_and_popover_hear_of_another_scale);
     RUN_TEST(test_documents_are_told_what_the_other_views_are_told);
     RUN_TEST(test_the_same_content_view_again_is_no_change);
     RUN_TEST(test_is_descendant_of);

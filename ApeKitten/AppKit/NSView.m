@@ -11,6 +11,7 @@
 
 #import "_CRView.h"
 #import "_CRControls.h"
+#import "_CRWindow.h"
 #import "backend/_crb_drawing.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -337,6 +338,7 @@ static void _cr_tell_backing(NSView *view) {
     NSWindow *oldWindow = _cr_window_by_superviews(self);
     _cr_release_window(self);
     _hostWindow = win;
+    [win _crHostsView:self];
     [self _tellIfWindowIsNot:oldWindow];
 }
 - (void)_toolbarWasBuiltInWindow:(NSWindow *)win {

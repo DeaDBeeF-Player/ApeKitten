@@ -145,6 +145,9 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 - (void)_setBackingScaleFactorOverride:(CGFloat)scale;
 /* The scale factor may have changed (the backend calls this) */
 - (void)_backingScaleMayHaveChanged;
+/* The window shows the view outside of its content view (-[NSView _setHostWindow:] calls this): it is told of changes
+   of the scale factor too */
+- (void)_crHostsView:(NSView *)view;
 /* The pointer in window coordinates (the content view's origin, Y up); YES if it is over the window, NO if it is
    outside it or not known (the point is then still set when it is known) */
 - (BOOL)_getPointerLocation:(NSPoint *)point;

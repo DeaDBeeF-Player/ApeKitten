@@ -70,6 +70,15 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 @implementation _CRSheetEntry
 @end
 
+@interface _CRHostedView : NSObject {
+@public
+    __weak NSView *view;
+}
+@end
+
+@implementation _CRHostedView
+@end
+
 @interface NSWindow () {
 @public
     CRWindowPeer _peer; /* NULL once the toolkit's window is gone */
@@ -103,6 +112,8 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     BOOL _initialResponderDone;    /* initialFirstResponder was applied at the first show */
     CGFloat _backingScaleOverride; /* tests: the scale this window reports (0: the real one) */
     CGFloat _lastBackingScale;     /* the scale the observers were last told of (0: not asked yet) */
+    /* The views which the window shows outside of its content view (-[NSView _setHostWindow:]); also some which have left */
+    NSMutableArray<_CRHostedView *> *_hostedViews;
     /* Sheets of this window: the first one is attached, the others wait for their turn */
     NSMutableArray<_CRSheetEntry *> *_sheets;
     __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
@@ -833,6 +844,19 @@ static void _cr_view_backing_changed(NSView *view) {
     for (NSView *sub in [view _viewsBelow]) _cr_view_backing_changed(sub);
 }
 
+/* The view is shown by the window outside of its content view from now on */
+- (void)_crHostsView:(NSView *)view {
+    if (!_hostedViews) _hostedViews = [NSMutableArray array];
+    for (NSUInteger i = _hostedViews.count; i > 0; i--) {
+        NSView *known = _hostedViews[i - 1]->view;
+        if (known == view) return;
+        if (!known || known->_hostWindow != self) [_hostedViews removeObjectAtIndex:i - 1];
+    }
+    _CRHostedView *entry = [[_CRHostedView alloc] init];
+    entry->view = view;
+    [_hostedViews addObject:entry];
+}
+
 /* The scale factor may have changed: when it did, tell the delegate, the observers and the views, which draw again.
    The first call only remembers the scale. */
 - (void)_backingScaleMayHaveChanged {
@@ -852,6 +876,11 @@ static void _cr_view_backing_changed(NSView *view) {
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:note.name object:self userInfo:note.userInfo];
     if (_contentView) _cr_view_backing_changed(_contentView);
+    /* the toolbar, and the content of a popover which has no window of its own */
+    for (_CRHostedView *entry in [_hostedViews copy]) {
+        NSView *view = entry->view;
+        if (view && view->_hostWindow == self) _cr_view_backing_changed(view);
+    }
 }
 
 - (void)_setBackingScaleFactorOverride:(CGFloat)scale {
