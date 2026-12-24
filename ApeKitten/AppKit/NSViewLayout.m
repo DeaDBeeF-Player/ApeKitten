@@ -806,17 +806,14 @@ static void _cr_give_frame(NSView *view, NSRect frame) {
     g_askedInSetFrame = askedBefore;
 }
 
-/* Gives the view its frame and then its widget the place of the frame which the view has now. The frame is in the
-   coordinates of the superview, `height` high; -1: in those of the widgets, from the top. */
-static void _cr_give_frame_and_place(NSView *view, NSRect frame, CGFloat height) {
-    _cr_give_frame(view, frame);
-    NSRect now = view->_frame;
-    CGFloat y = height < 0.0 ? now.origin.y : height - NSMaxY(now);
+/* Places the view's widget (from the top left of the superview's), as large as the frame which the view has now */
+static void _cr_place_peer(NSView *view, CGFloat x, CGFloat y) {
     CRViewPeer peer = [view _peer];
     if (!peer) return;
+    NSSize size = view->_frame.size;
     view->_sizeAheadOfPeer = NO;
     view->_originAheadOfPeer = NO;
-    _crb_view_place(peer, (int)now.origin.x, (int)y, MAX((int)now.size.width, 1), MAX((int)now.size.height, 1));
+    _crb_view_place(peer, (int)x, (int)y, MAX((int)size.width, 1), MAX((int)size.height, 1));
 }
 
 /* As in AppKit a hidden view has the frame which its constraints or its mask give it, and so have the views in it. Their
@@ -850,9 +847,11 @@ static void _cr_al_allocate_solved_children(NSView *parent) {
             continue;
         }
         if (sub->_hasSolvedLayout && _cr_overrides_set_frame(sub)) {
-            CGFloat height = flipped ? -1.0 : parent->_frame.size.height;
+            CGFloat height = parent->_frame.size.height;
             CGFloat y = flipped ? sub->_solvedY : height - sub->_solvedY - sub->_solvedH;
-            _cr_give_frame_and_place(sub, NSMakeRect(sub->_solvedX, y, sub->_solvedW, sub->_solvedH), height);
+            _cr_give_frame(sub, NSMakeRect(sub->_solvedX, y, sub->_solvedW, sub->_solvedH));
+            NSRect now = sub->_frame; /* (the override may have made it another one) */
+            _cr_place_peer(sub, now.origin.x, flipped ? now.origin.y : height - NSMaxY(now));
         } else if (sub->_hasSolvedLayout) {
             NSRect old = sub->_frame;
             [sub _placeInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
@@ -1382,12 +1381,19 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
 }
 
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
+    [self _allocateInParentX:x y:y width:w height:h frameOrigin:NSMakePoint(x, y)];
+}
+
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h frameOrigin:(NSPoint)origin {
     if (_cr_overrides_set_frame(self)) {
-        _cr_give_frame_and_place(self, NSMakeRect(x, y, MAX(w, 1), MAX(h, 1)), -1.0);
+        _cr_give_frame(self, NSMakeRect(origin.x, origin.y, MAX(w, 1), MAX(h, 1)));
+        /* (the override may have made it another frame) */
+        _cr_place_peer(self, x + _frame.origin.x - origin.x, y + _frame.origin.y - origin.y);
         return;
     }
     NSRect old = _frame;
     [self _placeInParentX:x y:y width:w height:h];
+    _frame.origin = origin;
     [self _postFrameChangeFrom:old];
 }
 

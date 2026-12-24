@@ -735,6 +735,11 @@ static NSInteger row_below_top(NSTableView *table, CGFloat below) {
     return [table rowAtPoint:[table convertPoint:inWindow fromView:nil]];
 }
 
+/* The same for a scroll view of any height, by the coordinates alone */
+static NSInteger row_at_height(NSTableView *table, CGFloat below) {
+    return [table rowAtPoint:[table convertPoint:NSMakePoint(60, below) fromView:table.enclosingScrollView]];
+}
+
 /* What shows of the table begins this far below its top */
 #define ASSERT_SHOWS_FROM(table, start)                                                                            \
     do {                                                                                                           \
@@ -1005,7 +1010,72 @@ static void test_table_moves_out_of_its_scroll_view(void) {
     [window close];
 }
 
+/* Overrides -setFrame:, and notes what it is told */
+@interface FrameToldTable : NSTableView {
+@public
+    int frames, sizes;
+    NSRect last;
+}
+@end
+@implementation FrameToldTable
+- (void)setFrame:(NSRect)frame {
+    frames++;
+    last = frame;
+    [super setFrame:frame];
+}
+- (void)setFrameSize:(NSSize)size {
+    sizes++;
+    [super setFrameSize:size];
+}
+@end
+
+/* As AppKit: a table is given its frame with -setFrame: when what shows of it changes, with a header and without; the
+   frame's origin is that of its own coordinates, not the place below the header. More rows change its size alone. */
+static void test_a_table_hears_of_its_frame(void) {
+    for (int header = 0; header < 2; header++) {
+        LayoutOwner *owner = [[LayoutOwner alloc] init];
+        owner->rows = 3;
+        FrameToldTable *table = [[FrameToldTable alloc] initWithFrame:NSZeroRect];
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"0"];
+        column.width = 100;
+        [table addTableColumn:column];
+        table.style = NSTableViewStylePlain;
+        table.rowHeight = 20;
+        table.intercellSpacing = NSMakeSize(17, 0);
+        if (!header) table.headerView = nil;
+        table.dataSource = owner;
+        table.delegate = owner;
+        NSWindow *window = show_table(table, 320, YES);
+        table->frames = 0;
+        [window setContentSize:NSMakeSize(400, 240)];
+        pump();
+        ASSERT_TRUE(table->frames >= 1);
+        ASSERT_TRUE(NSEqualPoints(table->last.origin, NSZeroPoint));
+        ASSERT_DOUBLE_EQ(table->last.size.width, 400, 0.6);
+        ASSERT_DOUBLE_EQ(table.frame.size.width, 400, 0.6);
+        table->frames = 0;
+        [window setContentSize:NSMakeSize(400, 300)];
+        pump();
+        ASSERT_TRUE(table->frames >= 1);
+        ASSERT_DOUBLE_EQ(table->last.size.height, header ? 272 : 300, 0.6);
+        ASSERT_EQ(row_at_height(table, header ? 33 : 5), 0);
+        /* at rest */
+        table->frames = table->sizes = 0;
+        pump();
+        ASSERT_EQ(table->frames + table->sizes, 0);
+
+        owner->rows = 50;
+        [table reloadData];
+        pump();
+        ASSERT_TRUE(table->sizes >= 1);
+        ASSERT_DOUBLE_EQ(table.frame.size.height, 1000, 0.6);
+        ASSERT_EQ(row_at_height(table, header ? 33 : 5), 0);
+        [window close];
+    }
+}
+
 void run_table_layout_tests(void) {
+    RUN_TEST(test_a_table_hears_of_its_frame);
     RUN_TEST(test_rows_of_a_table_with_a_header);
     RUN_TEST(test_rows_of_a_table_without_a_header);
     RUN_TEST(test_header_is_in_a_clip_view_of_its_own);

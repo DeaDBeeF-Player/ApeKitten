@@ -136,7 +136,9 @@ typedef enum {
 - (int)_maxRequestedWidth;
 /* Places this view in its parent (top left origin, in pixels) and allocates its widget */
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
-/* The same without the notification and without a call of -setFrame: where a subclass overrides it, for a caller which
+/* The same for a view whose frame has another origin than its place in the parent */
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h frameOrigin:(NSPoint)origin;
+/* The first one without the notification and without a call of -setFrame: where a subclass overrides it, for a caller which
    still adjusts the frame */
 - (void)_placeInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 /* Allocates the subviews now, from the size the view has: for a view which adds subviews between two layout passes of

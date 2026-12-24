@@ -117,7 +117,11 @@ static NSString *_cr_cell_value_string(id val) {
 }
 
 /* The table is as tall as its rows and as wide as the scroll view (or its columns) */
-- (void)_syncSize {
+- (void)_syncSize { [self _syncSizeWithScrollView:NO]; }
+
+/* resized: what the scroll view shows changed. As in AppKit the table gets a frame then, which a subclass hears of by
+   -setFrame:, and a size alone when its rows or columns are other. */
+- (void)_syncSizeWithScrollView:(BOOL)resized {
     if (_syncing) return;
     _syncing = YES;
     NSScrollView *scroll = self.enclosingScrollView;
@@ -130,7 +134,11 @@ static NSString *_cr_cell_value_string(id val) {
         [self _peerVisibleWidthChanged:self.frame.size.width];
     }
     NSSize size = [self _idealSize];
-    if (!NSEqualSizes(size, self.frame.size)) [self setFrameSize:size];
+    NSRect frame = self.frame;
+    if (!NSEqualSizes(size, frame.size)) {
+        if (resized) [self setFrame:NSMakeRect(frame.origin.x, frame.origin.y, size.width, size.height)];
+        else [self setFrameSize:size];
+    }
     [self invalidateIntrinsicContentSize];
     _syncing = NO;
 }
@@ -722,7 +730,7 @@ static NSString *_cr_cell_value_string(id val) {
 
 - (void)_scrollViewResized:(NSNotification *)notification {
     (void)notification;
-    [self _syncSize]; /* the columns follow the width which shows */
+    [self _syncSizeWithScrollView:YES]; /* the columns follow the width which shows */
     [self _scheduleUpdate];
 }
 

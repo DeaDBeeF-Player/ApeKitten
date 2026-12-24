@@ -193,10 +193,8 @@ void _CRScrollViewViewportChanged(NSView *view) {
 
 - (void)_layoutSubviewsWidth:(int)W height:(int)H {
     int header = (int)[_scroll _tableHeaderHeight];
-    NSRect old = _table->_frame;
-    [_table _placeInParentX:0 y:header width:W height:H - header];
-    _table->_frame.origin = NSZeroPoint; /* (its place in the clip view, not in this one) */
-    [_table _postFrameChangeFrom:old];
+    /* (the origin of its frame is its place in the clip view, not in this one) */
+    [_table _allocateInParentX:0 y:header width:W height:H - header frameOrigin:NSZeroPoint];
     [self _placeHeaderClipWidth:W];
 }
 
