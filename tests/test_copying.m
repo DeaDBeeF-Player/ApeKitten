@@ -79,18 +79,39 @@ static void test_color_equality_of_color_spaces(void) {
     ASSERT_TRUE(colors_equal([device colorWithAlphaComponent:0.5], [NSColor colorWithDeviceRed:1 green:0 blue:0 alpha:0.5]));
 }
 
+static NSColor *color_named(NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    IMP imp = class_getMethodImplementation(object_getClass([NSColor class]), sel);
+    return ((NSColor *(*)(id, SEL))(void (*)(void))imp)([NSColor class], sel);
+}
+
 /* A semantic colour is equal to itself, not to the colour which it has at the moment */
 static void test_color_equality_of_semantic_colors(void) {
     NSColorSpace *space = NSColorSpace.sRGBColorSpace;
     ASSERT_TRUE(colors_equal(NSColor.labelColor, NSColor.labelColor));
     ASSERT_TRUE(colors_equal(NSColor.systemRedColor, NSColor.systemRedColor));
     ASSERT_TRUE(colors_differ(NSColor.labelColor, NSColor.secondaryLabelColor));
-    /* these look alike, but are three colours */
-    ASSERT_TRUE(colors_equal(NSColor.textColor, NSColor.textColor));
-    ASSERT_TRUE(colors_equal(NSColor.controlTextColor, NSColor.controlTextColor));
-    ASSERT_TRUE(colors_differ(NSColor.labelColor, NSColor.textColor));
-    ASSERT_TRUE(colors_differ(NSColor.labelColor, NSColor.controlTextColor));
-    ASSERT_TRUE(colors_differ(NSColor.textColor, NSColor.controlTextColor));
+    /* some of these look alike, but each is a colour of its own, and the same object every time */
+    NSArray<NSString *> *names = @[
+        @"labelColor", @"secondaryLabelColor", @"tertiaryLabelColor", @"quaternaryLabelColor", @"textColor",
+        @"controlTextColor", @"headerTextColor", @"selectedTextColor", @"unemphasizedSelectedTextColor",
+        @"placeholderTextColor", @"alternateSelectedControlTextColor", @"controlAccentColor",
+        @"selectedContentBackgroundColor", @"alternateSelectedControlColor", @"selectedControlColor",
+        @"selectedTextBackgroundColor", @"unemphasizedSelectedTextBackgroundColor",
+        @"unemphasizedSelectedContentBackgroundColor", @"secondarySelectedControlColor", @"textBackgroundColor",
+        @"controlBackgroundColor", @"windowBackgroundColor", @"separatorColor", @"gridColor"
+    ];
+    int alike = 0;
+    for (NSString *name in names) {
+        NSColor *color = color_named(name);
+        ASSERT_TRUE(color != nil && color == color_named(name));
+        for (NSString *other in names) {
+            if (other == name || colors_differ(color, color_named(other))) continue;
+            fprintf(stderr, "  %s is %s\n", name.UTF8String, other.UTF8String);
+            alike++;
+        }
+    }
+    ASSERT_EQ(alike, 0);
     NSColor *now = [NSColor.systemRedColor colorUsingColorSpace:space];
     ASSERT_DOUBLE_EQ(now.greenComponent, NSColor.systemRedColor.greenComponent, 1e-9);
     ASSERT_TRUE(colors_differ(NSColor.systemRedColor, now));

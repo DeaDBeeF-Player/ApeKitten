@@ -86,7 +86,8 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 
 - (NSColor *)_explicitTextColor {
     NSColor *color = self.textColor;
-    return color == NSColor.labelColor || color == NSColor.controlTextColor || color == NSColor.textColor ? nil : color;
+    return color == NSColor.labelColor || color == NSColor.controlTextColor || color == NSColor.textColor ||
+           color == NSColor.headerTextColor ? nil : color;
 }
 
 /* The colour of the text which the toolkit's widget shows: none (the theme's) for the default colours and, on an

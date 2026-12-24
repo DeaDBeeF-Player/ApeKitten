@@ -208,27 +208,27 @@ NSImage *_CRColorPattern(NSColor *color) {
 + (NSColor *)controlBackgroundColor { CR_DYN(_cr_rgb(theme->viewBackground)); }
 + (NSColor *)windowBackgroundColor { CR_DYN(_cr_rgb(theme->windowBackground)); }
 + (NSColor *)selectedContentBackgroundColor { CR_DYN(_cr_rgb(theme->accentBackground)); }
-+ (NSColor *)alternateSelectedControlColor { return [self selectedContentBackgroundColor]; }
++ (NSColor *)alternateSelectedControlColor { CR_DYN(_cr_rgb(theme->accentBackground)); }
 + (NSColor *)selectedControlColor { CR_DYN(_cr_mix(theme->viewBackground, theme->accentBackground, 0.35)); }
-+ (NSColor *)selectedTextBackgroundColor { return [self selectedControlColor]; }
++ (NSColor *)selectedTextBackgroundColor { CR_DYN(_cr_mix(theme->viewBackground, theme->accentBackground, 0.35)); }
 /* (measured in AppKit: the text keeps its colour in a selection, in a window which is active or not; the grey of an
    inactive window is 14 % (light) to 18 % (dark) of the text colour on the background) */
-+ (NSColor *)selectedTextColor { return [self labelColor]; }
++ (NSColor *)selectedTextColor { CR_DYN(_cr_rgb(theme->viewForeground)); }
 + (NSColor *)unemphasizedSelectedTextBackgroundColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.16)); }
-+ (NSColor *)unemphasizedSelectedTextColor { return [self labelColor]; }
++ (NSColor *)unemphasizedSelectedTextColor { CR_DYN(_cr_rgb(theme->viewForeground)); }
 + (NSColor *)separatorColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.16)); }
 + (NSColor *)controlTextColor { CR_DYN(_cr_rgb(theme->viewForeground)); }
 + (NSColor *)alternateSelectedControlTextColor { CR_DYN(_cr_rgb(theme->accentForeground)); }
 + (NSColor *)gridColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.10)); }
 + (NSColor *)headerColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.34)); }
-+ (NSColor *)headerTextColor { return [self labelColor]; }
++ (NSColor *)headerTextColor { CR_DYN(_cr_rgb(theme->viewForeground)); }
 + (NSColor *)controlColor { CR_DYN(_cr_mix(theme->windowBackground, theme->windowForeground, 0.06)); }
 + (NSColor *)controlShadowColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.40)); }
 + (NSColor *)unemphasizedSelectedContentBackgroundColor {
     CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.22));
 }
-+ (NSColor *)secondarySelectedControlColor { return [self unemphasizedSelectedContentBackgroundColor]; }
-+ (NSColor *)placeholderTextColor { return [self tertiaryLabelColor]; }
++ (NSColor *)secondarySelectedControlColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.22)); }
++ (NSColor *)placeholderTextColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.45)); }
 + (NSColor *)underPageBackgroundColor { CR_DYN(_cr_mix(theme->windowBackground, theme->windowForeground, 0.08)); }
 + (NSColor *)systemGrayColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.50)); }
 
@@ -264,7 +264,7 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
         }
     }
 }
-+ (NSColor *)controlAccentColor { return [self selectedContentBackgroundColor]; }
++ (NSColor *)controlAccentColor { CR_DYN(_cr_rgb(theme->accentBackground)); }
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
     if (_kind == _CRColorPatternImage) return (NSColor *_Nonnull)nil;
@@ -287,8 +287,8 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 }
 
 /* As in AppKit, which keeps the components as floats: equal when they are the same floats, in a colour of the same
-   kind (a grey is not equal to the same grey in RGB); a semantic colour is equal to itself only. Not as in AppKit: the
-   semantic colours which are one object here (labelColor and selectedTextColor, for example) are equal. */
+   kind (a grey is not equal to the same grey in RGB); a semantic colour is equal to itself only, not to another one
+   which looks the same. */
 - (BOOL)isEqual:(id)object {
     if (object == self) return YES;
     if (![object isKindOfClass:[NSColor class]]) return NO;
