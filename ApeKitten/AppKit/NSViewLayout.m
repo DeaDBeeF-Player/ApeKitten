@@ -770,6 +770,55 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, doubl
     _cr_ctx_free(&ctx);
 }
 
+/* --- Views which override -setFrame: ---
+   AppKit's layout gives every view its frame with -setFrame:, when it is another one than the view has. Here that is
+   done for a view whose class overrides the method; for the others the frame is just stored. */
+
+/* (-class: observing a key of the view gives it a class of its own, which is not the program's) */
+static BOOL _cr_overrides_set_frame(NSView *view) {
+    return class_getMethodImplementation([view class], @selector(setFrame:)) !=
+           class_getMethodImplementation([NSView class], @selector(setFrame:));
+}
+
+/* Something asked for a layout while an override of -setFrame: was running (_CRViewLayoutAsked) */
+static BOOL g_askedInSetFrame;
+
+void _CRViewLayoutAsked(void) { g_askedInSetFrame = YES; }
+
+/* Before the widget has its place, so the frame is ahead of it. The override may leave the view another frame. What it
+   does to other views, such as a new frame for a subview, asks for a layout inside of this one, which a toolkit may
+   lose: it is asked for once more afterwards. (Not when the view has the frame it had: an override which always changes
+   the frame would never come to rest.) */
+static void _cr_give_frame(NSView *view, NSRect frame) {
+    NSRect old = view->_frame;
+    if (NSEqualRects(frame, old)) return;
+    BOOL askedBefore = g_askedInSetFrame;
+    g_askedInSetFrame = NO;
+    view->_sizeAheadOfPeer = YES;
+    view->_originAheadOfPeer = YES;
+    view->_frameFromLayout = YES;
+    [view setFrame:frame];
+    view->_frameFromLayout = NO;
+    if (g_askedInSetFrame && !NSEqualRects(view->_frame, old)) {
+        __weak NSView *asking = view;
+        dispatch_async(dispatch_get_main_queue(), ^{ [asking _invalidateAutoLayout]; });
+    }
+    g_askedInSetFrame = askedBefore;
+}
+
+/* Gives the view its frame and then its widget the place of the frame which the view has now. The frame is in the
+   coordinates of the superview, `height` high; -1: in those of the widgets, from the top. */
+static void _cr_give_frame_and_place(NSView *view, NSRect frame, CGFloat height) {
+    _cr_give_frame(view, frame);
+    NSRect now = view->_frame;
+    CGFloat y = height < 0.0 ? now.origin.y : height - NSMaxY(now);
+    CRViewPeer peer = [view _peer];
+    if (!peer) return;
+    view->_sizeAheadOfPeer = NO;
+    view->_originAheadOfPeer = NO;
+    _crb_view_place(peer, (int)now.origin.x, (int)y, MAX((int)now.size.width, 1), MAX((int)now.size.height, 1));
+}
+
 /* As in AppKit a hidden view has the frame which its constraints or its mask give it, and so have the views in it. Their
    widgets are left alone: the toolkit places none which does not show. */
 static void _cr_al_note_hidden_frame(NSView *view, NSView *parent) {
@@ -777,9 +826,14 @@ static void _cr_al_note_hidden_frame(NSView *view, NSView *parent) {
     NSRect old = view->_frame;
     int y = view->_solvedY;
     if (!parent.isFlipped) y = (int)parent->_frame.size.height - view->_solvedY - view->_solvedH;
-    view->_frame = NSMakeRect((CGFloat)view->_solvedX, (CGFloat)y, (CGFloat)view->_solvedW, (CGFloat)view->_solvedH);
+    NSRect frame = NSMakeRect((CGFloat)view->_solvedX, (CGFloat)y, (CGFloat)view->_solvedW, (CGFloat)view->_solvedH);
+    if (_cr_overrides_set_frame(view)) {
+        _cr_give_frame(view, frame);
+    } else {
+        view->_frame = frame;
+        [view _postFrameChangeFrom:old];
+    }
     view->_sizeAheadOfPeer = YES;
-    [view _postFrameChangeFrom:old];
     CRViewPeer peer = [view _peer];
     if (!_crb_view_hosts_subviews(peer) || _crb_view_has_custom_layout(peer)) return;
     for (NSView *sub in [view->_subviews copy]) {
@@ -795,7 +849,11 @@ static void _cr_al_allocate_solved_children(NSView *parent) {
             _cr_al_note_hidden_frame(sub, parent);
             continue;
         }
-        if (sub->_hasSolvedLayout) {
+        if (sub->_hasSolvedLayout && _cr_overrides_set_frame(sub)) {
+            CGFloat height = flipped ? -1.0 : parent->_frame.size.height;
+            CGFloat y = flipped ? sub->_solvedY : height - sub->_solvedY - sub->_solvedH;
+            _cr_give_frame_and_place(sub, NSMakeRect(sub->_solvedX, y, sub->_solvedW, sub->_solvedH), height);
+        } else if (sub->_hasSolvedLayout) {
             NSRect old = sub->_frame;
             [sub _placeInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
             /* the widget is placed from the top left; the frame is in the superview's coordinates */
@@ -1236,6 +1294,7 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
 - (void)_invalidateAutoLayout {
     CRViewPeer w = [self _peer];
     if (!w) return;
+    _CRViewLayoutAsked();
     /* Walk up to the enclosing Auto Layout root so its measure & allocation re-run. */
     CRViewPeer cur = w;
     while (cur) {
@@ -1288,6 +1347,16 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
 - (int)_maxRequestedWidth { return _maxRequestedWidth; }
 
 - (void)_noteAllocatedWidth:(int)w height:(int)h {
+    if (_cr_overrides_set_frame(self)) {
+        NSRect frame = _frame;
+        if ([_superview isKindOfClass:[NSTabView class]]) frame.origin = [(NSTabView *)_superview contentRect].origin;
+        /* (a widget has at least one pixel, also when the override keeps the view without a size) */
+        if (MAX((int)frame.size.width, 1) != w) frame.size.width = w;
+        if (MAX((int)frame.size.height, 1) != h) frame.size.height = h;
+        _cr_give_frame(self, frame);
+        _sizeAheadOfPeer = NO;
+        return;
+    }
     /* a page of a tab view is placed by the toolkit's own tab widget: it is where the tab view says its content is */
     if ([_superview isKindOfClass:[NSTabView class]]) _frame.origin = [(NSTabView *)_superview contentRect].origin;
     _sizeAheadOfPeer = NO;
@@ -1313,6 +1382,10 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
 }
 
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
+    if (_cr_overrides_set_frame(self)) {
+        _cr_give_frame_and_place(self, NSMakeRect(x, y, MAX(w, 1), MAX(h, 1)), -1.0);
+        return;
+    }
     NSRect old = _frame;
     [self _placeInParentX:x y:y width:w height:h];
     [self _postFrameChangeFrom:old];
@@ -1365,10 +1438,13 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
         NSRect old = sub->_frame;
         sub->_designFrame = frame;
         /* the frame: the design frame with its share of what the layout gives this view beyond its design size */
-        sub->_frame = [sub _designFrameAutoresizedFrom:size to:_frame.size];
+        NSRect now = [sub _designFrameAutoresizedFrom:size to:_frame.size];
+        BOOL told = _cr_overrides_set_frame(sub);
+        if (told) _cr_give_frame(sub, now);
+        else sub->_frame = now;
         sub->_sizeAheadOfPeer = YES;
         [sub _autoresizeSubviewsFromSize:subOld];
-        [sub _postFrameChangeFrom:old];
+        if (!told) [sub _postFrameChangeFrom:old];
     }
 }
 

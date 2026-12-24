@@ -907,8 +907,10 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 - (void)setFrame:(NSRect)frame {
     NSRect old = _frame;
     _framePostsHeld++;
-    if (!NSEqualPoints(frame.origin, _frame.origin)) [self setFrameOrigin:frame.origin];
-    if (!NSEqualSizes(frame.size, _frame.size)) [self setFrameSize:frame.size];
+    /* (AppKit calls both for every frame; here a frame which the program sets asks for a layout, one from the layout
+       does not) */
+    if (_frameFromLayout || !NSEqualPoints(frame.origin, _frame.origin)) [self setFrameOrigin:frame.origin];
+    if (_frameFromLayout || !NSEqualSizes(frame.size, _frame.size)) [self setFrameSize:frame.size];
     _framePostsHeld--;
     [self _postFrameChangeFrom:old];
 }
@@ -950,6 +952,11 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 /* The one of the two which is not set stays as the program asked for it: _frame is what the layout made of it */
 - (void)setFrameSize:(NSSize)newSize {
     NSRect old = _frame;
+    if (_frameFromLayout) {
+        _frame.size = newSize;
+        [self _postFrameChangeFrom:old];
+        return;
+    }
     NSSize oldSize = _designFrame.size;
     NSRect design = [self _designFrameForFrame:NSMakeRect(_frame.origin.x, _frame.origin.y, newSize.width, newSize.height)];
     _frame.size = newSize;
@@ -964,6 +971,11 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 }
 - (void)setFrameOrigin:(NSPoint)newOrigin {
     NSRect old = _frame;
+    if (_frameFromLayout) {
+        _frame.origin = newOrigin;
+        [self _postFrameChangeFrom:old];
+        return;
+    }
     NSRect design = [self _designFrameForFrame:NSMakeRect(newOrigin.x, newOrigin.y, _frame.size.width, _frame.size.height)];
     _frame.origin = newOrigin;
     _designFrame.origin = design.origin;
@@ -989,6 +1001,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     CRViewPeer parent = _superview ? _superview->_peer : NULL;
     if (!_crb_view_hosts_subviews(parent)) return;
     _crb_view_queue_place(parent);
+    _CRViewLayoutAsked();
     /* below the root of a layout the places come from the root's solution, so that is made again too */
     CRViewPeer outer = _crb_view_parent(parent);
     if (outer && _crb_view_hosts_subviews(outer) && !_crb_view_has_custom_layout(outer)) {

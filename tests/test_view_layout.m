@@ -684,6 +684,209 @@ static NSWindow *resizable_window(CGFloat w, CGFloat h) {
     return window;
 }
 
+/* Overrides -setFrame:, and notes what it is told */
+@interface CRFrameToldView : NSView {
+@public
+    int frames, sizes, origins, wrong; /* wrong: calls after which the bounds or the place were not those of the frame */
+    NSRect last;
+    CGFloat narrower;       /* what the override takes off the width */
+    BOOL refuses;           /* it does not call super */
+    NSView *filling;        /* a subview which it gives its bounds */
+    NSMutableString *order; /* the names of the views told */
+    NSString *name;
+}
+@end
+@implementation CRFrameToldView
+- (void)setFrame:(NSRect)frame {
+    frames++;
+    last = frame;
+    [order appendString:name];
+    if (refuses) return;
+    frame.size.width -= narrower;
+    [super setFrame:frame];
+    filling.frame = self.bounds;
+    if (!NSEqualRects(self.frame, frame) || !NSEqualSizes(self.bounds.size, frame.size)) wrong++;
+}
+- (void)setFrameSize:(NSSize)size {
+    sizes++;
+    [super setFrameSize:size];
+}
+- (void)setFrameOrigin:(NSPoint)origin {
+    origins++;
+    [super setFrameOrigin:origin];
+}
+@end
+
+static CRFrameToldView *told_view(NSString *name, NSMutableString *order) {
+    CRFrameToldView *view = [[CRFrameToldView alloc] initWithFrame:NSZeroRect];
+    view->name = name;
+    view->order = order;
+    view->frames = view->sizes = view->origins = 0;
+    return view;
+}
+
+/* The view 10 from the left, the right and the top of its superview, `height` high; returns the first of these */
+static NSLayoutConstraint *place_across(NSView *view, CGFloat height) {
+    NSView *superview = view.superview;
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    NSLayoutConstraint *left = [view.leadingAnchor constraintEqualToAnchor:superview.leadingAnchor constant:10];
+    [NSLayoutConstraint activateConstraints:@[
+        left,
+        [view.trailingAnchor constraintEqualToAnchor:superview.trailingAnchor constant:-10],
+        [view.topAnchor constraintEqualToAnchor:superview.topAnchor constant:10],
+        [view.heightAnchor constraintEqualToConstant:height],
+    ]];
+    return left;
+}
+
+/* As AppKit: the layout gives a view a new frame with -setFrame:, which calls both of the other methods, once and the
+   outer view first; not when the frame stays as it is, but also when the view is hidden */
+static void test_layout_calls_an_overridden_set_frame(void) {
+    NSWindow *window = resizable_window(300, 200);
+    NSMutableString *order = [NSMutableString string];
+    CRFrameToldView *outer = told_view(@"o", order), *inner = told_view(@"i", order);
+    [window.contentView addSubview:outer];
+    [outer addSubview:inner];
+    NSLayoutConstraint *left = place_across(outer, 100);
+    place_across(inner, 50);
+    CRFramePostCounter *counter = [[CRFramePostCounter alloc] init];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(outer->frames >= 1 && inner->frames >= 1);
+    ASSERT_FRAME(outer, 10, 90, 280, 100);
+    ASSERT_FRAME(inner, 10, 40, 260, 50);
+    ASSERT_TRUE(NSEqualRects(outer->last, outer.frame) && NSEqualRects(inner->last, inner.frame));
+
+    [NSNotificationCenter.defaultCenter addObserver:counter selector:@selector(changed:)
+                                               name:NSViewFrameDidChangeNotification object:outer];
+    outer->frames = inner->frames = outer->sizes = outer->origins = 0;
+    [order setString:@""];
+    left.constant = 30;
+    pump();
+    ASSERT_FRAME(outer, 30, 90, 260, 100);
+    ASSERT_FRAME(inner, 10, 40, 240, 50);
+    ASSERT_EQ(outer->frames, 1);
+    ASSERT_EQ(outer->sizes, 1);
+    ASSERT_EQ(outer->origins, 1);
+    ASSERT_EQ(inner->frames, 1);
+    ASSERT_EQ(counter->posts, 1);
+    ASSERT_TRUE([order isEqualToString:@"oi"]);
+
+    outer.needsLayout = YES;
+    window.contentView.needsLayout = YES;
+    pump();
+    ASSERT_EQ(outer->frames + inner->frames, 2);
+
+    outer.hidden = YES;
+    left.constant = 20;
+    pump();
+    ASSERT_FRAME(outer, 20, 90, 270, 100);
+    ASSERT_EQ(outer->frames, 2);
+    ASSERT_EQ(inner->frames, 2);
+    outer.hidden = NO;
+    [window setContentSize:NSMakeSize(400, 220)];
+    pump();
+    ASSERT_FRAME(outer, 20, 110, 370, 100);
+    ASSERT_TRUE(outer->frames >= 3 && NSEqualRects(outer->last, outer.frame));
+    ASSERT_TRUE(inner->frames >= 3 && NSEqualRects(inner->last, inner.frame));
+    ASSERT_EQ(outer->wrong + inner->wrong, 0);
+    [NSNotificationCenter.defaultCenter removeObserver:counter];
+    [window close];
+}
+
+/* The same for a view which its mask places, when the window or the program resizes its superview, and in a split view */
+static void test_masks_and_split_views_call_an_overridden_set_frame(void) {
+    NSWindow *window = resizable_window(300, 200);
+    CRFrameToldView *wide = told_view(@"", nil), *left = told_view(@"", nil), *inside = told_view(@"", nil);
+    wide.frame = NSMakeRect(10, 10, 100, 50);
+    wide.autoresizingMask = NSViewWidthSizable;
+    left.frame = NSMakeRect(10, 100, 100, 50);
+    inside.frame = NSMakeRect(0, 0, 100, 50);
+    inside.autoresizingMask = NSViewWidthSizable;
+    [wide addSubview:inside];
+    [window.contentView addSubview:wide];
+    [window.contentView addSubview:left];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    wide->frames = left->frames = inside->frames = 0;
+    [window setContentSize:NSMakeSize(400, 200)];
+    pump();
+    ASSERT_FRAME(wide, 10, 10, 200, 50);
+    ASSERT_FRAME(inside, 0, 0, 200, 50);
+    ASSERT_TRUE(wide->frames >= 1 && NSEqualRects(wide->last, wide.frame));
+    ASSERT_TRUE(inside->frames >= 1 && NSEqualRects(inside->last, inside.frame));
+    ASSERT_EQ(left->frames, 0);
+
+    /* by the program, at once: the layout has nothing to add */
+    wide->frames = inside->frames = 0;
+    wide.frame = NSMakeRect(20, 10, 150, 50);
+    ASSERT_EQ(inside->frames, 1);
+    ASSERT_FRAME(inside, 0, 0, 150, 50);
+    pump();
+    ASSERT_EQ(wide->frames, 1);
+    ASSERT_EQ(inside->frames, 1);
+    ASSERT_FRAME(wide, 20, 10, 150, 50);
+    ASSERT_FRAME(inside, 0, 0, 150, 50);
+    ASSERT_EQ(wide->wrong + left->wrong + inside->wrong, 0);
+    [window close];
+
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    split.vertical = YES;
+    split.dividerStyle = NSSplitViewDividerStyleThin;
+    CRFrameToldView *one = told_view(@"", nil), *two = told_view(@"", nil);
+    [split addSubview:one];
+    [split addSubview:two];
+    window = show(split, 300, 200);
+    one->frames = two->frames = 0;
+    [split setPosition:80 ofDividerAtIndex:0];
+    pump();
+    ASSERT_FRAME(one, 0, 0, 80, 200);
+    ASSERT_FRAME(two, 81, 0, 219, 200);
+    ASSERT_EQ(one->frames, 1);
+    ASSERT_EQ(two->frames, 1);
+    [window close];
+}
+
+/* What the override does counts: another frame than the one from the layout, none, or a frame for a subview */
+static void test_layout_keeps_what_an_overridden_set_frame_does(void) {
+    NSWindow *window = resizable_window(300, 200);
+    CRFrameToldView *narrow = told_view(@"", nil), *still = told_view(@"", nil), *around = told_view(@"", nil);
+    narrow->narrower = 20;
+    still->refuses = YES;
+    NSView *filling = plain(5, 5);
+    [around addSubview:filling];
+    around->filling = filling;
+    for (NSView *view in @[ narrow, still, around ]) [window.contentView addSubview:view];
+    place_across(narrow, 20);
+    place_across(still, 30);
+    NSLayoutConstraint *left = place_across(around, 40);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_FRAME(narrow, 10, 170, 260, 20);
+    NSRect real = [narrow convertRect:narrow.bounds toView:nil];
+    ASSERT_DOUBLE_EQ(real.origin.x, 10, 1.0);
+    ASSERT_DOUBLE_EQ(real.origin.y, 170, 1.0);
+    ASSERT_DOUBLE_EQ(real.size.width, 260, 1.0);
+    ASSERT_TRUE(NSEqualRects(still.frame, NSZeroRect));
+    ASSERT_FRAME(filling, 0, 0, 280, 40);
+    left.constant = 50;
+    pump();
+    ASSERT_FRAME(around, 50, 150, 240, 40);
+    ASSERT_FRAME(filling, 0, 0, 240, 40);
+    real = [filling convertRect:filling.bounds toView:nil];
+    ASSERT_DOUBLE_EQ(real.origin.x, 50, 1.0);
+    ASSERT_DOUBLE_EQ(real.size.width, 240, 1.0);
+    /* (the frame of the layout stays the one asked for) */
+    int before = narrow->frames;
+    pump();
+    ASSERT_EQ(narrow->frames, before);
+    [window setContentSize:NSMakeSize(400, 200)];
+    pump();
+    ASSERT_FRAME(narrow, 10, 170, 360, 20);
+    ASSERT_FRAME(filling, 0, 0, 340, 40);
+    [window close];
+}
+
 /* The bounds follow a new frame size at once */
 static void test_bounds_follow_the_frame_at_once(void) {
     NSWindow *window = resizable_window(300, 200);
@@ -2989,6 +3192,9 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_hidden_view_of_an_item_keeps_its_room);
     RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_set_frame_goes_through_size_and_origin);
+    RUN_TEST(test_layout_calls_an_overridden_set_frame);
+    RUN_TEST(test_masks_and_split_views_call_an_overridden_set_frame);
+    RUN_TEST(test_layout_keeps_what_an_overridden_set_frame_does);
     RUN_TEST(test_bounds_follow_the_frame_at_once);
     RUN_TEST(test_autoresizing_applies_once_to_a_set_frame);
     RUN_TEST(test_masks_share_the_change_in_proportion);

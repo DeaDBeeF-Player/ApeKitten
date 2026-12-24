@@ -82,6 +82,9 @@ typedef enum {
     BOOL _sizeAheadOfPeer;
     /* The same for its origin, and for a view which has just been added: the widget was not placed there yet */
     BOOL _originAheadOfPeer;
+    /* The layout is giving the view its frame with -setFrame:, which a subclass overrides: NSView's own methods then only
+       store it. It is not what the program asked for, and asks for no new layout. */
+    BOOL _frameFromLayout;
     /* setFrame: posts the frame's notification once, not the -setFrameOrigin: and -setFrameSize: it calls */
     int _framePostsHeld;
     /* What the widget of a hidden view asks for: a widget which does not show is measured as nothing, so this is noted
@@ -130,7 +133,8 @@ typedef enum {
 - (int)_maxRequestedWidth;
 /* Places this view in its parent (top left origin, in pixels) and allocates its widget */
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
-/* The same without the notification, for a caller which still adjusts the frame */
+/* The same without the notification and without a call of -setFrame: where a subclass overrides it, for a caller which
+   still adjusts the frame */
 - (void)_placeInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 /* Allocates the subviews now, from the size the view has: for a view which adds subviews between two layout passes of
    the toolkit (the rows of a table), so that they do not wait for a pass which the toolkit may not make */
@@ -179,6 +183,9 @@ typedef enum {
 
 /* The frame of a view with this autoresizing mask when its superview's size changes (NSViewLayout.m) */
 extern NSRect _CRFrameAutoresized(NSRect frame, NSUInteger mask, NSSize from, NSSize to);
+
+/* A layout was asked for: noted in case this happens inside of one, in an override of -setFrame: (NSViewLayout.m) */
+extern void _CRViewLayoutAsked(void);
 
 /* Takes the constraints which refer to a view out of `container` and its ancestors (the view is leaving them) */
 extern void _CRViewRemoveConstraintsToView(NSView *container, NSView *view);
