@@ -294,6 +294,26 @@ static void test_keys_go_to_the_window_they_are_sent_to(void) {
     done(f);
 }
 
+#if CR_GTK == 3
+/* A window which had the keys and was hidden is not the key window, whether the focus was seen to leave it or not (a
+   later one is found then, also when it was made after the hidden one) */
+static void test_a_hidden_window_is_not_the_key_window(void) {
+    PNFixture f = fixture();
+    show_main(f);
+    BOOL shownIsKey = f.main.isKeyWindow;
+    [f.main orderOut:nil];
+    BOOL hiddenIsKey = f.main.isKeyWindow;
+    [f.panel makeKeyAndOrderFront:nil];
+    pump(20);
+    _cr_gtk_test_window_focus_change([f.panel _gtkWindowWidget], TRUE);
+    BOOL panelIsKey = NSApp.keyWindow == f.panel;
+    done(f);
+    ASSERT_TRUE(shownIsKey);
+    ASSERT_TRUE(!hiddenIsKey);
+    ASSERT_TRUE(panelIsKey);
+}
+#endif
+
 /* --- Escape --- */
 
 /* Escape goes to the window it is sent to: the main window's view, or the panel's own view, which has it first */
@@ -599,6 +619,9 @@ void run_panels_tests(void) {
     RUN_TEST(test_a_window_which_cannot_become_key_is_shown_without_the_keys);
     RUN_TEST(test_a_window_which_cannot_be_main_does_not_carry_the_menu_bar);
     RUN_TEST(test_keys_go_to_the_window_they_are_sent_to);
+#if CR_GTK == 3
+    RUN_TEST(test_a_hidden_window_is_not_the_key_window);
+#endif
     RUN_TEST(test_escape_goes_to_the_window_it_is_sent_to_and_the_view_has_it_first);
     RUN_TEST(test_escape_with_no_view_using_it_goes_to_the_controller_of_the_panel);
     RUN_TEST(test_escape_in_the_main_window_closes_a_panel_which_is_not_key);

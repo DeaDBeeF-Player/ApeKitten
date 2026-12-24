@@ -1095,7 +1095,8 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)mask { return _CRNextEventMatchingMask(mask); }
 
 - (BOOL)isKeyWindow {
-    return (_peer && _crb_window_is_active(_peer)) ? YES : NO;
+    /* (a window which was hidden is not the key one, also before the toolkit hears that it has lost the focus) */
+    return (_peer && _crb_window_is_visible(_peer) && _crb_window_is_active(_peer)) ? YES : NO;
 }
 
 - (BOOL)isMainWindow {
