@@ -168,12 +168,18 @@ static void _cr_menu_ask_delegate(NSMenu *menu) {
     }
 }
 
+static int g_openMenus; /* with the submenus */
+
+BOOL _CRMenuIsOpen(void) { return g_openMenus > 0; }
+
 void _CRMenuWillOpen(NSMenu *menu) {
+    if (g_openMenus++ == 0) _CRTimersTrackingBegan();
     id<NSMenuDelegate> delegate = menu.delegate;
     if (delegate && [delegate respondsToSelector:@selector(menuWillOpen:)]) [delegate menuWillOpen:menu];
 }
 
 void _CRMenuDidClose(NSMenu *menu) {
+    if (g_openMenus > 0) g_openMenus--;
     id<NSMenuDelegate> delegate = menu.delegate;
     if (delegate && [delegate respondsToSelector:@selector(menuDidClose:)]) [delegate menuDidClose:menu];
 }

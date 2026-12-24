@@ -54,6 +54,37 @@
    to the views, and the loop runs the event loop until a matching event shows up. */
 static NSMutableArray<NSEvent *> *g_trackingQueue;
 static int g_trackingDepth;
+static BOOL g_trackingLoopRuns;   /* the program asked for an event since the press */
+static BOOL g_pressIsTracked;     /* the last press of the left button was on something which AppKit tracks */
+
+BOOL _CRMouseIsTracked(void) {
+    return g_trackingLoopRuns || (g_pressIsTracked && (_CRPressedButtonsMask & 1)) || _CRMenuIsOpen();
+}
+
+__attribute__((constructor)) static void _cr_install_tracking_hook(void) {
+    _CRMouseIsTrackedHook = _CRMouseIsTracked;
+}
+
+/* Whether AppKit follows the mouse in a loop of its own, from the press on this view until the button is up. (Other views
+   get mouseDragged: and mouseUp: from the ordinary loop.) */
+static BOOL _cr_press_is_tracked(NSView *view) {
+    if ([view isKindOfClass:[NSControl class]] && ![(NSControl *)view isEnabled]) return NO;
+    if ([view isKindOfClass:[NSTextField class]]) {
+        NSTextField *field = (NSTextField *)view;
+        return field.isEditable || field.isSelectable;
+    }
+    static Class tracking[7];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class classes[] = { [NSButton class], [NSSlider class], [NSSegmentedControl class], [NSTableView class],
+                            [NSTableHeaderView class], [NSSplitView class], [NSTextView class] };
+        for (int i = 0; i < 7; i++) tracking[i] = classes[i];
+    });
+    for (int i = 0; i < 7; i++) {
+        if ([view isKindOfClass:tracking[i]]) return YES;
+    }
+    return NO;
+}
 
 static BOOL _cr_queue_if_tracking(NSEvent *ev) {
     if (g_trackingDepth <= 0) return NO;
@@ -67,6 +98,7 @@ static BOOL _cr_queue_if_tracking(NSEvent *ev) {
 static void _cr_tracking_begin(void) { g_trackingDepth++; }
 static void _cr_tracking_end(void) {
     if (--g_trackingDepth == 0) {
+        g_trackingLoopRuns = NO;
         [g_trackingQueue removeAllObjects]; /* what the loop did not ask for is dropped, like AppKit's */
     }
 }
@@ -74,6 +106,10 @@ static void _cr_tracking_end(void) {
 NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
     BOOL ownScope = g_trackingDepth == 0; /* called outside of a mouse down: queue events for this call only */
     if (ownScope) _cr_tracking_begin();
+    if (!g_trackingLoopRuns) {
+        g_trackingLoopRuns = YES;
+        _CRTimersTrackingBegan();
+    }
     NSEvent *found = nil;
     if (getenv("APEKITTEN_DEBUG_EVENTS")) {
         fprintf(stderr, "[events] nextEventMatchingMask:0x%lx waiting (depth %d, queued %lu)\n",
@@ -191,6 +227,8 @@ BOOL _CRViewMouseDown(NSView *view, unsigned btn, int nPress, NSEventModifierFla
         [view rightMouseDown:ev];
     } else if (btn == CRButtonPrimary) {
         ev.type = NSEventTypeLeftMouseDown;
+        g_pressIsTracked = _cr_press_is_tracked(view);
+        if (g_pressIsTracked) _CRTimersTrackingBegan();
         _cr_tracking_begin();
         [view mouseDown:ev];
         _cr_tracking_end();

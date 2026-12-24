@@ -30,7 +30,8 @@ NS_SWIFT_NAME(Timer)
                                       block:(void (^)(NSTimer *timer))block;
 /* These do not fire before they are added to the run loop (-[NSRunLoop addTimer:forMode:]); the interval counts from
    here, so one which is added too late for its first time fires at once. One which is added only for AppKit's
-   NSModalPanelRunLoopMode fires only in a modal session. */
+   NSModalPanelRunLoopMode fires only in a modal session, one only for NSEventTrackingRunLoopMode only while the mouse
+   is tracked. */
 + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti
                             target:(id)aTarget
                           selector:(SEL)aSelector

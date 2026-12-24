@@ -182,8 +182,9 @@
     void (^_block)(NSTimer *);
     BOOL _repeats;
     BOOL _valid;
-    BOOL _firesOutside;  /* of modal sessions: added for any mode but the modal panel mode */
-    BOOL _firesInModal;  /* added for any mode but the default one */
+    BOOL _firesOutside;  /* of modal sessions: added for the default mode or the common modes */
+    BOOL _firesInModal;  /* added for the modal panel mode or the common modes */
+    BOOL _firesTracking; /* added for the event tracking mode */
     BOOL _scheduled;     /* added to the run loop: the timer has a reference to itself */
     BOOL _held;          /* due, but not in this mode: it is in g_heldTimers and fires when the mode changes */
     BOOL _setToThePast;  /* its date had passed when it was set: the next one counts from the call */
@@ -197,9 +198,12 @@
 /* The run loop modes, as far as timers see them: a modal session (-runModalForWindow:, -[NSAlert runModal],
    -[NSSavePanel runModal]: AppKit's modal panel mode), or none. A timer of the default mode (scheduledTimer...) does not
    fire in a session, one which was added for NSModalPanelRunLoopMode only does not fire outside of one; the common modes
-   are both. A timer which comes due in the wrong mode is held, and fires once when the mode changes, as in AppKit.
+   are both. One which was added for NSEventTrackingRunLoopMode only fires while the mouse is tracked, in a session and
+   outside of one (the others go on meanwhile; in AppKit those of the default mode wait then too). A timer which comes due
+   in the wrong mode is held, and fires once when the mode changes, as in AppKit.
    Timers fire on the main thread and sessions run there; the lock is for a timer which another thread invalidates. */
 static int g_modalDepth;
+BOOL (*_CRMouseIsTrackedHook)(void); /* AppKit's answer whether the mouse is tracked now */
 static pthread_mutex_t g_heldTimersLock = PTHREAD_MUTEX_INITIALIZER;
 static NSMutableArray<NSTimer *> *g_heldTimers;
 
@@ -210,6 +214,7 @@ static NSMutableArray<NSTimer *> *g_heldTimers;
 static void _cr_timer_start(NSTimer *timer);
 
 static BOOL _cr_timer_fires_now(NSTimer *timer) {
+    if (timer->_firesTracking && _CRMouseIsTrackedHook && _CRMouseIsTrackedHook()) return YES;
     return g_modalDepth > 0 ? timer->_firesInModal : timer->_firesOutside;
 }
 
@@ -251,6 +256,11 @@ void _CRTimersEnterModalMode(void) {
 
 void _CRTimersLeaveModalMode(void) {
     if (g_modalDepth > 0 && --g_modalDepth == 0) _cr_timers_mode_changed();
+}
+
+/* (nothing is to be done at the end: the timers ask the hook when they come due) */
+void _CRTimersTrackingBegan(void) {
+    _cr_timers_mode_changed();
 }
 
 /* Calls what the timer calls (which may invalidate the timer: the locals keep the target and the block) */
@@ -428,14 +438,16 @@ static void _cr_timer_init(NSTimer *timer, double unixTime, NSTimeInterval inter
     _cr_timer_start(self);
 }
 
-/* -[NSRunLoop addTimer:forMode:]. The first call starts the timer. (Modes besides the default one and the modal panel mode,
-   the event tracking mode for one, count as the common modes.) */
+/* -[NSRunLoop addTimer:forMode:]. The first call starts the timer. (Modes besides the default one, the modal panel mode and
+   the event tracking mode count as the common modes.) */
 - (void)_addToRunLoopMode:(NSString *)mode {
     if (!_valid) return;
     if (!mode || [mode isEqualToString:NSDefaultRunLoopMode]) {
         _firesOutside = YES;
     } else if ([mode isEqualToString:@"NSModalPanelRunLoopMode"]) { /* (AppKit's constant) */
         _firesInModal = YES;
+    } else if ([mode isEqualToString:@"NSEventTrackingRunLoopMode"]) { /* (AppKit's too) */
+        _firesTracking = YES;
     } else {
         _firesOutside = _firesInModal = YES;
     }

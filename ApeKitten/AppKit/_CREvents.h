@@ -41,6 +41,15 @@ extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
 /* -[NSWindow nextEventMatchingMask:] */
 extern NSEvent *_CRNextEventMatchingMask(NSEventMask mask);
 
+/* The mouse is tracked now, as AppKit does it in its event tracking mode: a loop of the program waits for events, the
+   left button is held on a control, a divider or a text, or a menu is open. Timers which were added for that mode only
+   fire then (Foundation, NSServices.m: they ask through the hook, and are told when it begins). */
+extern BOOL _CRMouseIsTracked(void);
+extern BOOL (*_CRMouseIsTrackedHook)(void);
+extern void _CRTimersTrackingBegan(void);
+/* A menu is open (NSMenu.m) */
+extern BOOL _CRMenuIsOpen(void);
+
 /* --- Input to views and windows ---
    The NSEvent builders and the dispatch bodies. A backend translates its events and calls these. Points are window
    coordinates, Y up (the content view's origin), buttons the CRButton numbers. Those which return YES say that a

@@ -9,6 +9,8 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#import "../ApeKitten/AppKit/_CREvents.h"
+#import "../ApeKitten/AppKit/_CRMenus.h"
 #import "../ApeKitten/AppKit/backend/_crb_alert.h"
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
@@ -1827,6 +1829,121 @@ static void test_modal_mode_timers_wait_for_a_session(void) {
     pump();
 }
 
+/* A view which follows the mouse in a loop of its own, or leaves it to mouseDragged: and mouseUp: */
+@interface CRTrackingLoopView : NSView {
+@public
+    BOOL loops;
+    int ups;
+}
+@end
+
+@implementation CRTrackingLoopView
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    while (loops) {
+        NSEvent *next = [self.window nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged];
+        if (next.type != NSEventTypeLeftMouseUp) continue;
+        ups++;
+        break;
+    }
+}
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+    ups++;
+}
+@end
+
+/* As in AppKit, a timer which was added only for the event tracking mode fires while the mouse is tracked, not before
+   or after, in a modal session neither: one which is overdue fires once when that begins */
+static void test_tracking_mode_timers_wait_for_the_mouse(void) {
+    NSWindow *window = new_window(200, 100);
+    CRTrackingLoopView *view = [[CRTrackingLoopView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    NSButton *button = [NSButton buttonWithTitle:@"b" target:nil action:nil];
+    button.frame = NSMakeRect(100, 0, 100, 40);
+    [window.contentView addSubview:view];
+    [window.contentView addSubview:button];
+    [window makeKeyAndOrderFront:nil];
+    CRTimerTestTarget *once = [[CRTimerTestTarget alloc] init], *repeating = [[CRTimerTestTarget alloc] init];
+    NSTimer *onceTimer = [NSTimer timerWithTimeInterval:0.02 target:once selector:@selector(tick:) userInfo:nil repeats:NO];
+    NSTimer *repeatingTimer = [NSTimer timerWithTimeInterval:0.02 target:repeating selector:@selector(tick:) userInfo:nil
+                                                     repeats:YES];
+    [[NSRunLoop currentRunLoop] addTimer:onceTimer forMode:NSEventTrackingRunLoopMode];
+    [[NSRunLoop currentRunLoop] addTimer:repeatingTimer forMode:NSEventTrackingRunLoopMode];
+    for (int i = 0; i < 3; i++) pump();
+    int idle = repeating->fired;
+    BOOL waits = onceTimer.valid;
+
+    /* a view which gets its events from the ordinary loop is not tracked */
+    NSPoint at = NSMakePoint(50, 50);
+    _CRViewMouseDown(view, CRButtonPrimary, 1, 0, at);
+    for (int i = 0; i < 3; i++) pump();
+    _CRViewMouseUp(view, CRButtonPrimary, 1, 0, at);
+    int pressed = repeating->fired;
+
+    /* its own loop is */
+    view->loops = YES;
+    after(0.3, ^{ _CRViewMouseUp(view, CRButtonPrimary, 1, 0, at); });
+    _CRViewMouseDown(view, CRButtonPrimary, 1, 0, at);
+    int inLoop = repeating->fired, onceInLoop = once->fired;
+    for (int i = 0; i < 3; i++) pump();
+    int afterLoop = repeating->fired;
+
+    __block int inSession = -1;
+    run_modal(window, ^{
+        inSession = repeating->fired;
+        [NSApp stopModal];
+    });
+
+    /* a button held is, one which is disabled is not */
+    NSPoint onButton = NSMakePoint(150, 20);
+    int before = repeating->fired;
+    button.enabled = NO;
+    _CRViewMouseDown(button, CRButtonPrimary, 1, 0, onButton);
+    for (int i = 0; i < 3; i++) pump();
+    _CRViewMouseUp(button, CRButtonPrimary, 1, 0, onButton);
+    int onDisabled = repeating->fired;
+    button.enabled = YES;
+    _CRViewMouseDown(button, CRButtonPrimary, 1, 0, onButton);
+    BOOL firesOnButton = pump_until(^BOOL { return repeating->fired > onDisabled + 1; });
+    _CRViewMouseUp(button, CRButtonPrimary, 1, 0, onButton);
+    int released = repeating->fired;
+    for (int i = 0; i < 3; i++) pump();
+    int afterButton = repeating->fired;
+
+    /* an open menu tracks the mouse as well (told as a backend does it) */
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"m"];
+    _CRMenuWillOpen(menu);
+    BOOL firesInMenu = pump_until(^BOOL { return repeating->fired > released + 1; });
+    _CRMenuDidClose(menu);
+    int closed = repeating->fired;
+    for (int i = 0; i < 3; i++) pump();
+    int afterMenu = repeating->fired;
+
+    /* added for the default mode too, it goes on at once */
+    [[NSRunLoop currentRunLoop] addTimer:repeatingTimer forMode:NSDefaultRunLoopMode];
+    BOOL goesOn = pump_until(^BOOL { return repeating->fired > afterMenu + 1; });
+    [repeatingTimer invalidate];
+    [onceTimer invalidate];
+    [window close];
+    pump();
+
+    ASSERT_EQ(idle, 0);
+    ASSERT_TRUE(waits);
+    ASSERT_EQ(pressed, 0);
+    ASSERT_EQ(view->ups, 2);
+    ASSERT_TRUE(inLoop > 1);
+    ASSERT_EQ(onceInLoop, 1);
+    ASSERT_EQ(once->fired, 1);
+    ASSERT_EQ(afterLoop, inLoop);
+    ASSERT_EQ(inSession, afterLoop);
+    ASSERT_EQ(onDisabled, before);
+    ASSERT_TRUE(firesOnButton);
+    ASSERT_EQ(afterButton, released);
+    ASSERT_TRUE(firesInMenu);
+    ASSERT_EQ(afterMenu, closed);
+    ASSERT_TRUE(goesOn);
+}
+
 /* As in AppKit, in a modal session a key equivalent of the main menu runs only an item which acts on the modal window
    (its target, or whoever answers it, is in that window) or whose target works when modal */
 static void test_menu_key_equivalents_in_a_modal_session(void) {
@@ -1950,6 +2067,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_timer_retains_its_target_while_valid);
     RUN_TEST(test_timer_fire_date_and_interval);
     RUN_TEST(test_modal_mode_timers_wait_for_a_session);
+    RUN_TEST(test_tracking_mode_timers_wait_for_the_mouse);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
     RUN_TEST(test_escape_in_an_alert);
     RUN_TEST(test_window_which_is_not_closable);
