@@ -568,22 +568,12 @@ static void test_table_selection_is_grey_without_focus(void) {
     [f.window close];
 }
 
-#ifndef _WIN32
-static int g_gtk_criticals;
-static void count_gtk_critical_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
-    (void)domain; (void)level; (void)data;
-    fprintf(stderr, "Gtk critical: %s\n", message);
-    g_gtk_criticals++;
-}
-#endif
-
 /* The content view of the window is moved into a new view first, and that view becomes the content view afterwards:
    the window does not take the table out of the new view again (GTK logged a gtk_box_remove critical), and the table is
    shown in it */
 static void test_content_view_moved_into_the_new_content_view(void) {
 #ifndef _WIN32
-    g_gtk_criticals = 0;
-    guint handler = g_log_set_handler("Gtk", G_LOG_LEVEL_CRITICAL, count_gtk_critical_cb, NULL);
+    cr_test_count_messages(G_LOG_LEVEL_CRITICAL);
 #endif
     render_prepare_colours();
     HeaderFixture f = make_fixture(NO, 700, 1, (CGFloat[]){ 200 });
@@ -597,8 +587,7 @@ static void test_content_view_moved_into_the_new_content_view(void) {
     f.window.contentView = content;
     pump_idle(60); /* (the first paint of the new content view: no state to wait for) */
 #ifndef _WIN32
-    g_log_remove_handler("Gtk", handler);
-    ASSERT_EQ(g_gtk_criticals, 0);
+    ASSERT_EQ(cr_test_counted_messages(), 0);
 #endif
     ASSERT_TRUE(f.window.contentView == content);
     ASSERT_TRUE(tv.superview == content);

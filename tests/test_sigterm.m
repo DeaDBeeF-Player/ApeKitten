@@ -272,19 +272,6 @@ static void test_sigterm_ends_program_with_sheet_in_run_loop(void) {
 /* --- an alert which is closed as usual, without a signal: the nested loop and the signal sources of the modal
    come and go 50 times without a warning of GLib or GTK --- */
 
-static int g_criticals;
-
-static void count_critical_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
-    (void)data;
-    if (level & (G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING)) {
-        /* the known one of the test environment: no session bus */
-        if (strstr(message, "g_dbus_connection_emit_signal")) return;
-        if (domain && strcmp(domain, "dconf") == 0) return;
-        g_criticals++;
-        fprintf(stderr, "  [%s] %s\n", domain ? domain : "?", message);
-    }
-}
-
 static gboolean close_alert_cb(gpointer user_data) {
     int *closed = (int *)user_data;
     GList *tops = _cr_gtk_toplevels();
@@ -302,13 +289,7 @@ static gboolean close_alert_cb(gpointer user_data) {
 
 static void test_alert_closed_as_usual_50_times_leaves_no_criticals(void) {
     [NSApplication sharedApplication];
-    guint h1 = g_log_set_handler("GLib-GObject", (GLogLevelFlags)(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING),
-                                 count_critical_cb, NULL);
-    guint h2 = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING),
-                                 count_critical_cb, NULL);
-    guint h3 = g_log_set_handler("GLib", (GLogLevelFlags)(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING),
-                                 count_critical_cb, NULL);
-    g_criticals = 0;
+    cr_test_count_messages((GLogLevelFlags)(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING));
     int closed = 0;
     int bad = 0;
     for (int i = 0; i < 50; i++) {
@@ -319,12 +300,10 @@ static void test_alert_closed_as_usual_50_times_leaves_no_criticals(void) {
         if (closed == before) g_source_remove(t); /* otherwise the callback has removed itself */
         if (r != NSAlertFirstButtonReturn) bad++;
     }
-    g_log_remove_handler("GLib-GObject", h1);
-    g_log_remove_handler("Gtk", h2);
-    g_log_remove_handler("GLib", h3);
+    int messages = cr_test_counted_messages();
     ASSERT_EQ(closed, 50);
     ASSERT_EQ(bad, 0);
-    ASSERT_EQ(g_criticals, 0);
+    ASSERT_EQ(messages, 0);
 }
 
 void run_sigterm_tests(void) {

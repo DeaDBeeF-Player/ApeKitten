@@ -3855,13 +3855,6 @@ static void test_popover_closes_when_its_window_went_away_behind_the_color_panel
     ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
 }
 
-static int g_popover_criticals;
-static void count_popover_critical_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
-    (void)level; (void)data;
-    fprintf(stderr, "  %s critical: %s\n", domain, message);
-    g_popover_criticals++;
-}
-
 /* A transient popover with nothing in it to focus, in a window where nothing has the focus: GtkPopover itself logs a
    critical every time such a popover is shown */
 static void test_popover_with_nothing_to_focus_logs_no_critical(void) {
@@ -3879,17 +3872,16 @@ static void test_popover_with_nothing_to_focus_logs_no_critical(void) {
     NSPopover *popover = [NSPopover new];
     popover.contentViewController = controller;
     popover.behavior = NSPopoverBehaviorTransient;
-    g_popover_criticals = 0;
-    guint handler = g_log_set_handler("Gtk", G_LOG_LEVEL_CRITICAL, count_popover_critical_cb, NULL);
+    cr_test_count_messages(G_LOG_LEVEL_CRITICAL);
     [popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:view preferredEdge:NSRectEdgeMaxY];
     BOOL mapped = pump_until_timeout(^BOOL { return _cr_gtk_test_mapped([controller.view _gtkWidget]); }, 15000);
     pump_idle(50);
-    g_log_remove_handler("Gtk", handler);
+    int criticals = cr_test_counted_messages();
     [popover close];
     PUMP_UNTIL(!popover.shown);
     [window orderOut:nil];
     ASSERT_TRUE(mapped);
-    ASSERT_EQ(g_popover_criticals, 0);
+    ASSERT_EQ(criticals, 0);
 }
 
 /* A popover which takes its input grab again after the list of a dropdown in it has closed (it is shown again for that)

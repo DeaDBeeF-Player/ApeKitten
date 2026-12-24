@@ -574,21 +574,11 @@ static NSWindow *plain_window(void) {
     return window;
 }
 
-#ifndef _WIN32
-static int g_criticals;
-static void count_critical(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
-    (void)level; (void)data;
-    fprintf(stderr, "  %s critical: %s\n", domain, message);
-    g_criticals++;
-}
-#endif
-
 /* The content view of a window comes out of where it was before: a view, a scroll view or another window; and a content
    view which goes elsewhere leaves its window without one (measured on macOS) */
 static void test_content_view_leaves_where_it_was(void) {
 #ifndef _WIN32
-    g_criticals = 0;
-    guint handler = g_log_set_handler("Gtk", G_LOG_LEVEL_CRITICAL, count_critical, NULL);
+    cr_test_count_messages(G_LOG_LEVEL_CRITICAL);
 #endif
     NSWindow *a = plain_window(), *b = plain_window();
     [a orderFront:nil];
@@ -641,8 +631,7 @@ static void test_content_view_leaves_where_it_was(void) {
     [b close];
     pump();
 #ifndef _WIN32
-    g_log_remove_handler("Gtk", handler);
-    ASSERT_EQ(g_criticals, 0);
+    ASSERT_EQ(cr_test_counted_messages(), 0);
 #endif
 }
 
