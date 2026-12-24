@@ -27,8 +27,10 @@ typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutOrientation) {
 
 + (instancetype)stackViewWithViews:(NSArray<NSView *> *)views;
 - (void)addArrangedSubview:(NSView *)view;
+- (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)insertionIndex;
 - (void)removeArrangedSubview:(NSView *)view;
 - (void)setHuggingPriority:(NSLayoutPriority)huggingPriority forOrientation:(NSLayoutConstraintOrientation)orientation;
+- (NSLayoutPriority)huggingPriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
 
 @end
 

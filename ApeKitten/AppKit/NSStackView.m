@@ -9,7 +9,8 @@
  * The defaults are AppKit's: views are centred across the stack, packed at its start (gravity areas) 8 points apart,
  * and keep their own size. A view which has no size of its own along an axis (a separator, a slider, a scroll view, a
  * plain view) takes what is left. For that the stack pulls its end to its last view and, across, its views to its edges,
- * with its hugging priority (250), the same as the content hugging of most views: a view which hugs less is stretched.
+ * with its hugging priority (250 unless the program sets another one), the same as the content hugging of most views: a
+ * view which hugs less is stretched.
  * Where the pulls and the hugging weigh the same, much weaker constraints decide as AppKit's engine mostly does: a view
  * keeps its size, and of a stack in a stack along the same axis the inner one gets the room.
  */
@@ -17,7 +18,7 @@
 #import "_CRViewLayout.h"
 #import "CRCassowary.h"
 
-#define CR_STACK_PRIORITY 250
+#define CR_STACK_MAX_HUGGING 999.0
 /* What decides between equals; all weaker than any priority a program can give (1 is the least). Strongest first: the
    views' own sizes; the end of a stack to its last view, the outer stack's before that of one inside; and the sizes of
    the stacks which can leave room at their end or around their views, so that the first of them gets it. */
@@ -33,6 +34,7 @@
     NSMutableArray<NSView *> *_arrangedSubviews;
     NSInteger _alignment;
     BOOL _alignmentSet; /* until the program sets one, it follows the orientation */
+    NSLayoutPriority _stackHuggingH, _stackHuggingV;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -42,6 +44,7 @@
         _spacing = 8.0;
         _distribution = NSStackViewDistributionGravityAreas;
         _detachesHiddenViews = YES;
+        _stackHuggingH = _stackHuggingV = NSLayoutPriorityDefaultLow;
         _arrangedSubviews = [NSMutableArray array];
     }
     return self;
@@ -106,15 +109,32 @@
 }
 
 - (void)addArrangedSubview:(NSView *)view {
+    [self insertArrangedSubview:view atIndex:(NSInteger)_arrangedSubviews.count];
+}
+
+/* As AppKit (measured on macOS 27): a view which is arranged already moves; the index counts without it, and one past the
+   end is the end. The order of the subviews is another one: a new view is the last of them, and a move changes nothing
+   there. */
+- (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)insertionIndex {
     if (!view) return;
-    if (!_arrangedSubviews) _arrangedSubviews = [NSMutableArray array];
-    if (![_arrangedSubviews containsObject:view]) {
-        [_arrangedSubviews addObject:view];
+    if (insertionIndex < 0 || (NSUInteger)insertionIndex > _arrangedSubviews.count) {
+        /* (Apple's raises NSInternalInconsistencyException) */
+        fprintf(stderr, "[AppKit] insertArrangedSubview:atIndex: index %ld is beyond the %lu views of the stack view\n",
+                (long)insertionIndex, (unsigned long)_arrangedSubviews.count);
+        abort();
     }
+    [_arrangedSubviews removeObject:view];
+    [_arrangedSubviews insertObject:view atIndex:MIN((NSUInteger)insertionIndex, _arrangedSubviews.count)];
     /* as AppKit does: the stack places the view, its frame says nothing about its size */
     view.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:view];
+    if (view.superview != self) [self addSubview:view];
     [self _invalidateAutoLayout];
+}
+
+/* As AppKit: a subview which leaves the stack is no longer arranged */
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    [_arrangedSubviews removeObject:subview];
 }
 
 - (void)removeArrangedSubview:(NSView *)view {
@@ -123,8 +143,19 @@
     [self _invalidateAutoLayout];
 }
 
+/* How hard the stack pulls its edges to its views. The content hugging, which every view has, is another value and does
+   nothing in a stack, which has no size of its own beside that of its views (as measured on macOS 27). */
 - (void)setHuggingPriority:(NSLayoutPriority)huggingPriority forOrientation:(NSLayoutConstraintOrientation)orientation {
-    [self setContentHuggingPriority:huggingPriority forOrientation:orientation];
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        _stackHuggingH = huggingPriority;
+    } else {
+        _stackHuggingV = huggingPriority;
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (NSLayoutPriority)huggingPriorityForOrientation:(NSLayoutConstraintOrientation)orientation {
+    return orientation == NSLayoutConstraintOrientationHorizontal ? _stackHuggingH : _stackHuggingV;
 }
 
 /* Whether an arranged view is a stack which can be longer along this one than its views: room at its end, or around them
@@ -208,8 +239,9 @@
     int depth = 0;
     for (NSView *up = self.superview; up; up = up.superview) depth += [up isKindOfClass:[NSStackView class]];
     double tieEnd = CR_TIE_END - 0.0001 * (double)MIN(depth, 90);
-    double endPri = MIN(CR_STACK_PRIORITY, (double)(horizontal ? _huggingH : _huggingV));
-    double crossPri = MIN(CR_STACK_PRIORITY, (double)(horizontal ? _huggingV : _huggingH));
+    /* (never required: a view of a fixed size would leave no solution) */
+    double endPri = MIN(CR_STACK_MAX_HUGGING, (double)(horizontal ? _stackHuggingH : _stackHuggingV));
+    double crossPri = MIN(CR_STACK_MAX_HUGGING, (double)(horizontal ? _stackHuggingV : _stackHuggingH));
 
     uint32_t firstL = 0, firstT = 0, firstW = 0, firstH = 0;
     _cr_layout_ctx_get_vars(ctx, vis[0], &firstL, &firstT, &firstW, &firstH);

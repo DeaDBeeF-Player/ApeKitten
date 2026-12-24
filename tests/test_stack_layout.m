@@ -135,6 +135,128 @@ static void test_row_in_a_column_is_as_wide_as_its_views(void) {
     [window close];
 }
 
+/* A view which is arranged already moves; the index counts without it. The order of the subviews stays (macOS 27). */
+static void test_insert_and_add_move_an_arranged_view(void) {
+    NSButton *a = button(@"A"), *b = button(@"B"), *c = button(@"C"), *n = button(@"N");
+    NSStackView *stack = stack_of(@[ a, b, c ], NO, 500, 80);
+    NSWindow *window = show_window(stack, 500, 80);
+    NSArray<NSView *> *added = @[ a, b, c, n ];
+
+    [stack insertArrangedSubview:n atIndex:1];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ a, n, b, c ]]);
+    [stack insertArrangedSubview:c atIndex:0];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ c, a, n, b ]]);
+    [stack insertArrangedSubview:c atIndex:1];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ a, c, n, b ]]);
+    [stack insertArrangedSubview:c atIndex:3];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ a, n, b, c ]]);
+    [stack insertArrangedSubview:a atIndex:4];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ n, b, c, a ]]);
+    [stack addArrangedSubview:b];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ n, c, a, b ]]);
+    [stack addArrangedSubview:b];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ n, c, a, b ]]);
+    ASSERT_TRUE([stack.subviews isEqualToArray:added]);
+    pump();
+    ASSERT_DOUBLE_EQ(n.frame.origin.x, 0, 1.0);
+    ASSERT_DOUBLE_EQ(c.frame.origin.x, NSMaxX(n.frame) + 8, 1.0);
+    ASSERT_DOUBLE_EQ(a.frame.origin.x, NSMaxX(c.frame) + 8, 1.0);
+    ASSERT_DOUBLE_EQ(b.frame.origin.x, NSMaxX(a.frame) + 8, 1.0);
+
+    /* a view which leaves is no longer arranged */
+    [n removeFromSuperview];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ c, a, b ]]);
+    NSStackView *other = stack_of(@[ n ], NO, 100, 80);
+    [other insertArrangedSubview:a atIndex:0];
+    ASSERT_TRUE([stack.arrangedSubviews isEqualToArray:@[ c, b ]]);
+    ASSERT_TRUE([other.arrangedSubviews isEqualToArray:@[ a, n ]]);
+    [window close];
+}
+
+/* A view of 40 x 20 or another size of its own */
+@interface CRStackSized : NSView {
+@public
+    CGFloat ownWidth;
+}
+@end
+@implementation CRStackSized
+- (NSSize)intrinsicContentSize { return NSMakeSize(ownWidth, 20); }
+@end
+
+static CRStackSized *sized(CGFloat width, NSLayoutPriority hugging) {
+    CRStackSized *view = [[CRStackSized alloc] initWithFrame:NSZeroRect];
+    view->ownWidth = width;
+    [view setContentHuggingPriority:hugging forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [view setContentHuggingPriority:hugging forOrientation:NSLayoutConstraintOrientationVertical];
+    return view;
+}
+
+/* The stack's hugging is what it pulls its edges to its views with, whatever the value is; its content hugging is another
+   value and does nothing (macOS 27: views of 40 and 50 in 300 x 100). Equal priorities are left out: which view gives in
+   is then up to the engine. */
+static void test_hugging_of_a_stack(void) {
+    const NSLayoutConstraintOrientation across = NSLayoutConstraintOrientationHorizontal,
+                                        down = NSLayoutConstraintOrientationVertical;
+    NSStackView *plain = [[NSStackView alloc] initWithFrame:NSZeroRect];
+    ASSERT_DOUBLE_EQ([plain huggingPriorityForOrientation:across], 250, 0.001); /* (AppKit's is 249.99998) */
+    ASSERT_DOUBLE_EQ([plain huggingPriorityForOrientation:down], 250, 0.001);
+    [plain setHuggingPriority:600 forOrientation:across];
+    [plain setContentHuggingPriority:300 forOrientation:across];
+    ASSERT_EQ([plain huggingPriorityForOrientation:across], 600);
+    ASSERT_EQ([plain contentHuggingPriorityForOrientation:across], 300);
+    ASSERT_DOUBLE_EQ([plain huggingPriorityForOrientation:down], 250, 0.001);
+
+    const NSLayoutPriority values[] = { 1, 100, 250, 251, 400, 501, 750, 1000 };
+    const NSLayoutPriority views[] = { 249, 252, 500, 751 };
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
+        for (size_t k = 0; k < sizeof(views) / sizeof(views[0]); k++) {
+            for (int other = 0; other < 2; other++) { /* 1: the content hugging */
+                CRStackSized *a = sized(40, views[k]), *b = sized(50, views[k]);
+                NSStackView *stack = stack_of(@[ a, b ], NO, 300, 100);
+                if (other) {
+                    [stack setContentHuggingPriority:values[i] forOrientation:across];
+                    [stack setContentHuggingPriority:values[i] forOrientation:down];
+                } else {
+                    [stack setHuggingPriority:values[i] forOrientation:across];
+                    [stack setHuggingPriority:values[i] forOrientation:down];
+                }
+                /* (not as the content of the window: more than 500 would make the window smaller on macOS) */
+                NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+                [content addSubview:stack];
+                NSWindow *window = show_window(content, 300, 100);
+                BOOL stretched = (other ? 250 : values[i]) > views[k];
+                NSRect first = a.frame, second = b.frame;
+                [window close];
+                ASSERT_DOUBLE_EQ(first.size.width, stretched ? 242 : 40, 1.0);
+                ASSERT_DOUBLE_EQ(second.size.width, 50, 1.0);
+                ASSERT_DOUBLE_EQ(first.size.height, stretched ? 100 : 20, 1.0);
+                ASSERT_DOUBLE_EQ(second.size.height, stretched ? 100 : 20, 1.0);
+            }
+        }
+    }
+}
+
+/* A row in a row which it shares with a view: it takes the room when its hugging, not its content hugging, is less */
+static void test_hugging_of_a_stack_in_a_stack(void) {
+    const struct { NSLayoutPriority hugging, content, view; CGFloat row, inside; } cases[] = {
+        { 1, 250, 249, 242, 40 }, { 100, 250, 249, 242, 40 }, { 400, 250, 249, 40, 40 }, { 750, 1, 249, 40, 40 },
+        { 250, 1, 249, 40, 40 }, { 250, 750, 251, 242, -1 }, { 750, 750, 1, 40, 40 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        CRStackSized *inside = sized(40, 250), *beside = sized(50, cases[i].view);
+        NSStackView *row = stack_of(@[ inside ], NO, 0, 0);
+        [row setHuggingPriority:cases[i].hugging forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [row setContentHuggingPriority:cases[i].content forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSStackView *stack = stack_of(@[ row, beside ], NO, 300, 100);
+        stack.distribution = NSStackViewDistributionFill;
+        NSWindow *window = show_window(stack, 300, 100);
+        CGFloat width = row.frame.size.width, inner = inside.frame.size.width;
+        [window close];
+        ASSERT_DOUBLE_EQ(width, cases[i].row, 1.0);
+        if (cases[i].inside >= 0) ASSERT_DOUBLE_EQ(inner, cases[i].inside, 1.0);
+    }
+}
+
 @interface CRStackToolbarOwner : NSObject <NSToolbarDelegate>
 @end
 @implementation CRStackToolbarOwner
@@ -177,5 +299,8 @@ void run_stack_layout_tests(void) {
     RUN_TEST(test_row_packs_views_at_the_start);
     RUN_TEST(test_row_gives_what_is_left_to_a_view_without_a_width);
     RUN_TEST(test_row_in_a_column_is_as_wide_as_its_views);
+    RUN_TEST(test_insert_and_add_move_an_arranged_view);
+    RUN_TEST(test_hugging_of_a_stack);
+    RUN_TEST(test_hugging_of_a_stack_in_a_stack);
     RUN_TEST(test_toolbar_needs_the_allowed_identifiers);
 }
