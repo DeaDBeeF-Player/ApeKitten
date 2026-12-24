@@ -450,6 +450,8 @@ extern NSString *const NSAppearanceNameVibrantDark;
 extern NSString *const NSWindowWillCloseNotification NS_SWIFT_NAME(NSWindow.willCloseNotification);
 extern NSString *const NSWindowDidBecomeKeyNotification NS_SWIFT_NAME(NSWindow.didBecomeKeyNotification);
 extern NSString *const NSWindowDidResignKeyNotification NS_SWIFT_NAME(NSWindow.didResignKeyNotification);
+extern NSString *const NSWindowDidBecomeMainNotification NS_SWIFT_NAME(NSWindow.didBecomeMainNotification);
+extern NSString *const NSWindowDidResignMainNotification NS_SWIFT_NAME(NSWindow.didResignMainNotification);
 /* The frame has another size, whoever changed it. On GTK a shown window tells of a size which the program sets a moment
    after -setFrame:display:, when it has it. */
 extern NSString *const NSWindowDidResizeNotification NS_SWIFT_NAME(NSWindow.didResizeNotification);
@@ -458,7 +460,10 @@ extern NSString *const NSWindowDidResizeNotification NS_SWIFT_NAME(NSWindow.didR
 extern NSString *const NSWindowDidChangeBackingPropertiesNotification NS_SWIFT_NAME(NSWindow.didChangeBackingPropertiesNotification);
 extern NSString *const NSBackingPropertyOldScaleFactorKey NS_SWIFT_NAME(NSWindow.oldScaleFactorUserInfoKey);
 extern NSString *const NSWindowDidChangeOcclusionStateNotification NS_SWIFT_NAME(NSWindow.didChangeOcclusionStateNotification);
+/* The program became the active one, or another one did (see -[NSApplication isActive]) */
+extern NSString *const NSApplicationWillBecomeActiveNotification NS_SWIFT_NAME(NSApplication.willBecomeActiveNotification);
 extern NSString *const NSApplicationDidBecomeActiveNotification NS_SWIFT_NAME(NSApplication.didBecomeActiveNotification);
+extern NSString *const NSApplicationWillResignActiveNotification NS_SWIFT_NAME(NSApplication.willResignActiveNotification);
 extern NSString *const NSApplicationDidResignActiveNotification NS_SWIFT_NAME(NSApplication.didResignActiveNotification);
 extern NSString *const NSViewFrameDidChangeNotification NS_SWIFT_NAME(NSView.frameDidChangeNotification);
 extern NSString *const NSViewBoundsDidChangeNotification NS_SWIFT_NAME(NSView.boundsDidChangeNotification);
@@ -503,6 +508,14 @@ enum {
 - (void)windowDidResize:(NSNotification *)notification;
 - (void)windowDidBecomeKey:(NSNotification *)notification;
 - (void)windowDidResignKey:(NSNotification *)notification;
+- (void)windowDidBecomeMain:(NSNotification *)notification;
+- (void)windowDidResignMain:(NSNotification *)notification;
+/* The user drags the edge of the window: the size the frame is to have, which may be the one asked about. Not for a size
+   which the program sets, as in AppKit. On Windows asked before the window takes the size. On GTK the system sizes the
+   window and tells afterwards: the window then takes the size the delegate wants, so it may be seen in the other one for
+   a moment, and the delegate may be asked too when the content needs more room. Known limit: not asked when the window is
+   maximized (AppKit asks for -zoom:). */
+- (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)frameSize;
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification;
 /* Asked each time the window's undoManager is read, until the window has made one of its own (when this returns nil) */
 - (nullable NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)window;

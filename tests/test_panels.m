@@ -152,9 +152,13 @@ static void press(NSWindow *window, guint keyval, guint keycode) {
 static void test_defaults_of_the_key_and_main_window_questions(void) {
     PNFixture f = fixture();
     ASSERT_TRUE([f.main canBecomeKeyWindow]);
+    ASSERT_TRUE(![f.main canBecomeMainWindow]); /* (measured on macOS: only while it is shown) */
+    show_main(f);
     ASSERT_TRUE([f.main canBecomeMainWindow]);
     ASSERT_TRUE([f.panel canBecomeKeyWindow]);
+    [f.panel orderFront:nil];
     ASSERT_TRUE(![f.panel canBecomeMainWindow]);
+    done(f);
     PNNoKeyWindow *w = [[PNNoKeyWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 50)
                                                         styleMask:NSWindowStyleMaskTitled
                                                           backing:NSBackingStoreBuffered

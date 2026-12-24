@@ -42,6 +42,16 @@ extern BOOL _CRApplicationSessionEnds(void);
 extern BOOL _CRApplicationAwaitsTerminateReply(void);
 extern void _CRApplicationSessionDidEnd(void);
 
+/* Whether the program is the active one (-[NSApplication isActive]). The windows tell of the focus: before a window
+   becomes the key one _CRApplicationWillActivate, YES if the program was not active until now; the caller then makes the
+   window the key one and calls _CRApplicationDidActivate. After a window stopped being the key one
+   _CRApplicationLostKeyWindow: the program looks a moment later whether it is still the active one. */
+extern BOOL _CRApplicationWillActivate(void);
+extern void _CRApplicationDidActivate(void);
+extern void _CRApplicationLostKeyWindow(void);
+/* What the backend says now, or what the tests have set (_CRTrackingAppActive) */
+extern BOOL _CRSystemSaysActive(void);
+
 /* The picture of NSApp.applicationIconImage, NULL if none was set (for a new window's peer) */
 extern CGImageRef _CRApplicationIconCGImage(void);
 
@@ -71,6 +81,10 @@ extern void _CRModalStateChanged(void);
 
 /* The window which has the keyboard (-isKeyWindow), nil while the program is not the active one */
 extern NSWindow *_CRKeyWindow(void);
+/* The main window (-[NSApplication mainWindow]) */
+extern NSWindow *_CRMainWindow(void);
+/* The program stopped being the active one: the main window resigns, and is it again when the program is active again */
+extern void _CRMainWindowDeactivate(void);
 /* The window actions go to: the key one, or else the last one shown, or else the main window */
 extern NSWindow *_CRActiveWindow(void);
 /* The window which has this one as a sheet (attached or waiting), or nil */
@@ -100,6 +114,11 @@ extern void _CRWindowOnScreenChanged(NSWindow *window, BOOL onScreen);
 /* A shown window has another size (with the chrome): the user dragged its edge, the content needed more room, or the
    program asked for it. Not called for a size which is not the window's own: maximized, full screen, minimized. */
 extern void _CRWindowResized(NSWindow *window, int width, int height);
+/* The user drags the edge of the window to this size (with the chrome): the size it is to have, as the delegate says */
+extern NSSize _CRWindowWillResize(NSWindow *window, NSSize size);
+/* For a backend which hears of the user's size only when the window has it; in the place of _CRWindowResized. The window
+   gets the size the delegate wants from the event loop. */
+extern void _CRWindowResizedBySystem(NSWindow *window, int width, int height);
 /* A shown window may have another size, also a maximized or full screen one, and its views have their places in it: the
    delegate and the observers are told when it has */
 extern void _CRWindowFrameSizeChanged(NSWindow *window);

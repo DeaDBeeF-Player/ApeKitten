@@ -320,6 +320,25 @@ void _cr_win32_windows_theme_changed(void) {
     }
 }
 
+/* The user drags an edge or a corner: the delegate may choose another size, which the window grows or shrinks to at the
+   dragged side. NO if the size stays as it is. */
+static BOOL _cr_window_sizing(_CRWin32Window *w, NSWindow *window, WPARAM edge, RECT *outer) {
+    RECT now, client;
+    GetWindowRect(w->hwnd, &now);
+    GetClientRect(w->hwnd, &client);
+    int aroundX = (now.right - now.left) - client.right, aroundY = (now.bottom - now.top) - client.bottom;
+    NSSize size = NSMakeSize(_cr_points(w, outer->right - outer->left - aroundX),
+                             _cr_points(w, outer->bottom - outer->top - aroundY));
+    NSSize wanted = _CRWindowWillResize(window, size);
+    if (NSEqualSizes(size, wanted) || wanted.width <= 0 || wanted.height <= 0) return NO;
+    int width = _cr_pixels(w, (int)wanted.width) + aroundX, height = _cr_pixels(w, (int)wanted.height) + aroundY;
+    if (edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT) outer->left = outer->right - width;
+    else outer->right = outer->left + width;
+    if (edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT) outer->top = outer->bottom - height;
+    else outer->bottom = outer->top + height;
+    return YES;
+}
+
 static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 
 /* A message which comes from a loop of the system (a menu, the sizing of a window) is not inside the pool of the
@@ -406,6 +425,9 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             if (window && w->hwnd) _CRWindowShowStateChanged(window, IsIconic(hwnd) != 0);
             return result;
         }
+        case WM_SIZING:
+            if (window && w->hwnd && _cr_window_sizing(w, window, wparam, (RECT *)lparam)) return TRUE;
+            break;
         case WM_GETMINMAXINFO: {
             MINMAXINFO *info = (MINMAXINFO *)lparam;
             int minW = 0, minH = 0;

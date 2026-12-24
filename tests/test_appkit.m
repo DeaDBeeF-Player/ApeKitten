@@ -3370,7 +3370,7 @@ static void test_key_window_follows_the_window_focus(void) {
                                                  name:NSWindowDidResignKeyNotification object:w1];
     _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), FALSE);
     _cr_gtk_test_window_focus_change(WIN_WIDGET(w2), FALSE);
-    PUMP_UNTIL(!w1.isKeyWindow && !w2.isKeyWindow);
+    PUMP_UNTIL(!w1.isKeyWindow && !w2.isKeyWindow && !NSApp.active);
     ASSERT_TRUE(!w1.isKeyWindow && !w2.isKeyWindow);
     ASSERT_TRUE(NSApp.mainWindow == nil && !w1.isMainWindow && !w2.isMainWindow); /* the program is not active */
     d1.becomes = d1.resigns = d1.notes = d2.becomes = d2.resigns = 0;

@@ -20,7 +20,9 @@
 NSString *const NSWindowWillCloseNotification = @"NSWindowWillCloseNotification";
 NSString *const NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
 NSString *const NSWindowDidResignKeyNotification = @"NSWindowDidResignKeyNotification";
-NSString *const NSWindowDidResizeNotification = @"NSWindowDidResizeNotification";
+NSString *const NSWindowDidBecomeMainNotification = @"NSWindowDidBecomeMainNotification";
+NSString *const NSWindowDidResignMainNotification = @"NSWindowDidResignMainNotification";
+NSString *const NSWindowDidResizeNotification =@"NSWindowDidResizeNotification";
 NSString *const NSWindowDidChangeBackingPropertiesNotification = @"NSWindowDidChangeBackingPropertiesNotification";
 NSString *const NSBackingPropertyOldScaleFactorKey = @"NSBackingPropertyOldScaleFactorKey";
 NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChangeOcclusionStateNotification";
@@ -106,6 +108,8 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     BOOL _offScreen;             /* ordered in, but the system keeps it off the screen (another workspace, ...) */
     BOOL _orderedIn;             /* the program ordered it in (-orderFront:...) and has not ordered it out or closed it */
     NSWindow *_keptWhileOrderedIn; /* the window itself while it is ordered in: as in AppKit, the program need not */
+    BOOL _ordersFront;           /* it is being ordered in: the toolkit may make it the active one before it is */
+    BOOL _willResizeWaits;       /* the delegate will be asked about the size which the system gave the window */
     BOOL _changingShown;         /* this code shows or hides the window and settles that itself */
     NSWindowOcclusionState _occlusion; /* what the observers were told of last */
 }
@@ -123,6 +127,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (void)_updateViewsShown;
 - (void)_updateOcclusionState;
 - (void)_setOrderedIn:(BOOL)orderedIn;
+- (void)_setFrameSize:(NSSize)size;
 @end
 
 /* The windows that exist, in the order they were made, not retained: -[NSApplication windows], and so that a change to
@@ -133,6 +138,8 @@ static int g_windowCount, g_windowCapacity;
 static __unsafe_unretained NSWindow *g_menuWindow;
 /* The window most recently shown: where actions go when no window is the key one */
 static __unsafe_unretained NSWindow *g_lastKeyWindow;
+/* The main window, and the one which was it when the program stopped being the active one: it is again when it is active */
+static __unsafe_unretained NSWindow *g_mainWindow, *g_mainWhenActive;
 
 static void _cr_window_registry_add(NSWindow *w) {
     if (g_windowCount == g_windowCapacity) {
@@ -148,6 +155,8 @@ static void _cr_window_registry_add(NSWindow *w) {
 static void _cr_window_registry_remove(NSWindow *w) {
     if (g_menuWindow == w) g_menuWindow = nil;
     if (g_lastKeyWindow == w) g_lastKeyWindow = nil;
+    if (g_mainWindow == w) g_mainWindow = nil;
+    if (g_mainWhenActive == w) g_mainWhenActive = nil;
     for (int i = 0; i < g_windowCount; i++) {
         if (g_windows[i] == w) {
             for (int j = i + 1; j < g_windowCount; j++) g_windows[j - 1] = g_windows[j]; /* keep the order */
@@ -228,23 +237,77 @@ void _CRWindowPeerDestroyed(NSWindow *win) {
     }
 }
 
-/* The window became or stopped being the active one: tell observers (views draw active/inactive colours) */
-void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
-    if (active == win->_keyNotified) return; /* GTK notifies on every change of the property: tell only what changed */
-    win->_keyNotified = active;
-    if (active) g_lastKeyWindow = win;
-    _CRToolbarsNeedValidation(); /* the responder chain changed */
-    NSNotification *note = [NSNotification notificationWithName:active ? NSWindowDidBecomeKeyNotification
-                                                                       : NSWindowDidResignKeyNotification
-                                                          object:win];
-    /* the delegate hears of it as in AppKit, before the observers */
+/* The delegate hears of it as in AppKit, before the observers */
+static void _cr_window_tell(NSWindow *win, NSString *name, SEL selector) {
+    NSNotification *note = [NSNotification notificationWithName:name object:win];
     id delegate = win.delegate;
-    SEL selector = active ? @selector(windowDidBecomeKey:) : @selector(windowDidResignKey:);
     if ([delegate respondsToSelector:selector]) {
         IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
         ((void (*)(id, SEL, id))(void *)imp)(delegate, selector, note);
     }
-    [[NSNotificationCenter defaultCenter] postNotificationName:note.name object:win];
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:win];
+}
+
+NSWindow *_CRMainWindow(void) {
+    return g_mainWindow;
+}
+
+static void _cr_set_main_window(NSWindow *win) {
+    NSWindow *old = g_mainWindow;
+    if (old == win) return;
+    g_mainWindow = win; /* (as in AppKit, the old one hears of it when the new one is the main window) */
+    [old resignMainWindow];
+    if (g_mainWindow == win) [win becomeMainWindow];
+}
+
+/* The window which is to be the main one with this one as the key window: it, or the one it is a sheet or a part of. nil
+   if that cannot be the main window: the one which is stays. */
+static NSWindow *_cr_main_window_for_key(NSWindow *win) {
+    for (NSWindow *outer = win; outer; outer = outer->_sheetParent ?: [outer _crAttachedParent]) win = outer;
+    return [win canBecomeMainWindow] ? win : nil;
+}
+
+void _CRMainWindowDeactivate(void) {
+    g_mainWhenActive = g_mainWindow;
+    _cr_set_main_window(nil);
+}
+
+/* The main window was minimized: as in AppKit another one becomes it, also while a panel is the key window */
+static void _cr_main_window_minimized(void) {
+    for (int i = g_windowCount - 1; i >= 0; i--) {
+        NSWindow *w = g_windows[i];
+        if (w != g_mainWindow && !w->_deallocating && [w isVisible] && [w canBecomeMainWindow]) {
+            _cr_set_main_window(w);
+            return;
+        }
+    }
+    _cr_set_main_window(nil);
+}
+
+/* The window became or stopped being the active one: tell observers (views draw active/inactive colours) */
+void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
+    if (active == win->_keyNotified) return; /* GTK notifies on every change of the property: tell only what changed */
+    win->_keyNotified = active;
+    if (!active) {
+        _CRToolbarsNeedValidation(); /* the responder chain changed */
+        _cr_window_tell(win, NSWindowDidResignKeyNotification, @selector(windowDidResignKey:));
+        _CRApplicationLostKeyWindow();
+        return;
+    }
+    g_lastKeyWindow = win;
+    _CRToolbarsNeedValidation();
+    /* The order is AppKit's: the main window comes after the key one, but before it for a sheet and when the program
+       becomes the active one */
+    BOOL activated = _CRApplicationWillActivate();
+    NSWindow *main = _cr_main_window_for_key(win);
+    if (!main && activated && [g_mainWhenActive canBecomeMainWindow]) main = g_mainWhenActive;
+    g_mainWhenActive = nil;
+    BOOL mainFirst = activated || main != win;
+    if (main && mainFirst) _cr_set_main_window(main);
+    _cr_window_tell(win, NSWindowDidBecomeKeyNotification, @selector(windowDidBecomeKey:));
+    /* (unless an observer has closed it, or gave the keys to another one) */
+    if (main && !mainFirst && win->_keyNotified && [main canBecomeMainWindow]) _cr_set_main_window(main);
+    if (activated) _CRApplicationDidActivate();
 }
 
 /* The order AppKit walks the views of one superview in (measured on macOS): those which overlap vertically from left
@@ -303,6 +366,7 @@ void _CRWindowDidShow(NSWindow *win) {
 void _CRWindowShowStateChanged(NSWindow *win, BOOL miniaturized) {
     if (win->_deallocating) return;
     win->_miniaturized = miniaturized;
+    if (miniaturized && g_mainWindow == win) _cr_main_window_minimized();
     if (!win->_changingShown) [win _updateViewsShown];
 }
 
@@ -325,6 +389,34 @@ void _CRWindowResized(NSWindow *win, int width, int height) {
     }
     CGFloat contentHeight = height - [win _chromeHeight];
     if (width > 0 && contentHeight > 0.0) win->_wantedContentSize = NSMakeSize(width, contentHeight);
+}
+
+NSSize _CRWindowWillResize(NSWindow *win, NSSize size) {
+    id delegate = win->_deallocating ? nil : win.delegate;
+    if (![delegate respondsToSelector:@selector(windowWillResize:toSize:)]) return size;
+    return [(id<NSWindowDelegate>)delegate windowWillResize:win toSize:size];
+}
+
+void _CRWindowResizedBySystem(NSWindow *win, int width, int height) {
+    CGFloat wantedHeight = win->_wantedContentSize.height + [win _chromeHeight];
+    BOOL asked = fabs(width - win->_wantedContentSize.width) < 1.0 && fabs(height - wantedHeight) < 1.0;
+    _CRWindowResized(win, width, height);
+    if (asked || win->_deallocating || win->_changingChrome || win->_willResizeWaits ||
+        !(win.styleMask & NSWindowStyleMaskResizable) ||
+        ![win.delegate respondsToSelector:@selector(windowWillResize:toSize:)]) {
+        return;
+    }
+    win->_willResizeWaits = YES;
+    __weak NSWindow *weak = win;
+    _crb_app_perform_when_idle(^{
+        NSWindow *strong = weak;
+        if (!strong) return;
+        strong->_willResizeWaits = NO;
+        if (!strong->_peer || ![strong isVisible]) return;
+        NSSize size = strong.frame.size, wanted = _CRWindowWillResize(strong, size);
+        /* (a size below the least one of the content is asked for once: the window then does not change any more) */
+        if (!NSEqualSizes(size, wanted)) [strong _setFrameSize:wanted];
+    });
 }
 
 /* As in AppKit for every change of the size of the frame, whoever made it: also of a window which is not shown, and for
@@ -763,6 +855,9 @@ static void _cr_view_backing_changed(NSView *view) {
         _keptWhileOrderedIn = self;
         return;
     }
+    /* as in AppKit no other window becomes the main one now, unless it gets the keys */
+    if (g_mainWhenActive == self) g_mainWhenActive = nil;
+    if (g_mainWindow == self) _cr_set_main_window(nil);
     NSWindow *kept = _keptWhileOrderedIn;
     if (!kept) return;
     _keptWhileOrderedIn = nil;
@@ -993,7 +1088,21 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 }
 
 - (BOOL)isMainWindow {
-    return NSApp.mainWindow == self;
+    return g_mainWindow == self;
+}
+
+- (void)makeMainWindow {
+    if (![self canBecomeMainWindow]) return;
+    if (NSApp.active) _cr_set_main_window(self);
+    else g_mainWhenActive = self;
+}
+
+- (void)becomeMainWindow {
+    _cr_window_tell(self, NSWindowDidBecomeMainNotification, @selector(windowDidBecomeMain:));
+}
+
+- (void)resignMainWindow {
+    _cr_window_tell(self, NSWindowDidResignMainNotification, @selector(windowDidResignMain:));
 }
 
 /* Shown and not minimized. (Whether other windows cover all of it is not known.) */
@@ -1351,7 +1460,10 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
 }
 
 - (BOOL)canBecomeKeyWindow { return YES; }
-- (BOOL)canBecomeMainWindow { return ![self isKindOfClass:[NSPanel class]]; }
+- (BOOL)canBecomeMainWindow {
+    return (_orderedIn || _ordersFront) && (_styleMask & NSWindowStyleMaskTitled) != 0 && !_sheetParent &&
+           ![self isKindOfClass:[NSPanel class]];
+}
 
 /* Shown without becoming the key window: a non-activating panel (the keys stay where they are), a window which
    lets the mouse through and a window which cannot be the key one. */
@@ -1368,6 +1480,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
 
 - (void)_orderFrontActivating:(BOOL)activating {
     if (_peer) {
+        _ordersFront = YES;
         /* The first main window shown carries the menu bar, until it is closed: then the next one shown takes it.
            Panels (utility windows) and sheets never do. */
         if (!g_menuWindow && !_sheetParent && [self canBecomeMainWindow]) {
@@ -1391,6 +1504,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
             _crb_window_present(_peer);
         }
         [self _setOrderedIn:YES];
+        _ordersFront = NO;
         [self _didSetViewsShown:change];
     }
 }

@@ -13,7 +13,9 @@
 #import <objc/runtime.h>
 #import <stdlib.h>
 
+NSString *const NSApplicationWillBecomeActiveNotification = @"NSApplicationWillBecomeActiveNotification";
 NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
+NSString *const NSApplicationWillResignActiveNotification = @"NSApplicationWillResignActiveNotification";
 NSString *const NSApplicationDidResignActiveNotification = @"NSApplicationDidResignActiveNotification";
 NSRunLoopMode const NSModalPanelRunLoopMode = @"NSModalPanelRunLoopMode";
 NSRunLoopMode const NSEventTrackingRunLoopMode = @"NSEventTrackingRunLoopMode";
@@ -97,6 +99,61 @@ void _CRApplicationSessionWillEnd(void) {
 
 BOOL _CRApplicationAwaitsTerminateReply(void) {
     return g_terminateAsked && !g_terminateAsking && !g_terminateDone;
+}
+
+/* --- Active or not --- */
+
+static BOOL g_active = NO;            /* -isActive, as the notifications told */
+static BOOL g_activeCheckWaits = NO;
+
+/* The focus goes from one window to the next with a gap (the window manager picks the next one after a window was
+   closed); while a dialog of the toolkit has it nothing tells when it leaves the program, so it is looked at again */
+static const NSTimeInterval kActiveGap = 0.1, kActiveCheck = 0.25;
+
+/* The delegate hears of it as in AppKit, as an observer */
+static void _cr_post_active(NSString *name, SEL selector) {
+    NSNotification *note = [NSNotification notificationWithName:name object:NSApp];
+    id delegate = NSApp.delegate;
+    if ([delegate respondsToSelector:selector]) {
+        IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
+        ((void (*)(id, SEL, id))(void *)imp)(delegate, selector, note);
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:NSApp];
+}
+
+BOOL _CRApplicationWillActivate(void) {
+    if (g_active) return NO;
+    _cr_post_active(NSApplicationWillBecomeActiveNotification, @selector(applicationWillBecomeActive:));
+    g_active = YES;
+    return YES;
+}
+
+void _CRApplicationDidActivate(void) {
+    _cr_post_active(NSApplicationDidBecomeActiveNotification, @selector(applicationDidBecomeActive:));
+}
+
+static void _cr_check_active_after(NSTimeInterval delay) {
+    if (g_activeCheckWaits) return;
+    g_activeCheckWaits = YES;
+    /* (also in a modal session) */
+    NSTimer *timer = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer *fired) {
+        (void)fired;
+        g_activeCheckWaits = NO;
+        if (!g_active || _CRKeyWindow()) return;
+        if (_CRSystemSaysActive()) {
+            _cr_check_active_after(kActiveCheck);
+            return;
+        }
+        _cr_post_active(NSApplicationWillResignActiveNotification, @selector(applicationWillResignActive:));
+        g_active = NO;
+        _CRMainWindowDeactivate();
+        _cr_post_active(NSApplicationDidResignActiveNotification, @selector(applicationDidResignActive:));
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+}
+
+void _CRApplicationLostKeyWindow(void) {
+    if (g_active) _cr_check_active_after(kActiveGap);
 }
 
 /* One -runModalForWindow: which has not returned yet */
@@ -220,12 +277,7 @@ void _CRApplicationSessionDidEnd(void) {
     }
 }
 
-/* The key window, or the window which a key popover belongs to; as on macOS nil while the program is not the active one */
-- (NSWindow *)mainWindow {
-    NSWindow *window = _CRKeyWindow();
-    while ([window _crAttachedParent]) window = [window _crAttachedParent];
-    return window;
-}
+- (NSWindow *)mainWindow { return _CRMainWindow(); }
 /* As on macOS: the window whose -isKeyWindow is YES, nil while the program is not the active one */
 - (NSWindow *)keyWindow { return _CRKeyWindow(); }
 - (NSArray<NSWindow *> *)windows { return _CRAllWindows(); }
@@ -268,7 +320,7 @@ static NSAppearance *g_appAppearance = nil;
     _crb_set_appearance(name == nil ? -1 : ([name isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0));
 }
 - (NSEvent *)currentEvent { return _CRCurrentEvent(); }
-- (BOOL)isActive { return YES; }
+- (BOOL)isActive { return g_active; }
 
 - (void)orderFrontStandardAboutPanel:(id)sender {
     (void)sender;

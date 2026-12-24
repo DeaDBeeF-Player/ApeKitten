@@ -17,6 +17,7 @@
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#include "gtk_test_helpers.h"
 #include <dlfcn.h>
 #include <stdlib.h>
 #endif
@@ -1993,6 +1994,10 @@ static void test_menu_key_equivalents_in_a_modal_session(void) {
    isMainWindow is. While the program is not the active one (here: no window manager gives a window the focus, or Windows
    has taken it away) no window is, and both are nil, also for a window which was shown with makeKeyAndOrderFront:. An
    action without a target still finds the window shown last. */
+static void wait_until_inactive(void) {
+    for (int i = 0; i < 100 && NSApp.active; i++) pump();
+}
+
 static BOOL key_window_is(NSWindow *key, NSArray<NSWindow *> *windows) {
     if (NSApp.keyWindow != key || NSApp.mainWindow != key) return NO;
     for (NSWindow *window in windows) {
@@ -2008,11 +2013,14 @@ static void test_key_window_of_the_application_says_it_is_the_key_one(void) {
     BOOL inactive = YES;
 #ifdef _WIN32
     HWND hwnd = _cr_win32_window_hwnd(second);
+    _CRTrackingAppActive = 0;
     SendMessageW(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
-    inactive = key_window_is(nil, both);
+    wait_until_inactive();
+    inactive = key_window_is(nil, both) && !NSApp.active;
 #endif
     id target = [NSApp targetForAction:@selector(modalTestAction:)];
 #ifdef _WIN32
+    _CRTrackingAppActive = -1;
     SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
     shown = shown && key_window_is(second, both);
 #endif
@@ -2025,12 +2033,316 @@ static void test_key_window_of_the_application_says_it_is_the_key_one(void) {
     ASSERT_TRUE(target == wanted);
 }
 
+/* --- The main window and the active program ---
+   The orders of the notifications are those measured on macOS, without the notes AppKit sends in between to the
+   observers which came first. */
+
+@interface CRNoMainWindow : NSWindow
+@end
+@implementation CRNoMainWindow
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+@interface CRMainWindowLog : NSObject <NSWindowDelegate> {
+@public
+    NSMutableString *log;
+}
+@end
+@implementation CRMainWindowLog
+- (instancetype)init {
+    if ((self = [super init])) {
+        log = [NSMutableString string];
+        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+        for (NSString *name in @[ NSApplicationWillBecomeActiveNotification, NSApplicationDidBecomeActiveNotification,
+                                  NSApplicationWillResignActiveNotification, NSApplicationDidResignActiveNotification ]) {
+            [center addObserver:self selector:@selector(app:) name:name object:NSApp];
+        }
+        [center addObserver:self selector:@selector(mainNote:) name:NSWindowDidBecomeMainNotification object:nil];
+        [center addObserver:self selector:@selector(mainNote:) name:NSWindowDidResignMainNotification object:nil];
+    }
+    return self;
+}
+- (void)add:(NSString *)what { [log appendFormat:@"%@%@", log.length ? @", " : @"", what]; }
+- (void)app:(NSNotification *)note {
+    [self add:[note.name stringByReplacingOccurrencesOfString:@"ActiveNotification" withString:@""]];
+}
+/* (the observers hear of it right after the delegate) */
+- (void)mainNote:(NSNotification *)note {
+    (void)note;
+    [log appendString:@"!"];
+}
+- (void)windowDidBecomeKey:(NSNotification *)n { [self add:[[n.object title] stringByAppendingString:@"+key"]]; }
+- (void)windowDidResignKey:(NSNotification *)n { [self add:[[n.object title] stringByAppendingString:@"-key"]]; }
+- (void)windowDidBecomeMain:(NSNotification *)n { [self add:[[n.object title] stringByAppendingString:@"+main"]]; }
+- (void)windowDidResignMain:(NSNotification *)n { [self add:[[n.object title] stringByAppendingString:@"-main"]]; }
+- (NSString *)take {
+    NSString *taken = [log copy];
+    [log setString:@""];
+    return [taken stringByReplacingOccurrencesOfString:@"NSApplication" withString:@""];
+}
+@end
+
+static NSWindow *logged_window(Class class, NSString *title, CRMainWindowLog *log, NSWindowStyleMask style) {
+    NSWindow *window = [[class alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                styleMask:style
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    window.releasedWhenClosed = NO;
+    window.title = title;
+    window.delegate = log;
+    return window;
+}
+
+static void test_can_become_main_window(void) {
+    NSWindow *window = logged_window([NSWindow class], @"A", nil, NSWindowStyleMaskTitled);
+    NSWindow *bare = logged_window([NSWindow class], @"B", nil, NSWindowStyleMaskBorderless);
+    NSWindow *panel = logged_window([NSPanel class], @"P", nil, NSWindowStyleMaskTitled);
+    NSWindow *sheet = logged_window([NSWindow class], @"S", nil, NSWindowStyleMaskTitled);
+    ASSERT_TRUE(!window.canBecomeMainWindow);
+    for (NSWindow *w in @[ window, bare, panel ]) [w orderFront:nil];
+    [window beginSheet:sheet completionHandler:nil];
+    pump();
+    BOOL can = window.canBecomeMainWindow, bareCan = bare.canBecomeMainWindow, panelCan = panel.canBecomeMainWindow,
+         sheetCan = sheet.canBecomeMainWindow;
+    [window endSheet:sheet];
+    for (NSWindow *w in @[ panel, bare, window ]) [w close];
+    pump();
+    ASSERT_TRUE(can);
+    ASSERT_TRUE(!bareCan && !panelCan && !sheetCan);
+    ASSERT_TRUE(!window.canBecomeMainWindow);
+}
+
+#if defined(_WIN32) || CR_GTK == 3
+/* The window gets the focus from the one which has it (on GTK a synthetic one: no window manager in the container) */
+static void give_focus(NSWindow *window) {
+#ifdef _WIN32
+    [window makeKeyAndOrderFront:nil];
+#else
+    if (!window.isVisible) [window orderFront:nil];
+    for (NSWindow *other in NSApp.windows) {
+        if (other != window && other.isKeyWindow) _cr_gtk_test_window_focus_change([other _gtkWindowWidget], FALSE);
+    }
+    _cr_gtk_test_window_focus_change([window _gtkWindowWidget], TRUE);
+#endif
+}
+
+/* Another program gets the focus */
+static void lose_focus(void) {
+    _CRTrackingAppActive = 0;
+    for (NSWindow *window in NSApp.windows) {
+        if (!window.isKeyWindow) continue;
+#ifdef _WIN32
+        SendMessageW(_cr_win32_window_hwnd(window), WM_ACTIVATE, WA_INACTIVE, 0);
+#else
+        _cr_gtk_test_window_focus_change([window _gtkWindowWidget], FALSE);
+#endif
+    }
+    wait_until_inactive();
+}
+
+static void regain_focus(NSWindow *window) {
+    _CRTrackingAppActive = -1;
+#ifdef _WIN32
+    SendMessageW(_cr_win32_window_hwnd(window), WM_ACTIVATE, WA_ACTIVE, 0);
+#else
+    _cr_gtk_test_window_focus_change([window _gtkWindowWidget], TRUE);
+#endif
+}
+
+#define ASSERT_LOGGED(expected) ASSERT_STR_EQ([[log take] UTF8String], expected)
+#define ASSERT_KEY_AND_MAIN(k, m)                                                                             \
+    ASSERT_TRUE(NSApp.keyWindow == (k) && NSApp.mainWindow == (m) && (!(m) || [(NSWindow *)(m) isMainWindow]))
+
+static void test_main_window_stays_while_a_panel_or_a_sheet_is_key(void) {
+    close_shown_windows();
+    lose_focus();
+    CRMainWindowLog *log = [CRMainWindowLog new];
+    const NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+    NSWindow *a = logged_window([NSWindow class], @"A", log, style), *b = logged_window([NSWindow class], @"B", log, style);
+    NSWindow *panel = logged_window([NSPanel class], @"P", log, style);
+    NSWindow *never = logged_window([CRNoMainWindow class], @"N", log, style);
+    NSWindow *sheet = logged_window([NSWindow class], @"S", log, style);
+    ASSERT_TRUE(!NSApp.active);
+    ASSERT_KEY_AND_MAIN(nil, nil);
+
+    _CRTrackingAppActive = -1;
+    give_focus(a);
+    ASSERT_LOGGED("WillBecome, A+main!, A+key, DidBecome");
+    ASSERT_TRUE(NSApp.active);
+    ASSERT_KEY_AND_MAIN(a, a);
+    give_focus(panel);
+    ASSERT_LOGGED("A-key, P+key");
+    ASSERT_KEY_AND_MAIN(panel, a);
+    give_focus(b);
+    ASSERT_LOGGED("P-key, B+key, A-main!, B+main!");
+    ASSERT_KEY_AND_MAIN(b, b);
+    give_focus(never);
+    ASSERT_LOGGED("B-key, N+key");
+    ASSERT_KEY_AND_MAIN(never, b);
+
+    /* the window of a sheet is the main one */
+    [a beginSheet:sheet completionHandler:nil];
+    give_focus(sheet);
+    ASSERT_LOGGED("N-key, B-main!, A+main!, S+key");
+    ASSERT_KEY_AND_MAIN(sheet, a);
+    [a endSheet:sheet];
+    give_focus(a);
+    ASSERT_KEY_AND_MAIN(a, a);
+    [log take];
+
+    /* by itself, without the keys; not one which cannot be it */
+    [b makeMainWindow];
+    ASSERT_LOGGED("A-main!, B+main!");
+    ASSERT_KEY_AND_MAIN(a, b);
+    [never makeMainWindow];
+    [panel makeMainWindow];
+    ASSERT_LOGGED("");
+    give_focus(panel);
+    [log take];
+
+    /* a hidden window is not the main one any more, and no other one becomes it */
+    [b orderOut:nil];
+    ASSERT_LOGGED("B-main!");
+    ASSERT_KEY_AND_MAIN(panel, nil);
+    for (NSWindow *w in @[ sheet, panel, never, b, a ]) [w close];
+    [[NSNotificationCenter defaultCenter] removeObserver:log];
+    pump();
+}
+
+/* Another program gets the focus, and the user comes back: to the panel, and to the main window there was. The focus
+   going from one window to another one is not that, also with a gap between. */
+static void test_application_is_active_while_a_window_has_the_focus(void) {
+    close_shown_windows();
+    lose_focus();
+    CRMainWindowLog *log = [CRMainWindowLog new];
+    const NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+    NSWindow *a = logged_window([NSWindow class], @"A", log, style), *b = logged_window([NSWindow class], @"B", log, style);
+    NSWindow *panel = logged_window([NSPanel class], @"P", log, style);
+    _CRTrackingAppActive = -1;
+    give_focus(b);
+    give_focus(a);
+    give_focus(panel);
+    for (int i = 0; i < 4; i++) pump();
+    ASSERT_LOGGED("WillBecome, B+main!, B+key, DidBecome, B-key, A+key, B-main!, A+main!, A-key, P+key");
+    ASSERT_TRUE(NSApp.active);
+
+    lose_focus();
+    ASSERT_LOGGED("P-key, WillResign, A-main!, DidResign");
+    ASSERT_TRUE(!NSApp.active);
+    ASSERT_KEY_AND_MAIN(nil, nil);
+    regain_focus(panel);
+    ASSERT_LOGGED("WillBecome, A+main!, P+key, DidBecome");
+    ASSERT_TRUE(NSApp.active);
+    ASSERT_KEY_AND_MAIN(panel, a);
+
+    /* a dialog of the system has the focus: the program is still active, until that goes too */
+    _CRTrackingAppActive = 1;
+#ifdef _WIN32
+    SendMessageW(_cr_win32_window_hwnd(panel), WM_ACTIVATE, WA_INACTIVE, 0);
+#else
+    _cr_gtk_test_window_focus_change([panel _gtkWindowWidget], FALSE);
+#endif
+    for (int i = 0; i < 4; i++) pump();
+    ASSERT_LOGGED("P-key");
+    ASSERT_TRUE(NSApp.active);
+    ASSERT_KEY_AND_MAIN(nil, a);
+    lose_focus();
+    ASSERT_LOGGED("WillResign, A-main!, DidResign");
+    _CRTrackingAppActive = -1;
+    for (NSWindow *w in @[ panel, b, a ]) [w close];
+    [[NSNotificationCenter defaultCenter] removeObserver:log];
+    pump();
+}
+#endif
+
+/* --- The delegate has a say in the size the user gives a window --- */
+
+@interface CRSizeDelegate : NSObject <NSWindowDelegate> {
+@public
+    NSSize asked, answer; /* (no answer: the size it is asked about) */
+    int count;
+}
+@end
+@implementation CRSizeDelegate
+- (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)frameSize {
+    (void)sender;
+    asked = frameSize;
+    count++;
+    return answer.width > 0 ? answer : frameSize;
+}
+@end
+
+static void test_window_delegate_chooses_the_size_the_user_gives(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(480, 270);
+    CRSizeDelegate *delegate = [CRSizeDelegate new];
+    window.delegate = delegate;
+    /* as on macOS a size the program sets is not asked about */
+    [window setFrame:NSMakeRect(100, 100, 500, 300) display:YES];
+    pump();
+    [window setContentSize:NSMakeSize(510, 310)];
+    pump();
+    ASSERT_EQ(delegate->count, 0);
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    RECT outer, at;
+    GetWindowRect(hwnd, &outer);
+    NSSize before = window.frame.size;
+    /* the size it is asked about is that of the frame */
+    at = outer;
+    at.right += 40;
+    at.bottom += 30;
+    SendMessageW(hwnd, WM_SIZING, WMSZ_BOTTOMRIGHT, (LPARAM)&at);
+    ASSERT_EQ(delegate->count, 1);
+    ASSERT_DOUBLE_EQ(delegate->asked.width, before.width + 40, 1.0);
+    ASSERT_DOUBLE_EQ(delegate->asked.height, before.height + 30, 1.0);
+    ASSERT_TRUE(at.right == outer.right + 40 && at.bottom == outer.bottom + 30);
+    /* the dragged side moves to the size of the answer, the other one stays */
+    delegate->answer = NSMakeSize(before.width + 10, before.height + 20);
+    SendMessageW(hwnd, WM_SIZING, WMSZ_BOTTOMRIGHT, (LPARAM)&at);
+    ASSERT_TRUE(at.left == outer.left && at.top == outer.top);
+    ASSERT_TRUE(at.right == outer.right + 10 && at.bottom == outer.bottom + 20);
+    at = outer;
+    at.left -= 40;
+    at.top -= 30;
+    SendMessageW(hwnd, WM_SIZING, WMSZ_TOPLEFT, (LPARAM)&at);
+    ASSERT_TRUE(at.right == outer.right && at.bottom == outer.bottom);
+    ASSERT_TRUE(at.left == outer.left - 10 && at.top == outer.top - 20);
+#else
+    user_resizes(window, 640, 400);
+    ASSERT_TRUE(delegate->count >= 1);
+    ASSERT_DOUBLE_EQ(delegate->asked.width, 640, 1.0);
+    ASSERT_DOUBLE_EQ(delegate->asked.height, 400, 1.0);
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+    delegate->answer = NSMakeSize(600, 300);
+    user_resizes(window, 700, 420);
+    pump();
+    ASSERT_DOUBLE_EQ(delegate->asked.width, 700, 1.0);
+    ASSERT_WINDOW_SIZE(window, 600.0, 300.0);
+    /* a size below the least one: it is not asked for again and again */
+    delegate->answer = NSMakeSize(50, 40);
+    user_resizes(window, 660, 410);
+    int count = delegate->count;
+    for (int i = 0; i < 4; i++) pump();
+    ASSERT_TRUE(delegate->count <= count + 1);
+    ASSERT_TRUE(window.frame.size.width >= 200.0 && window.frame.size.height >= 100.0);
+#endif
+    [window close];
+    pump();
+}
+
 void run_app_modal_tests(void) {
     printf("=== Window list, screen coordinates, modal sessions ===\n");
     @autoreleasepool {
         [NSApplication sharedApplication];
     }
     RUN_TEST(test_key_window_of_the_application_says_it_is_the_key_one);
+    RUN_TEST(test_can_become_main_window);
+#if defined(_WIN32) || CR_GTK == 3
+    RUN_TEST(test_main_window_stays_while_a_panel_or_a_sheet_is_key);
+    RUN_TEST(test_application_is_active_while_a_window_has_the_focus);
+#endif
+    RUN_TEST(test_window_delegate_chooses_the_size_the_user_gives);
     RUN_TEST(test_windows_are_listed_in_creation_order);
     RUN_TEST(test_windows_forget_released_windows);
     RUN_TEST(test_shown_window_is_kept_until_closed);

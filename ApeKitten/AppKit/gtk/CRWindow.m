@@ -709,7 +709,7 @@ static void _cr_window_allocate_cb(GtkWidget *widget, GtkAllocation *windowAlloc
         _cr_gtk_window_is_fullscreen(widget)) {
         return;
     }
-    _CRWindowResized(win, width, height);
+    _CRWindowResizedBySystem(win, width, height);
 }
 #else
 /* The room of what GTK draws around the content inside the default size: its title bar, and the border it draws instead
@@ -748,7 +748,7 @@ static void _cr_window_default_size_cb(GObject *object, GParamSpec *pspec, gpoin
     _cr_window_decoration(s, &aroundWidth, &aroundHeight);
     s->wantedWidth = width - aroundWidth;
     s->wantedHeight = height - aroundHeight;
-    _CRWindowResized(win, s->wantedWidth, s->wantedHeight);
+    _CRWindowResizedBySystem(win, s->wantedWidth, s->wantedHeight);
 }
 #endif
 

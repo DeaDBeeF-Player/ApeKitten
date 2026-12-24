@@ -143,8 +143,16 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
    by -makeKeyAndOrderFront:) and is never the key window. The default is YES for every window (AppKit says NO for a
    borderless one). */
 @property (readonly) BOOL canBecomeKeyWindow NS_SWIFT_NAME(canBecomeKey);
-/* NO for a panel (AppKit's NSPanel does not carry the menu bar either) */
+/* As in AppKit: YES for a window with a title bar while it is shown, NO for a panel and a sheet. A window which says NO
+   does not carry the menu bar either. */
 @property (readonly) BOOL canBecomeMainWindow NS_SWIFT_NAME(canBecomeMain);
+/* The main window, whichever is the key one; for a window which cannot be it nothing happens (AppKit raises). While the
+   program is not the active one: from when it is. */
+- (void)makeMainWindow NS_SWIFT_NAME(makeMain());
+/* The window became or stopped being the main one: these tell the delegate and the observers. For subclasses to override
+   (and call super), not to be called. */
+- (void)becomeMainWindow NS_SWIFT_NAME(becomeMain());
+- (void)resignMainWindow NS_SWIFT_NAME(resignMain());
 - (void)orderOut:(nullable id)sender;
 /* Cursor rects (see NSView): the view makes its rects again the next time the pointer position needs them. A window
    with disabled cursor rects uses none. */

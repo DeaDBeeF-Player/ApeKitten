@@ -355,6 +355,10 @@ void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point
 
 int _CRTrackingAppActive = -1;
 
+BOOL _CRSystemSaysActive(void) {
+    return _CRTrackingAppActive < 0 ? _crb_app_is_active() : _CRTrackingAppActive != 0;
+}
+
 /* Whether the area counts now (NSTrackingActive...). Where no window of the program has ever been the active one, there is
    nothing which says so (a display without a window manager): all areas count. */
 BOOL _CRTrackingAreaIsActive(NSView *view, NSTrackingArea *area) {
@@ -367,7 +371,7 @@ BOOL _CRTrackingAreaIsActive(NSView *view, NSTrackingArea *area) {
         /* (AppKit refuses an area which does not say when it is active) */
         return !(options & NSTrackingActiveWhenFirstResponder);
     }
-    BOOL active = _CRTrackingAppActive < 0 ? _crb_app_is_active() : _CRTrackingAppActive != 0;
+    BOOL active = _CRSystemSaysActive();
     if (active) wasActive = YES;
     else if (!wasActive && _CRTrackingAppActive < 0) return YES;
     if (options & NSTrackingActiveInActiveApp) return active;

@@ -159,7 +159,8 @@ extern NSArray<NSView *> *_CRTrackingViews(void);
 extern BOOL _CRTrackingAreaHasPointer(NSView *view, NSTrackingArea *area);
 /* The area of the view counts now, as its options (NSTrackingActive...) say */
 extern BOOL _CRTrackingAreaIsActive(NSView *view, NSTrackingArea *area);
-/* Whether the program is taken to be the active one for that; -1: as the backend says. The tests set it. */
+/* Whether the program is taken to be the active one, for that and for NSApp.active; -1: as the backend says. The tests
+   set it. */
 extern int _CRTrackingAppActive;
 /* The outermost view around this one: views with another one are not on the same surface */
 extern NSView *_CRTrackingRoot(NSView *view);

@@ -36,6 +36,10 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender NS_SWIFT_NAME(applicationShouldTerminateAfterLastWindowClosed(_:));
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
 - (void)applicationWillTerminate:(NSNotification *)notification;
+- (void)applicationWillBecomeActive:(NSNotification *)notification;
+- (void)applicationDidBecomeActive:(NSNotification *)notification;
+- (void)applicationWillResignActive:(NSNotification *)notification;
+- (void)applicationDidResignActive:(NSNotification *)notification;
 /* (never sent on Linux and Windows: there is no Dock, and the taskbar restores windows by itself) */
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag;
 - (nullable NSMenu *)applicationDockMenu:(NSApplication *)sender;
@@ -56,9 +60,15 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 @property (nullable, nonatomic, strong) NSMenu *windowsMenu;
 @property (nullable, nonatomic, strong) NSMenu *servicesMenu;
 @property (nullable, nonatomic, strong) NSMenu *helpMenu;
+/* A window of the program has the focus of the desktop. When the focus leaves, the program waits a moment for one of its
+   other windows to get it before it stops to be the active one. Known limit: when the user comes back straight to a dialog
+   of the system or the toolkit (which is no NSWindow), the program is active only once a window of its own is. */
 @property (nonatomic, readonly, getter=isActive) BOOL active;
-/* Both are nil while the program is not the active one, as in AppKit */
+/* As in AppKit: the window the user works in, which stays the main one while a panel, a sheet or another window which
+   cannot be the main one is the key window. nil while the program is not the active one, and when the main window was
+   closed while a panel is the key one. */
 @property (nullable, nonatomic, readonly, strong) NSWindow *mainWindow;
+/* nil while the program is not the active one, as in AppKit */
 @property (nullable, nonatomic, readonly, strong) NSWindow *keyWindow;
 @property (nonatomic, readonly, copy) NSArray<NSWindow *> *windows;
 @property (nonatomic, readonly, strong) NSAppearance *effectiveAppearance;
