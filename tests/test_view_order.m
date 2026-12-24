@@ -680,6 +680,61 @@ static void test_views_move_directly_between_superviews(void) {
     [two close];
 }
 
+@interface CRScaledView : CRToldView
+@end
+
+@implementation CRScaledView
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    [self tell:@"scale"];
+}
+@end
+
+static CRScaledView *scaled_view(NSString *name, NSMutableString *log) {
+    CRScaledView *view = [[CRScaledView alloc] initWithFrame:NSMakeRect(0, 0, 60, 40)];
+    view->name = name;
+    view->log = log;
+    return view;
+}
+
+/* A view hears of the scale factor each time it comes into a window, after everything was told of the window; not when
+   it moves in the window or leaves it (measured on macOS) */
+static void test_views_hear_of_the_scale_when_they_come_into_a_window(void) {
+    NSWindow *one = plain_window(), *two = plain_window();
+    g_first = one;
+    g_second = two;
+    NSMutableString *log = [NSMutableString string];
+    CRToldView *p = all_told_view(@"p", log), *q = all_told_view(@"q", log), *r = all_told_view(@"r", log);
+    CRScaledView *v = scaled_view(@"v", log), *i = scaled_view(@"i", log);
+    [one.contentView addSubview:p];
+    [one.contentView addSubview:q];
+    [two.contentView addSubview:r];
+    [v addSubview:i];
+    [log setString:@""];
+
+    [p addSubview:v];
+    ASSERT_TRUE(logged(log, @"v.willSuper:p(--) v.didSuper(-p) v.will:1(-p) i.will:1(-v) i.did(1v) v.did(1p) "
+                             "v.scale(1p) i.scale(1v) "));
+    [q addSubview:v];
+    ASSERT_TRUE([log containsString:@"v.did(1q)"] && ![log containsString:@"scale"]);
+    [log setString:@""];
+    [r addSubview:v];
+    ASSERT_TRUE([log hasSuffix:@"i.did(2v) v.did(2r) v.scale(2r) i.scale(2v) "]);
+    [log setString:@""];
+    [v removeFromSuperview];
+    ASSERT_TRUE(![log containsString:@"scale"]);
+    [log setString:@""];
+    one.contentView = v;
+    ASSERT_TRUE([log hasSuffix:@"v.scale(1x) i.scale(1v) "]);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    scroll.documentView = v;
+    [log setString:@""];
+    [r addSubview:scroll];
+    ASSERT_TRUE([log hasSuffix:@"v.scale(2x) i.scale(2v) "]);
+    [one close];
+    [two close];
+}
+
 /* A subview which is added again stays what it is when it is the last one, and is told nothing; else it goes to the top
    and is told of a move, but keeps its constraints and the focus (measured on macOS) */
 static void test_adding_a_subview_again(void) {
@@ -1522,6 +1577,7 @@ void run_view_order_tests(void) {
     RUN_TEST(test_views_are_told_of_their_window_and_superview);
     RUN_TEST(test_views_are_told_of_their_window_in_appkits_order);
     RUN_TEST(test_views_move_directly_between_superviews);
+    RUN_TEST(test_views_hear_of_the_scale_when_they_come_into_a_window);
     RUN_TEST(test_adding_a_subview_again);
     RUN_TEST(test_controllers_are_told_after_the_superview);
     RUN_TEST(test_content_view_leaves_where_it_was);

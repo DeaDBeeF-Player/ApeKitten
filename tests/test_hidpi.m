@@ -202,6 +202,9 @@ static void test_a_change_of_scale_tells_the_delegate_the_observers_and_the_view
     CGFloat real = window.backingScaleFactor;
     CGFloat other = real == 2.0 ? 3.0 : 2.0;
     int redraws = view.redraws;
+    ASSERT_EQ(view.changes, 1); /* (each came into the window) */
+    ASSERT_EQ(inner.changes, 1);
+    view.changes = inner.changes = 0;
 
     [window _setBackingScaleFactorOverride:other];
     ASSERT_EQ(observer.notes, 1);
@@ -235,6 +238,7 @@ static void test_the_notify_of_gtk_reports_the_new_scale(void) {
     CGFloat real = window.backingScaleFactor;
     GtkWidget *gw = [window _gtkWindowWidget];
     ASSERT_TRUE(gw != NULL);
+    view.changes = 0; /* (it was told when it came into the window) */
 
     g_object_notify(G_OBJECT(gw), "scale-factor"); /* nothing changed */
     ASSERT_EQ(observer.notes, 0);

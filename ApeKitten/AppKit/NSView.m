@@ -233,12 +233,26 @@ static void _cr_tell_window_change(NSView *view, NSWindow *oldWindow, NSWindow *
     if (controller && sight.leaves && !sight.appearing) [controller _crDidDisappear];
 }
 
+/* Everything in a view which came into a window hears of the scale factor there, whatever it was before, as in AppKit: the
+   outer views first, when all have heard of the window */
+static void _cr_tell_backing(NSView *view) {
+    if (view->_keptInToolbar) return;
+    [view viewDidChangeBackingProperties];
+    for (NSView *sub in [view _viewsBelow]) _cr_tell_backing(sub);
+}
+
+/* The view, which is held in oldWindow, and those in it are in newWindow now */
+- (void)_tellMovedFrom:(NSWindow *)oldWindow to:(NSWindow *)newWindow sight:(_CRSightChange)sight {
+    _cr_tell_window_change(self, oldWindow, newWindow, sight);
+    if (newWindow && newWindow != oldWindow && _cr_window_by_superviews(self) == newWindow) _cr_tell_backing(self);
+}
+
 /* After what decides the window (but the superview) was set */
 - (void)_tellIfWindowIsNot:(NSWindow *)oldWindow {
     NSWindow *newWindow = _cr_window_by_superviews(self);
     if (oldWindow == newWindow) return;
     _cr_hold_window(self, oldWindow);
-    _cr_tell_window_change(self, oldWindow, newWindow, (_CRSightChange){0});
+    [self _tellMovedFrom:oldWindow to:newWindow sight:(_CRSightChange){0}];
 }
 
 /* Takes the view, which goes to `to`, out of the subviews of its superview. Nothing is told but -willRemoveSubview:. */
@@ -300,7 +314,7 @@ static void _cr_tell_window_change(NSView *view, NSWindow *oldWindow, NSWindow *
     }
     BOOL otherWindow = oldWindow != newWindow;
     NSMutableArray<NSViewController *> *appearing = otherWindow && shown ? [NSMutableArray array] : nil;
-    _cr_tell_window_change(self, oldWindow, newWindow, (_CRSightChange){ otherWindow && wasShown, appearing });
+    [self _tellMovedFrom:oldWindow to:newWindow sight:(_CRSightChange){ otherWindow && wasShown, appearing }];
     if (appearing.count) {
         _CRAppearanceChange *change = [[_CRAppearanceChange alloc] init];
         change->controllers = appearing;
@@ -1155,7 +1169,8 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 }
 
 - (void)viewDidChangeBackingProperties {
-    /* Default no-op; subclasses override to update backing scale / drawableSize */
+    /* Default no-op; subclasses override to update backing scale / drawableSize. Sent when the view comes into a window
+       and when the scale factor of its window changes. */
 }
 
 /* --- Drag and drop --- */
