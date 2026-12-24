@@ -121,8 +121,9 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 
 extern NSApplication *_Null_unspecified NSApp;
 
-/* Run loop modes: a timer added for one of them (-[NSRunLoop addTimer:forMode:]) also fires in a modal session, as one
-   added for NSRunLoopCommonModes does (see NSServices.m); ApeKitten has no other use for them */
+/* Run loop modes: a timer which was added (-[NSRunLoop addTimer:forMode:]) only for the modal panel mode fires only in a
+   modal session, one only for the event tracking mode only while the mouse is tracked (see NSServices.m). ApeKitten has no
+   other use for them. */
 extern NSRunLoopMode const NSModalPanelRunLoopMode;
 extern NSRunLoopMode const NSEventTrackingRunLoopMode;
 
