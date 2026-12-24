@@ -341,6 +341,7 @@ static void _cr_dropdown_btn_setup(GtkSignalListItemFactory *f, GtkListItem *ite
     GtkWidget *lbl = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+    gtk_label_set_single_line_mode(GTK_LABEL(lbl), TRUE); /* as high as the font, whatever script the title is in */
     gtk_widget_set_hexpand(lbl, TRUE);
     gtk_list_item_set_child(item, lbl);
 }
@@ -405,6 +406,25 @@ static void _cr_combo_changed_cb(GtkComboBox *combo, gpointer user_data) {
     [(__bridge NSPopUpButton *)user_data _peerSelectionChanged];
 }
 
+/* The titles are one line of the button's font high. GTK takes the highest of all items: a single one in a script which
+   another, taller font shows would make the button higher than the others. */
+static void _cr_combo_style_cb(GtkWidget *combo, gpointer user_data) {
+    (void)user_data;
+    PangoLayout *layout = gtk_widget_create_pango_layout(combo, "x");
+    int line = 0;
+    pango_layout_get_pixel_size(layout, NULL, &line);
+    g_object_unref(layout);
+    GList *renderers = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(combo));
+    for (GList *r = renderers; r; r = r->next) {
+        if (!GTK_IS_CELL_RENDERER_TEXT(r->data)) continue;
+        int padding = 0, height = 0;
+        gtk_cell_renderer_get_padding(GTK_CELL_RENDERER(r->data), NULL, &padding);
+        gtk_cell_renderer_get_fixed_size(GTK_CELL_RENDERER(r->data), NULL, &height);
+        if (height != line + 2 * padding) g_object_set(r->data, "height", line + 2 * padding, NULL);
+    }
+    g_list_free(renderers);
+}
+
 CRViewPeer _crb_popup_create(void *view) {
     GtkWidget *combo = gtk_combo_box_text_new();
     /* a title which does not fit ends with an ellipsis (the renderer of the shown item; the list of the menu is not made
@@ -414,6 +434,8 @@ CRViewPeer _crb_popup_create(void *view) {
         if (GTK_IS_CELL_RENDERER_TEXT(r->data)) g_object_set(r->data, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
     }
     g_list_free(renderers);
+    _cr_combo_style_cb(combo, NULL);
+    g_signal_connect(combo, "style-updated", G_CALLBACK(_cr_combo_style_cb), NULL);
     g_signal_connect(combo, "changed", G_CALLBACK(_cr_combo_changed_cb), view);
     return combo;
 }
