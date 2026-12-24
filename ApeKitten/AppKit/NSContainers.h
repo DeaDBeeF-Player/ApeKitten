@@ -20,6 +20,12 @@ NS_ASSUME_NONNULL_BEGIN
    beyond the document (in AppKit -scrollToPoint: does). */
 - (void)scrollToPoint:(NSPoint)newOrigin;
 - (void)setBoundsOrigin:(NSPoint)newOrigin;
+/* The bounds nearest to the proposed ones which show the document and nothing beyond it, 0 on an axis on which more shows
+   than the document has. As in AppKit a subclass can say more, and is asked by -[NSView scrollPoint:],
+   -scrollRectToVisible: and -setBoundsOrigin:, not by -scrollToPoint:, when the user scrolls, and when the size of what
+   shows changes. Only the origin of the answer counts, and it is kept to the document (in AppKit a document smaller than
+   what shows can be put into the middle this way). */
+- (NSRect)constrainBoundsRect:(NSRect)proposedBounds;
 @end
 
 @interface NSScrollView : NSView

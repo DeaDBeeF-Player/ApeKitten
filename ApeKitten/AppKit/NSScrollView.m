@@ -9,6 +9,7 @@
 #import "_CRTables.h"
 #import "_CRViewLayout.h"
 #import <math.h>
+#import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -16,7 +17,10 @@
 
 @interface NSScrollView (CRClipView)
 - (NSRect)_clipFrame;
-- (void)_crScrollToOffset:(NSPoint)offset;
+- (void)_crScrollToOrigin:(NSPoint)origin;
+- (NSPoint)_constrainedOrigin:(NSPoint)origin;
+- (BOOL)_constrainScroll;
+- (void)_constrainNewSize;
 - (void)_documentFollowsClip;
 - (void)_placeTableHeader;
 - (NSPoint)_tableScrollOffset;
@@ -48,7 +52,7 @@ static BOOL _cr_visible_rect(NSScrollView *scroll, NSRect *visible) {
 }
 
 void _CRScrollViewScrolled(NSView *view) {
-    if (![view isKindOfClass:[NSScrollView class]]) return;
+    if (![view isKindOfClass:[NSScrollView class]] || ![(NSScrollView *)view _constrainScroll]) return;
     [(NSScrollView *)view _placeTableHeader];
     NSClipView *clip = [(NSScrollView *)view contentView];
     if (clip.postsBoundsChangedNotifications) {
@@ -67,6 +71,7 @@ void _CRScrollViewViewportChanged(NSView *view) {
     if (![view isKindOfClass:[NSScrollView class]]) return;
     [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:view];
     [(NSScrollView *)view _documentFollowsClip];
+    [(NSScrollView *)view _constrainNewSize];
 }
 
 @implementation NSClipView
@@ -90,7 +95,20 @@ void _CRScrollViewViewportChanged(NSView *view) {
     return NSMakeRect(visible.origin.x, visible.origin.y, size.width, size.height);
 }
 /* (kept to the document, as in AppKit) */
-- (void)setBoundsOrigin:(NSPoint)newOrigin { [self scrollToPoint:newOrigin]; }
+- (void)setBoundsOrigin:(NSPoint)newOrigin {
+    if ([_superview isKindOfClass:[NSScrollView class]]) newOrigin = [(NSScrollView *)_superview _constrainedOrigin:newOrigin];
+    [self scrollToPoint:newOrigin];
+}
+- (NSRect)constrainBoundsRect:(NSRect)proposedBounds {
+    NSScrollView *scroll = [_superview isKindOfClass:[NSScrollView class]] ? (NSScrollView *)_superview : nil;
+    NSSize size = self.documentView.frame.size;
+    /* what shows of a table begins below its header: the first row can be there */
+    CGFloat top = scroll ? -[scroll _tableHeaderHeight] : 0.0;
+    NSPoint origin = proposedBounds.origin;
+    origin.x = fmax(fmin(origin.x, size.width - proposedBounds.size.width), 0.0);
+    origin.y = fmax(fmin(origin.y, size.height - proposedBounds.size.height), top);
+    return NSMakeRect(origin.x, origin.y, proposedBounds.size.width, proposedBounds.size.height);
+}
 - (NSRect)documentVisibleRect {
     NSRect visible;
     if ([_superview isKindOfClass:[NSScrollView class]] && _cr_visible_rect((NSScrollView *)_superview, &visible)) {
@@ -100,13 +118,7 @@ void _CRScrollViewViewportChanged(NSView *view) {
 }
 /* (AppKit goes beyond the document too, until the next change of a size; the scrolled areas of the toolkits do not) */
 - (void)scrollToPoint:(NSPoint)newOrigin {
-    if (![_superview isKindOfClass:[NSScrollView class]]) return;
-    NSScrollView *scroll = (NSScrollView *)_superview;
-    NSView *document = scroll.documentView;
-    /* In our coordinates. A plain clip view has those of its document; one which is flipped by a subclass counts from the
-       top of a document which is not (that needs no height: the document may not be laid out yet) */
-    if (self.isFlipped && document && !document.isFlipped) [scroll _crScrollToOffset:newOrigin];
-    else [document scrollPoint:newOrigin];
+    if ([_superview isKindOfClass:[NSScrollView class]]) [(NSScrollView *)_superview _crScrollToOrigin:newOrigin];
 }
 /* It has no widget and no subviews: the document is found through the scroll view, whose coordinates the point has */
 - (NSView *)hitTest:(NSPoint)point {
@@ -211,6 +223,9 @@ void _CRScrollViewViewportChanged(NSView *view) {
     NSUInteger _liveScrollGeneration;
     NSSize _clipSizeOfFrame;    /* what of us showed the document when it got its frame: its mask counts from there */
     BOOL _fitsWidth, _fitsHeight; /* the document has a size of its own, it does not fill what shows */
+    BOOL _constraining;         /* scrolling to where the clip view wants to be (-constrainBoundsRect:) */
+    BOOL _constrainedLast;      /* the last scroll by the user was changed to that */
+    NSPoint _toldOrigin;        /* where such a clip view was when its observers were told last */
 }
 
 /* --- The size of the document ---
@@ -535,14 +550,71 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
 
 - (void)_crScrollPoint:(NSPoint)point inView:(NSView *)view {
     if (!_peer || !_documentView) return;
-    NSPoint offset = [view convertPoint:point toView:_documentView];
+    NSPoint origin = [view convertPoint:point toView:_documentView];
     /* as in AppKit the point goes to the origin of the clip view's bounds: the top left of what shows when the clip view
        is flipped (as with a flipped document), else the bottom left */
-    if (!_documentView.isFlipped) {
-        offset.y = _documentView.frame.size.height - offset.y;
-        if (!_clipView.isFlipped) offset.y -= [self _clipFrame].size.height;
+    if (!_documentView.isFlipped && _clipView.isFlipped) origin.y = _documentView.frame.size.height - origin.y;
+    [self _crScrollToOrigin:[self _constrainedOrigin:origin]];
+}
+
+/* The origin which the bounds of the clip view get, in its coordinates: those of the document, but counted from the top
+   of a document which is not flipped when a subclass of the clip view is (that needs no height: the document may not be
+   laid out yet) */
+- (void)_crScrollToOrigin:(NSPoint)origin {
+    if (!_documentView.isFlipped && !_clipView.isFlipped) {
+        origin.y = _documentView.frame.size.height - origin.y - [self _clipFrame].size.height;
     }
-    [self _crScrollToOffset:offset];
+    [self _crScrollToOffset:origin];
+}
+
+/* --- What a subclass of the clip view says about where it is scrolled to (-constrainBoundsRect:) ---
+   A plain one is not asked: the backend keeps to the document, with the size which that has by then. */
+
+- (BOOL)_clipViewConstrains {
+    SEL sel = @selector(constrainBoundsRect:);
+    return _clipView && _documentView && class_getMethodImplementation(object_getClass(_clipView), sel) !=
+                                             class_getMethodImplementation([NSClipView class], sel);
+}
+
+- (NSPoint)_constrainedOrigin:(NSPoint)origin {
+    if (![self _clipViewConstrains]) return origin;
+    NSSize size = [self _clipFrame].size;
+    return [_clipView constrainBoundsRect:NSMakeRect(origin.x, origin.y, size.width, size.height)].origin;
+}
+
+/* Scrolls to where the clip view wants to be, without telling of it; NO: it is there */
+- (BOOL)_constrainShown {
+    if (_constraining || ![self _clipViewConstrains]) return NO;
+    NSPoint now = _clipView.bounds.origin, wanted = [self _constrainedOrigin:now];
+    if (NSEqualPoints(now, wanted)) return NO;
+    _constraining = YES;
+    [self _crScrollToOrigin:wanted];
+    _constraining = NO;
+    return !NSEqualPoints(now, _clipView.bounds.origin);
+}
+
+/* The content was scrolled. If the user did it, the clip view may go elsewhere, before anything is painted or told. NO:
+   nobody is told, because it is a step on the way, or because it went back to where it was. */
+- (BOOL)_constrainScroll {
+    if (![self _clipViewConstrains]) return YES;
+    if (_constraining) return NO;
+    BOOL moved = !_programmaticScroll && [self _constrainShown];
+    NSPoint now = _clipView.bounds.origin, before = _toldOrigin;
+    /* (a toolkit may tell once more of a scroll which was changed from inside of its report: GTK does) */
+    BOOL again = !moved && _constrainedLast && NSEqualPoints(now, before);
+    _constrainedLast = moved;
+    _toldOrigin = now;
+    if (again) return NO;
+    return !moved || !NSEqualPoints(now, before);
+}
+
+/* What shows has another size: the clip view may want to be elsewhere, which is no scrolling by the user */
+- (void)_constrainNewSize {
+    if (![self _constrainShown]) return;
+    BOOL was = _programmaticScroll;
+    _programmaticScroll = YES;
+    _CRScrollViewScrolled(self);
+    _programmaticScroll = was;
 }
 
 /* The point of the document, from its top left, which goes to the top left of what shows */

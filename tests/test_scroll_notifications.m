@@ -23,6 +23,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #ifndef __APPLE__
 #import "../ApeKitten/AppKit/_CREvents.h"
 #import "../ApeKitten/AppKit/_CRWindow.h"
+#import "../ApeKitten/AppKit/backend/_crb_container.h"
 #endif
 
 #define ASSERT_FALSE(cond) ASSERT_TRUE(!(cond))
@@ -363,6 +364,85 @@ static void test_clip_view_is_flipped_with_its_document(void) {
         ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, fromTop ? 150 : 250, 0.5);
         clip.hidden = YES;
         ASSERT_TRUE([clip hitTest:NSMakePoint(5, 50)] == nil);
+        [window close];
+    }
+}
+
+@interface CRNotifyLimitedClip : NSClipView {
+@public
+    CGFloat highest; /* 0: no limit */
+    int asked;
+}
+@end
+@implementation CRNotifyLimitedClip
+- (NSRect)constrainBoundsRect:(NSRect)proposedBounds {
+    asked++;
+    NSRect bounds = [super constrainBoundsRect:proposedBounds];
+    if (highest > 0 && bounds.origin.y > highest) bounds.origin.y = highest;
+    return bounds;
+}
+@end
+
+/* A clip view keeps the bounds it is asked about to the document, and a subclass which says more is asked when the
+   program scrolls to a point or a rect, or sets the origin of the bounds, but not by -scrollToPoint: (the numbers are those
+   of macOS), when the user scrolls, and when what shows gets another size */
+static void test_clip_view_constrains_its_bounds(void) {
+    [NSApplication sharedApplication];
+    NSClipView *loose = [[NSClipView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    ASSERT_TRUE(NSEqualRects([loose constrainBoundsRect:NSMakeRect(20, 30, 40, 50)], NSMakeRect(0, 0, 40, 50)));
+    for (int flipped = 0; flipped < 2; flipped++) {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        CRNotifyLimitedClip *clip = [[CRNotifyLimitedClip alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        scroll.contentView = clip;
+        NSRect frame = NSMakeRect(0, 0, 400, 400);
+        NSView *document = flipped ? [[CRNotifyFlipped alloc] initWithFrame:frame] : [[NSView alloc] initWithFrame:frame];
+        scroll.documentView = document;
+        [window.contentView addSubview:scroll];
+        [window makeKeyAndOrderFront:nil];
+        pump(200);
+#define CONSTRAINED(x, y, w, h, toX, toY)                                                                              \
+    ASSERT_TRUE(NSEqualRects([clip constrainBoundsRect:NSMakeRect(x, y, w, h)], NSMakeRect(toX, toY, w, h)))
+        CONSTRAINED(500, 500, 100, 100, 300, 300);
+        CONSTRAINED(-10, -20, 100, 100, 0, 0);
+        CONSTRAINED(10.25, 20.75, 100, 100, 10.25, 20.75);
+        CONSTRAINED(350, 350, 200, 50, 200, 350);
+        CONSTRAINED(20, 30, 500, 500, 0, 0);
+
+        clip->highest = 25;
+        clip->asked = 0;
+        [document scrollPoint:NSMakePoint(10, 100)];
+        ASSERT_TRUE(NSEqualPoints(clip.bounds.origin, NSMakePoint(10, 25)));
+        ASSERT_TRUE(clip->asked > 0);
+        [clip scrollToPoint:NSMakePoint(0, 100)];
+        ASSERT_TRUE(NSEqualPoints(clip.bounds.origin, NSMakePoint(0, 100)));
+        [clip setBoundsOrigin:NSMakePoint(0, 90)];
+        ASSERT_TRUE(NSEqualPoints(clip.bounds.origin, NSMakePoint(0, 25)));
+        [clip scrollToPoint:NSZeroPoint];
+        [document scrollRectToVisible:NSMakeRect(0, 200, 10, 10)];
+        ASSERT_TRUE(NSEqualPoints(clip.bounds.origin, NSMakePoint(0, 25)));
+
+#ifndef __APPLE__
+        /* the user: it stays where the limit is, and who watches it hears of nothing else */
+        CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+        c->watched = scroll;
+        [c observe:NSViewBoundsDidChangeNotification object:clip selector:@selector(boundsChanged:)];
+        [clip scrollToPoint:NSMakePoint(0, 10)];
+        ASSERT_EQ(c->bounds, 1);
+        for (int i = 0; i < 3; i++) _crb_scroll_view_scroll_to([scroll _peer], NSMakePoint(0, flipped ? 60 + i : 230 - i));
+        ASSERT_TRUE(NSEqualPoints(clip.bounds.origin, NSMakePoint(0, 25)));
+        ASSERT_EQ(c->bounds, 2);
+        ASSERT_DOUBLE_EQ(c->followed, 25, 0.01);
+#endif
+        [clip scrollToPoint:NSMakePoint(0, 100)];
+        clip->asked = 0;
+        scroll.frameSize = NSMakeSize(120, 120);
+        pump(200);
+        ASSERT_TRUE(clip->asked > 0);
+        ASSERT_DOUBLE_EQ(clip.bounds.origin.y, 25, 0.01);
         [window close];
     }
 }
@@ -1426,6 +1506,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_clip_view_bounds_have_the_scroll_offset);
     RUN_TEST(test_clip_view_is_flipped_with_its_document);
     RUN_TEST(test_point_beside_the_document_is_in_the_clip_view);
+    RUN_TEST(test_clip_view_constrains_its_bounds);
     RUN_TEST(test_places_follow_a_scroll_at_once);
 #ifndef __APPLE__
     RUN_TEST(test_tracking_areas_count_for_their_rect);
