@@ -2255,6 +2255,41 @@ static void test_application_is_active_while_a_window_has_the_focus(void) {
 }
 #endif
 
+#if !defined(_WIN32) && CR_GTK == 3
+/* The window of an open menu may have the focus: the program is still active. The list of a pop-up button is kept when it
+   closes, and on Wayland GTK does not hear that it loses the focus: it is active for GTK from then on, but does not keep
+   the program active. */
+static void test_application_is_active_while_a_menu_is_open(void) {
+    close_shown_windows();
+    lose_focus();
+    CRMainWindowLog *log = [CRMainWindowLog new];
+    NSWindow *a = logged_window([NSWindow class], @"A", log, NSWindowStyleMaskTitled | NSWindowStyleMaskClosable);
+    _CRTrackingAppActive = -1;
+    give_focus(a);
+    [log take];
+    GtkWidget *menu = gtk_window_new(GTK_WINDOW_POPUP);
+    gtk_widget_show(menu);
+    gtk_grab_add(menu);
+    _cr_gtk_test_window_focus_change([a _gtkWindowWidget], FALSE);
+    _cr_gtk_test_window_focus_change(menu, TRUE);
+    for (int i = 0; i < 10; i++) pump();
+    ASSERT_LOGGED("A-key");
+    ASSERT_TRUE(NSApp.active);
+    ASSERT_KEY_AND_MAIN(nil, a);
+
+    gtk_grab_remove(menu);
+    gtk_widget_hide(menu);
+    ASSERT_TRUE(gtk_window_is_active(GTK_WINDOW(menu))); /* (what GTK says) */
+    wait_until_inactive();
+    ASSERT_LOGGED("WillResign, A-main!, DidResign");
+    ASSERT_TRUE(!NSApp.active);
+    gtk_widget_destroy(menu);
+    [a close];
+    [[NSNotificationCenter defaultCenter] removeObserver:log];
+    pump();
+}
+#endif
+
 /* --- The delegate has a say in the size the user gives a window --- */
 
 @interface CRSizeDelegate : NSObject <NSWindowDelegate> {
@@ -2341,6 +2376,9 @@ void run_app_modal_tests(void) {
 #if defined(_WIN32) || CR_GTK == 3
     RUN_TEST(test_main_window_stays_while_a_panel_or_a_sheet_is_key);
     RUN_TEST(test_application_is_active_while_a_window_has_the_focus);
+#endif
+#if !defined(_WIN32) && CR_GTK == 3
+    RUN_TEST(test_application_is_active_while_a_menu_is_open);
 #endif
     RUN_TEST(test_window_delegate_chooses_the_size_the_user_gives);
     RUN_TEST(test_windows_are_listed_in_creation_order);

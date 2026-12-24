@@ -325,13 +325,42 @@ void _crb_app_modal_wake(void) {
     g_main_context_wakeup(NULL);
 }
 
+#if CR_GTK == 3
+/* An open menu, or the open list of a pop-up button. It may have the focus in place of a window, and does not hear when
+   another program gets it. Wayland closes the menu then; on X11 it stays open, and the window manager knows whose window
+   is the active one. (A modal window has GTK's grab as well: it is no popup.) */
+BOOL _cr_menu_has_focus(void) {
+    GtkWidget *grab = gtk_grab_get_current();
+    GtkWidget *top = grab ? gtk_widget_get_toplevel(grab) : NULL;
+    if (!top || !GTK_IS_WINDOW(top) || !gtk_widget_get_mapped(top)) return NO;
+    if (gtk_window_get_window_type(GTK_WINDOW(top)) != GTK_WINDOW_POPUP) return NO;
+    if (_cr_gtk_is_wayland(top)) return YES;
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    GdkWindow *active = gdk_screen_get_active_window(gtk_widget_get_screen(top));
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    BOOL other = active && gdk_window_get_window_type(active) == GDK_WINDOW_FOREIGN;
+    g_clear_object(&active);
+    return !other;
+}
+#endif
+
 BOOL _crb_app_is_active(void) {
     GList *toplevels = gtk_window_list_toplevels();
     BOOL active = NO;
     for (GList *l = toplevels; l && !active; l = l->next) {
-        active = GTK_IS_WINDOW(l->data) && gtk_window_is_active(GTK_WINDOW(l->data));
+        if (!GTK_IS_WINDOW(l->data) || !gtk_window_is_active(GTK_WINDOW(l->data))) continue;
+#if CR_GTK == 3
+        /* the window of the list of a pop-up button is kept when it closes, and on Wayland it is not told that it has
+           lost the focus (an open one: below) */
+        if (!gtk_widget_get_mapped(l->data) || gtk_window_get_window_type(GTK_WINDOW(l->data)) == GTK_WINDOW_POPUP) continue;
+        if (_cr_gtk_window_missed_focus_out(l->data)) continue;
+#endif
+        active = YES;
     }
     g_list_free(toplevels);
+#if CR_GTK == 3
+    active = active || _cr_menu_has_focus();
+#endif
     return active;
 }
 

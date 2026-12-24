@@ -1060,6 +1060,20 @@ static inline gboolean _cr_gtk_pointer_in_toplevel(GtkWidget *toplevel, double *
     return TRUE;
 }
 
+#if CR_GTK == 3
+static inline gboolean _cr_gtk_is_wayland(GtkWidget *widget) {
+    return strcmp(G_OBJECT_TYPE_NAME(gtk_widget_get_display(widget)), "GdkWaylandDisplay") == 0;
+}
+
+/* On Wayland GDK tells only one window that the focus has gone: the menu, when one was open. The window under it is
+   active for GTK from then on, but no longer focused for the system. */
+static inline gboolean _cr_gtk_window_missed_focus_out(GtkWidget *window) {
+    GdkWindow *gdk = gtk_widget_get_window(window);
+    return gdk && gtk_window_is_active(GTK_WINDOW(window)) && _cr_gtk_is_wayland(window)
+        && !(gdk_window_get_state(gdk) & GDK_WINDOW_STATE_FOCUSED);
+}
+#endif
+
 /* The pointer on the screen (root coordinates, Y down, the top left of the screen is the origin). GTK 4 does not tell a
    client where the pointer is on the screen (Wayland has no such thing, GTK 3 gives the place in the window there), so
    there it is FALSE. */

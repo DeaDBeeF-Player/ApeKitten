@@ -758,8 +758,31 @@ static void _cr_window_default_size_cb(GObject *object, GParamSpec *pspec, gpoin
    others cannot be told on X11 (there is no occlusion state of a toplevel there). */
 
 #if CR_GTK == 3
+/* The focus event which GDK did not send, so that the window is not the key one any more. Not while a menu is open: the
+   focus comes back from it. */
+static gboolean _cr_window_focus_out_cb(gpointer data) {
+    GtkWidget *w = GTK_WIDGET(data);
+    if (gtk_widget_get_mapped(w) && _cr_gtk_window_missed_focus_out(w)) {
+        if (_cr_menu_has_focus()) return G_SOURCE_CONTINUE;
+        GdkEvent *event = gdk_event_new(GDK_FOCUS_CHANGE);
+        event->focus_change.window = g_object_ref(gtk_widget_get_window(w));
+        event->focus_change.send_event = TRUE;
+        event->focus_change.in = FALSE;
+        gdk_event_set_device(event, gdk_seat_get_keyboard(gdk_display_get_default_seat(gtk_widget_get_display(w))));
+        gtk_main_do_event(event);
+        gdk_event_free(event);
+    }
+    g_object_set_data(G_OBJECT(w), "cr-focus-out", NULL);
+    return G_SOURCE_REMOVE;
+}
+
 static gboolean _cr_window_state_event_cb(GtkWidget *widget, GdkEventWindowState *event, gpointer user_data) {
-    (void)widget;
+    if ((event->changed_mask & GDK_WINDOW_STATE_FOCUSED) && _cr_gtk_window_missed_focus_out(widget)
+        && !g_object_get_data(G_OBJECT(widget), "cr-focus-out")) {
+        /* (the event may still come) */
+        g_object_set_data(G_OBJECT(widget), "cr-focus-out", GINT_TO_POINTER(1));
+        g_timeout_add_full(G_PRIORITY_DEFAULT, 50, _cr_window_focus_out_cb, g_object_ref(widget), g_object_unref);
+    }
     NSWindow *win = (__bridge NSWindow *)user_data;
     if (win && _cr_state(win) && (event->changed_mask & GDK_WINDOW_STATE_ICONIFIED)) {
         _CRWindowShowStateChanged(win, (event->new_window_state & GDK_WINDOW_STATE_ICONIFIED) != 0);
