@@ -28,6 +28,7 @@
     /* The window which shows this view outside of its content view: that of a toolbar, and the content of a popover which
        is not in a window of its own */
     __weak NSWindow *_hostWindow;
+    BOOL _outOfWindow; /* a hidden toolbar: its peer is in the window, but the view and those in it are not */
     BOOL _keptInToolbar; /* the toolbar is built again: the view is not told of the moves meanwhile */
     BOOL _wantsLayer;
     BOOL _layerIsSet; /* _layer is one the program set, not the view's own (makeBackingLayer) */
@@ -70,9 +71,9 @@
 - (void)_setWindow:(NSWindow *)win;
 /* The window shows the view outside of its content view, or (nil) no longer; tells the view and those below it */
 - (void)_setHostWindow:(NSWindow *)win;
-/* The toolbar with the view was built again, without telling the view (_keptInToolbar): tells it when it is no longer in
-   the window */
-- (void)_toolbarWasBuiltInWindow:(NSWindow *)win;
+/* The toolbar with the view, which was oldBar in the window win (nil: it was hidden), was built again without telling the
+   view (_keptInToolbar): tells it when it is in another window now, or in none */
+- (void)_toolbar:(NSView *)oldBar wasBuiltInWindow:(NSWindow *)win;
 /* The views directly below this one: the subviews, and in a scroll view its clip views and its document, which are not
    among them */
 - (NSArray<NSView *> *)_viewsBelow;

@@ -1100,6 +1100,53 @@ static void test_toolbar_item_views_are_told_of_their_window(void) {
     pump();
 }
 
+/* The views of a hidden toolbar are in no window, but keep their superview; what is built meanwhile is told when it shows
+   (measured on macOS) */
+static void test_views_of_a_hidden_toolbar_are_in_no_window(void) {
+    NSWindow *window = plain_window();
+    g_first = window;
+    g_second = nil;
+    [window orderFront:nil];
+    pump();
+    NSMutableString *log = [NSMutableString string];
+    CRScaledView *t = scaled_view(@"t", log), *i = scaled_view(@"i", log);
+    CRToldView *u = all_told_view(@"u", log);
+    [t addSubview:i];
+    CRViewToolbarDelegate *delegate = [[CRViewToolbarDelegate alloc] init];
+    delegate->views = @{ @"t" : t, @"u" : u };
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"hidden"];
+    toolbar.delegate = delegate;
+    window.toolbar = toolbar;
+    [log setString:@""];
+
+    toolbar.visible = NO;
+    ASSERT_TRUE(logged(log, @"t.will:-(1x) i.will:-(1t) i.did(-t) t.did(-x) "));
+    ASSERT_TRUE(t.window == nil && i.window == nil && t.superview != nil);
+    toolbar.visible = NO;
+    window.toolbar = toolbar; /* built again */
+    pump();
+    ASSERT_TRUE(logged(log, @""));
+    toolbar.visible = YES;
+    ASSERT_TRUE(logged(log, @"t.will:1(-x) i.will:1(-t) i.did(1t) t.did(1x) t.scale(1x) i.scale(1t) "));
+    ASSERT_TRUE(t.window == window && i.window == window);
+
+    toolbar.visible = NO;
+    [log setString:@""];
+    [toolbar insertItemWithItemIdentifier:@"u" atIndex:0];
+    ASSERT_TRUE(![log containsString:@"will:"] && u.window == nil);
+    [log setString:@""];
+    toolbar.visible = YES;
+    ASSERT_TRUE([log containsString:@"u.did(1x)"] && [log containsString:@"t.did(1x)"]);
+    toolbar.visible = NO;
+    [log setString:@""];
+    window.toolbar = nil;
+    ASSERT_TRUE(logged(log, @""));
+    [window.contentView addSubview:t]; /* a view like any other */
+    ASSERT_TRUE(t.window == window && i.window == window);
+    [window close];
+    pump();
+}
+
 /* The views in the toolbar and in a popover hear of a change of the scale factor as those in the content view do */
 static void test_toolbar_and_popover_hear_of_another_scale(void) {
     NSWindow *window = plain_window();
@@ -1629,6 +1676,7 @@ void run_view_order_tests(void) {
     RUN_TEST(test_views_in_containers_are_told_of_their_window);
     RUN_TEST(test_popover_content_is_told_of_its_window);
     RUN_TEST(test_toolbar_item_views_are_told_of_their_window);
+    RUN_TEST(test_views_of_a_hidden_toolbar_are_in_no_window);
     RUN_TEST(test_toolbar_and_popover_hear_of_another_scale);
     RUN_TEST(test_documents_are_told_what_the_other_views_are_told);
     RUN_TEST(test_the_same_content_view_again_is_no_change);

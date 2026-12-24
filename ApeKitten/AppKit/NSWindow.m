@@ -601,6 +601,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     BOOL wasChanging = _changingFirstResponder;
     _changingFirstResponder = YES;
     _changingChrome = YES;
+    NSView *oldBar = _toolbarBar;
+    NSWindow *before = oldBar ? oldBar->_hostWindow : nil; /* where its views are: in the window, or in none while it is hidden */
     NSArray<NSView *> *toolbarViews = [self _keepToolbarViews];
     _crb_window_set_chrome(_peer, [self _menuBarMenu], _toolbar, _toolbarItems,
                            _contentView ? [_contentView _peer] : NULL);
@@ -621,8 +623,17 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     }
     /* the views of new items come into the window, those of removed items leave it; for the others nothing happened */
     _toolbarBar = _toolbarItems.lastObject; /* (_CRToolbarCreateView puts it there) */
-    [_toolbarBar _setHostWindow:self];
-    for (NSView *view in toolbarViews) [view _toolbarWasBuiltInWindow:self];
+    [self _hostToolbar];
+    for (NSView *view in toolbarViews) [view _toolbar:oldBar wasBuiltInWindow:before];
+}
+
+/* As in AppKit the views of a hidden toolbar are in no window (they keep their superview) */
+- (void)_hostToolbar {
+    NSView *bar = _toolbarBar;
+    if (!bar) return;
+    BOOL visible = _toolbar.visible;
+    bar->_outOfWindow = !visible;
+    [bar _setHostWindow:visible ? self : nil];
 }
 
 /* The views in the toolbar, which is about to be built again: they are not told of the moves from now on. (The toolbar's
@@ -672,10 +683,12 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
 - (void)_applyToolbarVisibility {
     if (_peer && _toolbar) {
+        if (!_toolbar.visible && _toolbarBar) _CRViewDropFocus(self, _toolbarBar);
         _changingChrome = YES;
         _crb_window_set_toolbar_visible(_peer, _toolbar.visible);
         _changingChrome = NO;
         [self _applyWantedContentSize];
+        [self _hostToolbar];
     }
 }
 

@@ -341,8 +341,8 @@ static void _cr_tell_backing(NSView *view) {
     [win _crHostsView:self];
     [self _tellIfWindowIsNot:oldWindow];
 }
-- (void)_toolbarWasBuiltInWindow:(NSWindow *)win {
-    if (_cr_window_by_superviews(self) != win) [self removeFromSuperview]; /* the old toolbar's view may live on */
+- (void)_toolbar:(NSView *)oldBar wasBuiltInWindow:(NSWindow *)win {
+    if (_superview && _superview == oldBar) [self removeFromSuperview]; /* the old toolbar's view may live on */
     _keptInToolbar = NO;
     [self _tellIfWindowIsNot:win];
 }
@@ -379,6 +379,7 @@ static void _cr_tell_backing(NSView *view) {
         if (cur->_windowIsBefore) return cur->_windowBefore;
         if (cur->_window) return cur->_window;
         if (cur->_hostWindow) return cur->_hostWindow;
+        if (cur->_outOfWindow) return nil;
     }
     /* What a program puts into the window by its peer is not linked to it through superviews. The peer is in the window,
        though. */
