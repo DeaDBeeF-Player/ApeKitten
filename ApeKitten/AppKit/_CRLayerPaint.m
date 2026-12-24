@@ -232,7 +232,8 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
         _CRContextAddRoundedRect(cg, w, h, layer.cornerRadius);
         CGContextClip(cg);
     }
-    if (contents && [contents isKindOfClass:[NSImage class]]) {
+    /* (what a view draws becomes the contents of its layer in AppKit, in place of those which the program set) */
+    if (!content && [contents isKindOfClass:[NSImage class]]) {
         CGImageRef image = [(NSImage *)contents CGImageForProposedRect:NULL context:nil hints:nil];
         if (image) {
             double imgW = (double)CGImageGetWidth(image);

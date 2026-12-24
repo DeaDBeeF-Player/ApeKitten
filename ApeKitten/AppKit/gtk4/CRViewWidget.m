@@ -51,9 +51,17 @@ static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
             cairo_destroy(cr);
         }
     }
+    double radius = 0;
+    gboolean clips = _cr_view_clips_children(widget, w, h, &radius);
+    if (clips) {
+        GskRoundedRect shape;
+        gsk_rounded_rect_init_from_rect(&shape, &GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h), (float)radius);
+        gtk_snapshot_push_rounded_clip(snapshot, &shape);
+    }
     for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
         gtk_widget_snapshot_child(widget, c, snapshot);
     }
+    if (clips) gtk_snapshot_pop(snapshot);
 }
 
 static void _cr_al_dispose(GObject *object) {

@@ -92,5 +92,9 @@ extern void _cr_layout_queued(GtkWidget *widget);
 extern gboolean _cr_view_paint_needed(GtkWidget *widget, int width, int height);
 /* Paints the layer tree and drawRect: (under the sublayers) into cr, which has its origin at the top left of the widget */
 extern void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int width, int height);
+/* Whether the layer of the view clips the children of the widget to its size, with corners of `radius` */
+extern gboolean _cr_view_clips_children(GtkWidget *widget, int width, int height, double *radius);
+/* Clips cr, which has its origin at the top left of the widget, to that shape if it does */
+extern void _cr_view_clip_children(GtkWidget *widget, cairo_t *cr, int width, int height);
 
 #endif /* APEKITTEN_CR_BACKEND_H */

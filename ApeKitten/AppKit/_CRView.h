@@ -31,6 +31,7 @@
     BOOL _keptInToolbar; /* the toolbar is built again: the view is not told of the moves meanwhile */
     BOOL _wantsLayer;
     CALayer *_layer;
+    BOOL _layerIsSet; /* _layer is one the program set, not the view's own (makeBackingLayer) */
     NSArray<NSPasteboardType> *_registeredDraggedTypes;
     /* For a backend which makes its drags from offsets to the point of the press */
     double _dragStartX;
@@ -209,8 +210,13 @@ extern BOOL _CRViewNeedsDraw(NSView *view, BOOL hasDraw, int width, int height);
 /* How much the view's layer lets show of the view and all that is in it, 0 (also for a hidden layer) to 1; 1 without a
    layer */
 extern CGFloat _CRViewLayerOpacity(NSView *view);
+/* Whether the view's layer clips the subviews (masksToBounds) to its size, with corners of `radius` */
+extern BOOL _CRViewLayerClipsSubviews(NSView *view, int width, int height, CGFloat *radius);
+/* Clips c, which has its origin at the top left of the view, to that shape; does nothing if the layer does not clip */
+extern void _CRViewClipToLayer(NSView *view, CGContextRef c, int width, int height);
 /* Paints the layer tree and drawRect: (under the sublayers) into c, which has its origin at the top left of the view, y
-   pointing down. The subviews come after, painted by whoever walks the tree; that one also fades the view with them. */
+   pointing down. drawRect: is left out for a view with a layer which the program set. The subviews come after, painted by
+   whoever walks the tree; that one also fades the view with them, and clips them to the layer. */
 extern void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int height);
 
 #endif /* APEKITTEN_CRVIEW_H */

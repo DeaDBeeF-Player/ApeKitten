@@ -1361,6 +1361,18 @@ static void test_layer_order_of_what_the_view_draws(void) {
     ASSERT_NEAR_PIXEL(image, 15, 15, 0xFF00FF00u);
     ASSERT_NEAR_PIXEL(image, 25, 15, 0xFF00FF00u);
     ASSERT_NEAR_PIXEL(image, 1, 20, 0xFF000000u);
+    /* it takes the place of the contents, which show without it */
+    root.contents = [NSImage imageWithSize:NSMakeSize(40, 40) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [rgb(0, 1, 1) setFill];
+        [NSBezierPath fillRect:rect];
+        return YES;
+    }];
+    image = layer_image(root, 40, 40, content);
+    ASSERT_NEAR_PIXEL(image, 15, 25, RED);
+    ASSERT_NEAR_PIXEL(image, 35, 7, 0xFF0000FFu);
+    image = layer_image(root, 40, 40, nil);
+    ASSERT_NEAR_PIXEL(image, 15, 25, 0xFF00FFFFu);
+    ASSERT_NEAR_PIXEL(image, 35, 7, 0xFF00FFFFu);
     root.borderWidth = 0;
     root.cornerRadius = 20;
     root.masksToBounds = YES;

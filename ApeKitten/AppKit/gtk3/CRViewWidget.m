@@ -74,7 +74,10 @@ static gboolean _cr_al_draw(GtkWidget *widget, cairo_t *cr) {
         }
     }
     void *args[2] = { widget, cr };
+    cairo_save(cr);
+    _cr_view_clip_children(widget, cr, w, h);
     gtk_container_forall(GTK_CONTAINER(widget), _cr_al_draw_child, args);
+    cairo_restore(cr);
     return FALSE;
 }
 

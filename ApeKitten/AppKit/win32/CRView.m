@@ -184,7 +184,11 @@ void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible)
     double opacity = v->opacity; /* (painting can change it, for the next time) */
     if (opacity < 1) _crb_begin_group(context);
     [v paintInContext:context];
+    CGContextSaveGState(context);
+    /* (a native control in v is a window of its own, which the corners do not cut) */
+    if (v->view && v->hostsSubviews) _CRViewClipToLayer((__bridge NSView *)v->view, context, v->width, v->height);
     for (_CRWin32View *child in [v->children copy]) _cr_win32_view_paint(child, context, part);
+    CGContextRestoreGState(context);
     [v paintOverChildrenInContext:context];
     if (opacity < 1) _crb_end_group(context, opacity);
     CGContextRestoreGState(context);

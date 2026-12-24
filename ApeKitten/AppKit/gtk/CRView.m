@@ -393,6 +393,14 @@ void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int w, int h) {
     _CRViewDraw(view, self->has_draw, cr, w, h);
 }
 
+gboolean _cr_view_clips_children(GtkWidget *widget, int w, int h, double *radius) {
+    return _CRViewLayerClipsSubviews(_cr_view_of_view_widget(widget), w, h, radius) ? TRUE : FALSE;
+}
+
+void _cr_view_clip_children(GtkWidget *widget, cairo_t *cr, int w, int h) {
+    _CRViewClipToLayer(_cr_view_of_view_widget(widget), cr, w, h);
+}
+
 /* --- Points and widgets of a view, in GTK's terms --- */
 
 @implementation NSView (CRGtkGeometry)

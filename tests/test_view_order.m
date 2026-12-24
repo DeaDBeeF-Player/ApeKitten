@@ -1056,7 +1056,7 @@ static void test_layer_opacity_fades_the_subviews(void) {
     /* another layer has an opacity of its own, and no layer none */
     box.layer = solid_layer(0, 0, 160, 60, [NSColor blueColor]);
     pump();
-    ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+    ASSERT_SHOWS(content, 25, 50, 0x0000FF);
 #ifdef _WIN32
     ASSERT_TRUE(IsWindowVisible(_cr_win32_view([button _peer])->hwnd));
 #endif
@@ -1095,8 +1095,103 @@ static void test_hidden_layer_hides_the_view_and_its_subviews(void) {
     old.hidden = NO;
     old.hidden = YES;
     pump();
-    ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+    ASSERT_SHOWS(content, 25, 50, 0xFFFFFF);
     ASSERT_SHOWS(content, 40, 50, 0x00FF00);
+    [window close];
+}
+
+/* A layer which the program set is what the view shows, in place of what its drawRect: draws. The subviews show. */
+static void test_set_layer_shows_in_place_of_what_the_view_draws(void) {
+    for (int order = 0; order < 3; order++) {
+        CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+        CROrderView *box = view_at(20, 20, 160, 60, [NSColor redColor]);
+        CROrderView *sub = view_at(10, 10, 20, 40, [NSColor greenColor]);
+        CALayer *set = solid_layer(0, 0, 160, 60, [NSColor blueColor]);
+        [box addSubview:sub];
+        [content addSubview:box];
+        if (order == 1) box.wantsLayer = YES;
+        if (order < 2) box.layer = set;
+        if (order == 0) box.wantsLayer = YES;
+        NSWindow *window = show_window(content);
+        if (order == 2) { /* after the view was shown */
+            ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+            box.layer = set;
+            pump();
+        }
+        ASSERT_SHOWS(content, 25, 50, 0x0000FF);
+        ASSERT_SHOWS(content, 40, 50, 0x00FF00);
+        box.layer = set; /* the same again */
+        pump();
+        ASSERT_SHOWS(content, 25, 50, 0x0000FF);
+        box.layer = nil;
+        pump();
+        ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+        ASSERT_SHOWS(content, 40, 50, 0x00FF00);
+        box.wantsLayer = NO;
+        box.wantsLayer = YES;
+        ASSERT_TRUE(box.layer != nil && box.layer != set);
+        box.layer = box.layer; /* the view's own */
+        pump();
+        ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+        [window close];
+    }
+}
+
+/* What the view draws takes the place of the contents which the program gave to the view's own layer */
+static void test_drawing_takes_the_place_of_the_layer_contents(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    CROrderFlippedView *drawn = [[CROrderFlippedView alloc] initWithFrame:NSMakeRect(20, 20, 60, 60)];
+    drawn->fill = [NSColor redColor];
+    NSView *plain = [[NSView alloc] initWithFrame:NSMakeRect(100, 20, 60, 60)];
+    NSImage *picture = [NSImage imageWithSize:NSMakeSize(60, 60) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor greenColor] setFill];
+        [NSBezierPath fillRect:rect];
+        return YES;
+    }];
+    for (NSView *view in @[ drawn, plain ]) {
+        view.wantsLayer = YES;
+        view.layer.backgroundColor = [NSColor blueColor].CGColor;
+        view.layer.contents = picture;
+        [content addSubview:view];
+    }
+    NSWindow *window = show_window(content);
+    ASSERT_SHOWS(content, 50, 35, 0xFF0000);
+    ASSERT_SHOWS(content, 50, 65, 0x0000FF);
+    ASSERT_SHOWS(content, 130, 35, 0x00FF00);
+    ASSERT_SHOWS(content, 130, 65, 0x00FF00);
+    [window close];
+}
+
+/* masksToBounds of a view's layer clips the subviews, and what is in them, to the layer with its round corners */
+static void test_masks_to_bounds_clips_the_subviews(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    CROrderView *box = view_at(20, 20, 100, 60, [NSColor redColor]);
+    CROrderView *sub = view_at(0, 0, 100, 60, [NSColor greenColor]);
+    [sub addSubview:view_at(0, 0, 140, 60, [NSColor blueColor])];
+    [box addSubview:sub];
+    [content addSubview:box];
+    box.wantsLayer = YES;
+    box.layer.cornerRadius = 20;
+    NSWindow *window = show_window(content);
+    ASSERT_SHOWS(content, 22, 22, 0x0000FF);
+    ASSERT_SHOWS(content, 70, 50, 0x0000FF);
+    box.layer.masksToBounds = YES;
+    pump();
+    ASSERT_SHOWS(content, 22, 22, 0xFFFFFF);
+    ASSERT_SHOWS(content, 22, 77, 0xFFFFFF);
+    ASSERT_SHOWS(content, 117, 22, 0xFFFFFF);
+    ASSERT_SHOWS(content, 117, 77, 0xFFFFFF);
+    ASSERT_SHOWS(content, 130, 50, 0xFFFFFF); /* the subview's subview is wider than the box */
+    ASSERT_SHOWS(content, 22, 50, 0x0000FF);
+    ASSERT_SHOWS(content, 70, 22, 0x0000FF);
+    box.layer.cornerRadius = 0;
+    pump();
+    ASSERT_SHOWS(content, 22, 22, 0x0000FF);
+    ASSERT_SHOWS(content, 130, 50, 0xFFFFFF);
+    box.layer.cornerRadius = 20;
+    box.layer.masksToBounds = NO;
+    pump();
+    ASSERT_SHOWS(content, 22, 22, 0x0000FF);
     [window close];
 }
 
@@ -1156,6 +1251,9 @@ void run_view_order_tests(void) {
     RUN_TEST(test_sublayers_lie_over_what_the_view_draws);
     RUN_TEST(test_layer_opacity_fades_the_subviews);
     RUN_TEST(test_hidden_layer_hides_the_view_and_its_subviews);
+    RUN_TEST(test_set_layer_shows_in_place_of_what_the_view_draws);
+    RUN_TEST(test_drawing_takes_the_place_of_the_layer_contents);
+    RUN_TEST(test_masks_to_bounds_clips_the_subviews);
 #ifndef _WIN32
     RUN_TEST(test_layer_opacity_of_a_control);
 #endif

@@ -11,6 +11,7 @@
 
 #import "_CRView.h"
 #import "_CRControls.h"
+#import "backend/_crb_drawing.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -1074,6 +1075,8 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 }
 
 - (void)setLayer:(CALayer *)layer {
+    /* (the layer which the view has already stays what it is, also when that is the view's own) */
+    if (layer != _layer) _layerIsSet = layer != nil;
     _layer = layer;
     [_layer _setHostView:self];
     [self _layerOpacityChanged];
@@ -1174,6 +1177,20 @@ CGFloat _CRViewLayerOpacity(NSView *view) {
     return layer.hidden ? 0.0 : fmin(fmax(layer.opacity, 0.0), 1.0);
 }
 
+BOOL _CRViewLayerClipsSubviews(NSView *view, int width, int height, CGFloat *radius) {
+    CALayer *layer = view.layer;
+    if (!layer.masksToBounds) return NO;
+    *radius = fmin(fmax(layer.cornerRadius, 0.0), fmin(width, height) / 2.0);
+    return YES;
+}
+
+void _CRViewClipToLayer(NSView *view, CGContextRef c, int width, int height) {
+    CGFloat radius;
+    if (!_CRViewLayerClipsSubviews(view, width, height, &radius)) return;
+    _CRContextAddRoundedRect(c, width, height, radius);
+    CGContextClip(c);
+}
+
 static NSRect _CRRectIntersection(NSRect a, NSRect b) {
     CGFloat left = fmax(a.origin.x, b.origin.x), top = fmax(a.origin.y, b.origin.y);
     CGFloat right = fmin(NSMaxX(a), NSMaxX(b)), bottom = fmin(NSMaxY(a), NSMaxY(b));
@@ -1197,7 +1214,8 @@ static NSRect _CRViewDirtyRect(NSView *view, CGContextRef c, int width, int heig
 
 void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int height) {
     if (!view) return;
-    void (^draw)(void) = !hasDraw ? nil : ^{
+    /* as in AppKit a view with a layer which the program set shows that layer, and drawRect: is not called */
+    void (^draw)(void) = !hasDraw || view->_layerIsSet ? nil : ^{
         _CRGraphicsContextPush(c, (CGFloat)height, [view isFlipped]);
         [view drawRect:_CRViewDirtyRect(view, c, width, height)];
         _CRGraphicsContextPop();
