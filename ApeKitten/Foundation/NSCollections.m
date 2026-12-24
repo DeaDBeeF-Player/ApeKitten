@@ -582,21 +582,40 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
 }
 
 - (NSArray *)sortedArrayUsingComparator:(NSComparator)cmptr {
-    NSMutableArray *res = [self mutableCopy];
-    if (!cmptr || res.count < 2) return res;
-    /* Stable insertion sort. Callers often return a strcmp-style value of any magnitude, so
-       treat any positive result as NSOrderedDescending (as AppKit does), not only 1. */
+    /* (it keeps the objects until the end, whatever the comparator does to the receiver) */
+    __attribute__((objc_precise_lifetime)) NSMutableArray *res = [self mutableCopy];
     NSUInteger n = res.count;
-    for (NSUInteger i = 1; i < n; i++) {
-        id key = [res objectAtIndex:i];
-        NSInteger j = (NSInteger)i - 1;
-        while (j >= 0 && (NSInteger)cmptr([res objectAtIndex:(NSUInteger)j], key) > 0) {
-            [res replaceObjectAtIndex:(NSUInteger)(j + 1) withObject:[res objectAtIndex:(NSUInteger)j]];
-            j--;
+    if (!cmptr || n < 2) return res;
+    /* Stable merge sort, bottom up. Callers often return a strcmp-style value of any magnitude, so
+       treat any positive result as NSOrderedDescending (as AppKit does), not only 1. */
+    void **buffer = (void **)malloc(2 * n * sizeof(void *));
+    if (!buffer) abort();
+    void **from = buffer, **to = buffer + n;
+    for (NSUInteger i = 0; i < n; i++) from[i] = (__bridge void *)[res objectAtIndex:i];
+    for (NSUInteger width = 1; width < n; width = width > n / 2 ? n : 2 * width) {
+        for (NSUInteger start = 0; start < n;) {
+            NSUInteger middle = n - start > width ? start + width : n;
+            NSUInteger end = n - middle > width ? middle + width : n;
+            NSUInteger left = start, right = middle, out = start;
+            /* (two runs which are in order already take one comparison) */
+            if (middle < end && (NSInteger)cmptr((__bridge id)from[middle - 1], (__bridge id)from[middle]) > 0) {
+                while (left < middle && right < end) {
+                    BOOL swap = (NSInteger)cmptr((__bridge id)from[left], (__bridge id)from[right]) > 0;
+                    to[out++] = swap ? from[right++] : from[left++];
+                }
+            }
+            while (left < middle) to[out++] = from[left++];
+            while (right < end) to[out++] = from[right++];
+            start = end;
         }
-        [res replaceObjectAtIndex:(NSUInteger)(j + 1) withObject:key];
+        void **merged = to;
+        to = from;
+        from = merged;
     }
-    return res;
+    NSMutableArray *sorted = [NSMutableArray arrayWithCapacity:n];
+    for (NSUInteger i = 0; i < n; i++) [sorted addObject:(__bridge id)from[i]];
+    free(buffer);
+    return sorted;
 }
 
 - (NSString *)componentsJoinedByString:(NSString *)separator {

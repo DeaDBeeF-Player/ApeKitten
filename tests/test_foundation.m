@@ -393,6 +393,30 @@ static void test_sort_comparator_magnitude_and_stability(void) {
     }
 }
 
+/* Every length up to 70 and a long one, many equal keys: in order, equal ones as they were, the source untouched. The
+   number of comparisons grows with n log n: a long list does not take seconds. */
+static void test_sort_of_any_length_is_stable_and_quick(void) {
+    for (int n = 0; n <= 4000; n = n == 70 ? 4000 : n + 1) {
+        NSMutableArray *source = [NSMutableArray array];
+        for (int i = 0; i < n; i++) [source addObject:@[ @((i * 7919) % 13), @(i) ]];
+        __block long calls = 0;
+        NSArray *sorted = [source sortedArrayUsingComparator:^NSComparisonResult(NSArray *x, NSArray *y) {
+            calls++;
+            return (NSComparisonResult)(100 * ([x[0] intValue] - [y[0] intValue]));
+        }];
+        ASSERT_EQ(sorted.count, n);
+        for (int i = 0; i < n; i++) ASSERT_EQ([source[(NSUInteger)i][1] intValue], i);
+        for (int i = 1; i < n; i++) {
+            NSArray *before = sorted[(NSUInteger)i - 1], *after = sorted[(NSUInteger)i];
+            int step = [after[0] intValue] - [before[0] intValue];
+            ASSERT_TRUE(step > 0 || (step == 0 && [after[1] intValue] > [before[1] intValue]));
+        }
+        int levels = 0;
+        while ((1 << levels) < n) levels++;
+        ASSERT_TRUE(calls <= (long)n * (levels + 1));
+    }
+}
+
 static void test_collections_and_indexset(void) {
     NSMutableArray *arr = [NSMutableArray array];
     [arr addObject:@"c"];
@@ -1997,6 +2021,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_nsmutablestring_constructors_are_mutable);
     RUN_TEST(test_collections_and_indexset);
     RUN_TEST(test_sort_comparator_magnitude_and_stability);
+    RUN_TEST(test_sort_of_any_length_is_stable_and_quick);
     RUN_TEST(test_notifications_json_and_undo);
     RUN_TEST(test_keyed_archiver_roundtrip);
     RUN_TEST(test_keyed_archiver_secure_class_check);
