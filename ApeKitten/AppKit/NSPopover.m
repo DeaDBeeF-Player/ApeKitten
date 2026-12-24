@@ -74,6 +74,17 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     CRPopoverPeer _popover;
     BOOL _shown;
     __weak NSView *_positioningView;
+    __weak NSView *_hostedContent; /* the content which was told that it is in the window (below) */
+}
+
+/* As in AppKit the content comes into a window when the popover is shown for the first time, stays there when the popover
+   closes, and leaves it for another content, or with the popover. Where the popover has a window of its own the content
+   is in a view there, which tells it; else it is in the window of the view which the popover points at. */
+- (void)_hostContent:(NSView *)content inWindow:(NSWindow *)window {
+    NSView *old = _hostedContent;
+    _hostedContent = content && !content->_superview ? content : nil;
+    if (old && old != content && !old->_superview) [old _setHostWindow:nil];
+    [_hostedContent _setHostWindow:window];
 }
 
 /* (with accessors of their own below) */
@@ -185,6 +196,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     if (was) _cr_popover_send(self, _CRPopoverWillClose);
     _shown = NO;
     if (was) _cr_popover_send(self, _CRPopoverDidClose);
+    [self _hostContent:nil inWindow:nil];
 }
 
 /* Return presses the button of the content which has it as its key equivalent */
@@ -250,6 +262,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
                                        positioningView.window);
     }
     _crb_popover_set_content(_popover, child);
+    [self _hostContent:cv inWindow:positioningView.window];
 
     CRPopoverSide side = CRPopoverSideBottom;
     if (preferredEdge == NSRectEdgeMinX) side = CRPopoverSideLeft;
@@ -289,6 +302,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
         _crb_popover_destroy(_popover);
         _popover = NULL;
     }
+    [self _hostContent:nil inWindow:nil];
 }
 
 @end

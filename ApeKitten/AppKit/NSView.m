@@ -168,11 +168,12 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
 - (NSArray<NSView *> *)_viewsBelow { return _subviews ? [_subviews copy] : @[]; }
 
 /* The window of a view by the windows which the views above it were given (a view is in a window when the window's
-   content view is that view or above it) */
+   content view, its toolbar or the content of its popover is that view or above it) */
 static NSWindow *_cr_window_by_superviews(NSView *view) {
     for (NSView *cur = view; cur; cur = cur->_superview) {
         if (cur->_windowIsBefore) return cur->_windowBefore;
         if (cur->_window) return cur->_window;
+        if (cur->_hostWindow) return cur->_hostWindow;
     }
     return nil;
 }
@@ -199,7 +200,9 @@ static void _cr_tell_window_change(NSView *view, NSWindow *oldWindow, NSWindow *
     [view viewWillMoveToWindow:newWindow];
     if (!view->_windowIsBefore) return; /* it was moved again meanwhile, and told of that */
     NSArray<NSView *> *below = [view _viewsBelow];
-    for (NSView *sub in below) _cr_hold_window(sub, oldWindow);
+    for (NSView *sub in below) {
+        if (!sub->_keptInToolbar) _cr_hold_window(sub, oldWindow);
+    }
     _cr_release_window(view);
     for (NSView *sub in below) {
         if (sub->_windowIsBefore) _cr_tell_window_change(sub, oldWindow, newWindow);
@@ -210,15 +213,25 @@ static void _cr_tell_window_change(NSView *view, NSWindow *oldWindow, NSWindow *
 /* After the superview was set: as in AppKit the view is told of it before it is told of the window. oldWindow is where
    the view is held. */
 - (void)_tellMovedFromWindow:(NSWindow *)oldWindow toWindow:(NSWindow *)newWindow {
-    if (oldWindow == newWindow) _cr_release_window(self);
+    if (oldWindow == newWindow || _keptInToolbar) _cr_release_window(self);
+    if (_keptInToolbar) return;
     [self viewDidMoveToSuperview];
     if (_windowIsBefore) _cr_tell_window_change(self, oldWindow, newWindow);
+}
+
+/* After what decides the window (but the superview) was set */
+- (void)_tellIfWindowIsNot:(NSWindow *)oldWindow {
+    NSWindow *newWindow = _cr_window_by_superviews(self);
+    if (oldWindow == newWindow) return;
+    _cr_hold_window(self, oldWindow);
+    _cr_tell_window_change(self, oldWindow, newWindow);
 }
 
 - (void)_setSuperview:(NSView *)sv {
     _CRAppearanceChange *change = _CRViewShownWillChange(self, !_hidden && sv && _CRViewIsShown(sv));
     NSWindow *oldWindow = _cr_window_by_superviews(self);
     NSWindow *newWindow = _window ?: (sv ? _cr_window_by_superviews(sv) : nil);
+    _hostWindow = nil;
     _cr_hold_window(self, oldWindow);
     _superview = sv;
     _cursorRectsValid = NO;
@@ -230,10 +243,17 @@ static void _cr_tell_window_change(NSView *view, NSWindow *oldWindow, NSWindow *
     _cr_release_window(self);
     _window = win;
     _cursorRectsValid = NO;
-    NSWindow *newWindow = _cr_window_by_superviews(self);
-    if (oldWindow == newWindow) return;
-    _cr_hold_window(self, oldWindow);
-    _cr_tell_window_change(self, oldWindow, newWindow);
+    [self _tellIfWindowIsNot:oldWindow];
+}
+- (void)_setHostWindow:(NSWindow *)win {
+    NSWindow *oldWindow = _cr_window_by_superviews(self);
+    _cr_release_window(self);
+    _hostWindow = win;
+    [self _tellIfWindowIsNot:oldWindow];
+}
+- (void)_toolbarWasBuiltInWindow:(NSWindow *)win {
+    _keptInToolbar = NO;
+    [self _tellIfWindowIsNot:win];
 }
 - (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
 
@@ -267,10 +287,10 @@ static void _cr_tell_window_change(NSView *view, NSWindow *oldWindow, NSWindow *
     for (NSView *cur = self; cur; cur = cur->_superview) {
         if (cur->_windowIsBefore) return cur->_windowBefore;
         if (cur->_window) return cur->_window;
+        if (cur->_hostWindow) return cur->_hostWindow;
     }
-    /* Views the window shows outside its content view (toolbar items, tab pages) are not linked to it through
-       superviews. Their peer is in the window, though. Without this a toolbar control, such as the seekbar with its
-       tracking loop on `self.window`, would be talking to nil. */
+    /* What a program puts into the window by its peer is not linked to it through superviews. The peer is in the window,
+       though. */
     return _peer ? _crb_view_window(_peer) : nil;
 }
 

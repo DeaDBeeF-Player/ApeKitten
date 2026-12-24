@@ -25,6 +25,10 @@
        from. Set only during the call which moves it, which keeps that window. */
     BOOL _windowIsBefore;
     __unsafe_unretained NSWindow *_windowBefore;
+    /* The window which shows this view outside of its content view: that of a toolbar, and the content of a popover which
+       is not in a window of its own */
+    __weak NSWindow *_hostWindow;
+    BOOL _keptInToolbar; /* the toolbar is built again: the view is not told of the moves meanwhile */
     BOOL _wantsLayer;
     CALayer *_layer;
     NSArray<NSPasteboardType> *_registeredDraggedTypes;
@@ -59,6 +63,11 @@
 /* The subview was hidden or shown */
 - (void)_subviewHiddenDidChange:(NSView *)view;
 - (void)_setWindow:(NSWindow *)win;
+/* The window shows the view outside of its content view, or (nil) no longer; tells the view and those below it */
+- (void)_setHostWindow:(NSWindow *)win;
+/* The toolbar with the view was built again, without telling the view (_keptInToolbar): tells it when it is no longer in
+   the window */
+- (void)_toolbarWasBuiltInWindow:(NSWindow *)win;
 /* The views directly below this one: the subviews, and in a scroll view its clip views and its document, which are not
    among them */
 - (NSArray<NSView *> *)_viewsBelow;

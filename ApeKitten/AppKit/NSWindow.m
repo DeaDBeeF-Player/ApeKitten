@@ -76,6 +76,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSToolbar *_toolbar;
     NSUndoManager *_undoManager; /* the window's own, made when it is first asked for and the delegate gives none */
     NSMutableArray *_toolbarItems;
+    __weak NSView *_toolbarBar; /* the view with the items; _toolbarItems keeps it */
     __weak NSResponder *_firstResponderView;
     NSSize _minSize;
     /* the content area the program asked for, or the user gave the window since; the menu bar and toolbar come on top */
@@ -457,6 +458,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     BOOL wasChanging = _changingFirstResponder;
     _changingFirstResponder = YES;
     _changingChrome = YES;
+    NSArray<NSView *> *toolbarViews = [self _keepToolbarViews];
     _crb_window_set_chrome(_peer, [self _menuBarMenu], _toolbar, _toolbarItems,
                            _contentView ? [_contentView _peer] : NULL);
     _changingChrome = NO;
@@ -474,6 +476,21 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
             [self _setFirstResponderInternal:nil]; /* its view is not in the window any more */
         }
     }
+    /* the views of new items come into the window, those of removed items leave it; for the others nothing happened */
+    _toolbarBar = _toolbarItems.lastObject; /* (_CRToolbarCreateView puts it there) */
+    [_toolbarBar _setHostWindow:self];
+    for (NSView *view in toolbarViews) [view _toolbarWasBuiltInWindow:self];
+}
+
+/* The views in the toolbar, which is about to be built again: they are not told of the moves from now on. (The toolbar's
+   own view is not kept: it has to go before its items get another one.) */
+- (NSArray<NSView *> *)_keepToolbarViews {
+    NSView *bar = _toolbarBar;
+    if (!bar) return nil;
+    NSArray<NSView *> *views = [bar->_subviews copy];
+    for (NSView *view in views) view->_keptInToolbar = YES;
+    bar->_hostWindow = nil;
+    return views;
 }
 
 /* View > Show Toolbar / Hide Toolbar */

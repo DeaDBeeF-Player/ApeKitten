@@ -726,6 +726,129 @@ static void test_views_in_containers_are_told_of_their_window(void) {
     [window close];
 }
 
+/* The content of a popover comes into a window when it is shown for the first time, stays there while the popover is
+   closed, and leaves it for another content or with the popover (as measured on macOS) */
+static void test_popover_content_is_told_of_its_window(void) {
+#ifdef _WIN32 /* the popover has a window with a view around the content */
+#define SUPER(name, window) name ".super(" window ") "
+#else
+#define SUPER(name, window) ""
+#endif
+    NSWindow *window = plain_window();
+    [window orderFront:nil];
+    pump();
+    NSMutableString *log = [NSMutableString string];
+    CRNamedView *c = named_view(@"c", log), *i = named_view(@"i", log), *n = named_view(@"n", log);
+    CRNamedView *d = named_view(@"d", log);
+    [c addSubview:i];
+    [log setString:@""];
+    @autoreleasepool {
+        NSPopover *popover = [[NSPopover alloc] init];
+        popover.animates = NO;
+        popover.contentSize = NSMakeSize(80, 60);
+        NSViewController *controller = [[NSViewController alloc] init], *other = [[NSViewController alloc] init];
+        controller.view = c;
+        other.view = d;
+        popover.contentViewController = controller;
+        NSRect at = NSMakeRect(10, 10, 10, 10);
+        [popover showRelativeToRect:at ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+        ASSERT_TRUE(logged(log, @SUPER("c", "-") "c.will(-) i.will(-) i.did(W) c.did(W) "));
+        pump();
+        [c addSubview:n]; /* a view which is added there is told too */
+        ASSERT_TRUE(logged(log, @"n.super(-) n.will(-) n.did(W) "));
+        [n removeFromSuperview];
+        ASSERT_TRUE(logged(log, @"n.super(W) n.will(W) n.did(-) "));
+
+        [popover close];
+        pump();
+        [popover showRelativeToRect:at ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+        pump();
+        [popover close];
+        pump();
+        ASSERT_TRUE(logged(log, @""));
+        ASSERT_TRUE(c.window != nil);
+
+        popover.contentViewController = other;
+        [popover showRelativeToRect:at ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+        ASSERT_TRUE(logged(log, @SUPER("c", "W") "c.will(W) i.will(W) i.did(-) c.did(-) "
+                                 SUPER("d", "-") "d.will(-) d.did(W) "));
+        ASSERT_TRUE(c.window == nil && i.window == nil && d.window != nil);
+        pump();
+        [popover close];
+        pump();
+        popover = nil;
+    }
+    pump();
+    ASSERT_TRUE(logged(log, @SUPER("d", "W") "d.will(W) d.did(-) "));
+    ASSERT_TRUE(d.window == nil);
+    [window close];
+    pump();
+#undef SUPER
+}
+
+@interface CRViewToolbarDelegate : NSObject <NSToolbarDelegate> {
+@public
+    NSDictionary<NSString *, NSView *> *views;
+}
+@end
+
+@implementation CRViewToolbarDelegate
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"t", @"u" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"t" ];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+    willBeInsertedIntoToolbar:(BOOL)inserted {
+    (void)toolbar;
+    (void)inserted;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.view = views[identifier];
+    return item;
+}
+@end
+
+/* The view of a toolbar item comes into the window with its item and leaves it with the item or the toolbar. That the
+   toolbar is built again in between (when the window is shown, and for another item) is nothing to be told of. */
+static void test_toolbar_item_views_are_told_of_their_window(void) {
+    NSWindow *window = plain_window();
+    NSMutableString *log = [NSMutableString string];
+    CRNamedView *t = named_view(@"t", log), *i = named_view(@"i", log), *u = named_view(@"u", log);
+    [t addSubview:i];
+    [log setString:@""];
+    CRViewToolbarDelegate *delegate = [[CRViewToolbarDelegate alloc] init];
+    delegate->views = @{ @"t" : t, @"u" : u };
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"told"];
+    toolbar.delegate = delegate;
+    window.toolbar = toolbar;
+    ASSERT_TRUE(logged(log, @"t.super(-) t.will(-) i.will(-) i.did(W) t.did(W) "));
+    ASSERT_TRUE(t.window == window && i.window == window);
+
+    [window orderFront:nil];
+    pump();
+    window.toolbar = toolbar;
+    window.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    pump();
+    ASSERT_TRUE(logged(log, @""));
+
+    [toolbar insertItemWithItemIdentifier:@"u" atIndex:0];
+    ASSERT_TRUE(logged(log, @"u.super(-) u.will(-) u.did(W) "));
+    [toolbar removeItemAtIndex:1];
+    ASSERT_TRUE(logged(log, @"t.will(W) i.will(W) i.did(-) t.did(-) "));
+    ASSERT_TRUE(t.window == nil && i.window == nil && u.window == window);
+    window.toolbar = nil;
+    ASSERT_TRUE(logged(log, @"u.will(W) u.did(-) "));
+    ASSERT_TRUE(u.window == nil);
+
+    [window.contentView addSubview:t]; /* it is a view like any other again */
+    ASSERT_TRUE(logged(log, @"t.super(-) t.will(-) i.will(-) i.did(W) t.did(W) "));
+    [window close];
+    pump();
+}
+
 static void test_is_descendant_of(void) {
     NSWindow *window = plain_window();
     NSView *outer = told_view(), *document = told_view(), *inner = told_view();
@@ -912,6 +1035,8 @@ void run_view_order_tests(void) {
     RUN_TEST(test_content_view_leaves_where_it_was);
     RUN_TEST(test_documents_are_told_of_their_window);
     RUN_TEST(test_views_in_containers_are_told_of_their_window);
+    RUN_TEST(test_popover_content_is_told_of_its_window);
+    RUN_TEST(test_toolbar_item_views_are_told_of_their_window);
     RUN_TEST(test_is_descendant_of);
     RUN_TEST(test_positioned_order_of_new_and_of_added_subviews);
     RUN_TEST(test_positioned_order_from_another_superview);
