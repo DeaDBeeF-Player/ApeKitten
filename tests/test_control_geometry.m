@@ -449,19 +449,58 @@ static void test_a_low_slider_is_drawn(void) {
             SliderInk ink = slider_ink(sliders[vertical][i]);
             printf("    %s, %g: drawn %d long, %d across, the track %d\n", vertical ? "upright" : "level", sizes[i],
                    ink.length, ink.across, ink.track);
-            if (ink.length < 130 || ink.across < MIN(sizes[i], 18) - 2 || ink.track < 2 || ink.track > 8) wrong++;
+            if (ink.length < 130 || ink.across < MIN(sizes[i], 16) - 2 || ink.track < 2 || ink.track > 8) wrong++;
         }
     }
     CGFloat height = sliders[0][0].fittingSize.height, width = sliders[1][0].fittingSize.width;
     printf("    wants %g and %g\n", height, width);
     [window close];
     ASSERT_EQ(wrong, 0);
-    ASSERT_DOUBLE_EQ(height, 20, 2);
-    ASSERT_DOUBLE_EQ(width, 20, 2);
+    ASSERT_DOUBLE_EQ(height, 16, 1);
+    ASSERT_DOUBLE_EQ(width, 16, 1);
+}
+
+/* The control size of a slider: 16, 14 or 12 points across the track (measured on macOS 27), and the knob is as large as
+   that and all of it shows: in a frame of that size as much is drawn as in a high one. Tick marks, which are not drawn,
+   change nothing. */
+static void test_the_control_size_of_a_slider(void) {
+    render_prepare_colours();
+    static const NSUInteger controlSizes[] = { NSControlSizeRegular, NSControlSizeSmall, NSControlSizeMini };
+    static const int points[] = { 16, 14, 12 };
+    int wrong = 0;
+    for (int i = 0; i < 3; i++) {
+        for (int vertical = 0; vertical < 2; vertical++) {
+            for (int ticks = 0; ticks < 2; ticks++) {
+                NSWindow *window = open_window(300, 260);
+                NSSlider *slider = [NSSlider sliderWithValue:50 minValue:0 maxValue:100 target:nil action:NULL];
+                slider.vertical = vertical;
+                slider.controlSize = controlSizes[i];
+                if (ticks) slider.numberOfTickMarks = 5;
+                slider.frame = vertical ? NSMakeRect(40, 40, 20, 160) : NSMakeRect(40, 40, 160, 20);
+                [window.contentView addSubview:slider];
+                [window makeKeyAndOrderFront:nil];
+                pump_idle(60);
+                NSSize wants = slider.intrinsicContentSize; /* (GTK 3 knows no size of a widget which never showed) */
+                CGFloat across = vertical ? wants.width : wants.height;
+                slider.frame = vertical ? NSMakeRect(40, 40, across, 160) : NSMakeRect(40, 40, 160, across);
+                pump_idle(60);
+                SliderInk low = slider_ink(slider);
+                slider.frame = vertical ? NSMakeRect(40, 40, 40, 160) : NSMakeRect(40, 40, 160, 40);
+                pump_idle(60);
+                SliderInk high = slider_ink(slider);
+                printf("    %d points, %s%s: wants %g, drawn %d, in a high frame %d\n", points[i], vertical ? "upright" : "level",
+                       ticks ? ", tick marks" : "", across, low.across, high.across);
+                if (across != points[i] || abs(low.across - points[i]) > 1 || abs(high.across - low.across) > 1) wrong++;
+                [window close];
+            }
+        }
+    }
+    ASSERT_EQ(wrong, 0);
 }
 
 void run_control_geometry_tests(void) {
     RUN_TEST(test_a_low_slider_is_drawn);
+    RUN_TEST(test_the_control_size_of_a_slider);
     RUN_TEST(test_the_picture_of_a_button_has_its_size_in_points);
     RUN_TEST(test_a_narrow_button_shows_its_whole_picture);
     RUN_TEST(test_the_bounds_of_a_control_convert_to_its_frame);

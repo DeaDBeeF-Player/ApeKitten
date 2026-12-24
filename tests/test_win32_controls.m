@@ -472,8 +472,45 @@ static void test_slider(void) {
     ASSERT_DOUBLE_EQ(upright.doubleValue, 1, 1e-9);
     int minW, minH, natW, natH;
     _crb_view_preferred_size([upright _peer], &minW, &minH, &natW, &natH);
-    ASSERT_TRUE(natW == 24 && natH == 150);
+    ASSERT_TRUE(natW == 16 && natH == 150);
     [window close];
+}
+
+/* The control size of a slider: 16, 14 or 12 points across the track (measured on macOS 27); the thumb is as large, in
+   the middle of the frame, and the trackbar's window is large enough for all of it */
+static void test_the_control_size_of_a_slider(void) {
+    static const NSUInteger controlSizes[] = { NSControlSizeRegular, NSControlSizeSmall, NSControlSizeMini };
+    static const int points[] = { 16, 14, 12 };
+    int wrong = 0;
+    for (int i = 0; i < 3; i++) {
+        for (int vertical = 0; vertical < 2; vertical++) {
+            NSWindow *window = new_window(300, 200);
+            NSSlider *slider = [NSSlider sliderWithValue:50 minValue:0 maxValue:100 target:nil action:NULL];
+            slider.vertical = vertical;
+            slider.controlSize = controlSizes[i];
+            NSSize wants = slider.intrinsicContentSize;
+            int across = (int)(vertical ? wants.width : wants.height);
+            place(window, slider, 40, 20, vertical ? across : 150, vertical ? 150 : across);
+            [window makeKeyAndOrderFront:nil];
+            pump();
+            HWND hwnd = native_of(slider);
+            RECT thumb, client;
+            SendMessageW(hwnd, TBM_GETTHUMBRECT, 0, (LPARAM)&thumb);
+            GetClientRect(hwnd, &client);
+            BOOL whole = thumb.left >= 0 && thumb.top >= 0 && thumb.right <= client.right && thumb.bottom <= client.bottom;
+            MapWindowPoints(hwnd, _cr_win32_window_peer(window)->hwnd, (POINT *)&thumb, 2);
+            double scale = window.backingScaleFactor;
+            NSRect frame = peer_frame(slider);
+            double size = (vertical ? thumb.right - thumb.left : thumb.bottom - thumb.top) / scale;
+            double off = (vertical ? thumb.left + thumb.right : thumb.top + thumb.bottom) / 2.0 / scale -
+                         (vertical ? NSMidX(frame) : NSMidY(frame));
+            printf("    %d points, %s: wants %d, thumb %g, %g from the middle%s\n", points[i], vertical ? "upright" : "level", across,
+                   size, off, whole ? "" : ", cut off");
+            if (across != points[i] || fabs(size - points[i]) > 2 || fabs(off) > 1 || !whole) wrong++;
+            [window close];
+        }
+    }
+    ASSERT_EQ(wrong, 0);
 }
 
 /* --- Text fields --- */
@@ -1250,6 +1287,7 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_popup_button);
     RUN_AND_DRAIN(test_popup_button_menu_items);
     RUN_AND_DRAIN(test_slider);
+    RUN_AND_DRAIN(test_the_control_size_of_a_slider);
     RUN_AND_DRAIN(test_label);
     RUN_AND_DRAIN(test_text_field);
     RUN_AND_DRAIN(test_search_field_and_tab);

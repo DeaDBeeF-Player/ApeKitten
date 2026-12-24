@@ -83,6 +83,8 @@ extern void _crb_popup_select(CRViewPeer peer, NSInteger index);
 
 extern CRViewPeer _crb_slider_create(void *view);
 extern void _crb_slider_set_vertical(CRViewPeer peer, BOOL vertical); /* the maximum of a vertical one is at the top */
+/* The size across the track, in points, which is that of the knob: 16 at first, 14 or 12 for the smaller control sizes */
+extern void _crb_slider_set_thickness(CRViewPeer peer, int thickness);
 extern void _crb_slider_set_range(CRViewPeer peer, double low, double high, double value);
 extern void _crb_slider_set_value(CRViewPeer peer, double value);
 extern double _crb_slider_value(CRViewPeer peer);

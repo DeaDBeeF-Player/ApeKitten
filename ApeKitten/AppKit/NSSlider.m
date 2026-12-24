@@ -4,6 +4,7 @@
  */
 
 #import "_CRControls.h"
+#import "_CRViewLayout.h"
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -59,6 +60,15 @@
     _vertical = vertical;
     if (!_peer) return;
     _crb_slider_set_vertical(_peer, vertical);
+}
+
+/* AppKit's sizes across the track, which are those of the knob (measured on macOS 27) */
+- (void)setControlSize:(NSUInteger)controlSize {
+    if (self.controlSize == controlSize) return;
+    [super setControlSize:controlSize];
+    if (!_peer) return;
+    _crb_slider_set_thickness(_peer, controlSize == NSControlSizeSmall ? 14 : controlSize == NSControlSizeMini ? 12 : 16);
+    [self _invalidateAutoLayout];
 }
 
 - (void)_syncRange {

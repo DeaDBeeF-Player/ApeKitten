@@ -75,9 +75,25 @@ static void _cr_install_default_style(void) {
         "picture.cr-points-picture:disabled { filter: opacity(0.5); }\n"
 #endif
         /* (Adwaita has a line of 10 inside of a padding of 12, over which the knob of 20 reaches: in a frame lower than
-           that padding nothing is left to draw in. Here a slider is as high as the knob, and has no padding to lose.) */
-        "scale.horizontal { min-height: 20px; padding-top: 0; padding-bottom: 0; }\n"
-        "scale.vertical { min-width: 20px; padding-left: 0; padding-right: 0; }\n"
+           that padding nothing is left to draw in. Here a slider is as high as the knob, and has no padding to lose.
+           The knob is as large as AppKit's slider across the track, 16, 14 or 12 with its border of 1, and reaches over
+           a track of 2, or of 8 while a value is chosen finely.) */
+        "scale.horizontal { min-height: 16px; padding-top: 0; padding-bottom: 0; }\n"
+        "scale.vertical { min-width: 16px; padding-left: 0; padding-right: 0; }\n"
+        "scale slider { min-width: 14px; min-height: 14px; margin: -7px; }\n"
+        "scale.fine-tune slider { margin: -4px; }\n"
+        "scale.horizontal.cr-slider-14 { min-height: 14px; }\n"
+        "scale.vertical.cr-slider-14 { min-width: 14px; }\n"
+        "scale.cr-slider-14 slider { min-width: 12px; min-height: 12px; margin: -6px; }\n"
+        "scale.cr-slider-14.fine-tune slider { margin: -3px; }\n"
+        "scale.horizontal.cr-slider-12 { min-height: 12px; }\n"
+        "scale.vertical.cr-slider-12 { min-width: 12px; }\n"
+        "scale.cr-slider-12 slider { min-width: 10px; min-height: 10px; margin: -5px; }\n"
+        "scale.cr-slider-12.fine-tune slider { margin: -2px; }\n"
+#if CR_GTK == 4
+        /* (the focus ring, which GTK 4 draws around the track: two points outside of the knob, as in the theme) */
+        "scale:focus:focus-visible > trough { outline-offset: 8px; }\n"
+#endif
         "entry.search { border-radius: 9999px; }\n"
         /* (the placeholder of a field: as strong as NSColor.placeholderTextColor) */
 #if CR_GTK == 3

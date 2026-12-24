@@ -820,6 +820,7 @@ void _crb_popup_select(CRViewPeer peer, NSInteger index) {
 @public
     double low, high, value;
     BOOL vertical;
+    int thickness; /* the length of the thumb, across the track */
 }
 @end
 
@@ -862,13 +863,31 @@ void _crb_popup_select(CRViewPeer peer, NSInteger index) {
         *minimum = 40;
         *natural = 150;
     } else {
-        *minimum = *natural = 24;
+        *minimum = *natural = thickness;
     }
 }
 
 - (void)fontChanged {
     /* (the thumb follows the scale of the monitor) */
-    SendMessageW(hwnd, TBM_SETTHUMBLENGTH, (WPARAM)(20 * fontScale + 0.5), 0);
+    SendMessageW(hwnd, TBM_SETTHUMBLENGTH, (WPARAM)(thickness * fontScale + 0.5), 0);
+}
+
+/* A trackbar has its thumb at a distance of its own from its top, or its left edge, and needs a margin around it: its
+   window is placed so that the thumb is in the middle of the frame, and may reach over the frame */
+- (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale {
+    RECT thumb = { 0 };
+    SendMessageW(hwnd, TBM_GETTHUMBRECT, 0, (LPARAM)&thumb);
+    int least = (int)((thickness + 8) * scale + 0.5);
+    if (vertical) {
+        int across = frame.right - frame.left > least ? frame.right - frame.left : least;
+        frame.left = (frame.left + frame.right) / 2 - (thumb.left + thumb.right) / 2;
+        frame.right = frame.left + across;
+    } else {
+        int across = frame.bottom - frame.top > least ? frame.bottom - frame.top : least;
+        frame.top = (frame.top + frame.bottom) / 2 - (thumb.top + thumb.bottom) / 2;
+        frame.bottom = frame.top + across;
+    }
+    return frame;
 }
 
 @end
@@ -880,6 +899,7 @@ static _CRWin32Slider *_cr_slider(CRViewPeer peer) {
 CRViewPeer _crb_slider_create(void *view) {
     _CRWin32Slider *s = [[_CRWin32Slider alloc] init];
     s->high = 100;
+    s->thickness = 16;
     _cr_win32_native_create(s, TRACKBAR_CLASSW,
                             TBS_HORZ | TBS_BOTH | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP, 0);
     SendMessageW(s->hwnd, TBM_SETRANGEMIN, FALSE, 0);
@@ -888,6 +908,14 @@ CRViewPeer _crb_slider_create(void *view) {
     SendMessageW(s->hwnd, TBM_SETPAGESIZE, 0, CR_SLIDER_STEPS / 10);
     [s fontChanged];
     return _cr_retain_peer(s, view);
+}
+
+void _crb_slider_set_thickness(CRViewPeer peer, int thickness) {
+    _CRWin32Slider *s = _cr_slider(peer);
+    if (s->thickness == thickness) return;
+    s->thickness = thickness;
+    [s fontChanged];
+    _cr_win32_control_changed(s);
 }
 
 void _crb_slider_set_vertical(CRViewPeer peer, BOOL vertical) {

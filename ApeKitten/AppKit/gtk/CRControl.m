@@ -452,6 +452,13 @@ CRViewPeer _crb_slider_create(void *view) {
     return scale;
 }
 
+/* (the sizes are in the style sheet, CRApp.m) */
+void _crb_slider_set_thickness(CRViewPeer peer, int thickness) {
+    _cr_gtk_remove_class(peer, "cr-slider-14");
+    _cr_gtk_remove_class(peer, "cr-slider-12");
+    if (thickness < 16) _cr_gtk_add_class(peer, thickness < 14 ? "cr-slider-12" : "cr-slider-14");
+}
+
 /* A vertical slider has its maximum at the top (a GtkScale's minimum is at the top, so it is inverted) */
 void _crb_slider_set_vertical(CRViewPeer peer, BOOL vertical) {
     gtk_orientable_set_orientation(GTK_ORIENTABLE(peer),
