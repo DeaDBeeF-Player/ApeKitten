@@ -379,6 +379,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             [window performClose:nil];
             return 0;
         case WM_DESTROY:
+            _cr_win32_menu_window_destroyed(w);
             if (!w->destroying) {
                 /* destroyed by the system (with its owner): the peer is gone */
                 _cr_win32_drag_revoke(hwnd);
@@ -468,7 +469,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             if (!HIWORD(lparam)) _cr_win32_menu_will_open(w, (HMENU)wparam); /* (not the system's menu) */
             break;
         case WM_UNINITMENUPOPUP:
-            if (!(HIWORD(lparam) & MF_SYSMENU)) _cr_win32_menu_did_close(w, (HMENU)wparam);
+            if (!(HIWORD(lparam) & MF_SYSMENU)) _cr_win32_menu_did_close((HMENU)wparam);
             break;
         case WM_COMMAND:
             /* from a menu: no control, and not an accelerator */

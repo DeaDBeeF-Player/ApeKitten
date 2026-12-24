@@ -319,7 +319,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     [center postNotificationName:NSScrollViewDidLiveScrollNotification object:self];
     NSUInteger generation = ++_liveScrollGeneration;
     __weak NSScrollView *weakSelf = self;
-    [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:NO block:^(NSTimer *timer) {
+    NSTimer *end = [NSTimer timerWithTimeInterval:0.15 repeats:NO block:^(NSTimer *timer) {
         (void)timer;
         NSScrollView *strongSelf = weakSelf;
         if (!strongSelf || !strongSelf->_liveScrolling || strongSelf->_liveScrollGeneration != generation) return;
@@ -327,6 +327,8 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
         [NSNotificationCenter.defaultCenter postNotificationName:NSScrollViewDidEndLiveScrollNotification
                                                           object:strongSelf];
     }];
+    /* (also in a modal session, and while the mouse is tracked) */
+    [NSRunLoop.mainRunLoop addTimer:end forMode:NSRunLoopCommonModes];
 }
 
 - (CRViewPeer)_createPeer {

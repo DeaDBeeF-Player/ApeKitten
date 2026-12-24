@@ -31,7 +31,10 @@ NS_SWIFT_NAME(Timer)
 /* These do not fire before they are added to the run loop (-[NSRunLoop addTimer:forMode:]); the interval counts from
    here, so one which is added too late for its first time fires at once. One which is added only for AppKit's
    NSModalPanelRunLoopMode fires only in a modal session, one only for NSEventTrackingRunLoopMode only while the mouse
-   is tracked. */
+   is tracked, and one only for a mode of the program's own never. One of the default mode (the scheduled ones above)
+   waits in a modal session, and while a loop of the program (-[NSWindow nextEventMatchingMask:]), a menu or a press on a
+   table (or on a control whose class overrides mouseDown:) tracks the mouse; NSRunLoopCommonModes is for a timer which
+   has to go on then. */
 + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti
                             target:(id)aTarget
                           selector:(SEL)aSelector

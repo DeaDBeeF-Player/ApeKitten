@@ -1261,6 +1261,7 @@ static BOOL _cr_lay_out_what_needs(NSView *view) {
                        items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event {
     /* the source hears that the session begins, and may still change the pictures, before the picture is made */
     [session _crRunWillBegin];
+    _CRTrackingDragBegins();
     _crb_view_begin_drag(self, session, items, event, source);
 }
 

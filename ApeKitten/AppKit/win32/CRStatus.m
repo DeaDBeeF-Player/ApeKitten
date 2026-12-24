@@ -177,7 +177,7 @@ static LRESULT CALLBACK _cr_status_proc(HWND hwnd, UINT message, WPARAM wparam, 
                 if (!HIWORD(lparam)) _cr_win32_menu_will_open(nil, (HMENU)wparam);
                 return 0;
             case WM_UNINITMENUPOPUP:
-                _cr_win32_menu_did_close(nil, (HMENU)wparam);
+                _cr_win32_menu_did_close((HMENU)wparam);
                 return 0;
             case WM_DISPLAYCHANGE:
             case WM_DPICHANGED:

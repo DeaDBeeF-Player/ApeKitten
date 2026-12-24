@@ -198,6 +198,14 @@ static _CRWin32MenuPopup *_cr_menu_popup_of(_CRWin32Window *w, HMENU handle, _CR
     return popup;
 }
 
+/* The menus whose delegates heard that they open, by handle, until they close: a menu bar which is replaced meanwhile does
+   not know the handle any more */
+static NSMutableDictionary<NSNumber *, NSMenu *> *g_openPopups;
+
+static NSNumber *_cr_menu_key(HMENU handle) {
+    return @((unsigned long long)(uintptr_t)handle);
+}
+
 void _cr_win32_menu_will_open(_CRWin32Window *w, HMENU handle) {
     _CRWin32Menu *m = nil;
     _CRWin32MenuPopup *popup = _cr_menu_popup_of(w, handle, &m);
@@ -208,13 +216,27 @@ void _cr_win32_menu_will_open(_CRWin32Window *w, HMENU handle) {
     _cr_menu_fill(m, popup);
     _CRMenuRefreshEnd();
     /* (the delegate of a context menu itself hears of it from +popUpContextMenu:withEvent:forView:) */
-    if (!(m == g_popup && popup == m->top)) _CRMenuWillOpen(popup->menu);
+    if (m == g_popup && popup == m->top) return;
+    if (!g_openPopups) g_openPopups = [NSMutableDictionary dictionary];
+    g_openPopups[_cr_menu_key(handle)] = popup->menu;
+    _CRMenuWillOpen(popup->menu);
 }
 
-void _cr_win32_menu_did_close(_CRWin32Window *w, HMENU handle) {
-    _CRWin32Menu *m = nil;
-    _CRWin32MenuPopup *popup = _cr_menu_popup_of(w, handle, &m);
-    if (popup && !(m == g_popup && popup == m->top)) _CRMenuDidClose(popup->menu);
+void _cr_win32_menu_did_close(HMENU handle) {
+    NSNumber *key = _cr_menu_key(handle);
+    NSMenu *menu = g_openPopups[key];
+    if (!menu) return;
+    [g_openPopups removeObjectForKey:key];
+    _CRMenuDidClose(menu);
+}
+
+void _cr_win32_menu_window_destroyed(_CRWin32Window *w) {
+    _CRWin32Menu *m = w->menuBar;
+    if (!m) return;
+    for (NSNumber *key in g_openPopups.allKeys) {
+        HMENU handle = (HMENU)(uintptr_t)key.longLongValue;
+        if (_cr_menu_find(m->top, handle)) _cr_win32_menu_did_close(handle);
+    }
 }
 
 BOOL _cr_win32_menu_command(_CRWin32Window *w, unsigned command) {

@@ -1946,6 +1946,231 @@ static void test_tracking_mode_timers_wait_for_the_mouse(void) {
     ASSERT_TRUE(goesOn);
 }
 
+/* A repeating timer for each run loop mode, and what fired since the last look */
+enum { TimerDefault, TimerCommon, TimerTracking, TimerModal, TimerInvented, TimerModes };
+
+@interface CRModeTimers : NSObject {
+@public
+    NSArray<CRTimerTestTarget *> *targets;
+    NSArray<NSTimer *> *timers;
+}
+@end
+
+@implementation CRModeTimers
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        NSArray<NSString *> *modes = @[ NSDefaultRunLoopMode, NSRunLoopCommonModes, NSEventTrackingRunLoopMode,
+                                        NSModalPanelRunLoopMode, @"TestInventedMode" ];
+        NSMutableArray *newTargets = [NSMutableArray array], *newTimers = [NSMutableArray array];
+        for (NSString *mode in modes) {
+            CRTimerTestTarget *target = [[CRTimerTestTarget alloc] init];
+            NSTimer *timer = [NSTimer timerWithTimeInterval:0.02 target:target selector:@selector(tick:) userInfo:nil repeats:YES];
+            [[NSRunLoop currentRunLoop] addTimer:timer forMode:mode];
+            [newTargets addObject:target];
+            [newTimers addObject:timer];
+        }
+        targets = newTargets;
+        timers = newTimers;
+    }
+    return self;
+}
+- (void)reset {
+    for (CRTimerTestTarget *target in targets) target->fired = 0;
+}
+/* Which timers fired since -reset, one letter for each: d(efault), c(ommon), t(racking), m(odal), i(nvented) */
+- (NSString *)fired {
+    NSMutableString *letters = [NSMutableString string];
+    for (int i = 0; i < TimerModes; i++) {
+        if (targets[(NSUInteger)i]->fired > 0) [letters appendFormat:@"%c", "dctmi"[i]];
+    }
+    return letters;
+}
+- (NSString *)firedWhilePumping {
+    pump(); /* (what was overdue) */
+    [self reset];
+    for (int i = 0; i < 4; i++) pump();
+    return [self fired];
+}
+- (void)invalidate {
+    for (NSTimer *timer in timers) [timer invalidate];
+}
+@end
+
+@interface CRPressTestRows : NSObject <NSTableViewDataSource>
+@end
+
+@implementation CRPressTestRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return 3;
+}
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    (void)tableView;
+    (void)column;
+    (void)row;
+    return @"row";
+}
+@end
+
+@interface CRPressTestSlider : NSSlider
+@end
+
+@implementation CRPressTestSlider
+- (void)mouseDown:(NSEvent *)event {
+    [super mouseDown:event];
+}
+@end
+
+/* As measured on macOS 27: timers of the default mode wait while a loop of the program or a menu tracks the mouse, or it
+   is held on a table, and go on while it is held on a slider, unless its class overrides mouseDown: */
+static void test_default_mode_timers_wait_while_the_mouse_is_tracked(void) {
+    NSWindow *window = new_window(200, 200);
+    CRTrackingLoopView *view = [[CRTrackingLoopView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    view->loops = YES;
+    NSSlider *slider = [[NSSlider alloc] initWithFrame:NSMakeRect(100, 0, 100, 30)];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 100, 200, 100)];
+    CRPressTestRows *rows = [[CRPressTestRows alloc] init];
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"c"]];
+    table.dataSource = rows;
+    CRPressTestSlider *ownSlider = [[CRPressTestSlider alloc] initWithFrame:NSMakeRect(100, 30, 100, 30)];
+    for (NSView *each in @[ view, slider, ownSlider, table ])[window.contentView addSubview:each];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    CRModeTimers *t = [[CRModeTimers alloc] init];
+    NSString *idle = [t firedWhilePumping];
+
+    __block NSString *inLoop = nil;
+    NSPoint at = NSMakePoint(50, 50), onTable = NSMakePoint(50, 150);
+    CRTimerTestTarget *once = [[CRTimerTestTarget alloc] init];
+    after(0.05, ^{ [t reset]; });
+    after(0.3, ^{
+        inLoop = [t fired];
+        _CRViewMouseUp(view, CRButtonPrimary, 1, 0, at);
+    });
+    [NSTimer scheduledTimerWithTimeInterval:0.02 target:once selector:@selector(tick:) userInfo:nil repeats:NO];
+    _CRViewMouseDown(view, CRButtonPrimary, 1, 0, at);
+    int onceInLoop = once->fired;
+    NSString *afterLoop = [t firedWhilePumping];
+    int onceAfter = once->fired;
+
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"m"];
+    _CRMenuWillOpen(menu);
+    NSString *inMenu = [t firedWhilePumping];
+    _CRMenuDidClose(menu);
+    NSString *afterMenu = [t firedWhilePumping];
+
+    _CRViewMouseDown(table, CRButtonPrimary, 1, 0, onTable);
+    NSString *onRow = [t firedWhilePumping];
+    _CRViewMouseUp(table, CRButtonPrimary, 1, 0, onTable);
+    NSString *afterRow = [t firedWhilePumping];
+
+    _CRViewMouseDown(slider, CRButtonPrimary, 1, 0, NSMakePoint(150, 15));
+    BOOL goesOnWithSlider = [[t firedWhilePumping] hasPrefix:@"dc"];
+    _CRViewMouseUp(slider, CRButtonPrimary, 1, 0, NSMakePoint(150, 15));
+    _CRViewMouseDown(ownSlider, CRButtonPrimary, 1, 0, NSMakePoint(150, 45));
+    NSString *onOwnSlider = [t firedWhilePumping];
+    _CRViewMouseUp(ownSlider, CRButtonPrimary, 1, 0, NSMakePoint(150, 45));
+
+    /* the inner loop counts: a menu in a session, a session which was started while the program tracks the mouse */
+    __block NSString *menuInSession = nil, *sessionInLoop = nil;
+    run_modal(window, ^{
+        _CRMenuWillOpen(menu);
+        menuInSession = [t firedWhilePumping];
+        _CRMenuDidClose(menu);
+        [NSApp stopModal];
+    });
+    after(0.05, ^{
+        run_modal(window, ^{
+            sessionInLoop = [t firedWhilePumping];
+            [NSApp stopModal];
+        });
+        _CRViewMouseUp(view, CRButtonPrimary, 1, 0, at);
+    });
+    _CRViewMouseDown(view, CRButtonPrimary, 1, 0, at);
+
+    /* a dragging session takes the pointer from the table */
+    _CRViewMouseDown(table, CRButtonPrimary, 1, 0, onTable);
+    _CRTrackingDragBegins();
+    NSString *dragged = [t firedWhilePumping];
+    _CRViewMouseUp(table, CRButtonPrimary, 1, 0, onTable);
+
+    /* no release comes when the window is closed */
+    _CRViewMouseDown(table, CRButtonPrimary, 1, 0, onTable);
+    [window close];
+    NSString *closed = [t firedWhilePumping];
+    _CRViewMouseUp(table, CRButtonPrimary, 1, 0, onTable);
+    [t invalidate];
+    pump();
+
+    ASSERT_STR_EQ(idle.UTF8String, "dc");
+    ASSERT_STR_EQ(inLoop.UTF8String, "ct");
+    ASSERT_EQ(onceInLoop, 0);
+    ASSERT_STR_EQ(afterLoop.UTF8String, "dc");
+    ASSERT_EQ(onceAfter, 1);
+    ASSERT_STR_EQ(inMenu.UTF8String, "ct");
+    ASSERT_STR_EQ(afterMenu.UTF8String, "dc");
+    ASSERT_STR_EQ(onRow.UTF8String, "ct");
+    ASSERT_STR_EQ(afterRow.UTF8String, "dc");
+    ASSERT_TRUE(goesOnWithSlider);
+    ASSERT_STR_EQ(onOwnSlider.UTF8String, "ct");
+    ASSERT_STR_EQ(menuInSession.UTF8String, "ct");
+    ASSERT_STR_EQ(sessionInLoop.UTF8String, "cm");
+    ASSERT_STR_EQ(dragged.UTF8String, "dct"); /* (the button is still down) */
+    ASSERT_STR_EQ(closed.UTF8String, "dct");
+}
+
+/* As on macOS, a timer which was added only for a mode of the program's own does not fire in the modes AppKit runs in; it
+   stays valid, and fires once it was added for one of those */
+static void test_timers_of_an_invented_mode_do_not_fire(void) {
+    NSWindow *window = new_window(200, 100);
+    CRTimerTestTarget *target = [[CRTimerTestTarget alloc] init];
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.02 target:target selector:@selector(tick:) userInfo:nil repeats:NO];
+    [[NSRunLoop currentRunLoop] addTimer:timer forMode:@"TestInventedMode"];
+    for (int i = 0; i < 3; i++) pump();
+    run_modal(window, ^{ [NSApp stopModal]; });
+    int before = target->fired;
+    BOOL waits = timer.valid;
+    [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSDefaultRunLoopMode];
+    BOOL fires = pump_until(^BOOL { return target->fired > 0; });
+    pump();
+    BOOL over = !timer.valid;
+    [window close];
+    pump();
+    ASSERT_EQ(before, 0);
+    ASSERT_TRUE(waits);
+    ASSERT_TRUE(fires);
+    ASSERT_EQ(target->fired, 1);
+    ASSERT_TRUE(over);
+}
+
+/* A live scroll ends in a modal session too */
+@interface NSScrollView (CRModalTest)
+- (void)_crUserScrolled;
+@end
+
+static void test_live_scroll_ends_in_a_modal_session(void) {
+    NSWindow *window = new_window(200, 100);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    [window.contentView addSubview:scroll];
+    __block int endedInside = -1;
+    CRTimerTestTarget *observer = [[CRTimerTestTarget alloc] init]; /* (it counts the notifications) */
+    [NSNotificationCenter.defaultCenter addObserver:observer selector:@selector(tick:)
+                                               name:NSScrollViewDidEndLiveScrollNotification object:scroll];
+    run_modal(window, ^{
+        [scroll _crUserScrolled];
+        after(0.4, ^{
+            endedInside = observer->fired;
+            [NSApp stopModal];
+        });
+    });
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    [window close];
+    pump();
+    ASSERT_EQ(endedInside, 1);
+}
+
+
 /* As in AppKit, in a modal session a key equivalent of the main menu runs only an item which acts on the modal window
    (its target, or whoever answers it, is in that window) or whose target works when modal */
 static void test_menu_key_equivalents_in_a_modal_session(void) {
@@ -2589,6 +2814,9 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_timer_fire_date_and_interval);
     RUN_TEST(test_modal_mode_timers_wait_for_a_session);
     RUN_TEST(test_tracking_mode_timers_wait_for_the_mouse);
+    RUN_TEST(test_default_mode_timers_wait_while_the_mouse_is_tracked);
+    RUN_TEST(test_timers_of_an_invented_mode_do_not_fire);
+    RUN_TEST(test_live_scroll_ends_in_a_modal_session);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
     RUN_TEST(test_escape_in_an_alert);
     RUN_TEST(test_window_which_is_not_closable);

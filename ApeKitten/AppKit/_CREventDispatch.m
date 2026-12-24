@@ -57,12 +57,27 @@ static int g_trackingDepth;
 static BOOL g_trackingLoopRuns;   /* the program asked for an event since the press */
 static BOOL g_pressIsTracked;     /* the last press of the left button was on something which AppKit tracks */
 
+static __weak NSView *g_loopingView; /* what that was, if macOS 27 follows the mouse there in a loop of its own */
+
 BOOL _CRMouseIsTracked(void) {
     return g_trackingLoopRuns || (g_pressIsTracked && (_CRPressedButtonsMask & 1)) || _CRMenuIsOpen();
 }
 
+BOOL _CRTrackingLoopRuns(void) {
+    if (g_trackingLoopRuns || _CRMenuIsOpen()) return YES;
+    if (!(_CRPressedButtonsMask & 1)) return NO;
+    NSView *view = g_loopingView;
+    return view.window.isVisible; /* (nobody tells of the release when the window went away) */
+}
+
+void _CRTrackingDragBegins(void) {
+    g_trackingLoopRuns = NO;
+    g_loopingView = nil;
+}
+
 __attribute__((constructor)) static void _cr_install_tracking_hook(void) {
     _CRMouseIsTrackedHook = _CRMouseIsTracked;
+    _CRTrackingLoopRunsHook = _CRTrackingLoopRuns;
 }
 
 /* Whether AppKit follows the mouse in a loop of its own, from the press on this view until the button is up. (Other views
@@ -82,6 +97,19 @@ static BOOL _cr_press_is_tracked(NSView *view) {
     });
     for (int i = 0; i < 7; i++) {
         if ([view isKindOfClass:tracking[i]]) return YES;
+    }
+    return NO;
+}
+
+/* Whether macOS 27 does so on a view which is tracked: on a table always, on the others only in a subclass of the program
+   which overrides mouseDown: (else gesture recognizers follow the mouse, in the ordinary loop) */
+static BOOL _cr_press_runs_loop(NSView *view) {
+    if ([view isKindOfClass:[NSTableView class]]) return YES;
+    Class bases[] = { [NSButton class], [NSSlider class], [NSTableHeaderView class], [NSSplitView class], [NSTextView class] };
+    for (int i = 0; i < 5; i++) {
+        if (![view isKindOfClass:bases[i]]) continue;
+        return class_getMethodImplementation(object_getClass(view), @selector(mouseDown:)) !=
+               class_getMethodImplementation(bases[i], @selector(mouseDown:));
     }
     return NO;
 }
@@ -106,10 +134,8 @@ static void _cr_tracking_end(void) {
 NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
     BOOL ownScope = g_trackingDepth == 0; /* called outside of a mouse down: queue events for this call only */
     if (ownScope) _cr_tracking_begin();
-    if (!g_trackingLoopRuns) {
-        g_trackingLoopRuns = YES;
-        _CRTimersTrackingBegan();
-    }
+    g_trackingLoopRuns = YES;
+    _CRTimersTrackingBegan(); /* (each time: a modal session may have begun or ended since the last event) */
     NSEvent *found = nil;
     if (getenv("APEKITTEN_DEBUG_EVENTS")) {
         fprintf(stderr, "[events] nextEventMatchingMask:0x%lx waiting (depth %d, queued %lu)\n",
@@ -228,6 +254,7 @@ BOOL _CRViewMouseDown(NSView *view, unsigned btn, int nPress, NSEventModifierFla
     } else if (btn == CRButtonPrimary) {
         ev.type = NSEventTypeLeftMouseDown;
         g_pressIsTracked = _cr_press_is_tracked(view);
+        g_loopingView = g_pressIsTracked && _cr_press_runs_loop(view) ? view : nil;
         if (g_pressIsTracked) _CRTimersTrackingBegan();
         _cr_tracking_begin();
         [view mouseDown:ev];

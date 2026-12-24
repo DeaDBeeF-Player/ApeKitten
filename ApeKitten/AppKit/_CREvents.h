@@ -46,6 +46,13 @@ extern NSEvent *_CRNextEventMatchingMask(NSEventMask mask);
    fire then (Foundation, NSServices.m: they ask through the hook, and are told when it begins). */
 extern BOOL _CRMouseIsTracked(void);
 extern BOOL (*_CRMouseIsTrackedHook)(void);
+/* Those of the ways to track it in which macOS 27 leaves the default mode, so that timers of that mode wait: a loop of the
+   program, a menu, the left button held on a table, or on a control, text or divider whose class overrides mouseDown:
+   (while the others are held, the ordinary loop runs on) */
+extern BOOL _CRTrackingLoopRuns(void);
+extern BOOL (*_CRTrackingLoopRunsHook)(void);
+/* A dragging session takes the pointer: neither the loop of the program nor the view which was pressed has it now */
+extern void _CRTrackingDragBegins(void);
 extern void _CRTimersTrackingBegan(void);
 /* A menu is open (NSMenu.m) */
 extern BOOL _CRMenuIsOpen(void);
