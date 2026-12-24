@@ -57,15 +57,29 @@ static char _cr_method_return_type(const char *enc) {
     return *enc ? *enc : '@';
 }
 
-/* Returns the type char of argument index `argIdx` (0 = self, 1 = _cmd, 2 = first explicit arg) */
-static char _cr_method_arg_type(const char *enc, int argIdx) {
-    if (!enc || !*enc) return '@';
+/* Returns the encoding from argument index `argIdx` on (0 = self, 1 = _cmd, 2 = first explicit arg): its first char is the
+   type char of the argument */
+static const char *_cr_method_arg(const char *enc, int argIdx) {
+    if (!enc || !*enc) return "@";
     const char *p = _cr_skip_one_type(enc); /* skip return type */
     for (int i = 0; i < argIdx && p && *p; i++) {
         p = _cr_skip_one_type(p);
     }
     p = _cr_skip_qualifiers(p);
-    return (p && *p) ? *p : '@';
+    return (p && *p) ? p : "@";
+}
+
+/* The structs which NSValue knows, X(type, name in NSValue's methods, function suffix) */
+#define CR_FOR_EACH_STRUCT(X) \
+    X(NSRect, Rect, rect) \
+    X(NSPoint, Point, point) \
+    X(NSSize, Size, size) \
+    X(NSRange, Range, range) \
+    X(NSEdgeInsets, EdgeInsets, edgeInsets)
+
+/* Whether the encoding of a method has the struct `type` (an @encode) at `enc` */
+static BOOL _cr_is_struct(const char *enc, const char *type) {
+    return strncmp(enc, type, strlen(type)) == 0;
 }
 
 static SEL _cr_setter_for_key(NSString *key) {
@@ -169,6 +183,15 @@ static SEL _cr_getter_for_key(Class cls, NSString *key) {
             return @(((float (*)(id, SEL))(void *)imp)(self, getter));
         case 'd':
             return @(((double (*)(id, SEL))(void *)imp)(self, getter));
+        case '{': {
+            const char *type = _cr_skip_qualifiers(enc);
+#define CR_GET_STRUCT(TYPE, NAME, SUFFIX) \
+            if (_cr_is_struct(type, @encode(TYPE))) { \
+                return [NSValue valueWith##NAME:((TYPE (*)(id, SEL))(void *)imp)(self, getter)]; \
+            }
+            CR_FOR_EACH_STRUCT(CR_GET_STRUCT)
+            return nil; /* (Apple's makes an NSValue of any struct) */
+        }
         default:
             return nil;
     }
@@ -182,12 +205,25 @@ static SEL _cr_getter_for_key(Class cls, NSString *key) {
     IMP imp = class_getMethodImplementation(cls, setter);
     if (!imp) return;
     const char *enc = class_getMethodTypeEncoding(cls, setter);
-    char atype = _cr_method_arg_type(enc, 2);
+    const char *type = _cr_method_arg(enc, 2);
 
-    switch (atype) {
+    switch (*type) {
         case '@':
         case '#':
             ((void (*)(id, SEL, id))(void *)imp)(self, setter, value);
+            break;
+        case '{':
+            if (![value isKindOfClass:[NSValue class]]) break; /* (Apple's raises) */
+            /* as Apple's: zeros from a value of another type */
+#define CR_SET_STRUCT(TYPE, NAME, SUFFIX) \
+            if (_cr_is_struct(type, @encode(TYPE))) { \
+                TYPE v; \
+                memset(&v, 0, sizeof(v)); \
+                if (strcmp([value objCType], @encode(TYPE)) == 0) v = [value SUFFIX##Value]; \
+                ((void (*)(id, SEL, TYPE))(void *)imp)(self, setter, v); \
+                break; \
+            }
+            CR_FOR_EACH_STRUCT(CR_SET_STRUCT)
             break;
         case 'B':
         case 'c':
@@ -421,6 +457,30 @@ CR_KVO_DEFINE_SETTER(long, long long)
 CR_KVO_DEFINE_SETTER(ulong, unsigned long long)
 CR_KVO_DEFINE_SETTER(float, float)
 CR_KVO_DEFINE_SETTER(double, double)
+#define CR_KVO_DEFINE_STRUCT_SETTER(TYPE, NAME, SUFFIX) CR_KVO_DEFINE_SETTER(SUFFIX, TYPE)
+CR_FOR_EACH_STRUCT(CR_KVO_DEFINE_STRUCT_SETTER)
+
+/* The setter which tells the observers, for the encoding of the value from its type on. NULL for a type which none of them
+   takes: pointers, C strings and selectors (Apple's does not tell of them either) and other structs, which are passed in a
+   way that depends on their size and members and on the processor (Apple's tells of them). */
+static IMP _cr_kvo_setter_for_type(const char *type) {
+    switch (*type) {
+        case '@': case '#':           return (IMP)(void *)_cr_kvo_setter_obj;
+        case 'B': case 'c':           return (IMP)(void *)_cr_kvo_setter_bool;
+        case 'i': case 's':           return (IMP)(void *)_cr_kvo_setter_int;
+        case 'I': case 'S': case 'C': return (IMP)(void *)_cr_kvo_setter_uint;
+        case 'q': case 'l':           return (IMP)(void *)_cr_kvo_setter_long;
+        case 'Q': case 'L':           return (IMP)(void *)_cr_kvo_setter_ulong;
+        case 'f':                     return (IMP)(void *)_cr_kvo_setter_float;
+        case 'd':                     return (IMP)(void *)_cr_kvo_setter_double;
+        case '{':
+#define CR_KVO_STRUCT_SETTER_IF(TYPE, NAME, SUFFIX) \
+            if (_cr_is_struct(type, @encode(TYPE))) return (IMP)(void *)_cr_kvo_setter_##SUFFIX;
+            CR_FOR_EACH_STRUCT(CR_KVO_STRUCT_SETTER_IF)
+            return NULL;
+        default:                      return NULL;
+    }
+}
 
 static BOOL _cr_is_kvo_class(Class cls) {
     if (!cls) return NO;
@@ -434,6 +494,11 @@ static void _cr_kvo_swizzle_object_for_key(NSObject *target, NSString *key) {
     SEL setter = _cr_setter_for_key(key);
     if (!setter || !class_respondsToSelector(origCls, setter)) {
         return; /* manual willChange/didChange or read-only property */
+    }
+    const char *enc = class_getMethodTypeEncoding(origCls, setter);
+    IMP kvoSetter = _cr_kvo_setter_for_type(_cr_method_arg(enc, 2));
+    if (!kvoSetter) {
+        return; /* the value arrives as without an observer, which is only told by a manual willChange/didChange */
     }
 
     Class kvoCls = curCls;
@@ -455,20 +520,7 @@ static void _cr_kvo_swizzle_object_for_key(NSObject *target, NSString *key) {
     }
 
     if (!kvoCls) return;
-    const char *enc = class_getMethodTypeEncoding(origCls, setter);
-    char atype = _cr_method_arg_type(enc, 2);
-    IMP trampoline = (IMP)(void *)_cr_kvo_setter_obj;
-    switch (atype) {
-        case 'B': case 'c': trampoline = (IMP)(void *)_cr_kvo_setter_bool; break;
-        case 'i': case 's': trampoline = (IMP)(void *)_cr_kvo_setter_int; break;
-        case 'I': case 'S': trampoline = (IMP)(void *)_cr_kvo_setter_uint; break;
-        case 'q': case 'l': trampoline = (IMP)(void *)_cr_kvo_setter_long; break;
-        case 'Q': case 'L': trampoline = (IMP)(void *)_cr_kvo_setter_ulong; break;
-        case 'f':           trampoline = (IMP)(void *)_cr_kvo_setter_float; break;
-        case 'd':           trampoline = (IMP)(void *)_cr_kvo_setter_double; break;
-        default:            trampoline = (IMP)(void *)_cr_kvo_setter_obj; break;
-    }
-    class_addMethod(kvoCls, setter, trampoline, enc ? enc : "v24@0:8@16");
+    class_addMethod(kvoCls, setter, kvoSetter, enc ? enc : "v24@0:8@16");
 }
 
 @implementation NSObject (NSKeyValueObserving)

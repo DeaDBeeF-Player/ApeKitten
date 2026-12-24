@@ -1192,6 +1192,124 @@ static void test_kvc_and_kvo(void) {
     ASSERT_EQ(pathObs.count, 4);
 }
 
+typedef struct {
+    double a, b, c;
+    int d;
+} TestKVOOwnStruct;
+
+@interface TestKVOStructs : NSObject
+@property (nonatomic, assign) NSRect rect;
+@property (nonatomic, assign) NSPoint point;
+@property (nonatomic, assign) NSSize size;
+@property (nonatomic, assign) NSRange range;
+@property (nonatomic, assign) NSEdgeInsets insets;
+@property (nonatomic, assign) TestKVOOwnStruct own;
+@property (nonatomic, assign) unsigned char byte;
+@property (nonatomic, assign) const char *text;
+@property (nonatomic, assign) SEL action;
+@end
+@implementation TestKVOStructs
+@end
+
+/* The values of Apple's Foundation */
+static void test_kvc_structs(void) {
+    TestKVOStructs *x = [[TestKVOStructs alloc] init];
+    [x setValue:[NSValue valueWithRect:NSMakeRect(1.5, -2, 300, 4)] forKey:@"rect"];
+    ASSERT_TRUE(NSEqualRects(x.rect, NSMakeRect(1.5, -2, 300, 4)));
+    ASSERT_TRUE(NSEqualRects([[x valueForKey:@"rect"] rectValue], NSMakeRect(1.5, -2, 300, 4)));
+    [x setValue:[NSValue valueWithPoint:NSMakePoint(5, 6)] forKey:@"point"];
+    ASSERT_TRUE(NSEqualPoints(x.point, NSMakePoint(5, 6)));
+    ASSERT_TRUE(NSEqualPoints([[x valueForKey:@"point"] pointValue], NSMakePoint(5, 6)));
+    [x setValue:[NSValue valueWithSize:NSMakeSize(7, 8)] forKey:@"size"];
+    ASSERT_TRUE(NSEqualSizes(x.size, NSMakeSize(7, 8)));
+    ASSERT_TRUE(NSEqualSizes([[x valueForKey:@"size"] sizeValue], NSMakeSize(7, 8)));
+    [x setValue:[NSValue valueWithRange:NSMakeRange(9, 10)] forKey:@"range"];
+    ASSERT_TRUE(NSEqualRanges(x.range, NSMakeRange(9, 10)));
+    ASSERT_TRUE(NSEqualRanges([[x valueForKey:@"range"] rangeValue], NSMakeRange(9, 10)));
+    [x setValue:[NSValue valueWithEdgeInsets:NSEdgeInsetsMake(1, 2, 3, 4)] forKey:@"insets"];
+    NSEdgeInsets insets = [[x valueForKey:@"insets"] edgeInsetsValue];
+    ASSERT_DOUBLE_EQ(x.insets.right, 4, 0);
+    ASSERT_DOUBLE_EQ(insets.top, 1, 0);
+    ASSERT_DOUBLE_EQ(insets.left, 2, 0);
+    ASSERT_DOUBLE_EQ(insets.bottom, 3, 0);
+    ASSERT_DOUBLE_EQ(insets.right, 4, 0);
+    /* zeros from a value of another type */
+    [x setValue:[NSValue valueWithPoint:NSMakePoint(1, 2)] forKey:@"rect"];
+    ASSERT_TRUE(NSEqualRects(x.rect, NSZeroRect));
+}
+
+static void test_kvo_structs(void) {
+    TestKVOStructs *x = [[TestKVOStructs alloc] init];
+    TestKVOObserver *obs = [[TestKVOObserver alloc] init];
+    NSArray<NSString *> *keys = @[ @"rect", @"point", @"size", @"range", @"insets" ];
+    for (NSString *key in keys) {
+        [x addObserver:obs forKeyPath:key options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:NULL];
+    }
+    x.rect = NSMakeRect(1.5, -2, 300, 4);
+    ASSERT_TRUE(NSEqualRects(x.rect, NSMakeRect(1.5, -2, 300, 4)));
+    ASSERT_EQ(obs.count, 1);
+    ASSERT_STR_EQ([obs.lastKeyPath UTF8String], "rect");
+    ASSERT_TRUE(NSEqualRects([obs.lastOld rectValue], NSZeroRect));
+    ASSERT_TRUE(NSEqualRects([obs.lastNew rectValue], NSMakeRect(1.5, -2, 300, 4)));
+
+    x.point = NSMakePoint(5, 6);
+    ASSERT_TRUE(NSEqualPoints(x.point, NSMakePoint(5, 6)));
+    ASSERT_EQ(obs.count, 2);
+    ASSERT_TRUE(NSEqualPoints([obs.lastOld pointValue], NSZeroPoint));
+    ASSERT_TRUE(NSEqualPoints([obs.lastNew pointValue], NSMakePoint(5, 6)));
+
+    x.size = NSMakeSize(7, 8);
+    ASSERT_TRUE(NSEqualSizes(x.size, NSMakeSize(7, 8)));
+    ASSERT_EQ(obs.count, 3);
+    ASSERT_TRUE(NSEqualSizes([obs.lastNew sizeValue], NSMakeSize(7, 8)));
+
+    x.range = NSMakeRange(9, 10);
+    ASSERT_TRUE(NSEqualRanges(x.range, NSMakeRange(9, 10)));
+    ASSERT_EQ(obs.count, 4);
+    ASSERT_TRUE(NSEqualRanges([obs.lastNew rangeValue], NSMakeRange(9, 10)));
+
+    x.insets = NSEdgeInsetsMake(1, 2, 3, 4);
+    ASSERT_DOUBLE_EQ(x.insets.top, 1, 0);
+    ASSERT_DOUBLE_EQ(x.insets.right, 4, 0);
+    ASSERT_EQ(obs.count, 5);
+    ASSERT_DOUBLE_EQ([obs.lastNew edgeInsetsValue].left, 2, 0);
+    ASSERT_DOUBLE_EQ([obs.lastNew edgeInsetsValue].bottom, 3, 0);
+
+    /* a new value set by its key is told once as well */
+    [x setValue:[NSValue valueWithRect:NSMakeRect(1, 2, 3, 4)] forKey:@"rect"];
+    ASSERT_EQ(obs.count, 6);
+    ASSERT_TRUE(NSEqualRects([obs.lastOld rectValue], NSMakeRect(1.5, -2, 300, 4)));
+    ASSERT_TRUE(NSEqualRects(x.rect, NSMakeRect(1, 2, 3, 4)));
+
+    for (NSString *key in keys) [x removeObserver:obs forKeyPath:key];
+    x.rect = NSZeroRect;
+    ASSERT_EQ(obs.count, 6);
+}
+
+/* Values which are no objects, numbers or known structs arrive as they were set while their key is observed. As Apple's,
+   the observer is not told of a pointer or a selector. */
+static void test_kvo_other_values_arrive_undamaged(void) {
+    TestKVOStructs *x = [[TestKVOStructs alloc] init];
+    TestKVOObserver *obs = [[TestKVOObserver alloc] init];
+    NSArray<NSString *> *keys = @[ @"own", @"byte", @"text", @"action" ];
+    for (NSString *key in keys) [x addObserver:obs forKeyPath:key options:0 context:NULL];
+    x.byte = 201;
+    ASSERT_EQ(x.byte, 201);
+    ASSERT_EQ(obs.count, 1);
+    static const char text[] = "text";
+    x.text = text + 1; /* not aligned as an object is */
+    ASSERT_TRUE(x.text == text + 1);
+    x.action = @selector(description);
+    ASSERT_TRUE(sel_isEqual(x.action, @selector(description)));
+    ASSERT_EQ(obs.count, 1);
+    x.own = (TestKVOOwnStruct){ 1, 2, 3, 4 };
+    ASSERT_DOUBLE_EQ(x.own.a, 1, 0);
+    ASSERT_DOUBLE_EQ(x.own.b, 2, 0);
+    ASSERT_DOUBLE_EQ(x.own.c, 3, 0);
+    ASSERT_EQ(x.own.d, 4);
+    for (NSString *key in keys) [x removeObserver:obs forKeyPath:key];
+}
+
 /* +[NSMutableString stringWithString:] (and the other constructors, and -mutableCopy) must return a mutable string:
    appendFormat: on the result crashed with "unrecognized selector sent to class '_NSHeapString'" */
 static void test_nsmutablestring_constructors_are_mutable(void) {
@@ -2160,4 +2278,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_nshashtable_methods);
     RUN_TEST(test_nshashtable_from_init_retains);
     RUN_TEST(test_kvc_and_kvo);
+    RUN_TEST(test_kvc_structs);
+    RUN_TEST(test_kvo_structs);
+    RUN_TEST(test_kvo_other_values_arrive_undamaged);
 }

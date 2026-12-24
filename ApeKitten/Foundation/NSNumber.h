@@ -21,12 +21,17 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSValue *)valueWithPoint:(NSPoint)point;
 + (NSValue *)valueWithSize:(NSSize)size;
 + (NSValue *)valueWithRect:(NSRect)rect;
++ (NSValue *)valueWithEdgeInsets:(NSEdgeInsets)insets;
+
+/* The @encode of the value; of a number that of the widest type of its kind (an int gives "q", Apple's gives "i") */
+@property (readonly) const char *objCType;
 
 @property (nullable, readonly) void *pointerValue;
 @property (readonly) NSRange rangeValue;
 @property (readonly) NSPoint pointValue;
 @property (readonly) NSSize sizeValue;
 @property (readonly) NSRect rectValue;
+@property (readonly) NSEdgeInsets edgeInsetsValue;
 
 @end
 

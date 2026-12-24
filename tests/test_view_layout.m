@@ -710,6 +710,32 @@ static void test_set_frame_goes_through_size_and_origin(void) {
     [NSNotificationCenter.defaultCenter removeObserver:counter];
 }
 
+@interface CRFrameKeyObserver : NSObject {
+@public
+    int changes;
+    NSRect last;
+}
+@end
+@implementation CRFrameKeyObserver
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    (void)keyPath; (void)object; (void)context;
+    changes++;
+    last = [change[NSKeyValueChangeNewKey] rectValue];
+}
+@end
+
+static void test_an_observed_frame_arrives(void) {
+    [NSApplication sharedApplication];
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    CRFrameKeyObserver *observer = [[CRFrameKeyObserver alloc] init];
+    [view addObserver:observer forKeyPath:@"frame" options:NSKeyValueObservingOptionNew context:NULL];
+    view.frame = NSMakeRect(5, 6, 20, 30);
+    ASSERT_FRAME(view, 5, 6, 20, 30);
+    ASSERT_EQ(observer->changes, 1);
+    ASSERT_TRUE(NSEqualRects(observer->last, NSMakeRect(5, 6, 20, 30)));
+    [view removeObserver:observer forKeyPath:@"frame"];
+}
+
 static NSWindow *resizable_window(CGFloat w, CGFloat h) {
     [NSApplication sharedApplication];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
@@ -3234,6 +3260,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_hidden_view_of_an_item_keeps_its_room);
     RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_set_frame_goes_through_size_and_origin);
+    RUN_TEST(test_an_observed_frame_arrives);
     RUN_TEST(test_layout_calls_an_overridden_set_frame);
     RUN_TEST(test_masks_and_split_views_call_an_overridden_set_frame);
     RUN_TEST(test_layout_keeps_what_an_overridden_set_frame_does);

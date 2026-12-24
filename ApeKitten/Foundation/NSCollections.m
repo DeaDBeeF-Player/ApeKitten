@@ -45,7 +45,8 @@ typedef enum {
     _CRValBool,
     _CRValInt64,
     _CRValUInt64,
-    _CRValDouble
+    _CRValDouble,
+    _CRValEdgeInsets
 } _CRValKind;
 
 @implementation NSValue {
@@ -57,6 +58,7 @@ typedef enum {
         NSPoint point;
         NSSize size;
         NSRect rect;
+        NSEdgeInsets insets;
         BOOL b;
         int64_t i64;
         uint64_t u64;
@@ -99,6 +101,30 @@ typedef enum {
     return v;
 }
 
++ (NSValue *)valueWithEdgeInsets:(NSEdgeInsets)insets {
+    NSValue *v = [[NSValue alloc] init];
+    v->_kind = _CRValEdgeInsets;
+    v->_u.insets = insets;
+    return v;
+}
+
+- (const char *)objCType {
+    switch (_kind) {
+        case _CRValPointer:    return @encode(void *);
+        case _CRValRange:      return @encode(NSRange);
+        case _CRValPoint:      return @encode(NSPoint);
+        case _CRValSize:       return @encode(NSSize);
+        case _CRValRect:       return @encode(NSRect);
+        case _CRValEdgeInsets: return @encode(NSEdgeInsets);
+        case _CRValBool:       return @encode(signed char); /* as Apple's */
+        case _CRValInt64:      return @encode(long long);
+        case _CRValUInt64:     return @encode(unsigned long long);
+        case _CRValDouble:     return @encode(double);
+    }
+    return "";
+}
+
+- (NSEdgeInsets)edgeInsetsValue { return _u.insets; }
 - (void *)pointerValue { return _u.ptr; }
 - (NSRange)rangeValue { return _u.range; }
 - (NSPoint)pointValue { return _u.point; }
