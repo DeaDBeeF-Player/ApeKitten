@@ -1250,7 +1250,7 @@ static NSString *_cr_cell_value_string(id val) {
     if (!field || !field.editable || !field.enabled || !self.window) return NO;
     [self scrollRowToVisible:row];
     if (![self.window makeFirstResponder:field]) return NO;
-    if (select && [field respondsToSelector:@selector(selectAll:)]) [(id)field selectAll:nil];
+    if (select) [field _selectForEditing];
     [self _updateEmphasis];
     return YES;
 }

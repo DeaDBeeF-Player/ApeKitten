@@ -19,6 +19,7 @@
 #import "render_view.h"
 #import "test_harness.h"
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
+#import "../ApeKitten/AppKit/_CRControls.h"
 #ifdef _WIN32
 #import "win32/test_png.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -655,7 +656,258 @@ static void test_edited_cell_keeps_the_room_of_its_text_in_a_narrow_column(void)
     [window close];
 }
 
+/* --- A text which is longer than its field ---
+   Measured in AppKit, for the cell of a table and for any other field: an edit starts with all of the text selected and its
+   beginning in view, a key which moves the caret scrolls to it (the selection is extended from its end), and once the edit is
+   over, however it ended, the field shows the beginning of its text again. (On GTK, whose entries scroll to their caret.) */
+
+#ifndef _WIN32
+
+static NSString *long_text(void) {
+    NSMutableString *text = [NSMutableString string];
+    for (int i = 0; i < 30; i++) [text appendFormat:@"word%02d ", i];
+    return text;
+}
+
+@interface LongRows : NSObject <NSTableViewDataSource>
+@end
+@implementation LongRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return 3; }
+- (id)tableView:(NSTableView *)t objectValueForTableColumn:(NSTableColumn *)c row:(NSInteger)r { return long_text(); }
+- (void)tableView:(NSTableView *)t setObjectValue:(id)v forTableColumn:(NSTableColumn *)c row:(NSInteger)r {}
+@end
+
+@interface LongViewRows : LongRows <NSTableViewDelegate>
+@end
+@implementation LongViewRows
+- (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)r {
+    NSTextField *field = [NSTextField textFieldWithString:long_text()];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.editable = YES;
+    return field;
+}
+@end
+
+typedef struct {
+    NSWindow *window;
+    NSTableView *table;
+    NSTextField *field, *other;
+} LongFixture;
+
+static LongFixture make_long(BOOL viewBased) {
+    render_prepare_colours();
+    static LongRows *rows;
+    static LongViewRows *viewRows;
+    if (!rows) rows = [LongRows new], viewRows = [LongViewRows new];
+    LongFixture f;
+    f.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 180) styleMask:NSWindowStyleMaskTitled
+                                              backing:NSBackingStoreBuffered defer:NO];
+    f.window.releasedWhenClosed = NO;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 180)];
+    f.window.contentView = content;
+    f.table = [[NSTableView alloc] initWithFrame:NSMakeRect(10, 70, 300, 100)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"v"];
+    column.width = 280;
+    column.editable = YES;
+    [f.table addTableColumn:column];
+    f.table.dataSource = viewBased ? viewRows : rows;
+    if (viewBased) f.table.delegate = viewRows;
+    [content addSubview:f.table];
+    f.field = [NSTextField textFieldWithString:long_text()];
+    f.other = [NSTextField textFieldWithString:@"other"];
+    f.field.frame = NSMakeRect(10, 38, 200, 24);
+    f.other.frame = NSMakeRect(10, 6, 200, 24);
+    [content addSubview:f.field];
+    [content addSubview:f.other];
+    render_make_key(f.window);
+    pump_idle(100); /* (the first paint of the window: no state to wait for) */
+    return f;
+}
+
+/* How far the text of the field is scrolled, in pixels */
+static int scrolled(NSTextField *field) {
+    gint offset = 0;
+    g_object_get(_cr_gtk_editable_text_widget([field _gtkWidget]), "scroll-offset", &offset, NULL);
+    return offset;
+}
+
+/* The caret goes to the end of the text, as with the key End */
+static void caret_to_end(NSTextField *field) {
+    g_signal_emit_by_name(_cr_gtk_editable_text_widget([field _gtkWidget]), "move-cursor", GTK_MOVEMENT_DISPLAY_LINE_ENDS, 1, FALSE);
+}
+
+/* The beginning is in view, and stays there (a toolkit scrolls to the caret in a pass of the main loop of its own) */
+static void assert_shows_beginning(NSTextField *field) {
+    pump_until(^BOOL { return scrolled(field) <= 1; });
+    pump_idle(60);
+    int by = scrolled(field);
+    ASSERT_EQ(by > 1 ? by : 0, 0);
+}
+
+static void assert_edit_started(NSTextField *field) {
+    pump_until(^BOOL { return toolkit_focus_in(field) && selection_of(field).length == field.stringValue.length; });
+    ASSERT_TRUE(toolkit_focus_in(field));
+    ASSERT_EQ(selection_of(field).location, 0);
+    ASSERT_EQ(selection_of(field).length, field.stringValue.length);
+    assert_shows_beginning(field);
+    ASSERT_EQ(selection_of(field).length, field.stringValue.length);
+}
+
+static void assert_scrolls_to_end(NSTextField *field) {
+    caret_to_end(field);
+    pump_until(^BOOL { return scrolled(field) > 100; });
+    ASSERT_TRUE(scrolled(field) > 100);
+    ASSERT_EQ(selection_of(field).length, 0);
+}
+
+static NSTextField *edit_long_cell(LongFixture f, NSInteger row) {
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+    [f.window makeFirstResponder:f.table];
+    [f.table editColumn:0 row:row withEvent:nil select:YES];
+    NSResponder *editor = f.window.firstResponder;
+    return [editor isKindOfClass:[NSTextField class]] ? (NSTextField *)editor : nil;
+}
+
+static void check_long_cell(BOOL viewBased) {
+    LongFixture f = make_long(viewBased);
+    enum { AnotherRow, Return, Escape, Tab, AnotherField, Ends };
+    /* (after a failure the rest would only wait for its time limits) */
+    for (int end = 0; end < Ends && !g_current_test_failed; end++) {
+        for (int moved = 0; moved < 2 && !g_current_test_failed; moved++) { /* (left as it started, and after the caret was at the end) */
+            NSTextField *cell = edit_long_cell(f, 1);
+            ASSERT_TRUE(cell != nil);
+            assert_edit_started(cell);
+            if (moved) assert_scrolls_to_end(cell);
+            switch (end) {
+                case AnotherRow:
+                    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+                    [f.window makeFirstResponder:f.table];
+                    break;
+                case Return:
+                    ASSERT_TRUE([cell _endEditingByReturn]);
+                    [cell _returnPressed];
+                    break;
+                case Escape: ASSERT_TRUE([cell _tableCellKey:0]); break;
+                case Tab: ASSERT_TRUE([cell _tableCellKey:1]); break;
+                case AnotherField: [f.window makeFirstResponder:f.other]; break;
+            }
+            pump_until(^BOOL { return f.window.firstResponder != cell && !toolkit_focus_in(cell); });
+            ASSERT_TRUE(f.window.firstResponder != cell);
+            assert_shows_beginning(cell);
+            ASSERT_EQ(selection_of(cell).length, 0);
+        }
+    }
+    [f.window close];
+}
+
+static void test_edit_of_a_long_cell_starts_and_ends_at_the_beginning_of_its_text(void) {
+    check_long_cell(NO);
+}
+
+static void test_edit_of_a_long_view_cell_starts_and_ends_at_the_beginning_of_its_text(void) {
+    check_long_cell(YES);
+}
+
+/* A field outside of a table, which gets the focus from the program or with Tab */
+static void test_edit_of_a_long_field_starts_and_ends_at_the_beginning_of_its_text(void) {
+    LongFixture f = make_long(NO);
+    for (int tab = 0; tab < 2 && !g_current_test_failed; tab++) {
+        [f.window makeFirstResponder:f.other];
+        pump_until(^BOOL { return toolkit_focus_in(f.other); });
+        if (tab) {
+            gtk_widget_grab_focus([f.field _gtkWidget]); /* what GTK does for Tab */
+        } else {
+            [f.window makeFirstResponder:f.field];
+        }
+        assert_edit_started(f.field);
+        assert_scrolls_to_end(f.field);
+        [f.window makeFirstResponder:f.other];
+        pump_until(^BOOL { return toolkit_focus_in(f.other); });
+        assert_shows_beginning(f.field);
+    }
+    [f.window close];
+}
+
+/* The keys after the start of an edit, as measured in AppKit (30 words of 7 characters) */
+static void test_first_key_of_an_edit_moves_from_the_selection_as_in_appkit(void) {
+    LongFixture f = make_long(NO);
+    enum { Character = GTK_MOVEMENT_VISUAL_POSITIONS, LineEnd = GTK_MOVEMENT_DISPLAY_LINE_ENDS };
+    struct { int step, count; BOOL extend; NSUInteger selected; BOOL atEnd; } keys[] = {
+        { Character, -1, NO, 0, NO },   { Character, 1, NO, 0, YES },  { Character, -1, YES, 209, YES },
+        { Character, 1, YES, 210, YES }, { LineEnd, 1, YES, 210, YES }, { LineEnd, -1, YES, 0, NO },
+    };
+    for (size_t i = 0; i < sizeof keys / sizeof *keys && !g_current_test_failed; i++) {
+        NSTextField *cell = edit_long_cell(f, 1);
+        ASSERT_TRUE(cell != nil);
+        assert_edit_started(cell);
+        BOOL atEnd = keys[i].atEnd;
+        g_signal_emit_by_name(_cr_gtk_editable_text_widget([cell _gtkWidget]), "move-cursor", keys[i].step, keys[i].count,
+                              (gboolean)keys[i].extend);
+        pump_until(^BOOL { return atEnd == (scrolled(cell) > 100); });
+        /* (longer than the millisecond of the X server's clock: a selection which is dropped by a key and made again by the
+           next edit in the same one is taken for another program's by GTK 4) */
+        pump_idle(20);
+        ASSERT_EQ(scrolled(cell) > 100, atEnd);
+        ASSERT_EQ(selection_of(cell).length, keys[i].selected);
+        if (keys[i].selected) ASSERT_EQ(selection_of(cell).location, 0);
+    }
+    [f.window close];
+}
+
+/* Another window gets the keyboard: the edit is not over, the caret stays where it is */
+static void test_caret_of_a_long_cell_stays_when_the_window_is_left(void) {
+    LongFixture f = make_long(NO);
+    NSTextField *cell = edit_long_cell(f, 1);
+    ASSERT_TRUE(cell != nil);
+    assert_edit_started(cell);
+    assert_scrolls_to_end(cell);
+    if (_cr_gtk_test_window_focus_change([f.window _gtkWindowWidget], FALSE)) {
+        pump_idle(60); /* (nothing changes) */
+        ASSERT_EQ(gtk_editable_get_position(GTK_EDITABLE([cell _gtkWidget])), (int)long_text().length);
+        ASSERT_TRUE(scrolled(cell) > 100);
+        render_make_key(f.window);
+    }
+    [f.window close];
+}
+
+/* CR_TEST_SHOTS (a folder): longcell-<started|moved|ended>-gtk<3|4>.png, a cell with a long text at the start of its edit, with
+   the caret at the end of the text, and after another row was selected, for looking at */
+static void test_picture_of_a_long_cell(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    LongFixture f = make_long(NO);
+    NSTextField *cell = edit_long_cell(f, 1);
+    const char *names[] = { "started", "moved", "ended" };
+    for (int i = 0; i < 3; i++) {
+        if (i == 1) caret_to_end(cell);
+        if (i == 2) {
+            [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+            [f.window makeFirstResponder:f.table];
+        }
+        pump_idle(200); /* (the repaint, for the picture) */
+        CRRender r = render_view(f.window.contentView);
+        ASSERT_TRUE(r.pixels != NULL);
+        cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)r.pixels, CAIRO_FORMAT_RGB24, r.width,
+                                                                 r.height, r.width * 4);
+        cairo_surface_write_to_png(s, [[NSString stringWithFormat:@"%s/longcell-%s-gtk%d.png", folder, names[i], CR_GTK] UTF8String]);
+        cairo_surface_destroy(s);
+        render_free(r);
+    }
+    [f.window close];
+}
+
+#endif
+
 void run_field_selection_tests(void) {
+#ifndef _WIN32
+    RUN_TEST(test_edit_of_a_long_cell_starts_and_ends_at_the_beginning_of_its_text);
+    RUN_TEST(test_edit_of_a_long_view_cell_starts_and_ends_at_the_beginning_of_its_text);
+    RUN_TEST(test_edit_of_a_long_field_starts_and_ends_at_the_beginning_of_its_text);
+    RUN_TEST(test_first_key_of_an_edit_moves_from_the_selection_as_in_appkit);
+    RUN_TEST(test_caret_of_a_long_cell_stays_when_the_window_is_left);
+    RUN_TEST(test_picture_of_a_long_cell);
+#endif
     RUN_TEST(test_edited_cell_keeps_the_room_of_its_text_in_a_narrow_column);
     RUN_TEST(test_cell_editor_text_over_a_selected_row);
     RUN_TEST(test_view_editor_text_over_a_selected_row);

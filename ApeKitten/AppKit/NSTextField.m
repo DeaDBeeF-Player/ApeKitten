@@ -250,9 +250,13 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 }
 
 - (void)_selectAllIfFocused {
-    if (_peer && self.window.firstResponder == self && [self respondsToSelector:@selector(selectAll:)]) {
-        [(id)self selectAll:nil];
-    }
+    if (self.window.firstResponder == self) [self _selectForEditing];
+}
+
+/* An edit starts with all of the text selected. Measured on macOS: its beginning stays in view, for a cell and for any other
+   field (selectAll: later on does not scroll either). */
+- (void)_selectForEditing {
+    if (_peer && !_isLabel) _crb_field_select_from_beginning(_peer);
 }
 
 - (void)_setCellObjectValue:(id)value {
@@ -312,6 +316,8 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     }
     /* (the edit of a cell which was not changed ends here: the toolkit's own loss of the focus may be the window's) */
     if (ok) [self _endEditingForLostFocus:YES];
+    /* in AppKit the caret and what it scrolled to are the field editor's, and gone with it: the field shows its beginning */
+    if (ok && _peer && !_isLabel) _crb_field_show_beginning(_peer);
     return ok;
 }
 
@@ -330,7 +336,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     }
     if (!_isLabel && _editable && self.enabled && table && self.window.firstResponder != self) {
         if ([self.window makeFirstResponder:self]) {
-            [self selectAll:nil];
+            [self _selectForEditing];
             return;
         }
     }
@@ -1092,7 +1098,7 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
 - (void)selectText:(id)sender {
     (void)sender;
     if (_isLabel || !self.window || !(_editable || _selectable)) return;
-    if ([self.window makeFirstResponder:self]) [self selectAll:nil];
+    if ([self.window makeFirstResponder:self]) [self _selectForEditing];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {

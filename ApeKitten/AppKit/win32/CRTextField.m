@@ -1021,6 +1021,15 @@ void _crb_field_clear_selection(CRViewPeer peer) {
     if (e && e->edit) SendMessageW(e->edit, EM_SETSEL, (WPARAM)-1, 0); /* (-1: no selection, the caret stays) */
 }
 
+void _crb_field_select_from_beginning(CRViewPeer peer) {
+    /* (nothing more: the EDIT may scroll to the end here, unlike AppKit's field, and shows the beginning after the edit) */
+    _crb_edit_perform(peer, @selector(selectAll:));
+}
+
+void _crb_field_show_beginning(CRViewPeer peer) {
+    (void)peer; /* (the EDIT does it by itself) */
+}
+
 /* (an EDIT counts UTF-16 units, as the range does) */
 void _crb_field_set_selection(CRViewPeer peer, NSRange range) {
     _CRWin32Entry *e = _cr_entry(peer);

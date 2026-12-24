@@ -79,6 +79,8 @@
 - (void)_sendFieldAction;
 - (void)_peerFocused;
 - (void)_peerUnfocused;
+/* All of the text is selected as at the start of an edit, with its beginning in view */
+- (void)_selectForEditing;
 /* Return: the edit ends (the end of editing notification, movement Return, also when the text was not changed) unless
    the delegate keeps it going (NO: nothing else may happen with the key, no action). The action follows. */
 - (BOOL)_endEditingByReturn;

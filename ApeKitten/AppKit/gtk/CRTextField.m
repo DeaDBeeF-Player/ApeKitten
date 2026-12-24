@@ -113,8 +113,10 @@ static void _cr_cell_focus_leave_cb(GtkEventControllerFocus *c, gpointer ud) {
     [(__bridge NSTextField *)ud _peerUnfocused];
 }
 
+static void _cr_entry_focus_entered(GtkWidget *entry);
+
 static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
-    (void)c;
+    _cr_entry_focus_entered(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c)));
     [(__bridge NSTextField *)ud _peerFocused];
 }
 #else
@@ -145,6 +147,67 @@ static gboolean _cr_cell_key_cb(GtkEventControllerKey *c, guint keyval, guint ke
         return [field _tableCellKey:backward ? 2 : 1] ? TRUE : FALSE;
     }
     return FALSE;
+}
+
+/* --- The start of an edit ---
+   As in AppKit the whole text is selected and its beginning stays in view. GTK scrolls to the caret, which it leaves at the
+   end of what it selects: so the caret is put at the beginning, and the first key which extends the selection finds it at
+   the end, from where AppKit extends it ("cr-fresh-selection" on the text widget says that this is still to do). */
+
+static gboolean _cr_entry_is_all_selected(GtkWidget *text) {
+    gint start = 0, end = 0;
+    if (!gtk_editable_get_selection_bounds(GTK_EDITABLE(text), &start, &end)) return FALSE;
+    return start == 0 && end == (gint)g_utf8_strlen(_cr_gtk_editable_get_text(text), -1);
+}
+
+/* Any change of the caret or of the selection makes it the user's own */
+static void _cr_entry_selection_notify_cb(GObject *text, GParamSpec *pspec, gpointer ud) {
+    (void)pspec; (void)ud;
+    g_object_set_data(text, "cr-fresh-selection", NULL);
+}
+
+static void _cr_entry_move_cursor_cb(GtkWidget *text, GtkMovementStep step, gint count, gboolean extend, gpointer ud) {
+    (void)step; (void)count; (void)ud;
+    if (!extend || !g_object_get_data(G_OBJECT(text), "cr-fresh-selection")) return;
+    if (_cr_entry_is_all_selected(text)) gtk_editable_select_region(GTK_EDITABLE(text), 0, -1);
+}
+
+static void _cr_entry_select_from_beginning(GtkWidget *entry) {
+    GtkWidget *text = _cr_gtk_editable_text_widget(entry);
+    gint length = (gint)g_utf8_strlen(_cr_gtk_editable_get_text(entry), -1);
+    gtk_editable_select_region(GTK_EDITABLE(text), length, 0);
+    g_object_set_data(G_OBJECT(text), "cr-fresh-selection", GINT_TO_POINTER(1));
+}
+
+/* GTK itself selects the text of an entry which gets the focus (by Tab or by the program, not by a click) */
+#if CR_GTK == 4
+/* It does so after it told of the focus. */
+static gboolean _cr_entry_focused_idle(gpointer entry) {
+    GtkWidget *text = _cr_gtk_editable_text_widget(entry);
+    if (gtk_widget_has_focus(text) && _cr_entry_is_all_selected(text)) _cr_entry_select_from_beginning(entry);
+    return G_SOURCE_REMOVE;
+}
+
+/* (all of it selected already: the window is the active one again, the edit goes on as it was) */
+static void _cr_entry_focus_entered(GtkWidget *entry) {
+    if (_cr_entry_is_all_selected(_cr_gtk_editable_text_widget(entry))) return;
+    g_idle_add_full(G_PRIORITY_HIGH, _cr_entry_focused_idle, g_object_ref(entry), g_object_unref);
+}
+#else
+static void _cr_entry_grab_focus_cb(GtkWidget *entry, gpointer ud) {
+    (void)ud;
+    if (_cr_entry_is_all_selected(entry)) _cr_entry_select_from_beginning(entry);
+}
+#endif
+
+static void _cr_entry_connect_selection(GtkWidget *entry) {
+    GtkWidget *text = _cr_gtk_editable_text_widget(entry);
+    g_signal_connect(text, "move-cursor", G_CALLBACK(_cr_entry_move_cursor_cb), NULL);
+    g_signal_connect(text, "notify::cursor-position", G_CALLBACK(_cr_entry_selection_notify_cb), NULL);
+    g_signal_connect(text, "notify::selection-bound", G_CALLBACK(_cr_entry_selection_notify_cb), NULL);
+#if CR_GTK != 4
+    g_signal_connect_after(entry, "grab-focus", G_CALLBACK(_cr_entry_grab_focus_cb), NULL);
+#endif
 }
 
 /* --- Making the peers --- */
@@ -179,6 +242,7 @@ void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count) {
 /* The focus of an entry (also a search entry, whose text is inside it on GTK 4) tells the field: -_peerFocused,
    -_peerUnfocused (ends editing, drops the selected text) */
 static void _cr_entry_connect_focus(GtkWidget *entry, void *field) {
+    _cr_entry_connect_selection(entry);
 #if CR_GTK == 4
     GtkEventController *focus = gtk_event_controller_focus_new();
     g_signal_connect(focus, "leave", G_CALLBACK(_cr_cell_focus_leave_cb), field);
@@ -441,6 +505,29 @@ void _crb_field_clear_selection(CRViewPeer peer) {
     if (!peer || !GTK_IS_EDITABLE(peer)) return;
     int position = gtk_editable_get_position(GTK_EDITABLE(peer));
     gtk_editable_select_region(GTK_EDITABLE(peer), position, position);
+}
+
+void _crb_field_select_from_beginning(CRViewPeer peer) {
+    if (peer && GTK_IS_EDITABLE(peer)) _cr_entry_select_from_beginning(peer);
+}
+
+static gboolean _cr_text_show_beginning_idle(gpointer text) {
+    /* (the focus is back: another edit has started) */
+    if (gtk_widget_get_parent(text) && !gtk_widget_has_focus(text)) gtk_editable_select_region(GTK_EDITABLE(text), 0, 0);
+    return G_SOURCE_REMOVE;
+}
+
+/* GTK scrolls to the caret. While the text has the focus still, this waits until it is gone: a text with the focus which
+   drops its selection gives up the primary selection, and when the next text takes that in the same millisecond, GTK 4
+   believes that another program has taken it, and drops the selection of the next text. */
+void _crb_field_show_beginning(CRViewPeer peer) {
+    if (!peer || !GTK_IS_EDITABLE(peer)) return;
+    GtkWidget *text = _cr_gtk_editable_text_widget(peer);
+    if (gtk_widget_has_focus(text)) {
+        g_idle_add_full(G_PRIORITY_HIGH, _cr_text_show_beginning_idle, g_object_ref(text), g_object_unref);
+    } else {
+        gtk_editable_select_region(GTK_EDITABLE(text), 0, 0);
+    }
 }
 
 /* (GTK counts characters, the range UTF-16 units) */

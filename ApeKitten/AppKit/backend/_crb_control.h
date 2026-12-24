@@ -141,8 +141,13 @@ extern void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on);
    which asks the field when it paints (Windows) has nothing to do here. */
 extern void _crb_field_set_text_color(CRViewPeer peer, NSColor *_Nullable color);
 
-/* The text of the entry has no selection (the caret stays): a cell which is not edited any more shows no selected text */
+/* The text of the entry has no selection (the caret stays): without the focus no selected text shows */
 extern void _crb_field_clear_selection(CRViewPeer peer);
+/* An edit starts: all of the text is selected, its beginning is in view, and the keys extend the selection from its end */
+extern void _crb_field_select_from_beginning(CRViewPeer peer);
+/* An edit is over: nothing is selected, and a text which is longer than the entry shows its beginning again (nothing to do
+   for the backend whose entries need no help with it) */
+extern void _crb_field_show_beginning(CRViewPeer peer);
 /* Selects a range of the entry's text (UTF-16 units; length 0: the caret there), which is scrolled into view */
 extern void _crb_field_set_selection(CRViewPeer peer, NSRange range);
 
