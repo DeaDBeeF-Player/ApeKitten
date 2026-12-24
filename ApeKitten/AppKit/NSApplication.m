@@ -8,6 +8,7 @@
 
 #import "_CRWindow.h"
 #import "NSImage.h"
+#import "backend/_crb_status.h"
 #import "backend/_crb_theme.h"
 #import <objc/runtime.h>
 #import <stdlib.h>
@@ -174,6 +175,7 @@ static void _cr_terminate_now(NSApplication *app) {
         NSNotification *n = [NSNotification notificationWithName:@"NSApplicationWillTerminateNotification" object:app];
         [del applicationWillTerminate:n];
     }
+    _CRStatusItemsRemoveAll();
     if (_crb_app_is_running()) {
         _crb_app_stop();
     } else {

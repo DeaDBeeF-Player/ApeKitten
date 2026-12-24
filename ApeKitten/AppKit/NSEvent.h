@@ -42,9 +42,11 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
 
 typedef NS_OPTIONS(unsigned long long, NSEventMask) {
     NSEventMaskLeftMouseDown    = 1ULL << NSEventTypeLeftMouseDown,
+    NSEventMaskLeftMouseUp      = 1ULL << NSEventTypeLeftMouseUp,
     NSEventMaskLeftMouseDragged = 1ULL << NSEventTypeLeftMouseDragged,
     NSEventMaskKeyDown          = 1ULL << NSEventTypeKeyDown,
     NSEventMaskFlagsChanged     = 1ULL << 12,
+    NSEventMaskOtherMouseUp     = 1ULL << NSEventTypeOtherMouseUp,
     NSEventMaskAny              = NSUIntegerMax
 } NS_SWIFT_NAME(NSEvent.EventTypeMask);
 

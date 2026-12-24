@@ -351,7 +351,6 @@ enum {
 extern NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode);
 
 static const NSEventModifierFlags NSEventModifierFlagDeviceIndependentFlagsMask = 0xffff0000UL;
-static const NSUInteger NSEventMaskLeftMouseUp = 1UL << NSEventTypeLeftMouseUp;
 
 typedef CGFloat NSFontWeight NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSFont.Weight);
 static const NSFontWeight NSFontWeightRegular NS_SWIFT_NAME(regular) = 0.0;

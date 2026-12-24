@@ -179,6 +179,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CRColorPicker.o \
 	$(BUILD_DIR)/_CREyedropper.o \
 	$(BUILD_DIR)/NSWorkspace.o \
+	$(BUILD_DIR)/NSStatusBar.o \
+	$(BUILD_DIR)/CRStatus.o \
 	$(BUILD_DIR)/CRPasteboard.o \
 	$(BUILD_DIR)/CRPanels.o \
 	$(BUILD_DIR)/CREyedropper.o \
@@ -740,6 +742,12 @@ $(BUILD_DIR)/_CREyedropper.o: ApeKitten/AppKit/_CREyedropper.m ApeKitten/AppKit/
 
 $(BUILD_DIR)/NSWorkspace.o: ApeKitten/AppKit/NSWorkspace.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSStatusBar.o: ApeKitten/AppKit/NSStatusBar.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRStatus.o: ApeKitten/AppKit/gtk/CRStatus.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/CRPasteboard.o: ApeKitten/AppKit/gtk/CRPasteboard.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@

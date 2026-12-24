@@ -55,6 +55,8 @@ ApeKitten/
     NSMenu.m NSToolbar.m  menus and toolbars: the menu model, which items are shown, their titles, where a context menu
                           opens (_CRMenus.h); toolbar items, the view which lays them out, the selection (_CRToolbar.h);
                           validation and key equivalents of items are in _CRKeyEquivalents.m; no toolkit header or type
+    NSStatusBar.m         status items: the icon of the taskbar with its button and menu, over backend/_crb_status.h (a stub
+                          on Linux, docs/STUBS.md); no toolkit header or type
     NSScrollView.m NSSplitView.m NSSplitViewController.m NSTabView.m NSPopover.m
                           containers: the clip and scroll view, the split view (laid out and its dividers drawn and
                           dragged here) and its controller, the tab view, the popover, over their peers
@@ -107,7 +109,7 @@ ApeKitten/
                           attributed strings), _crb_theme.h (the
                           colours and font of the desktop's theme), _crb_control.h (the peers of the controls, the
                           Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
-                          _crb_menu.h (show a context menu), _crb_toolbar.h (the looks of the toolbar's widgets),
+                          _crb_menu.h (show a context menu), _crb_status.h (the icons of status items), _crb_toolbar.h (the looks of the toolbar's widgets),
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
                           (the popup of a popover), _crb_textview.h (the multi line text widget),
                           _crb_pasteboard.h (the system's clipboard), _crb_panel.h (the file dialogs, the eyedropper),
@@ -116,7 +118,8 @@ ApeKitten/
                           (what the GTK files declare to each other and to the tests), CRPasteboard.m, CRPanels.m (the
                           file dialogs), CREyedropper.m (the eyedropper: X11 through the functions of _cr_x11.h, the
                           desktop portal on Wayland), CRWorkspace.m (opening addresses, the file manager over D-Bus, the
-                          trash), CRTrashSystem.m (the system calls of the trash, mocked by the tests), CREvents.m and
+                          trash), CRTrashSystem.m (the system calls of the trash, mocked by the tests), CRStatus.m (no
+                          status items), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
                           (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
                           the focus policy of widgets, painting entry points, also for both); CRCoreGraphics.m (CG* on Cairo), CRText.m (text
@@ -140,8 +143,8 @@ ApeKitten/
                           internal header _cr_win32_ui.h; the controls: CRNative.m (native child windows: hosting,
                           clipping, their background, fonts, messages), CRControl.m (buttons, popup, slider,
                           segmented, color well, progress indicator, separator, image view), CRTextField.m (labels and entries),
-                          with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRContainer.m (scroll view),
-                          CRPanels.m (file panels), CREyedropper.m,
+                          with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRStatus.m (status items, the icons
+                          of the taskbar), CRContainer.m (scroll view), CRPanels.m (file panels), CREyedropper.m,
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),
                           CRShellOpenSystem.c (their system calls, mocked by the tests), CRShellTrash.cpp (the Recycle
                           Bin, IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
@@ -156,7 +159,7 @@ tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helper
                           alerts), test_win32_controls.m, test_win32_containers.m (menus, toolbar, tables,
                           scrolling, panels), test_win32_dnd.m (pasteboard, drag and drop, with
                           win32/clipboard_mock.c), test_win32_samples.m (runs the built samples),
-                          test_win32_session.m (the end of the user's session),
+                          test_win32_session.m (the end of the user's session), test_win32_status.m (status items),
                           win32/cairo.h (pixel access for shared
                           tests), win32/test_png.h and win32/capture_window.c (screenshots); test_win32_dll.m with
                           win32/dll_host.c and win32/dll_plugin.m (libapekitten.dll in a host with a plugin)

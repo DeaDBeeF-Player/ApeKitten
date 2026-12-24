@@ -195,6 +195,8 @@ double _cr_win32_window_scale(_CRWin32Window *w);
 void _cr_win32_window_schedule_layout(_CRWin32Window *w);
 /* An icon of the pixels of the image, scaled to cx x cy (to be destroyed); NULL if that fails */
 HICON _cr_win32_icon_of_image(CGImageRef image, int cx, int cy);
+/* The first icon of the program's file, in the size cx x cy (to be destroyed); NULL if it has none */
+HICON _cr_win32_icon_of_program(int cx, int cy);
 /* Lays the views out now, if that was asked for */
 void _cr_win32_window_layout_if_needed(_CRWin32Window *w);
 /* Lays out and paints the whole window into its back buffer, which is returned (not retained); NULL without a size */
@@ -232,6 +234,18 @@ void _cr_win32_menu_will_open(_CRWin32Window *w, HMENU popup);
 void _cr_win32_menu_did_close(_CRWin32Window *w, HMENU popup);
 /* WM_COMMAND of a menu item of the menu bar; NO: not one */
 BOOL _cr_win32_menu_command(_CRWin32Window *w, unsigned command);
+
+/* A context menu which belongs to no view, at a point of the screen; owner gets the messages of the menu */
+void _cr_win32_menu_popup_at(NSMenu *menu, HWND owner, POINT point);
+
+/* --- CRStatus.m --- */
+
+/* Shell_NotifyIconW (data: a NOTIFYICONDATAW); the tests put their own in its place, so that none of them puts an icon
+   into the taskbar of the computer it runs on */
+extern WINBOOL (*_cr_win32_notify_icon)(DWORD message, void *data);
+/* The class of the window (never shown) which gets the messages of the icons, and the message of a click */
+#define CR_STATUS_WINDOW_CLASS L"ApeKittenStatus"
+#define CR_WM_STATUS (WM_APP + 40)
 
 /* --- CRPopover.m --- */
 

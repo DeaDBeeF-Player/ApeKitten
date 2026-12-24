@@ -81,6 +81,12 @@ shows the value (nothing else of the cell machinery of `NSTableColumn` is used: 
 `-[NSOutlineView autoresizesOutlineColumn]` is YES by default, as in AppKit, and keeps what it is set to; it has no
 effect: the outline column keeps its width when items expand or collapse, as AppKit does with the property NO.
 
+### `ApeKitten/AppKit/NSStatusBar.h`, `ApeKitten/AppKit/NSStatusBar.m`: `NSStatusItem` on Linux
+
+Status items are the icons of the taskbar on Windows (`docs/WINDOWS.md`). On Linux they can be made and set up, but none
+is ever shown: `visible` answers NO (`gtk/CRStatus.m`). On both, `length`, the title of the button (but as the tool tip)
+and the button's other looks have no effect, and `behavior` and `autosaveName` are not declared.
+
 ## Drawing
 
 ### `ApeKitten/AppKit/NSAppKitCompat.h`, `gtk/CRCoreGraphics.m`: `NSCompositingOperationPlusDarker`

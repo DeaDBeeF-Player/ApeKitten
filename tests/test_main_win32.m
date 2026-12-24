@@ -257,6 +257,7 @@ extern void run_win32_sidebar_tests(void);
 extern void run_win32_combo_box_tests(void);
 extern void run_win32_toolbar_tests(void);
 extern void run_win32_session_tests(void);
+extern void run_win32_status_tests(void);
 extern int run_defaults_scenario(const char *number);
 extern int run_session_scenario(const char *name);
 
@@ -279,7 +280,7 @@ static const TestSuite g_suites[] = {
     SUITE(tabsfit), SUITE(drag_image), SUITE(toolbarmetrics), SUITE(button_types), SUITE(copying),
     SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel), SUITE(color_panel), SUITE(win32_action), SUITE(win32_icon),SUITE(win32_dnd),
     SUITE(win32_appearance), SUITE(win32_workspace), SUITE(win32_sidebar), SUITE(win32_combo_box),
-    SUITE(win32_toolbar), SUITE(win32_session), SUITE(win32_sample), SUITE(win32_dll),
+    SUITE(win32_toolbar), SUITE(win32_session), SUITE(win32_status), SUITE(win32_sample), SUITE(win32_dll),
 };
 #define SUITE_COUNT (sizeof(g_suites) / sizeof(g_suites[0]))
 

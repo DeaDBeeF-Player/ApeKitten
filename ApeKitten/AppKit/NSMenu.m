@@ -455,13 +455,20 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     return -1;
 }
 
-/* As in AppKit, the delegate is asked to update the menu, then hears that it opens, and that it closed once the menu is
-   gone, before the action of the chosen item is sent; this returns after the action */
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
     if (!menu || !view) return;
     NSPoint where;
     BOOL located = _cr_context_menu_location(event, view, &where);
     if (located) where = [view convertPoint:where fromView:nil];
+    const NSPoint *at = located ? &where : NULL;
+    _CRContextMenuRun(menu, ^{ _crb_menu_popup(menu, view, at); });
+}
+
+@end
+
+/* As in AppKit, the delegate is asked to update the menu, then hears that it opens, and that it closed once the menu is
+   gone, before the action of the chosen item is sent; this returns after the action */
+void _CRContextMenuRun(NSMenu *menu, void (^show)(void)) {
     _cr_menu_ask_delegate(menu);
     NSMenu *outer = g_menuUpdatedForOpening;
     g_menuUpdatedForOpening = menu;
@@ -470,11 +477,9 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     g_openContextMenu = menu;
     g_openSubmenus = nil;
     _CRMenuWillOpen(menu);
-    _crb_menu_popup(menu, view, located ? &where : NULL);
+    show();
     g_menuUpdatedForOpening = outer;
     _CRContextMenuDidClose();
     g_openContextMenu = outerOpen;
     g_openSubmenus = outerSubmenus;
 }
-
-@end

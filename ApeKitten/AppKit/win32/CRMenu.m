@@ -189,7 +189,7 @@ static _CRWin32MenuPopup *_cr_menu_popup_of(_CRWin32Window *w, HMENU handle, _CR
     _CRWin32Menu *m = g_popup;
     _CRWin32MenuPopup *popup = m ? _cr_menu_find(m->top, handle) : nil;
     if (!popup) {
-        m = w->menuBar;
+        m = w ? w->menuBar : nil; /* (nil: the window of the status items) */
         popup = m ? _cr_menu_find(m->top, handle) : nil;
     }
     if (menuOut) *menuOut = m;
@@ -225,6 +225,17 @@ BOOL _cr_win32_menu_command(_CRWin32Window *w, unsigned command) {
 
 /* --- Context menus --- */
 
+/* Opens the menu at a point of the screen, and sends the action of the item which was chosen */
+static void _cr_menu_track(_CRWin32Menu *m, HWND owner, POINT point) {
+    g_popup = m;
+    unsigned command = (unsigned)TrackPopupMenuEx(m->top->handle, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y,
+                                                  owner, NULL);
+    g_popup = nil;
+    _CRContextMenuDidClose(); /* (before the action, also when there is no view) */
+    NSMenuItem *item = command ? m->items[@(command)] : nil;
+    if (item && item.isEnabled) _CRMenuItemPerform(item, m->contextView);
+}
+
 void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *at) {
     CRViewPeer peer = [view _peer];
     _CRWin32Window *w = peer ? _cr_win32_view_window(_cr_win32_view(peer)) : nil;
@@ -246,13 +257,15 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *at) {
     w->pressActive = NO;
     w->pressView = nil;
     ReleaseCapture();
-    HWND hwnd = w->hwnd;
-    g_popup = m;
-    unsigned command = (unsigned)TrackPopupMenuEx(m->top->handle, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y,
-                                                  hwnd, NULL);
-    g_popup = nil;
-    NSMenuItem *item = command ? m->items[@(command)] : nil;
-    if (item && item.isEnabled) _CRMenuItemPerform(item, view);
+    _cr_menu_track(m, w->hwnd, point);
+}
+
+void _cr_win32_menu_popup_at(NSMenu *menu, HWND owner, POINT point) {
+    if (!menu || g_popup) return;
+    _CRContextMenuRun(menu, ^{
+        _CRWin32Menu *m = _cr_menu_create(menu, nil, NO);
+        if (GetMenuItemCount(m->top->handle) > 0) _cr_menu_track(m, owner, point);
+    });
 }
 
 NSString *_crb_menu_program_name(void) {

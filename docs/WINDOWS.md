@@ -207,6 +207,13 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   to Front raises the program's. Undo and Redo go to the window's undo manager when no view answers them.
 - There is no Dock: `applicationDockMenu:` and `applicationShouldHandleReopen:hasVisibleWindows:` are never sent.
   Files named on the command line go to `application:openFiles:` (or `openFile:`) at launch.
+- Status items (`NSStatusItem`, `CRStatus.m`) are icons in the notification area of the taskbar. The clicks differ from
+  macOS on purpose, where a click opens the item's menu: here the secondary click opens the menu, as users of Windows
+  expect, and a click sends the action of `item.button` (without an action it opens the menu as well). A double click
+  counts as one. The middle button sends the action too, if `[item.button sendActionOn:]` asks for
+  `NSEventMaskOtherMouseUp`; `NSApp.currentEvent` tells the two apart. The wheel is not reported by the system. A button
+  without an image shows the icon of the program. `item.visible` is YES only while the taskbar really has the icon, which
+  comes back by itself when Explorer starts again. During a modal session or an alert a click brings that window forward.
 - The tests set their own keyboard layout (`_cr_win32_layout_translate`), so the computer's does not matter to them.
 - A toolbar is a row of views under the menu bar. Its buttons are owner drawn `BUTTON`s, with the picture above the
   label. Items do not stretch.

@@ -784,7 +784,21 @@ static void test_kindof_and_covariant_declarations(void) {
 }
 #pragma clang diagnostic pop
 
+/* There are none on Linux: an item can be set up, and says that it is not there */
+static void test_status_items_are_never_visible(void) {
+    NSStatusItem *item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
+    ASSERT_TRUE(item != nil && item.button != nil);
+    item.button.toolTip = @"Tip";
+    item.menu = [[NSMenu alloc] initWithTitle:@""];
+    ASSERT_TRUE(!item.visible);
+    item.visible = YES;
+    ASSERT_TRUE(!item.visible);
+    [[NSStatusBar systemStatusBar] removeStatusItem:item];
+    ASSERT_TRUE(!item.visible);
+}
+
 void run_api_gaps_tests(void) {
+    RUN_TEST(test_status_items_are_never_visible);
     RUN_TEST(test_kindof_and_covariant_declarations);
     RUN_TEST(test_box_holds_subviews_added_to_it);
     RUN_TEST(test_box_content_view_fills_the_box_inset_by_the_margins);

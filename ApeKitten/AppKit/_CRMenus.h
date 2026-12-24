@@ -37,6 +37,9 @@ extern void _CRMenuDidClose(NSMenu *menu);
 /* The context menu which is open is gone: its delegate hears menuDidClose:, once. Called by _CRMenuItemPerform, as in
    AppKit before the action of the chosen item, and when _crb_menu_popup returns. */
 extern void _CRContextMenuDidClose(void);
+/* Calls show, which opens the menu and returns when it is closed and the chosen action was sent, and tells the delegate of
+   the menu what happens around it: for a context menu which a backend opens by itself (of a status item) */
+extern void _CRContextMenuRun(NSMenu *menu, void (^show)(void));
 /* For a backend which does not tell of each submenu of a context menu by itself: exactly these submenus of the open
    context menu are open now, each one in the menu before it. The delegates of those which were not hear menuWillOpen:,
    of those which are not any more menuDidClose:, the inner ones first. _CRContextMenuDidClose closes them all. */

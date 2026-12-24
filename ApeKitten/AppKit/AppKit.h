@@ -17,6 +17,7 @@
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSStatusBar.h>
 #import <AppKit/NSSlider.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSText.h>
