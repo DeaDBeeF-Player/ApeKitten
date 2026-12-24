@@ -127,7 +127,6 @@
 @interface _CRWin32Popover : NSObject {
 @public
     __unsafe_unretained NSPopover *owner;
-    NSPopover *kept; /* the owner while it is up: the program may let go of it, as with AppKit */
     _CRPopoverPanel *panel;
     _CRPopoverFrameView *frame;
     NSView *content;
@@ -533,9 +532,6 @@ static LRESULT CALLBACK _cr_popover_window_proc(HWND hwnd, UINT message, WPARAM 
         UnhookWindowsHookEx(g_hook);
         g_hook = NULL;
     }
-    __autoreleasing NSPopover *last = kept; /* it may be in one of its own methods */
-    kept = nil;
-    (void)last;
 }
 
 @end
@@ -658,7 +654,6 @@ void _crb_popover_popup(CRPopoverPeer peer) {
     }
     p->up = YES;
     p->disappeared = NO;
-    p->kept = p->owner;
     if (!g_up) g_up = [NSMutableArray array];
     if (![g_up containsObject:p]) [g_up addObject:p];
     if (!g_hook) g_hook = SetWindowsHookExW(WH_GETMESSAGE, _cr_popover_hook, NULL, GetCurrentThreadId());

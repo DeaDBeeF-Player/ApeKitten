@@ -202,6 +202,39 @@ static void _cr_popover_closed_cb(GtkPopover *popover, gpointer user_data) {
     _cr_popover_did_close((__bridge _CRGtkPopover *)user_data);
 }
 
+#if CR_GTK == 4
+static GPtrArray *_cr_popover_widgets; /* the GtkPopovers of all NSPopovers */
+
+/* the positioning view left the window, which GTK does not report as a close: the popover closes, as in AppKit */
+static gboolean _cr_popover_left_idle(gpointer data) {
+    NSArray *kept = (__bridge_transfer NSArray *)data;
+    _CRGtkPopover *p = kept[0];
+    if (p->popover && p->owner.isShown && !gtk_widget_get_realized(p->popover)) gtk_popover_popdown(GTK_POPOVER(p->popover));
+    return G_SOURCE_REMOVE;
+}
+
+static void _cr_popover_unrealize_cb(GtkWidget *popover, gpointer user_data) {
+    (void)popover;
+    _CRGtkPopover *p = (__bridge _CRGtkPopover *)user_data;
+    NSPopover *owner = p->owner;
+    if (owner.isShown) g_idle_add(_cr_popover_left_idle, (__bridge_retained void *)@[ p, owner ]);
+}
+
+/* the widget the popover belongs to went away and let go of it: the popover is freed after this */
+static void _cr_popover_parent_cb(GtkWidget *popover, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    if (gtk_widget_get_parent(popover)) return;
+    _CRGtkPopover *p = (__bridge _CRGtkPopover *)user_data;
+    NSPopover *owner = p->owner;
+    g_ptr_array_remove_fast(_cr_popover_widgets, popover);
+    _CRDisconnectWidgetSignals(popover, user_data);
+    g_object_set_data(G_OBJECT(popover), "cr-nspopover-object", NULL);
+    _cr_gtk_set_child(popover, NULL); /* the content view lives on, its owner is the view controller */
+    p->popover = NULL;
+    [owner _peerDestroyed];
+}
+#endif
+
 #if CR_GTK == 3
 extern void _cr_input_install_popover(GtkWidget *popover, NSWindow *window);
 
@@ -314,8 +347,6 @@ static gboolean _cr_nested_popover_unmap_hook(GSignalInvocationHint *hint, guint
  * the popover, and the popover is drawn above the panel. So the popover is out of the way while the panel is open,
  * without a close (the NSPopover stays shown, the delegate hears nothing), and is back when the panel is gone. GTK 3
  * needs none of this: its popover gives up the grab when the window loses the focus, and the panel is above it. */
-static GPtrArray *_cr_popover_widgets; /* the GtkPopovers of all NSPopovers */
-
 static BOOL _cr_is_color_panel(gpointer object) {
     if (!GTK_IS_WINDOW(object)) return NO;
     for (NSWindow *window in _CRAllWindows()) {
@@ -445,6 +476,8 @@ CRPopoverPeer _crb_popover_create(NSPopover *owner, CRViewPeer anchor, BOOL moda
     (void)animates; (void)window;
     _cr_watch_popovers();
     g_ptr_array_add(_cr_popover_widgets, popover);
+    g_signal_connect(popover, "unrealize", G_CALLBACK(_cr_popover_unrealize_cb), data);
+    g_signal_connect(popover, "notify::parent", G_CALLBACK(_cr_popover_parent_cb), data);
 #else
     gtk_popover_set_constrain_to(GTK_POPOVER(popover), GTK_POPOVER_CONSTRAINT_WINDOW);
     g_object_set(popover, "transitions-enabled", animates ? TRUE : FALSE, NULL);

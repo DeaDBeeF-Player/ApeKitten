@@ -10,6 +10,7 @@
 
 #import "_CRContainers.h"
 #import "_CRView.h"
+#import "backend/_crb_app.h"
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -85,6 +86,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 @implementation NSPopover {
     CRPopoverPeer _popover;
     BOOL _shown;
+    NSPopover *_selfWhileShown;
     __weak NSView *_positioningView;
     __weak NSView *_hostedContent; /* the content which was told that it is in the window (below) */
 }
@@ -183,13 +185,22 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     _crb_popover_point_at(_popover, rx, ry, rw, rh);
 }
 
-- (void)_peerSetShown:(BOOL)shown {
+/* As in AppKit a shown popover stays when the program lets go of it, until it has closed. It goes a moment later: it may
+   be closing from an action or an event of a view in it. */
+- (void)_setShown:(BOOL)shown {
     _shown = shown;
+    NSPopover *last = _selfWhileShown;
+    _selfWhileShown = shown ? self : nil;
+    if (last && !shown) _crb_app_perform_when_idle(^{ (void)last; });
+}
+
+- (void)_peerSetShown:(BOOL)shown {
+    [self _setShown:shown];
 }
 
 - (void)_peerClosed {
     BOOL was = _shown;
-    _shown = NO;
+    [self _setShown:NO];
     if (was && _popover) _crb_popover_after_close(_popover);
     if (was) {
         _cr_popover_send(self, _CRPopoverWillClose);
@@ -206,7 +217,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     if (_popover) _crb_popover_release(_popover);
     _popover = NULL;
     if (was) _cr_popover_send(self, _CRPopoverWillClose);
-    _shown = NO;
+    [self _setShown:NO];
     if (was) _cr_popover_send(self, _CRPopoverDidClose);
     [self _hostContent:nil inWindow:nil];
 }
@@ -260,7 +271,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     BOOL wasShown = _shown;
     if (_popover && _crb_popover_anchor(_popover) != parent) {
         if (wasShown) {
-            _shown = NO;
+            [self _setShown:NO];
             _cr_popover_send(self, _CRPopoverWillClose);
             _cr_popover_send(self, _CRPopoverDidClose);
             wasShown = NO;
@@ -289,7 +300,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     [self _updatePointing];
     if (!wasShown) _cr_popover_send(self, _CRPopoverWillShow);
     if (_popover) _crb_popover_popup(_popover);
-    _shown = YES;
+    [self _setShown:YES];
     if (!wasShown) _cr_popover_send(self, _CRPopoverDidShow);
 }
 
@@ -304,7 +315,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 - (void)close {
     BOOL was = _shown;
     if (was) _cr_popover_send(self, _CRPopoverWillClose);
-    _shown = NO;
+    [self _setShown:NO];
     if (_popover) _crb_popover_popdown(_popover);
     if (was) _cr_popover_send(self, _CRPopoverDidClose);
 }

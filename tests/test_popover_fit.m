@@ -132,6 +132,68 @@ static void test_auto_layout_content_is_measured(void) {
     [window close];
 }
 
+/* Shows a popover which nobody keeps */
+static void show_and_let_go(NSView *view, __weak NSPopover **shown, __weak NSViewController **content) {
+    @autoreleasepool {
+        NSViewController *controller = [NSViewController new];
+        controller.view = rename_content().root;
+        NSPopover *popover = [NSPopover new];
+        popover.behavior = NSPopoverBehaviorTransient;
+        popover.contentViewController = controller;
+        [popover showRelativeToRect:NSMakeRect(50, 50, 1, 1) ofView:view preferredEdge:NSRectEdgeMaxY];
+        *shown = popover;
+        *content = controller;
+    }
+}
+
+/* As in AppKit a popover stays shown when the program lets go of it (the menu whose action showed it is gone, for
+   example), and is released with its content once it has closed: closed by the program or the user, or because the view
+   it points at or the window goes away */
+static void test_shown_popover_stays_without_an_owner_until_it_closes(void) {
+    for (int way = 0; way < 5; way++) {
+        __weak NSPopover *popover;
+        __weak NSViewController *controller;
+        BOOL stayed, shown, gone = YES;
+        @autoreleasepool {
+            NSWindow *window = way == 4 ? [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 500, 300)
+                                                                      styleMask:NSWindowStyleMaskTitled
+                                                                        backing:NSBackingStoreBuffered defer:NO]
+                                        : new_window();
+            window.releasedWhenClosed = NO;
+            NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(20, 20, 300, 200)];
+            [window.contentView addSubview:view];
+            show_and_let_go(view, &popover, &controller);
+            @autoreleasepool {
+                pump();
+                stayed = popover != nil && controller != nil;
+                shown = popover.shown && (way == 4 || controller.view.window != nil);
+                switch (way) {
+                case 0: [popover close]; break;
+                case 1: [popover performClose:nil]; break;
+                case 2: [view removeFromSuperview]; break;
+                default: break; /* 3: the window goes; 4: one which was never on the screen */
+                }
+            }
+            if (way < 3) { /* it goes before the window does */
+                @autoreleasepool {
+                    pump();
+                }
+                gone = popover == nil;
+            }
+            [window close];
+        }
+        @autoreleasepool {
+            pump();
+        }
+        printf("    way %d: stayed %d, shown %d, gone %d, released %d %d\n", way, stayed, shown, gone, !popover, !controller);
+        ASSERT_TRUE(stayed);
+        ASSERT_TRUE(shown);
+        ASSERT_TRUE(gone);
+        ASSERT_TRUE(popover == nil);
+        ASSERT_TRUE(controller == nil);
+    }
+}
+
 /* When the content changes its fitting size the popover follows: it grows with a longer label and shrinks back */
 static void test_popover_grows_and_shrinks_with_the_content(void) {
     NSWindow *window = new_window();
@@ -542,6 +604,7 @@ void run_popover_fit_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_placeholders_have_the_placeholder_colour);
     RUN_TEST(test_auto_layout_content_is_measured);
+    RUN_TEST(test_shown_popover_stays_without_an_owner_until_it_closes);
     RUN_TEST(test_preferred_content_size);
     RUN_TEST(test_content_without_constraints_keeps_its_frame);
     RUN_TEST(test_popover_grows_and_shrinks_with_the_content);
