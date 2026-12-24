@@ -2170,6 +2170,57 @@ static void test_live_scroll_ends_in_a_modal_session(void) {
     ASSERT_EQ(endedInside, 1);
 }
 
+/* As measured on macOS: blocks of the main queue run in a modal session and while an alert is open, also those of
+   dispatch_after; but not when a block of that queue started the session, since the queue runs one block at a time */
+static void test_main_queue_in_modal_sessions(void) {
+    for (int alert = 0; alert < 2; alert++) {
+        for (int fromQueue = 0; fromQueue < 2; fromQueue++) {
+            NSWindow *window = new_window(200, 100);
+            __block int queued = 0, queuedInside = -1, late = 0, lateInside = -1;
+            __block BOOL over = NO, stayed = NO;
+            void (^inside)(void) = ^{
+                queuedInside = queued;
+                lateInside = late;
+            };
+            void (^session)(void) = ^{
+                after(0.02, ^{
+                    dispatch_async(dispatch_get_main_queue(), ^{ queued++; });
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ late++; });
+                });
+                if (alert) {
+                    NSAlert *question = [[NSAlert alloc] init];
+                    question.messageText = @"Queue";
+                    CRAlertProbe *probe = [[CRAlertProbe alloc] init];
+                    probe->answers = YES;
+                    probe->act = ^{
+                        after(0.3, ^{
+                            inside();
+                            press_first_button_of_alert();
+                        });
+                    };
+                    after(0.01, ^{ [probe step]; });
+                    [question runModal];
+                    stayed = probe->stayed;
+                } else {
+                    run_modal(window, ^{
+                        inside();
+                        [NSApp stopModal];
+                    });
+                }
+                over = YES;
+            };
+            if (fromQueue) dispatch_async(dispatch_get_main_queue(), session);
+            else after(0.01, session);
+            BOOL ends = pump_until(^BOOL { return over && queued == 1 && late == 1; });
+            [window close];
+            pump();
+            ASSERT_TRUE(ends);
+            ASSERT_TRUE(!stayed);
+            ASSERT_EQ(queuedInside, fromQueue ? 0 : 1);
+            ASSERT_EQ(lateInside, fromQueue ? 0 : 1);
+        }
+    }
+}
 
 /* As in AppKit, in a modal session a key equivalent of the main menu runs only an item which acts on the modal window
    (its target, or whoever answers it, is in that window) or whose target works when modal */
@@ -2817,6 +2868,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_default_mode_timers_wait_while_the_mouse_is_tracked);
     RUN_TEST(test_timers_of_an_invented_mode_do_not_fire);
     RUN_TEST(test_live_scroll_ends_in_a_modal_session);
+    RUN_TEST(test_main_queue_in_modal_sessions);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
     RUN_TEST(test_escape_in_an_alert);
     RUN_TEST(test_window_which_is_not_closable);
