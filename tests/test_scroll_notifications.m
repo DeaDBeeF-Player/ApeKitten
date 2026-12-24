@@ -367,6 +367,38 @@ static void test_clip_view_is_flipped_with_its_document(void) {
     }
 }
 
+/* A scroll view gives a point beside its document to the clip view, one on its border to itself (measured on macOS) */
+static void test_point_beside_the_document_is_in_the_clip_view(void) {
+    [NSApplication sharedApplication];
+    for (int flipped = 0; flipped < 2; flipped++) {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 200)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(10, 10, 100, 100)];
+        scroll.borderType = NSLineBorder;
+        NSRect frame = NSMakeRect(0, 0, 30, 30);
+        NSView *document = flipped ? [[CRNotifyFlipped alloc] initWithFrame:frame] : [[NSView alloc] initWithFrame:frame];
+        scroll.documentView = document;
+        NSView *root = window.contentView;
+        [root addSubview:scroll];
+        [window makeKeyAndOrderFront:nil];
+        pump(200);
+        NSPoint low = NSMakePoint(20, 20), high = NSMakePoint(20, 100);
+        ASSERT_TRUE([scroll hitTest:NSMakePoint(70, 60)] == scroll.contentView);
+        ASSERT_TRUE([root hitTest:NSMakePoint(70, 60)] == scroll.contentView);
+        ASSERT_TRUE([scroll hitTest:flipped ? high : low] == document);
+        ASSERT_TRUE([scroll hitTest:flipped ? low : high] == scroll.contentView);
+        ASSERT_TRUE([scroll hitTest:NSMakePoint(10.5, 60)] == scroll);
+        ASSERT_TRUE([scroll hitTest:NSMakePoint(5, 60)] == nil);
+        ASSERT_TRUE(scroll.contentView.nextResponder == scroll);
+        scroll.documentView = nil;
+        pump(50);
+        ASSERT_TRUE([scroll hitTest:NSMakePoint(70, 60)] == scroll.contentView);
+        [window close];
+    }
+}
+
 #ifndef __APPLE__
 /* --- Tracking areas --- */
 
@@ -1393,6 +1425,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_clip_view_scrolls_in_its_own_coordinates);
     RUN_TEST(test_clip_view_bounds_have_the_scroll_offset);
     RUN_TEST(test_clip_view_is_flipped_with_its_document);
+    RUN_TEST(test_point_beside_the_document_is_in_the_clip_view);
     RUN_TEST(test_places_follow_a_scroll_at_once);
 #ifndef __APPLE__
     RUN_TEST(test_tracking_areas_count_for_their_rect);

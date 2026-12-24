@@ -53,6 +53,8 @@ NSView *_cr_win32_input_view_at(_CRWin32Window *w, int px, int py, _CRWin32View 
 
 /* What the peers of the view which got the press, and those around it, are told of it afterwards */
 static _CRWin32View *_cr_pressed_peer(NSView *view) {
+    /* (the clip view of a scroll view has no place among the peers: its scroll view has) */
+    if ([view isKindOfClass:[NSClipView class]] && [view.superview isKindOfClass:[NSScrollView class]]) view = view.superview;
     CRViewPeer peer = [view _peer];
     return peer ? _cr_win32_view(peer) : nil;
 }

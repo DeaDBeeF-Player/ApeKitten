@@ -611,18 +611,15 @@ static int _cr_border_width(NSUInteger type) {
 
 - (NSView *)hitTest:(NSPoint)point {
     NSView *hit = [super hitTest:point];
-    if (hit == self && [self _tableHeaderHeight] > 0.0 && _holder) {
+    if (hit != self) return hit;
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    if ([self _tableHeaderHeight] > 0.0 && _holder) {
         /* the header lies over the table */
-        NSView *headerHit = [_holder->_headerClip hitTest:[self convertPoint:point fromView:self.superview]];
+        NSView *headerHit = [_holder->_headerClip hitTest:local];
         if (headerHit) return headerHit;
     }
-    if (hit == self && _documentView) {
-        /* (in the coordinates of the document's superview, the clip view) */
-        NSPoint local = [_documentView.superview convertPoint:point fromView:self.superview];
-        NSView *docHit = [_documentView hitTest:local];
-        if (docHit) return docHit;
-    }
-    return hit;
+    /* what is in the document, the document, or beside it the clip view, as in AppKit */
+    return [_clipView hitTest:local] ?: self;
 }
 
 /* The document and the header of a table are not among the subviews (as for -hitTest:): their cursor rects count where
