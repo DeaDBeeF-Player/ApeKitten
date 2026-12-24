@@ -101,9 +101,14 @@ static void *_cr_read_file(const char *path, size_t *length, int *error) {
 
 + (instancetype)dataWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr {
     (void)readOptionsMask;
+    if (path.length == 0) {
+        /* (as on macOS: not even looked for, so the error has neither a path nor one of the system) */
+        if (errorPtr) *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadInvalidFileNameError userInfo:nil];
+        return nil;
+    }
     int error = ENOENT;
     size_t length = 0;
-    void *bytes = path ? _cr_read_file([path UTF8String], &length, &error) : NULL;
+    void *bytes = _cr_read_file([path UTF8String], &length, &error);
     if (!bytes) {
         if (errorPtr) *errorPtr = _CRFileError(error, NO, path);
         return nil;

@@ -2063,6 +2063,22 @@ static void test_data_file_errors_as_on_macos(void) {
     ASSERT_NIL([NSString stringWithContentsOfFile:missing encoding:NSUTF8StringEncoding error:&error]);
     ASSERT_FILE_ERROR(error, NSFileReadNoSuchFileError, missing, ENOENT);
 
+    /* an empty path: reading has a code of its own and says nothing more, writing is as with a missing folder */
+    NSString *none = nil;
+    for (int i = 0; i < 3; i++) {
+        error = nil;
+        if (i == 0) ASSERT_NIL([NSData dataWithContentsOfFile:@"" options:0 error:&error]);
+        else ASSERT_NIL([NSString stringWithContentsOfFile:i == 1 ? @"" : none encoding:NSUTF8StringEncoding error:&error]);
+        ASSERT_STR_EQ(error.domain.UTF8String, "NSCocoaErrorDomain");
+        ASSERT_EQ(error.code, NSFileReadInvalidFileNameError);
+        ASSERT_EQ(error.userInfo.count, 0);
+    }
+    ASSERT_NIL([NSData dataWithContentsOfFile:@""]);
+    ASSERT_TRUE(![[NSData data] writeToFile:@"" options:0 error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, @"", ENOENT);
+    ASSERT_TRUE(![[NSData data] writeToFile:@"" options:NSDataWritingAtomic error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, @"", ENOENT);
+
     NSData *data = [NSData dataWithBytes:"abc" length:3];
     ASSERT_TRUE(![data writeToURL:missingURL options:0 error:&error]);
     ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, missingURL.path, ENOENT);
