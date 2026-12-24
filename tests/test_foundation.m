@@ -1662,6 +1662,19 @@ static void test_file_manager_as_on_macos(void) {
     ASSERT_TRUE(write_text([top stringByAppendingString:@"/d1/d2/deep.txt"], "deep"));
     ASSERT_TRUE(![files removeItemAtPath:@"" error:&error]);
     ASSERT_EQ(error.code, NSFileNoSuchFileError);
+    /* the address of something else than a file, with the path of a file which is there: it is not touched */
+    NSURL *web = [NSURL URLWithString:@"http://example.com/no%20such/thing?a=b"];
+    ASSERT_TRUE(![files removeItemAtURL:web error:&error]);
+    ASSERT_STR_EQ(error.domain.UTF8String, "NSCocoaErrorDomain");
+    ASSERT_EQ(error.code, NSFileReadUnsupportedSchemeError);
+    ASSERT_STR_EQ([error.userInfo[NSFilePathErrorKey] UTF8String], "/no such/thing");
+    ASSERT_TRUE([error.userInfo[NSURLErrorKey] isEqual:web]);
+    ASSERT_EQ(error.userInfo.count, 2);
+    NSString *address = [@"http://example.com" stringByAppendingString:[file stringByReplacingOccurrencesOfString:@" "
+                                                                                                       withString:@"%20"]];
+    ASSERT_TRUE([NSURL URLWithString:address] != nil);
+    ASSERT_TRUE(![files removeItemAtURL:[NSURL URLWithString:address] error:NULL]);
+    ASSERT_TRUE([files fileExistsAtPath:file]);
     error = nil;
     ASSERT_TRUE([files removeItemAtPath:top error:&error]);
     ASSERT_NIL(error);
@@ -1796,6 +1809,23 @@ static void test_data_atomic_write_replaces_a_symbolic_link(void) {
     ASSERT_TRUE([data writeToFile:dangling options:NSDataWritingAtomic error:NULL]);
     ASSERT_TRUE(lstat(dangling.UTF8String, &st) == 0 && S_ISREG(st.st_mode));
     ASSERT_EQ([[NSFileManager defaultManager] contentsOfDirectoryAtPath:top error:NULL].count, 3);
+
+    /* a link to a directory: replaced too, the directory keeps what is in it; a plain write fails */
+    NSString *directory = [top stringByAppendingPathComponent:@"directory"];
+    NSString *inside = [directory stringByAppendingPathComponent:@"inside"];
+    NSString *toDirectory = [top stringByAppendingPathComponent:@"to directory"];
+    ASSERT_EQ(mkdir(directory.UTF8String, 0755), 0);
+    ASSERT_TRUE(write_text(inside, "keep"));
+    ASSERT_EQ(symlink("directory", toDirectory.UTF8String), 0);
+    NSError *error = nil;
+    ASSERT_TRUE(![data writeToFile:toDirectory options:0 error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteUnknownError, toDirectory, EISDIR);
+    ASSERT_TRUE(lstat(toDirectory.UTF8String, &st) == 0 && S_ISLNK(st.st_mode));
+    ASSERT_TRUE([data writeToFile:toDirectory options:NSDataWritingAtomic error:NULL]);
+    ASSERT_TRUE(lstat(toDirectory.UTF8String, &st) == 0 && S_ISREG(st.st_mode));
+    ASSERT_DATA([NSData dataWithContentsOfFile:toDirectory], "new", 3);
+    ASSERT_DATA([NSData dataWithContentsOfFile:inside], "keep", 4);
+    ASSERT_EQ([[NSFileManager defaultManager] contentsOfDirectoryAtPath:top error:NULL].count, 5);
     ASSERT_TRUE([[NSFileManager defaultManager] removeItemAtPath:top error:NULL]);
 }
 #endif

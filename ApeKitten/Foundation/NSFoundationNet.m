@@ -144,7 +144,11 @@ static int _cr_write_and_close(FILE *fp, const void *bytes, NSUInteger length, B
 /* 0, or the errno value of the failure */
 static int _cr_write_file(const char *path, const void *bytes, NSUInteger length, NSDataWritingOptions mask, BOOL sync) {
     int isDirectory = 0;
-    if (_CRPlatformStat(path, &isDirectory) == 0 && isDirectory) return EISDIR;
+    if (_CRPlatformStat(path, &isDirectory) == 0 && isDirectory) {
+        /* (an atomic write replaces a link, also one which leads to a directory) */
+        BOOL replaces = (mask & NSDataWritingAtomic) && !(mask & NSDataWritingWithoutOverwriting);
+        if (!replaces || !_CRPlatformIsLink(path)) return EISDIR;
+    }
     int error = 0;
     if (mask & NSDataWritingWithoutOverwriting) {
         FILE *fp = _CRPlatformCreateFile(path, &error);

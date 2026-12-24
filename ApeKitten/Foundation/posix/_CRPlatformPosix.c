@@ -105,6 +105,11 @@ int _CRPlatformStat(const char *path, int *isDirectory) {
     return 0;
 }
 
+int _CRPlatformIsLink(const char *path) {
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+}
+
 int _CRPlatformMakeDirectory(const char *path) {
     return mkdir(path, 0755) == 0 ? 0 : errno;
 }

@@ -570,10 +570,16 @@ static int _cr_make_directory(const char *path, BOOL createIntermediates) {
     return NO;
 }
 
+/* (the error for another address than a file's is the one of reading on macOS, with the path of the address) */
 - (BOOL)removeItemAtURL:(NSURL *)URL error:(NSError **)error {
     if (!URL.isFileURL) {
-        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError
-                                            userInfo:URL ? @{ NSURLErrorKey : URL } : nil];
+        if (error) {
+            NSMutableDictionary *info = [NSMutableDictionary dictionary];
+            NSString *path = URL.path;
+            if (path) info[NSFilePathErrorKey] = path;
+            if (URL) info[NSURLErrorKey] = URL;
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:info];
+        }
         return NO;
     }
     return [self removeItemAtPath:URL.path error:error];

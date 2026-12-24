@@ -134,6 +134,34 @@ static void test_remove_tree_create_and_replace(void) {
     ASSERT_EQ(_CRPlatformRemoveTree(kept.UTF8String), 0);
 }
 
+/* An atomic write replaces a junction, not what is in the folder it leads to */
+static void test_atomic_write_replaces_a_junction(void) {
+    NSString *folder = files_folder("junction");
+    NSString *kept = files_folder("junction-kept");
+    NSString *path = [folder stringByAppendingString:@"/link"];
+    ASSERT_EQ(_CRPlatformIsLink(kept.UTF8String), 0);
+    ASSERT_EQ(_CRPlatformIsLink(path.UTF8String), 0);
+    NSString *link = [path stringByReplacingOccurrencesOfString:@"/" withString:@"\\"];
+    NSString *target = [kept stringByReplacingOccurrencesOfString:@"/" withString:@"\\"];
+    NSString *junction = [NSString stringWithFormat:@"cmd /c mklink /J \"%@\" \"%@\" >NUL 2>NUL", link, target];
+    BOOL hasJunction = system(junction.UTF8String) == 0 && _CRPlatformIsLink(path.UTF8String);
+    NSError *error = nil;
+    BOOL plain = hasJunction && [@"new" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+    BOOL atomic = !hasJunction || [@"new" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error];
+    DWORD attributes = GetFileAttributesA(path.UTF8String);
+    NSUInteger names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder error:NULL].count;
+    BOOL insideStays = GetFileAttributesA(in_folder(kept, "file")) != INVALID_FILE_ATTRIBUTES;
+    ASSERT_EQ(_CRPlatformRemoveTree(folder.UTF8String), 0);
+    ASSERT_EQ(_CRPlatformRemoveTree(kept.UTF8String), 0);
+    ASSERT_TRUE(insideStays);
+    if (!hasJunction) SKIP_TEST("no junction could be made");
+    ASSERT_TRUE(!plain);
+    if (!atomic) fprintf(stderr, "  %s\n", error.description.UTF8String);
+    ASSERT_TRUE(atomic);
+    ASSERT_TRUE(!(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)));
+    ASSERT_EQ(names, 2); /* the file of the folder and the new one: the link has not stayed under another name */
+}
+
 static void test_list_directory_errors(void) {
     NSString *folder = files_folder("list");
     ASSERT_EQ(list(folder.UTF8String), 0);
@@ -182,6 +210,7 @@ void run_win32_file_tests(void) {
     RUN_TEST(test_make_directory_errors);
     RUN_TEST(test_remove_errors);
     RUN_TEST(test_remove_tree_create_and_replace);
+    RUN_TEST(test_atomic_write_replaces_a_junction);
     RUN_TEST(test_list_directory_errors);
     RUN_TEST(test_access_errors);
 }

@@ -54,12 +54,15 @@ extern int _CRPlatformRemove(const char *path);
 /* A file, or a directory and all it holds. A symbolic link (a junction on Windows) is removed itself, never what it
    leads to. Stops at the first failure. */
 extern int _CRPlatformRemoveTree(const char *path);
+/* Is there a symbolic link (a junction too on Windows) at `path` itself? */
+extern int _CRPlatformIsLink(const char *path);
 /* A new file, opened to write ("wb"); EEXIST when there is something at `path` already. NULL with the errno value in
    *error when it cannot be made. */
 extern FILE *_CRPlatformCreateFile(const char *path, int *error);
 /* The file `from` takes the place of `to` in one step (both are in one directory): a file at `to` is replaced; on POSIX
    `from` gets the permissions of the file it replaces, on Windows its read-only attribute. A symbolic link at `to` is
-   replaced itself; what it leads to stays, and has no say in the permissions. */
+   replaced itself; what it leads to stays, and has no say in the permissions. (On Windows one which leads to a directory
+   is moved out of the way first: that is not one step.) */
 extern int _CRPlatformReplaceFile(const char *from, const char *to);
 /* What was written to the file is on the disk, not only in the memory of the system, when this returns */
 extern int _CRPlatformSyncFile(FILE *fp);

@@ -249,6 +249,25 @@ int _CRPlatformStat(const char *path, int *isDirectory) {
     return result;
 }
 
+/* (other things have a reparse point too: files kept in a cloud, for one) */
+static int _cr_is_link(const wchar_t *wpath) {
+    DWORD attributes = GetFileAttributesW(wpath);
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    WIN32_FIND_DATAW data;
+    HANDLE find = FindFirstFileW(wpath, &data);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    FindClose(find);
+    return (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+           (data.dwReserved0 == IO_REPARSE_TAG_SYMLINK || data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT);
+}
+
+int _CRPlatformIsLink(const char *path) {
+    wchar_t *wpath = _cr_wide(path);
+    int result = wpath && _cr_is_link(wpath);
+    free(wpath);
+    return result;
+}
+
 int _CRPlatformMakeDirectory(const char *path) {
     wchar_t *wpath = _cr_wide(path);
     if (!wpath) return EINVAL;
@@ -363,6 +382,27 @@ FILE *_CRPlatformCreateFile(const char *path, int *error) {
     return fp;
 }
 
+/* A file never takes the place of a directory, nor of a link to one: the link gets another name, and is removed (it alone,
+   not what it leads to) when the file has its place. After a failure it has its name again. */
+static int _cr_replace_directory_link(const wchar_t *wfrom, const wchar_t *wto) {
+    size_t length = wcslen(wfrom);
+    wchar_t *aside = malloc((length + 2) * sizeof(wchar_t));
+    if (!aside) return ENOMEM;
+    memcpy(aside, wfrom, length * sizeof(wchar_t));
+    memcpy(aside + length, L"~", 2 * sizeof(wchar_t));
+    int result = 0;
+    if (!MoveFileExW(wto, aside, 0)) {
+        result = _cr_errno(GetLastError(), wto);
+    } else if (!MoveFileExW(wfrom, wto, MOVEFILE_WRITE_THROUGH)) {
+        result = _cr_errno(GetLastError(), wto);
+        MoveFileExW(aside, wto, 0);
+    } else {
+        RemoveDirectoryW(aside);
+    }
+    free(aside);
+    return result;
+}
+
 int _CRPlatformReplaceFile(const char *from, const char *to) {
     wchar_t *wfrom = _cr_wide(from);
     wchar_t *wto = _cr_wide(to);
@@ -375,7 +415,7 @@ int _CRPlatformReplaceFile(const char *from, const char *to) {
         DWORD attributes = GetFileAttributesW(wto);
         BOOL there = attributes != INVALID_FILE_ATTRIBUTES;
         if (there && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            result = EISDIR;
+            result = _cr_is_link(wto) ? _cr_replace_directory_link(wfrom, wto) : EISDIR;
         } else if (there && (attributes & FILE_ATTRIBUTE_READONLY) && error == ERROR_ACCESS_DENIED &&
                    SetFileAttributesW(wto, attributes & ~(DWORD)FILE_ATTRIBUTE_READONLY)) {
             /* a read-only file is replaced, as by rename() of POSIX, and the new one is read-only too */
