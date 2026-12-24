@@ -107,8 +107,12 @@ void _crb_control_set_font(CRViewPeer peer, NSFont *font) {
 /* --- Buttons --- */
 
 static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
-    /* A radio button which is switched off, because another one of its group was selected, does nothing */
-    if (g_object_get_data(G_OBJECT(w), "cr-is-radio") && !_cr_gtk_check_get_active(w)) return;
+    if (g_object_get_data(G_OBJECT(w), "cr-is-radio") && !_cr_gtk_check_get_active(w)) {
+        /* A radio button which is switched off, because another one of its group was selected, does nothing */
+        if (CR_GTK == 3 || g_object_get_data(G_OBJECT(w), "cr-radio-grouped")) return;
+        /* one which is in no group is a check box for GTK 4, and a click switched it off: it stays on, as in AppKit */
+        _crb_check_set_on(w, YES, YES, NO);
+    }
     [(__bridge NSButton *)user_data _peerClicked];
 }
 
@@ -281,6 +285,9 @@ void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {
     /* joining a group switches the button on again if it was on, which is not a click */
     g_signal_handlers_block_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
     _cr_gtk_radio_join(peer, leader);
+    /* (GTK 4 does not tell whether a button is in a group) */
+    g_object_set_data(G_OBJECT(peer), "cr-radio-grouped", GINT_TO_POINTER(leader ? 1 : 0));
+    if (leader) g_object_set_data(G_OBJECT(leader), "cr-radio-grouped", GINT_TO_POINTER(1));
     g_signal_handlers_unblock_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
 }
 
