@@ -853,6 +853,9 @@ typedef struct {
 @property (readonly) NSTrackingAreaOptions options;
 @property (readonly, weak) id owner;
 @property (nullable, readonly, copy) NSDictionary *userInfo;
+/* The options need a type (what the owner is told of: entered and exited, moved, the cursor) and one of
+   NSTrackingActive...: without them Apple's raises NSInvalidArgumentException, this library ends the program with a
+   message, the same as an exception nobody catches. */
 - (instancetype)initWithRect:(NSRect)rect
                      options:(NSTrackingAreaOptions)options
                        owner:(nullable id)owner

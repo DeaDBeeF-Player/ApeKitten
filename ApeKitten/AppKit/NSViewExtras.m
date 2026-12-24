@@ -22,10 +22,18 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 
 @implementation NSTrackingArea
 
+/* Refused, as measured on macOS for every combination: options without a type (the lowest four bits; the fourth has no
+   name) or without one which says when the area is active (the next four; more than one is fine) */
 - (instancetype)initWithRect:(NSRect)rect
                      options:(NSTrackingAreaOptions)options
                        owner:(id)owner
                     userInfo:(NSDictionary *)userInfo {
+    if (!(options & 0x0f) || !(options & 0xf0)) {
+        /* (Apple's raises NSInvalidArgumentException with this text) */
+        fprintf(stderr, "[AppKit] trackingArea options 0x%lx do not %s\n", (unsigned long)options,
+                options & 0x0f ? "specify when the tracking area is active" : "include a type");
+        abort();
+    }
     self = [super init];
     if (self) {
         _rect = rect;

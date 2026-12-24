@@ -343,6 +343,38 @@ static void test_copy_of_an_uncopyable_object(void) {
     ASSERT_TRUE(aborts(^{ (void)@{ (id)object : @1 }; }));
     ASSERT_TRUE(!aborts(^{ (void)[NSColor.redColor copy]; }));
 }
+
+/* A tracking area needs a type and an option which says when it is active (NSInvalidArgumentException on macOS; the
+   results are measured there). An area made with -init has neither, and cannot be copied. */
+static void test_tracking_area_options(void) {
+    const struct { NSUInteger options; BOOL ends; } areas[] = {
+        { 0, YES },
+        { NSTrackingInVisibleRect | NSTrackingAssumeInside | NSTrackingEnabledDuringMouseDrag, YES },
+        { NSTrackingActiveAlways, YES },
+        { NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect, YES },
+        { NSTrackingMouseEnteredAndExited, YES },
+        { NSTrackingMouseMoved | NSTrackingInVisibleRect, YES },
+        { NSTrackingCursorUpdate | NSTrackingEnabledDuringMouseDrag, YES },
+        { NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways, NO },
+        { NSTrackingMouseMoved | NSTrackingActiveInKeyWindow, NO },
+        { NSTrackingCursorUpdate | NSTrackingActiveInActiveApp, NO },
+        { NSTrackingCursorUpdate | NSTrackingActiveAlways, NO },
+        { NSTrackingMouseMoved | NSTrackingActiveWhenFirstResponder, NO },
+        { NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingActiveInActiveApp, NO },
+        { 0x08 | NSTrackingActiveAlways, NO },
+        { 0x08, YES },
+    };
+    for (size_t i = 0; i < sizeof(areas) / sizeof(areas[0]); i++) {
+        NSTrackingAreaOptions options = areas[i].options;
+        BOOL ended = aborts(^{
+            (void)[[NSTrackingArea alloc] initWithRect:NSMakeRect(0, 0, 9, 9) options:options owner:nil userInfo:nil];
+        });
+        ASSERT_EQ(ended, areas[i].ends);
+    }
+    NSTrackingArea *empty = [[NSTrackingArea alloc] init];
+    ASSERT_EQ(empty.options, 0);
+    ASSERT_TRUE(aborts(^{ (void)[empty copy]; }));
+}
 #endif
 
 void run_copying_tests(void) {
@@ -355,6 +387,7 @@ void run_copying_tests(void) {
     RUN_TEST(test_copy_of_blocks_and_classes);
 #ifndef _WIN32
     RUN_TEST(test_copy_of_an_uncopyable_object);
+    RUN_TEST(test_tracking_area_options);
 #endif
     RUN_TEST(test_color_equality_of_components);
     RUN_TEST(test_color_equality_of_color_spaces);
