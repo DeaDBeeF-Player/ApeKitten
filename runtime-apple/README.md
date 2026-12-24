@@ -66,7 +66,8 @@ several images does not matter. The only undefined data symbol is `_objc_empty_c
   `objc_enumerationMutation`, the property helpers `objc_getProperty` / `objc_setProperty` (the Apple signatures)
   and `objc_setProperty_{atomic,nonatomic}[_copy]`, `objc_copyStruct`, and the entry points `objc_alloc`,
   `objc_alloc_init`, `objc_allocWithZone`, `objc_opt_new`, `objc_opt_self`, `objc_opt_class`,
-  `objc_opt_isKindOfClass`, `objc_opt_respondsToSelector`. `__objc_personality_v0` is a stub (no `@try`).
+  `objc_opt_isKindOfClass`, `objc_opt_respondsToSelector`. `__objc_personality_v0` is a stub (no `@try`),
+  `objc_terminate` (clang refers to it in the cleanup code of C arrays of objects) aborts.
 
 ## Swift classes
 

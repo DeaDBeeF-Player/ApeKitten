@@ -1053,3 +1053,10 @@ int __objc_personality_v0(int version, int actions, uint64_t exceptionClass, voi
     (void)context;
     return 8; /* _URC_CONTINUE_UNWIND */
 }
+
+/* clang calls it for this ABI where an exception leaves the cleanup which another one started, for example while a C
+   array of objects is released. Without exceptions nothing gets there, but the code needs the symbol to link */
+void objc_terminate(void) {
+    fprintf(stderr, "[objc_runtime] an exception was thrown while another one was unwinding\n");
+    abort();
+}
