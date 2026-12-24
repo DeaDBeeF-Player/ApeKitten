@@ -161,6 +161,7 @@ static void test_menu_bar(void) {
     ASSERT_EQ(GetMenuItemCount(tools), 4);
     ASSERT_TRUE((GetMenuState(tools, 3, MF_BYPOSITION) & MF_GRAYED) == 0);
     ASSERT_TRUE((GetMenuState(tools, 2, MF_BYPOSITION) & MF_CHECKED) != 0);
+    SendMessageW(hwnd, WM_UNINITMENUPOPUP, (WPARAM)tools, 0);
     PostMessageW(hwnd, WM_COMMAND, GetMenuItemID(tools, 3), 0);
     pump();
     ASSERT_EQ(target->disabled, 1);
@@ -204,6 +205,7 @@ static void test_menu_key_names(void) {
     if ([NSBundle crUseLanguage:@"de"]) {
         SendMessageW(hwnd, WM_INITMENUPOPUP, (WPARAM)tools, 0);
         NSString *letter = menu_text(tools, 0), *forwardDelete = menu_text(tools, 1), *space = menu_text(tools, 2);
+        SendMessageW(hwnd, WM_UNINITMENUPOPUP, (WPARAM)tools, 0);
         [NSBundle crUseLanguage:nil];
         ASSERT_STR_EQ(letter.UTF8String, "Item\tStrg+Alt+Umschalt+K");
         ASSERT_STR_EQ(forwardDelete.UTF8String, "Item\tEntf");

@@ -779,6 +779,8 @@ static void _cr_menubar_connect_item_cb(GtkWidget *widget, gpointer user_data) {
         g_signal_connect(widget, "select", G_CALLBACK(_cr_menubar_item_selected_cb), user_data);
         g_signal_connect_after(widget, "select", G_CALLBACK(_cr_menubar_item_opened_cb), user_data);
         g_signal_connect(widget, "deselect", G_CALLBACK(_cr_menubar_item_closed_cb), user_data);
+        /* (a bar which goes away with an open menu) */
+        g_signal_connect(widget, "destroy", G_CALLBACK(_cr_menubar_item_closed_cb), NULL);
     }
 }
 #else
@@ -844,6 +846,8 @@ static void _cr_menubar_connect_popovers(GtkWidget *bar, gpointer group) {
         g_object_set_data(G_OBJECT(popover), "cr-bar-index", GINT_TO_POINTER(index));
         g_signal_connect(popover, "show", G_CALLBACK(_cr_menubar_popover_shown_cb), group);
         g_signal_connect(popover, "hide", G_CALLBACK(_cr_menubar_popover_hidden_cb), group);
+        /* (a bar which goes away with an open menu) */
+        g_signal_connect(popover, "destroy", G_CALLBACK(_cr_menubar_popover_hidden_cb), NULL);
     }
 }
 #endif

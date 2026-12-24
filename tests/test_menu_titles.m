@@ -10,6 +10,7 @@
 #import <Cocoa/Cocoa.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
+#import "../ApeKitten/AppKit/_CREvents.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 
 extern int _cr_css_error_count;
@@ -113,8 +114,11 @@ static void test_gtk3_menu_titles_keep_underscores(void) {
     ASSERT_TRUE(shell_item_with_text(menu, "renamed_item") != NULL);
     ASSERT_TRUE(shell_item_with_text(menu, "my_playlist") == NULL);
 
+    /* the bar goes away while the menu is open: that closes it */
+    ASSERT_TRUE(_CRMenuIsOpen());
     g_object_unref(bar);
     gtk_widget_destroy(host);
+    ASSERT_TRUE(!_CRMenuIsOpen());
 }
 
 /* A popup button's list is plain text (GtkComboBoxText has no mnemonics): the titles must not be escaped */
