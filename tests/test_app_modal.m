@@ -2255,6 +2255,29 @@ static void test_application_is_active_while_a_window_has_the_focus(void) {
 }
 #endif
 
+#if defined(_WIN32) || CR_GTK == 3
+/* The key window is closed and released, and no other window of the program gets the focus */
+static void test_application_is_inactive_when_its_key_window_is_gone(void) {
+    close_shown_windows();
+    lose_focus();
+    __weak NSWindow *gone = nil;
+    @autoreleasepool {
+        NSWindow *window = new_window(200, 100);
+        window.releasedWhenClosed = NO;
+        gone = window;
+        _CRTrackingAppActive = -1;
+        give_focus(window);
+        ASSERT_TRUE(NSApp.active);
+        _CRTrackingAppActive = 0;
+        [window close];
+    }
+    wait_until_inactive();
+    _CRTrackingAppActive = -1;
+    ASSERT_TRUE(gone == nil);
+    ASSERT_TRUE(!NSApp.active);
+}
+#endif
+
 #if !defined(_WIN32) && CR_GTK == 3
 /* The window of an open menu may have the focus: the program is still active. The list of a pop-up button is kept when it
    closes, and on Wayland GTK does not hear that it loses the focus: it is active for GTK from then on, but does not keep
@@ -2376,6 +2399,7 @@ void run_app_modal_tests(void) {
 #if defined(_WIN32) || CR_GTK == 3
     RUN_TEST(test_main_window_stays_while_a_panel_or_a_sheet_is_key);
     RUN_TEST(test_application_is_active_while_a_window_has_the_focus);
+    RUN_TEST(test_application_is_inactive_when_its_key_window_is_gone);
 #endif
 #if !defined(_WIN32) && CR_GTK == 3
     RUN_TEST(test_application_is_active_while_a_menu_is_open);

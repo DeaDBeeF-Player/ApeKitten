@@ -228,9 +228,17 @@ void _CRMenuBarsNeedRebuild(void) {
 
 /* --- What the backend tells --- */
 
+/* The window goes away as the key one, and nothing will tell that it is not any more: the program may be inactive now */
+static void _cr_key_window_gone(NSWindow *win) {
+    if (!win->_keyNotified) return;
+    win->_keyNotified = NO;
+    _CRApplicationLostKeyWindow();
+}
+
 void _CRWindowPeerDestroyed(NSWindow *win) {
     win->_peer = NULL;
     [win _setOrderedIn:NO];
+    _cr_key_window_gone(win);
     if (win->_countedOpen) {
         win->_countedOpen = NO;
         _CRAppWindowClosed();
@@ -506,6 +514,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _chromeBuilt = NO;
         _crb_window_destroy(peer, (__bridge void *)self);
     }
+    _cr_key_window_gone(self);
 }
 
 /* As in AppKit (measured) a window without NSWindowStyleMaskClosable has no close button, or a disabled one beside the
