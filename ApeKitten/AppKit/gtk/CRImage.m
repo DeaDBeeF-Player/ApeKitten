@@ -87,7 +87,7 @@ double _crb_context_pixel_scale(CGContextRef c) {
 
 /* --- Widgets which show an NSImage --- */
 
-/* Creates a GdkTexture-backed GtkImage from an NSImage (cairo ARGB32 surface), or NULL. */
+/* A widget with the picture of an NSImage (cairo ARGB32 surface), or NULL: a GtkImage; without a size also a GtkPicture. */
 GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
     if (!image) return NULL;
     cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
@@ -100,16 +100,39 @@ GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
     if (w <= 0 || h <= 0 || !data) return NULL;
     GBytes *bytes = g_bytes_new(data, (gsize)stride * (gsize)h);
     /* Without a size of its own the picture is shown at the size of the NSImage in points (a 16 pt picture with 32
-       pixels of data is 16 wide); GTK 3 needs that told, GTK 4 ignores the argument */
-    int fitSize = pixelSize;
+       pixels of data is 16 wide); GTK 4 ignores this argument */
+    int fitSize = pixelSize, across = 0, down = 0;
     if (fitSize <= 0) {
         NSSize points = image.size;
-        double longer = points.width > points.height ? points.width : points.height;
-        fitSize = longer >= 1.0 ? (int)(longer + 0.5) : 0;
+        across = (int)(points.width + 0.5);
+        down = (int)(points.height + 0.5);
+        fitSize = MAX(across, down);
     }
     GtkWidget *img = _cr_gtk_image_new_from_bgra(bytes, w, h, (gsize)stride, fitSize);
     g_bytes_unref(bytes);
-    if (pixelSize > 0) gtk_image_set_pixel_size(GTK_IMAGE(img), pixelSize);
+    if (pixelSize > 0) {
+        gtk_image_set_pixel_size(GTK_IMAGE(img), pixelSize);
+    }
+#if CR_GTK == 4
+    else if (across > 0 && down > 0) {
+        /* A GtkImage of GTK 4 is an icon: a square of 16 points, unless it is told another one */
+        if (across == down) {
+            gtk_image_set_pixel_size(GTK_IMAGE(img), across);
+            return img;
+        }
+        /* and one which is not square would ask for a square of its longer side: a GtkPicture has two sides */
+        GtkSnapshot *snapshot = gtk_snapshot_new();
+        gdk_paintable_snapshot(gtk_image_get_paintable(GTK_IMAGE(img)), GDK_SNAPSHOT(snapshot), across, down);
+        GdkPaintable *paintable = gtk_snapshot_free_to_paintable(snapshot, &GRAPHENE_SIZE_INIT((float)across, (float)down));
+        g_object_unref(g_object_ref_sink(img));
+        img = gtk_picture_new_for_paintable(paintable);
+        g_object_unref(paintable);
+        gtk_picture_set_content_fit(GTK_PICTURE(img), GTK_CONTENT_FIT_SCALE_DOWN);
+        gtk_widget_set_halign(img, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(img, GTK_ALIGN_CENTER);
+        _cr_gtk_add_class(img, "cr-points-picture");
+    }
+#endif
     return img;
 }
 

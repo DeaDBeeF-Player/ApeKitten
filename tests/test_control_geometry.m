@@ -346,7 +346,8 @@ static void test_a_narrow_button_shows_its_whole_picture(void) {
            narrowIntrinsic.width, wideIntrinsic.width, freeWidth);
     [window close];
     ASSERT_DOUBLE_EQ(narrowWidth, 21, 0.5);
-    ASSERT_TRUE(inWide.width >= 14 && inWide.height >= 14); /* (GTK 4 draws it 16 points large) */
+    ASSERT_DOUBLE_EQ(inWide.width, 14, 0.5);
+    ASSERT_DOUBLE_EQ(inWide.height, 14, 0.5);
     /* (a point less: in the odd width the picture may start at half a point, which blurs its edges) */
     ASSERT_DOUBLE_EQ(inNarrow.width, inWide.width, 1.1);
     ASSERT_DOUBLE_EQ(inNarrow.height, inWide.height, 1.1);
@@ -356,6 +357,40 @@ static void test_a_narrow_button_shows_its_whole_picture(void) {
     ASSERT_DOUBLE_EQ(widened.width, inWide.width, 0.5);
     ASSERT_DOUBLE_EQ(again.width, inNarrow.width, 0.5);
     ASSERT_DOUBLE_EQ(freeWidth, wideWidth, 0.5);
+}
+
+/* The picture of a button has the size of its image in points, whatever that is: smaller or larger than an icon of GTK, wider
+   than high or the other way round, alone or beside a title */
+static void test_the_picture_of_a_button_has_its_size_in_points(void) {
+    static const CGFloat sizes[][2] = { { 10, 10 }, { 14, 14 }, { 16, 16 }, { 20, 20 }, { 30, 12 }, { 8, 18 } };
+    enum { COUNT = sizeof(sizes) / sizeof(sizes[0]) };
+    NSWindow *window = open_window(300, 40 * COUNT + 20);
+    NSButton *alone[COUNT], *titled[COUNT];
+    for (int i = 0; i < COUNT; i++) {
+        NSImage *image = [NSImage imageWithSize:NSMakeSize(sizes[i][0], sizes[i][1]) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            [[NSColor blackColor] setFill];
+            [NSBezierPath fillRect:rect];
+            return YES;
+        }];
+        alone[i] = [NSButton buttonWithImage:image target:nil action:NULL];
+        titled[i] = [NSButton buttonWithTitle:@" " image:image target:nil action:NULL];
+        alone[i].frame = NSMakeRect(10, 10 + 40 * i, 80, 30);
+        titled[i].frame = NSMakeRect(110, 10 + 40 * i, 120, 30);
+        [window.contentView addSubview:alone[i]];
+        [window.contentView addSubview:titled[i]];
+    }
+    [window makeKeyAndOrderFront:nil];
+    pump_idle(100);
+    int wrong = 0;
+    for (int i = 0; i < COUNT; i++) {
+        NSSize one = black_size(alone[i]), two = black_size(titled[i]);
+        printf("    %g x %g: %g x %g, with a title %g x %g\n", sizes[i][0], sizes[i][1], one.width, one.height, two.width, two.height);
+        /* (a point less: a picture which starts at half a point has blurred edges) */
+        if (fabs(one.width - sizes[i][0]) > 1.1 || fabs(one.height - sizes[i][1]) > 1.1) wrong++;
+        if (fabs(two.width - sizes[i][0]) > 1.1 || fabs(two.height - sizes[i][1]) > 1.1) wrong++;
+    }
+    [window close];
+    ASSERT_EQ(wrong, 0);
 }
 
 /* --- The height of a slider --- */
@@ -427,6 +462,7 @@ static void test_a_low_slider_is_drawn(void) {
 
 void run_control_geometry_tests(void) {
     RUN_TEST(test_a_low_slider_is_drawn);
+    RUN_TEST(test_the_picture_of_a_button_has_its_size_in_points);
     RUN_TEST(test_a_narrow_button_shows_its_whole_picture);
     RUN_TEST(test_the_bounds_of_a_control_convert_to_its_frame);
     RUN_TEST(test_a_popover_points_at_the_rect_of_a_control);

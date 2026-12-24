@@ -818,8 +818,8 @@ static inline GtkWidget *_cr_gtk_image_new_icon(const char *name, int pixel_size
 }
 
 /* A picture from premultiplied BGRA pixels (a cairo ARGB32 image), `stride` bytes per row. The widget keeps the bytes
-   alive. GTK 4 shows it at its own size unless the caller sets one (gtk_image_set_pixel_size); a GTK 3 image from a
-   surface does not scale by itself, so fit_size (0: none) makes the longer side that many pixels there. */
+   alive. GTK 4 shows it as an icon of 16 points unless the caller sets a size (gtk_image_set_pixel_size); a GTK 3 image
+   from a surface does not scale by itself, so fit_size (0: none) makes the longer side that many pixels there. */
 static inline GtkWidget *_cr_gtk_image_new_from_bgra(GBytes *bytes, int width, int height, gsize stride, int fit_size) {
 #if CR_GTK == 3
     cairo_surface_t *surface = cairo_image_surface_create_for_data((unsigned char *)g_bytes_get_data(bytes, NULL),

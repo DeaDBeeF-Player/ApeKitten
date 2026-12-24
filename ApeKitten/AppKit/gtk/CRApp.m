@@ -70,6 +70,10 @@ static void _cr_install_default_style(void) {
         /* (a check box or radio button with a picture for its mark: no higher than one with the usual mark) */
         "button.cr-picture-mark { padding: 0; border-width: 0; min-width: 0; min-height: 18px; background: none;"
         " box-shadow: none; }\n"
+#if CR_GTK == 4
+        /* (themes make the pictures of a disabled control paler, but only those which are icons) */
+        "picture.cr-points-picture:disabled { filter: opacity(0.5); }\n"
+#endif
         /* (Adwaita has a line of 10 inside of a padding of 12, over which the knob of 20 reaches: in a frame lower than
            that padding nothing is left to draw in. Here a slider is as high as the knob, and has no padding to lose.) */
         "scale.horizontal { min-height: 20px; padding-top: 0; padding-bottom: 0; }\n"
