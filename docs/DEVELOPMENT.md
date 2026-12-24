@@ -69,6 +69,9 @@ Both GTK backends give the same test results with it as with the gnustep runtime
 `make` defaults to `GTK=3`; all output (objects, tests, examples) goes to `build/gtk$(GTK)`, so the backends do not
 overwrite each other. `make clean` removes the directory of the selected backend only, `make clean-all` removes `build/`.
 `PREFIX` (default `/usr/local`) is where libdispatch is looked up (`-I$(PREFIX)/include`, `-L$(PREFIX)/lib`).
+`OPT` (default `-O2`) is the optimization, as in `Makefile.windows`: the tests run with the code that programs get, since
+some faults show only in optimized code. `make OPT=-O0` is for a debugger; a build folder whose files were built with
+another `OPT` is built again as a whole (`make OPT=-O0 BUILD_DIR=build/gtk3-O0` keeps both).
 
 Test targets:
 

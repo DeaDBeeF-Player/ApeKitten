@@ -40,8 +40,12 @@ endif
 OBJCFLAGS_BASE := -fobjc-arc -fblocks $(RT_OBJCFLAGS) -I$(RT_DIR) -IApeKitten -I$(PREFIX)/include -Wall -Wextra
 # Header dependencies: every compile writes build/gtk$(GTK)/<name>.d next to the object, included at the end
 DEPFLAGS := -MMD -MP
-OBJCFLAGS := $(OBJCFLAGS_BASE) -DCR_GTK=$(GTK) $(DEPFLAGS)
-CFLAGS := -I$(RT_DIR) -I$(PREFIX)/include -Wall -Wextra -DCR_GTK=$(GTK) $(DEPFLAGS)
+# The optimization, the same default as in Makefile.windows: programs are built with it, so the tests are run with it (a
+# fault which only optimized code shows stays hidden otherwise), and they take less time. OPT=-O0 for a debugger.
+# Everything is built again when it changes ($(BUILD_DIR)/options); BUILD_DIR=... keeps two builds apart.
+OPT ?= -O2
+OBJCFLAGS := $(OBJCFLAGS_BASE) $(OPT) -DCR_GTK=$(GTK) $(DEPFLAGS)
+CFLAGS := -I$(RT_DIR) -I$(PREFIX)/include -Wall -Wextra $(OPT) -DCR_GTK=$(GTK) $(DEPFLAGS)
 GTK_CFLAGS := $(shell pkg-config --cflags $(GTK_PC))
 GTK_LIBS := $(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Wl,-rpath,$(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm -lz
 
@@ -1124,6 +1128,13 @@ $(BUILD_DIR)/test_main.o: tests/test_main.m tests/test_harness.h | $(BUILD_DIR)
 
 $(BUILD_DIR)/test_%.o: tests/test_%.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
+
+# The options which the objects were built with: written only when they are others than the last time
+.PHONY: FORCE
+$(BUILD_DIR)/options: FORCE | $(BUILD_DIR)
+	@echo '$(OPT)' | cmp -s - $@ || echo '$(OPT)' > $@
+
+$(sort $(APP_OBJS) $(SINE_OBJS) $(IMAGE_OBJS) $(KITCHEN_OBJS) $(TEST_OBJS)): $(BUILD_DIR)/options
 
 $(TARGET): $(APP_OBJS)
 	$(CC) $(APP_OBJS) $(GTK_LIBS) -o $@
