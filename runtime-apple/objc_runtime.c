@@ -392,7 +392,8 @@ static void make_writable(void *p, size_t size) {
 
 /* The non-fragile part of the ABI: the code of a subclass was compiled against the size of its superclass which the
  * @interface in the header shows; when the superclass has more ivars (declared in its @implementation, or added
- * later), the ivars of the subclass slide up: their offset variables and the instance size change. */
+ * later), the ivars of the subclass slide up: their offset variables and the instance size change. They move by a multiple
+ * of the largest alignment among them: the first one may be a small one which does not begin at such an offset. */
 static void reconcile_ivars(class_ro_t *ro, const class_ro_t *super_ro) {
     uint32_t newStart = super_ro->instanceSize;
     if (ro->instanceStart >= newStart) {
@@ -407,8 +408,7 @@ static void reconcile_ivars(class_ro_t *ro, const class_ro_t *super_ro) {
             alignment = 1u << iv->alignment_raw;
         }
     }
-    newStart = (newStart + alignment - 1) & ~(alignment - 1);
-    uint32_t delta = newStart - ro->instanceStart;
+    uint32_t delta = (newStart - ro->instanceStart + alignment - 1) & ~(alignment - 1);
     for (uint32_t i = 0; list && i < list->count; i++) {
         ivar_t *iv = (ivar_t *)((char *)(list + 1) + i * entsize);
         if (iv->offset) {
@@ -773,6 +773,54 @@ Class _objc_super_of(Class cls) {
 
 const char *class_getName(Class cls) {
     return cls ? ro_of(cls)->name : "";
+}
+
+Class *objc_copyClassList(unsigned int *outCount) {
+    unsigned int count = 0;
+    pthread_mutex_lock(&g_rt_lock);
+    Class *list = g_class_count ? xcalloc(g_class_count, sizeof(Class)) : NULL;
+    for (size_t i = 0; i < g_class_cap; i++) {
+        if (g_class_tab[i]) {
+            list[count++] = g_class_tab[i];
+        }
+    }
+    pthread_mutex_unlock(&g_rt_lock);
+    if (outCount) {
+        *outCount = count;
+    }
+    return list;
+}
+
+size_t class_getInstanceSize(Class cls) {
+    return cls ? (ro_of(cls)->instanceSize + sizeof(void *) - 1) & ~(sizeof(void *) - 1) : 0;
+}
+
+/* An Ivar is the ivar_t which clang emitted */
+Ivar *class_copyIvarList(Class cls, unsigned int *outCount) {
+    ivar_list_t *list = cls ? ro_of(cls)->ivars : NULL;
+    unsigned int count = list ? list->count : 0;
+    Ivar *ivars = count ? xcalloc(count, sizeof(Ivar)) : NULL;
+    for (unsigned int i = 0; i < count; i++) {
+        ivars[i] = (Ivar)(void *)((char *)(list + 1) + i * (list->entsizeAndFlags & ~3u));
+    }
+    if (outCount) {
+        *outCount = count;
+    }
+    return ivars;
+}
+
+const char *ivar_getName(Ivar ivar) {
+    return ivar ? ((ivar_t *)(void *)ivar)->name : NULL;
+}
+
+const char *ivar_getTypeEncoding(Ivar ivar) {
+    return ivar ? ((ivar_t *)(void *)ivar)->type : NULL;
+}
+
+/* (a bit-field without a name has no offset variable) */
+ptrdiff_t ivar_getOffset(Ivar ivar) {
+    int32_t *offset = ivar ? ((ivar_t *)(void *)ivar)->offset : NULL;
+    return offset ? *offset : 0;
 }
 
 IMP class_getMethodImplementation(Class cls, SEL sel) {

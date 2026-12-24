@@ -5,6 +5,9 @@
 
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#import "hidden_ivars.h"
 #import "test_harness.h"
 
 typedef struct {
@@ -456,6 +459,164 @@ static void test_runtime_sel_register_many(void) {
     ASSERT_TRUE(sel_isEqual(sel_registerName("compute:"), @selector(compute:)));
 }
 
+/* Small variables first: they are what the compiler puts into the superclass's padding */
+@interface TestIvarsBehindHidden : TestHiddenIvars {
+@public
+    BOOL flag;
+    short number;
+    unsigned int bitsA : 3;
+    unsigned int bitsB : 7;
+    id object;
+    __weak id weakObject;
+    double real;
+}
+@end
+@implementation TestIvarsBehindHidden
+@end
+
+/* Only a small variable: for the compiler the instance does not become larger */
+@interface TestOneFlagBehindHidden : TestHiddenIvars {
+@public
+    BOOL flag;
+}
+@end
+@implementation TestOneFlagBehindHidden
+@end
+
+/* Below a class which was moved itself */
+@interface TestIvarsBehindMoved : TestOneFlagBehindHidden {
+@public
+    BOOL second;
+    id object;
+}
+@end
+@implementation TestIvarsBehindMoved
+@end
+
+static int g_ivar_objects_deallocated;
+
+@interface TestIvarObject : NSObject
+@end
+@implementation TestIvarObject
+- (void)dealloc {
+    g_ivar_objects_deallocated++;
+}
+@end
+
+/* The size, which is also the alignment, of a variable by its type encoding: 1 for the types which need no check */
+static size_t ivar_unit(const char *type) {
+    switch (type && *type ? *type : 'c') {
+        case '@': case '#': case ':': case '^': case '*': case 'q': case 'Q': case 'd': return 8;
+        case 'i': case 'I': case 'f': return 4;
+        case 's': case 'S': return 2;
+        default: return 1;
+    }
+}
+
+/* The variables of a class are behind those of its superclass, inside of the instance and aligned: returns how many are not,
+   and prints them */
+static int misplaced_ivars(Class cls) {
+    int wrong = 0;
+    size_t start = class_getInstanceSize(class_getSuperclass(cls));
+    size_t end = class_getInstanceSize(cls);
+#ifdef CR_RUNTIME_APPLE
+    /* there the padding at the end of the superclass, which this size includes, may hold variables */
+    if (start > sizeof(void *)) start -= sizeof(void *) - 1;
+#endif
+    if (end < start || end % sizeof(void *) != 0) {
+        printf("%s: %zu bytes, its superclass %zu\n", class_getName(cls), end, start);
+        wrong++;
+    }
+    unsigned int count = 0;
+    Ivar *ivars = class_copyIvarList(cls, &count);
+    for (unsigned int i = 0; i < count; i++) {
+        const char *name = ivar_getName(ivars[i]);
+        if (!name || !*name) continue;
+        size_t offset = (size_t)ivar_getOffset(ivars[i]);
+        size_t unit = ivar_unit(ivar_getTypeEncoding(ivars[i]));
+        if (offset < start || offset + unit > end || offset % unit != 0) {
+            printf("%s.%s (%s) at %zu, the instance has %zu bytes, that of its superclass %zu\n", class_getName(cls), name,
+                   ivar_getTypeEncoding(ivars[i]), offset, end, start);
+            wrong++;
+        }
+    }
+    free(ivars);
+    return wrong;
+}
+
+/* Every class of the library and of these tests */
+static void test_runtime_ivars_are_behind_those_of_the_superclass(void) {
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    ASSERT_TRUE(count > 300);
+    int wrong = 0;
+    BOOL seen = NO;
+    for (unsigned int i = 0; i < count; i++) {
+        wrong += misplaced_ivars(classes[i]);
+        if (classes[i] == [TestIvarsBehindMoved class]) seen = YES;
+    }
+    free(classes);
+    ASSERT_TRUE(seen);
+    ASSERT_EQ(wrong, 0);
+}
+
+static void test_runtime_ivars_do_not_overlap_hidden_ones(void) {
+    g_ivar_objects_deallocated = 0;
+    @autoreleasepool {
+        TestIvarsBehindHidden *x = [[TestIvarsBehindHidden alloc] init];
+        TestIvarObject *object = [[TestIvarObject alloc] init];
+        x->flag = YES;
+        x->number = -12345;
+        x->bitsA = 5;
+        x->bitsB = 99;
+        x->object = object;
+        x->weakObject = object;
+        x->real = 1.5;
+        ASSERT_TRUE([x hiddenIs:0]);
+        [x fillHidden:0xa5];
+        x->shown = YES;
+        ASSERT_EQ(x->flag, YES);
+        ASSERT_EQ(x->number, -12345);
+        ASSERT_EQ(x->bitsA, 5);
+        ASSERT_EQ(x->bitsB, 99);
+        ASSERT_TRUE(x->object == object);
+        ASSERT_TRUE(x->weakObject == object);
+        ASSERT_DOUBLE_EQ(x->real, 1.5, 0.0);
+        x->flag = NO;
+        x->number = 0;
+        x->bitsA = 0;
+        x->bitsB = 0;
+        ASSERT_TRUE([x hiddenIs:0xa5]);
+
+        TestIvarsBehindMoved *y = [[TestIvarsBehindMoved alloc] init];
+        y->object = object;
+        [y fillHidden:0x5a];
+        ASSERT_EQ(y->flag, NO);
+        ASSERT_EQ(y->second, NO);
+        y->flag = YES;
+        ASSERT_EQ(y->second, NO);
+        y->second = YES;
+        ASSERT_TRUE([y hiddenIs:0x5a]);
+        ASSERT_TRUE(y->object == object);
+    }
+    ASSERT_EQ(g_ivar_objects_deallocated, 1);
+}
+
+/* A class made at run time has the variables of its superclass where they are */
+static void test_runtime_ivars_of_a_class_pair(void) {
+    Class pair = objc_allocateClassPair([TestIvarsBehindMoved class], "TestIvarsPair", 0);
+    ASSERT_TRUE(pair != Nil);
+    objc_registerClassPair(pair);
+    ASSERT_EQ(class_getInstanceSize(pair), class_getInstanceSize([TestIvarsBehindMoved class]));
+    TestIvarsBehindMoved *x = [[pair alloc] init];
+    [x fillHidden:0xff];
+    ASSERT_EQ(x->flag, NO);
+    ASSERT_EQ(x->second, NO);
+    x->object = @"object";
+    x->second = YES;
+    ASSERT_TRUE([x hiddenIs:0xff]);
+}
+
 #ifndef _WIN32
 extern const void *swift_getObjCClassMetadata(Class cls);
 extern Class swift_getObjCClassFromMetadata(const void *metadata);
@@ -472,6 +633,9 @@ static void test_runtime_swift_class_metadata(void) {
 #endif
 
 void run_runtime_tests(void) {
+    RUN_TEST(test_runtime_ivars_are_behind_those_of_the_superclass);
+    RUN_TEST(test_runtime_ivars_do_not_overlap_hidden_ones);
+    RUN_TEST(test_runtime_ivars_of_a_class_pair);
     RUN_TEST(test_runtime_super_method_added_after_first_call);
     RUN_TEST(test_runtime_responds_after_method_added);
     RUN_TEST(test_runtime_synchronized_entries_are_removed);

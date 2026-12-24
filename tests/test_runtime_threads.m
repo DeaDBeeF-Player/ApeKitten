@@ -12,7 +12,26 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <unistd.h>
+#import "hidden_ivars.h"
 #import "test_harness.h"
+
+/* Used by test_runtime.m, see hidden_ivars.h. The variables end where the instance ends, without padding. */
+@implementation TestHiddenIvars {
+    uint8_t _hidden[23];
+}
+
+- (void)fillHidden:(uint8_t)byte {
+    memset(_hidden, byte, sizeof(_hidden));
+}
+
+- (BOOL)hiddenIs:(uint8_t)byte {
+    for (size_t i = 0; i < sizeof(_hidden); i++) {
+        if (_hidden[i] != byte) return NO;
+    }
+    return YES;
+}
+
+@end
 
 extern id objc_msgSend(id self, SEL op, ...);
 

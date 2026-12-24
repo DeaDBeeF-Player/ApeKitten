@@ -298,6 +298,46 @@ static void drain_pending_categories(void) {
 
 static IMP lookup_method_own_class(Class cls, const char *target);
 
+/* Bits 3 to 8 of the flags of an ivar hold log2 of its alignment */
+static inline int64_t ivar_alignment(const struct objc_ivar *ivar) {
+    unsigned shift = ((uint32_t)ivar->flags >> 3) & 63;
+    return shift < 16 ? (int64_t)1 << shift : 1;
+}
+
+/*
+ * What the offsets of the ivars of a class count from, for a superclass of super_size bytes.
+ *
+ * The compiler wrote every offset as the distance from the end of the superclass as the @interface shows it, whose size
+ * is rounded up to its alignment. It puts the first small ivars into the padding at that end, so their distances are
+ * negative. When the superclass has more ivars than the @interface shows (declared in its @implementation, or added
+ * later), there is no padding at its real end: adding its size alone puts these ivars on top of the hidden ones. So all
+ * ivars of the class move up together, until the lowest is behind the superclass and every one is aligned. They keep
+ * the distances between them which the compiler chose (bit-fields share bytes).
+ */
+static int64_t ivars_base(const struct objc_ivar_list *ivars, int64_t super_size) {
+    int64_t lowest = 0, alignment = 1;
+    for (int32_t i = 0; ivars && i < ivars->count; i++) {
+        const struct objc_ivar *ivar = &ivars->ivars[i];
+        if (ivar->offset) {
+            lowest = *ivar->offset < lowest ? *ivar->offset : lowest;
+            alignment = ivar_alignment(ivar) > alignment ? ivar_alignment(ivar) : alignment;
+        }
+    }
+    int64_t start = super_size - lowest;
+    for (int64_t base = start; base < start + alignment; base++) {
+        BOOL aligned = YES;
+        for (int32_t i = 0; ivars && aligned && i < ivars->count; i++) {
+            const struct objc_ivar *ivar = &ivars->ivars[i];
+            aligned = !ivar->offset || (base + *ivar->offset) % ivar_alignment(ivar) == 0;
+        }
+        if (aligned) {
+            return base;
+        }
+    }
+    /* ivars which the program itself keeps unaligned (packed): the distances count from a multiple of a pointer's size */
+    return (start + (int64_t)sizeof(void *) - 1) & ~((int64_t)sizeof(void *) - 1);
+}
+
 static void resolve_class_locked(struct objc_class *cls) {
     if (!cls || (class_info(cls) & OBJC_CLASS_INFO_RESOLVED)) {
         return;
@@ -310,15 +350,17 @@ static void resolve_class_locked(struct objc_class *cls) {
     }
 
     int64_t own_size = cls->instance_size < 0 ? -cls->instance_size : cls->instance_size;
-    cls->instance_size = super_size + own_size;
-
-    if (cls->ivars && super_size > 0) {
-        for (int32_t i = 0; i < cls->ivars->count; i++) {
+    int64_t base = 0;
+    if (super_size > 0) {
+        base = ivars_base(cls->ivars, super_size);
+        for (int32_t i = 0; cls->ivars && i < cls->ivars->count; i++) {
             if (cls->ivars->ivars[i].offset) {
-                *(cls->ivars->ivars[i].offset) += (int32_t)super_size;
+                *(cls->ivars->ivars[i].offset) += (int32_t)base;
             }
         }
     }
+    const int64_t pointer_size = (int64_t)sizeof(void *);
+    cls->instance_size = (long)((base + own_size + pointer_size - 1) & ~(pointer_size - 1));
 
     /* Wire up metaclass superclass chain */
     if (cls->isa) {
@@ -1003,6 +1045,54 @@ SEL sel_registerName(const char *name) {
 
 const char *class_getName(Class cls) {
     return (cls && cls->name) ? cls->name : "";
+}
+
+Class *objc_copyClassList(unsigned int *outCount) {
+    size_t count = __atomic_load_n(&g_registered_class_count, __ATOMIC_ACQUIRE);
+    struct objc_class **classes = __atomic_load_n(&g_registered_classes, __ATOMIC_ACQUIRE);
+    Class *list = count ? (Class *)malloc(count * sizeof(Class)) : NULL;
+    if (list) {
+        memcpy(list, classes, count * sizeof(Class));
+    }
+    if (outCount) {
+        *outCount = list ? (unsigned int)count : 0;
+    }
+    return list;
+}
+
+size_t class_getInstanceSize(Class cls) {
+    if (!cls) {
+        return 0;
+    }
+    resolve_class(cls);
+    return (size_t)cls->instance_size;
+}
+
+Ivar *class_copyIvarList(Class cls, unsigned int *outCount) {
+    if (cls) {
+        resolve_class(cls);
+    }
+    unsigned int count = cls && cls->ivars ? (unsigned int)cls->ivars->count : 0;
+    Ivar *list = count ? (Ivar *)malloc(count * sizeof(Ivar)) : NULL;
+    for (unsigned int i = 0; list && i < count; i++) {
+        list[i] = &cls->ivars->ivars[i];
+    }
+    if (outCount) {
+        *outCount = list ? count : 0;
+    }
+    return list;
+}
+
+const char *ivar_getName(Ivar ivar) {
+    return ivar ? ivar->name : NULL;
+}
+
+const char *ivar_getTypeEncoding(Ivar ivar) {
+    return ivar ? ivar->type : NULL;
+}
+
+ptrdiff_t ivar_getOffset(Ivar ivar) {
+    return ivar && ivar->offset ? *ivar->offset : 0;
 }
 
 BOOL class_respondsToSelector(Class cls, SEL sel) {

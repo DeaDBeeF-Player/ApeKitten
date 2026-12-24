@@ -44,9 +44,10 @@ several images does not matter. The only undefined data symbol is `_objc_empty_c
   (the superclass first, only a `+load` which the class itself defines), then for the categories of `objc_nlcatlist`.
 - **Non-fragile ivars.** The code of a subclass is compiled against the size of the superclass which its `@interface`
   shows. When the superclass has more ivars (declared in its `@implementation`, as in most AppKit classes of
-  ApeKitten), the runtime slides the ivars of the subclass at realization: it adds the difference to the offset
-  variables (`OBJC_IVAR_$_Class.name`, in read-only memory on ELF, so their page is made writable with `mprotect`),
-  `instanceStart` and `instanceSize`. Ivar layout bitmaps are not used (ARC releases ivars in `.cxx_destruct`).
+  ApeKitten), the runtime slides the ivars of the subclass at realization: it adds the difference, rounded up
+  to a multiple of the largest alignment among them, to the offset variables (`OBJC_IVAR_$_Class.name`, in read-only
+  memory on ELF, so their page is made writable with `mprotect`), `instanceStart` and `instanceSize`. Ivar
+  layout bitmaps are not used (ARC releases ivars in `.cxx_destruct`).
 - **Dispatch.** `objc_msgSend` (assembly, shared) calls `objc_runtime_lookup(self, sel)`: a global direct-mapped
   method cache (a sequence number per entry; the writers hold the runtime lock, the readers none), then the walk of
   the class chain. A class which is not initialized gets only the slow path, which calls `+initialize` (the

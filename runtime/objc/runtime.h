@@ -33,6 +33,15 @@ BOOL sel_isEqual(SEL lhs, SEL rhs);
 const char *class_getName(Class cls);
 BOOL class_respondsToSelector(Class cls, SEL sel);
 IMP class_getMethodImplementation(Class cls, SEL sel);
+/* The lists are allocated: free() them (NULL for an empty one) */
+Class *objc_copyClassList(unsigned int *outCount);
+size_t class_getInstanceSize(Class cls);
+/* The instance variables which the class itself declares, without those of its superclasses */
+typedef struct objc_ivar *Ivar;
+Ivar *class_copyIvarList(Class cls, unsigned int *outCount);
+const char *ivar_getName(Ivar ivar);
+const char *ivar_getTypeEncoding(Ivar ivar);
+ptrdiff_t ivar_getOffset(Ivar ivar);
 BOOL class_conformsToProtocol(Class cls, Protocol *protocol);
 const char *protocol_getName(Protocol *protocol);
 BOOL objc_registerSmallObjectClass_np(Class cls, uintptr_t mask);
