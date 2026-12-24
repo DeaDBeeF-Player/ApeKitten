@@ -85,6 +85,9 @@ typedef enum {
     /* The layout is giving the view its frame with -setFrame:, which a subclass overrides: NSView's own methods then only
        store it. It is not what the program asked for, and asks for no new layout. */
     BOOL _frameFromLayout;
+    /* -setFrame: is calling -setFrameOrigin: and -setFrameSize:, both for every frame: the one whose part stays as it is
+       changes nothing and asks for no layout */
+    BOOL _inSetFrame;
     /* setFrame: posts the frame's notification once, not the -setFrameOrigin: and -setFrameSize: it calls */
     int _framePostsHeld;
     /* What the widget of a hidden view asks for: a widget which does not show is measured as nothing, so this is noted

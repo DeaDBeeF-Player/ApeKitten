@@ -524,6 +524,34 @@ static void test_default_hugging(void) {
     ASSERT_EQ([plain(0, 0) contentHuggingPriorityForOrientation:down], 250);
 }
 
+/* The views fill the stack view, 8 apart, and one of them has all the room which the spacing leaves, the others none:
+   the index of that one, else -1 */
+static int view_with_the_room(NSArray<NSView *> *views, BOOL vertical, CGFloat w, CGFloat h) {
+    CGFloat room = (vertical ? h : w) - 8 * (CGFloat)(views.count - 1);
+    for (NSUInteger one = 0; one < views.count; one++) {
+        CGFloat at = 0; /* from the left, or from the top */
+        BOOL fits = YES;
+        for (NSUInteger i = 0; i < views.count; i++) {
+            CGFloat length = i == one ? room : 0;
+            NSRect want = vertical ? NSMakeRect(0, h - at - length, w, length) : NSMakeRect(at, 0, length, h);
+            NSRect got = views[i].frame;
+            if (fabs(got.origin.x - want.origin.x) > 1 || fabs(got.origin.y - want.origin.y) > 1
+                || fabs(got.size.width - want.size.width) > 1 || fabs(got.size.height - want.size.height) > 1) fits = NO;
+            at += length + 8;
+        }
+        if (fits) return (int)one;
+    }
+    return -1;
+}
+
+/* AppKit does not promise which of several views without a size, which hug it equally, gets the room: that layout is
+   ambiguous, and on macOS it is not the same view in every run. Here it is always the same one. */
+#ifdef __APPLE__
+#define ASSERT_ROOM_GOES_TO(index, expected) ASSERT_TRUE((index) >= 0)
+#else
+#define ASSERT_ROOM_GOES_TO(index, expected) ASSERT_EQ(index, expected)
+#endif
+
 /* A stack view places its views: their frames say nothing about their size */
 static void test_stack_discards_frames(void) {
     NSView *a = plain(50, 20), *b = plain(80, 30), *c = plain(40, 10);
@@ -531,19 +559,17 @@ static void test_stack_discards_frames(void) {
     ASSERT_TRUE(!a.translatesAutoresizingMaskIntoConstraints);
     NSWindow *window = show(stack, 400, 100);
     /* views with no size of their own: the last one of a row gets the room */
-    ASSERT_FRAME(a, 0, 0, 0, 100);
-    ASSERT_FRAME(b, 8, 0, 0, 100);
-    ASSERT_FRAME(c, 16, 0, 384, 100);
+    int one = view_with_the_room(@[ a, b, c ], NO, 400, 100);
     [window close];
+    ASSERT_ROOM_GOES_TO(one, 2);
 
     /* and the first one, the top one, of a column */
     a = plain(50, 20), b = plain(80, 30), c = plain(40, 10);
     stack = stack_of(@[ a, b, c ], YES, NSStackViewDistributionFill);
     window = show(stack, 100, 300);
-    ASSERT_FRAME(a, 0, 16, 100, 284);
-    ASSERT_FRAME(b, 0, 8, 100, 0);
-    ASSERT_FRAME(c, 0, 0, 100, 0);
+    one = view_with_the_room(@[ a, b, c ], YES, 100, 300);
     [window close];
+    ASSERT_ROOM_GOES_TO(one, 0);
 }
 
 /* Of views which have a size and hug it equally, the first one is stretched */
@@ -573,9 +599,12 @@ static void test_stack_fill_and_views_without_a_width(void) {
 
     NSTextField *first = field(), *second = field();
     window = show(stack_of(@[ first, second ], NO, NSStackViewDistributionFill), 400, 100);
-    ASSERT_DOUBLE_EQ(first.frame.size.width, 0, 1.0);
-    ASSERT_DOUBLE_EQ(second.frame.size.width, 392, 1.0);
+    CGFloat widths[2] = { first.frame.size.width, second.frame.size.width };
     [window close];
+    int one = widths[0] > widths[1] ? 0 : 1;
+    ASSERT_DOUBLE_EQ(widths[1 - one], 0, 1.0);
+    ASSERT_DOUBLE_EQ(widths[one], 392, 1.0);
+    ASSERT_ROOM_GOES_TO(one, 1);
 
     NSSlider *slider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
     text = label(@"abc");
@@ -652,7 +681,8 @@ static void test_split_view_is_flipped(void) {
 - (void)changed:(NSNotification *)notification { posts++; }
 @end
 
-/* As AppKit: setFrame: sets the origin and the size with the methods a subclass overrides, and posts once */
+/* As AppKit: setFrame: sets the origin and the size with the methods a subclass overrides, both every time, and posts
+   once for a change */
 static void test_set_frame_goes_through_size_and_origin(void) {
     [NSApplication sharedApplication];
     CRFrameCountingView *view = [[CRFrameCountingView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
@@ -666,11 +696,17 @@ static void test_set_frame_goes_through_size_and_origin(void) {
     ASSERT_FRAME(view, 5, 6, 20, 30);
     view.frame = NSMakeRect(5, 6, 40, 30);
     ASSERT_EQ(view->sizes, 2);
-    ASSERT_EQ(view->origins, 1);
+    ASSERT_EQ(view->origins, 2);
     ASSERT_EQ(counter->posts, 2);
+    view.frame = NSMakeRect(7, 6, 40, 30);
+    ASSERT_EQ(view->sizes, 3);
+    ASSERT_EQ(view->origins, 3);
+    ASSERT_EQ(counter->posts, 3);
+    ASSERT_FRAME(view, 7, 6, 40, 30);
     view.frame = view.frame;
-    ASSERT_EQ(view->sizes + view->origins, 3);
-    ASSERT_EQ(counter->posts, 2);
+    ASSERT_EQ(view->sizes, 4);
+    ASSERT_EQ(view->origins, 4);
+    ASSERT_EQ(counter->posts, 3);
     [NSNotificationCenter.defaultCenter removeObserver:counter];
 }
 
@@ -1826,7 +1862,9 @@ static void test_split_view_hidden_view_of_an_item_keeps_its_room(void) {
 }
 
 /* As AppKit: a new list of items takes the views of the items which are left out out of the split view (and their
-   controllers out of the children), and the panes are the new list in its order */
+   controllers out of the children), and the panes are the new list in its order. (AppKit puts each view into a view of
+   its own, which is the pane and stays its superview, and has the dividers among the subviews: so the test asks what is
+   in the split view and in its panes, and for places in the split view.) */
 static void test_split_view_controller_replaces_its_items(void) {
     NSSplitViewController *controller = [[NSSplitViewController alloc] init];
     NSSplitViewItem *a = split_item(100), *b = split_item(100), *c = split_item(100);
@@ -1838,25 +1876,29 @@ static void test_split_view_controller_replaces_its_items(void) {
     controller.splitViewItems = @[ c, a ];
     pump();
     ASSERT_EQ(controller.splitViewItems.count, 2);
-    ASSERT_TRUE(b.viewController.view.superview == nil);
+    NSSplitView *split = controller.splitView;
+    NSView *viewA = a.viewController.view, *viewB = b.viewController.view, *viewC = c.viewController.view;
+    ASSERT_TRUE(![viewB isDescendantOf:split] && viewB.window == nil);
     ASSERT_TRUE(b.viewController.parentViewController == nil);
     ASSERT_EQ(controller.childViewControllers.count, 2);
-    ASSERT_EQ(controller.splitView.subviews.count, 2);
-    NSArray<NSView *> *arranged = controller.splitView.arrangedSubviews;
+    NSArray<NSView *> *arranged = split.arrangedSubviews;
     ASSERT_EQ(arranged.count, 2);
-    ASSERT_TRUE(arranged[0] == c.viewController.view && arranged[1] == a.viewController.view);
-    ASSERT_DOUBLE_EQ(c.viewController.view.frame.origin.x, 0, 0.5);
-    ASSERT_TRUE(a.viewController.view.frame.origin.x >= NSMaxX(c.viewController.view.frame));
-    ASSERT_DOUBLE_EQ(NSMaxX(a.viewController.view.frame), 400, 1.0);
+    ASSERT_TRUE([viewC isDescendantOf:arranged[0]] && [viewA isDescendantOf:arranged[1]]);
+    NSRect placeA = [viewA convertRect:viewA.bounds toView:split], placeC = [viewC convertRect:viewC.bounds toView:split];
+    ASSERT_DOUBLE_EQ(placeC.origin.x, 0, 0.5);
+    ASSERT_TRUE(placeC.size.width > 0 && placeA.origin.x >= NSMaxX(placeC));
+    ASSERT_DOUBLE_EQ(NSMaxX(placeA), 400, 1.0);
     ASSERT_TRUE([controller splitViewItemForViewController:a.viewController] == a);
     ASSERT_TRUE([controller splitViewItemForViewController:b.viewController] == nil);
 
     [controller removeSplitViewItem:c];
     pump();
-    ASSERT_TRUE(c.viewController.view.superview == nil);
-    ASSERT_EQ(controller.splitView.arrangedSubviews.count, 1);
-    ASSERT_FRAME(a.viewController.view, 0, 0, 400, 100);
+    ASSERT_TRUE(![viewC isDescendantOf:split] && viewC.window == nil);
+    ASSERT_EQ(split.arrangedSubviews.count, 1);
+    ASSERT_TRUE([viewA isDescendantOf:split.arrangedSubviews[0]]);
+    placeA = [viewA convertRect:viewA.bounds toView:split];
     [window close];
+    ASSERT_TRUE(NSEqualRects(placeA, NSMakeRect(0, 0, 400, 100)));
 }
 
 static void test_scroll_view_content_size(void) {

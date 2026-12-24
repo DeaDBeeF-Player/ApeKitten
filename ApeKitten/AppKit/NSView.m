@@ -903,15 +903,17 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
         [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:self];
     }
 }
-/* As AppKit: setFrame: sets the origin with -setFrameOrigin: and the size with -setFrameSize: (where they change), so
-   that a subclass which overrides one of them hears of every change; the frame's notification is posted once */
+/* As AppKit (measured): setFrame: sets the origin with -setFrameOrigin: and the size with -setFrameSize:, both for every
+   frame, also when one of them or both stay as they are, so that a subclass which overrides one of them hears of every
+   frame; the frame's notification is posted once, and only for a change */
 - (void)setFrame:(NSRect)frame {
     NSRect old = _frame;
+    BOOL within = _inSetFrame;
     _framePostsHeld++;
-    /* (AppKit calls both for every frame; here a frame which the program sets asks for a layout, one from the layout
-       does not) */
-    if (_frameFromLayout || !NSEqualPoints(frame.origin, _frame.origin)) [self setFrameOrigin:frame.origin];
-    if (_frameFromLayout || !NSEqualSizes(frame.size, _frame.size)) [self setFrameSize:frame.size];
+    _inSetFrame = YES;
+    [self setFrameOrigin:frame.origin];
+    [self setFrameSize:frame.size];
+    _inSetFrame = within;
     _framePostsHeld--;
     [self _postFrameChangeFrom:old];
 }
@@ -958,6 +960,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
         [self _postFrameChangeFrom:old];
         return;
     }
+    if (_inSetFrame && NSEqualSizes(newSize, _frame.size)) return;
     NSSize oldSize = _designFrame.size;
     NSRect design = [self _designFrameForFrame:NSMakeRect(_frame.origin.x, _frame.origin.y, newSize.width, newSize.height)];
     _frame.size = newSize;
@@ -977,6 +980,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
         [self _postFrameChangeFrom:old];
         return;
     }
+    if (_inSetFrame && NSEqualPoints(newOrigin, _frame.origin)) return;
     NSRect design = [self _designFrameForFrame:NSMakeRect(newOrigin.x, newOrigin.y, _frame.size.width, _frame.size.height)];
     _frame.origin = newOrigin;
     _designFrame.origin = design.origin;
