@@ -31,7 +31,8 @@
 @public
     _CRWin32View *viewport, *content;
     _CRWin32Scrollbar *vbar, *hbar;
-    BOOL allowH, allowV;
+    BOOL allowH, allowV; /* the scrollbars */
+    BOOL sideways; /* the content can be wider than what shows, with a scrollbar or without */
     BOOL fitW, fitH, atBottom; /* _crb_scroll_view_set_fit */
     int border; /* the width of the frame: 0, 1 (a line) or 2 (a groove) */
     int barInset; /* how far below the top the vertical scrollbar begins */
@@ -80,7 +81,7 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     (void)forSize;
     int min = CR_SCROLL_MINIMUM, nat = CR_SCROLL_MINIMUM;
     /* a direction which does not scroll asks for what the content needs, as GTK does (up and down it always scrolls) */
-    if (content && !vertical && !allowH) {
+    if (content && !vertical && !sideways) {
         _crb_view_measure((__bridge CRViewPeer)content, vertical, -1, &min, &nat);
         min += 2 * border;
         nat += 2 * border;
@@ -101,9 +102,9 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     /* (a document whose frame follows what shows asks for it when it is measured) */
     viewport->width = innerW;
     viewport->height = innerH;
-    if (content && (allowH || fitW) && !itself) _crb_view_measure(c, NO, -1, NULL, &cw);
+    if (content && (sideways || fitW) && !itself) _crb_view_measure(c, NO, -1, NULL, &cw);
     if (content && !itself) {
-        _crb_view_measure(c, YES, fitW || (allowH && cw > innerW) ? cw : innerW, NULL, &ch);
+        _crb_view_measure(c, YES, fitW || (sideways && cw > innerW) ? cw : innerW, NULL, &ch);
     }
     BOOL needV = allowV && ch > innerH;
     int vw = innerW - (needV ? bar : 0);
@@ -122,10 +123,10 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     /* the height for the width the content gets */
     if (content && fitW && !itself && (needV || needH)) _crb_view_measure(c, NO, -1, NULL, &cw);
     if (content && !itself && (needV || (fitH && needH))) {
-        _crb_view_measure(c, YES, fitW || (allowH && cw > vw) ? cw : vw, NULL, &ch);
+        _crb_view_measure(c, YES, fitW || (sideways && cw > vw) ? cw : vw, NULL, &ch);
     }
     if (content) {
-        content->width = fitW || (allowH && cw > vw) ? cw : vw;
+        content->width = fitW || (sideways && cw > vw) ? cw : vw;
         content->height = fitH || ch > vh ? ch : vh;
     }
     int inset = barInset < vh ? barInset : vh;
@@ -307,11 +308,13 @@ void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atB
     _cr_win32_schedule_layout(s);
 }
 
-void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical) {
+void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical, BOOL sideways) {
     _CRWin32Scroll *s = _cr_scroll(peer);
-    if (!s) return;
+    sideways = sideways || horizontal;
+    if (!s || (s->allowH == horizontal && s->allowV == vertical && s->sideways == sideways)) return;
     s->allowH = horizontal;
     s->allowV = vertical;
+    s->sideways = sideways;
     _cr_win32_schedule_layout(s);
 }
 

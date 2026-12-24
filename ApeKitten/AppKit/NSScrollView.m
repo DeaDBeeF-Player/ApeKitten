@@ -20,6 +20,7 @@
 - (void)_documentFollowsClip;
 - (void)_placeTableHeader;
 - (NSPoint)_tableScrollOffset;
+- (void)_syncPeerScrollers;
 @end
 
 /* A text view may scroll itself (backend/_crb_textview.h): it knows then what of it shows */
@@ -279,6 +280,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
         _fitsWidth = !_cr_document_is_tied(document, NO);
         _fitsHeight = !_cr_document_is_tied(document, YES);
     }
+    [self _syncPeerScrollers];
     _crb_scroll_view_set_fit(_peer, _fitsWidth, _fitsHeight, !document.isFlipped && !_clipView.isFlipped);
     if (own) [document _invalidateAutoLayout];
 }
@@ -584,8 +586,17 @@ static int _cr_border_width(NSUInteger type) {
 - (void)_syncPolicies {
     /* a table's least width depends on whether it can scroll sideways */
     if ([_documentView isKindOfClass:[NSTableView class]]) [(NSTableView *)_documentView _columnLayoutChanged];
-    if (!_peer) return;
-    _crb_scroll_view_set_scrollers(_peer, _hasHorizontalScroller, _hasVerticalScroller);
+    if (_peer) [self _syncPeerScrollers];
+}
+
+- (void)_syncPeerScrollers {
+    _crb_scroll_view_set_scrollers(_peer, _hasHorizontalScroller, _hasVerticalScroller, [self _documentScrollsSideways]);
+}
+
+/* As in AppKit also without a horizontal scroller. Not a document which fills the width of what shows then: a text, a
+   control, or a view which constraints tie to the clip view, and which AppKit makes as wide as that is too. */
+- (BOOL)_documentScrollsSideways {
+    return _hasHorizontalScroller || _fitsWidth || [_documentView isKindOfClass:[NSTableView class]];
 }
 
 - (void)setHasVerticalScroller:(BOOL)flag { _hasVerticalScroller = flag; [self _syncPolicies]; }

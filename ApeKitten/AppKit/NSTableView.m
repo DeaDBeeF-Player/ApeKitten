@@ -407,7 +407,7 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
 - (CGFloat)_requestWidth {
     CGFloat natural = [self _columnsWidth];
     NSScrollView *scroll = self.enclosingScrollView;
-    if (scroll.hasHorizontalScroller && _visibleWidth > 0 && natural > _visibleWidth + 0.5) return natural;
+    if (scroll.documentView == self && _visibleWidth > 0 && natural > _visibleWidth + 0.5) return natural;
     CGFloat least = natural;
     for (NSTableColumn *column in [self _autoresizableColumns]) least -= MAX(column.width - column.minWidth, 0.0);
     return least;
@@ -516,8 +516,10 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     CGFloat old = _visibleWidth > 0 ? _visibleWidth : _designedClipWidth;
     CGFloat total = [self _columnsWidth];
     _visibleWidth = width;
-    /* only a change of the width moves the columns: not the first layout at the size the scroll view had */
-    if (width != old && (total >= old - 0.5 || total > width + 0.5)) [self _distributeWidth:width - total];
+    /* only a change of the width moves the columns: not the first layout at the size the scroll view had, unless they are
+       too wide by no more than a scroller is (measured on macOS: wider ones stay, and the table scrolls sideways) */
+    BOOL fits = total <= width + 0.5, nearly = !fits && total <= width + 15.0;
+    if (width != old ? total >= old - 0.5 || !fits : nearly) [self _distributeWidth:width - total];
     [self _columnLayoutChanged];
 }
 

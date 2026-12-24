@@ -1017,6 +1017,86 @@ static void test_new_scroll_view_has_no_scrollers(void) {
     }
 }
 
+/* As in AppKit a scroll view without a horizontal scroller scrolls sideways all the same, by the program and by the user:
+   a document with a frame, one with constraints of its own, and a table with columns which cannot get narrower. One
+   which constraints tie to the clip view stays as wide as that. */
+static void test_scroll_view_without_a_horizontal_scroller_scrolls(void) {
+    [NSApplication sharedApplication];
+    CRNotifyRows *rows = [[CRNotifyRows alloc] init];
+    for (int k = 0; k < 4; k++) {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 300)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSView *content = window.contentView;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+        scroll.translatesAutoresizingMaskIntoConstraints = NO;
+        scroll.hasVerticalScroller = YES;
+        scroll.hasHorizontalScroller = NO;
+        NSView *document;
+        if (k == 2) {
+            NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+            table.columnAutoresizingStyle = NSTableViewNoColumnAutoresizing;
+            for (NSString *name in @[ @"a", @"b" ]) {
+                NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:name];
+                column.width = 400;
+                [table addTableColumn:column];
+            }
+            table.headerView = nil;
+            table.dataSource = rows;
+            document = table;
+        } else {
+            document = [[CRNotifyFlipped alloc] initWithFrame:k == 0 ? NSMakeRect(0, 0, 800, 1000) : NSZeroRect];
+        }
+        scroll.documentView = document;
+        if (k == 1 || k == 3) {
+            document.translatesAutoresizingMaskIntoConstraints = NO;
+            [document.heightAnchor constraintEqualToConstant:1000].active = YES;
+        }
+        if (k == 1) [document.widthAnchor constraintEqualToConstant:800].active = YES;
+        if (k == 3) {
+            [document.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor].active = YES;
+            [document.trailingAnchor constraintEqualToAnchor:scroll.contentView.trailingAnchor].active = YES;
+        }
+        [content addSubview:scroll];
+        [NSLayoutConstraint activateConstraints:@[
+            [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+            [scroll.widthAnchor constraintEqualToConstant:200],
+            [scroll.topAnchor constraintEqualToAnchor:content.topAnchor],
+            [scroll.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        ]];
+        [window makeKeyAndOrderFront:nil];
+        pump(200);
+        NSSize windowSize = content.frame.size, size = scroll.frame.size, shown = scroll.contentSize;
+        CGFloat width = document.frame.size.width;
+        [document scrollPoint:NSMakePoint(120, 0)];
+        CGFloat scrolled = scroll.documentVisibleRect.origin.x;
+        [document scrollRectToVisible:NSMakeRect(790, 0, 10, 10)];
+        CGFloat atEnd = scroll.documentVisibleRect.origin.x;
+        CGFloat wheeled = 1000;
+#if !defined(_WIN32) && !defined(__APPLE__) && CR_GTK == 3
+        [document scrollPoint:NSZeroPoint];
+        _cr_gtk_test_scroll([document _gtkWidget], 50, 40, 3.0, 0.0);
+        pump(100);
+        wheeled = scroll.documentVisibleRect.origin.x;
+#endif
+        printf("    %d: window %g, scroll view %g, shows %g, document %g wide, scrolled to %g, end %g, wheel %g\n", k,
+               windowSize.width, size.width, shown.width, width, scrolled, atEnd, wheeled);
+        [window close];
+        ASSERT_DOUBLE_EQ(windowSize.width, 300, 0.5);
+        ASSERT_DOUBLE_EQ(size.width, 200, 0.5);
+        if (k == 3) {
+            ASSERT_DOUBLE_EQ(width, shown.width, 0.5);
+            ASSERT_DOUBLE_EQ(scrolled, 0, 0.5);
+            continue;
+        }
+        ASSERT_TRUE(width >= 799.5);
+        ASSERT_DOUBLE_EQ(scrolled, 120, 0.5);
+        ASSERT_TRUE(atEnd >= 800 - shown.width - 0.5);
+        ASSERT_TRUE(wheeled > 0);
+    }
+}
+
 /* A header which follows the scroll hears of every position, in the order it was scrolled to */
 static void test_header_follows_the_scroll(void) {
     CRScrollFixture f = make_fixture();
@@ -1328,6 +1408,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_scroll_rect_to_visible);
     RUN_TEST(test_scroll_view_without_a_vertical_scroller_scrolls);
     RUN_TEST(test_new_scroll_view_has_no_scrollers);
+    RUN_TEST(test_scroll_view_without_a_horizontal_scroller_scrolls);
     RUN_TEST(test_header_follows_the_scroll);
     RUN_TEST(test_frame_change_notifications);
     RUN_TEST(test_scroll_view_frame_follows_the_window);

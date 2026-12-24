@@ -171,6 +171,8 @@ typedef enum {
 - (BOOL)_documentFitsVertical:(BOOL)vertical;
 /* The size which the frame of the document says, 0 where it fills what shows; NO if constraints say the size */
 - (BOOL)_documentSize:(CGFloat *)size vertical:(BOOL)vertical;
+/* The document can be wider than what shows */
+- (BOOL)_documentScrollsSideways;
 @end
 
 @interface NSTextField (CRLayout)

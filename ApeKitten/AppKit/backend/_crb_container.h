@@ -32,8 +32,9 @@ extern void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer _Nullable c
    new content does. atBottom: content which is lower than what shows is at the bottom, not at the top. */
 extern void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atBottom);
 /* A scroller which is allowed shows when the content does not fit. Without a vertical one the content scrolls up and
-   down all the same. */
-extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical);
+   down all the same, without a horizontal one it scrolls to the sides if `sideways` says so; else the scroll view asks
+   for the width which the content needs, and gives it no more than what shows. */
+extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical, BOOL sideways);
 /* Whether the toolkit scrolls to what gets the keyboard focus in the content (NO: the program does). For a toolkit which
    does that; new content starts with YES. */
 extern void _crb_scroll_view_set_scrolls_to_focus(CRViewPeer peer, BOOL scrolls);

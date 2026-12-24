@@ -362,6 +362,28 @@ static void test_columns_with_room_to_spare(void) {
     [window close];
 }
 
+/* A table which is a little wider than what shows takes that from its column, a wider one keeps the column and is as wide
+   as its columns are (the widths at which macOS does the one and the other), also without a horizontal scroller */
+static void test_columns_a_little_too_wide_are_fitted(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 2;
+    static const CGFloat fitted[] = { 258, 264 }, kept[] = { 270, 300 };
+    for (int i = 0; i < 2; i++) {
+        NSTableView *table = table_of(owner, @[ @(fitted[i]) ]);
+        NSWindow *window = show_table(table, 285, YES);
+        ASSERT_DOUBLE_EQ(table.frame.size.width, 285, 0.6);
+        ASSERT_TRUE(table.tableColumns[0].width <= 253.5);
+        [window close];
+        table = table_of(owner, @[ @(kept[i]) ]);
+        window = show_table(table, 285, YES);
+        ASSERT_DOUBLE_EQ(table.tableColumns[0].width, kept[i], 0.01);
+        ASSERT_DOUBLE_EQ(table.frame.size.width, kept[i] + 32, 0.6);
+        [table scrollPoint:NSMakePoint(500, table.enclosingScrollView.documentVisibleRect.origin.y)];
+        ASSERT_DOUBLE_EQ(table.enclosingScrollView.documentVisibleRect.origin.x, kept[i] + 32 - 285, 0.6);
+        [window close];
+    }
+}
+
 static void test_uniform_column_autoresizing(void) {
     LayoutOwner *owner = [[LayoutOwner alloc] init];
     NSTableView *table = table_of(owner, @[ @300, @120 ]);
@@ -1095,6 +1117,7 @@ void run_table_layout_tests(void) {
     RUN_TEST(test_cells_follow_a_divider);
     RUN_TEST(test_cells_under_a_header_follow_a_divider);
     RUN_TEST(test_columns_with_room_to_spare);
+    RUN_TEST(test_columns_a_little_too_wide_are_fitted);
     RUN_TEST(test_uniform_column_autoresizing);
     RUN_TEST(test_single_column_that_fits_does_not_scroll);
     RUN_TEST(test_rows_follow_a_scroller_which_goes);
