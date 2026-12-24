@@ -539,9 +539,13 @@ static void test_draw_rect_into_the_back_buffer(void) {
     ASSERT_EQ(window_px(image, window, 22, 38), 0xFF000000);
     ASSERT_EQ(window_px(image, window, 22, 12), 0xFF0000FF);
 
-    /* a subview is clipped to its parent */
+    /* a subview shows outside of its parent, unless that clips */
     CRTestView *inner = new_view(NSMakeRect(40, 0, 100, 10), [NSColor greenColor]);
     [child addSubview:inner];
+    image = _cr_win32_window_render(window);
+    ASSERT_EQ(window_px(image, window, 70, 32), 0xFF00FF00);
+    ASSERT_EQ(window_px(image, window, 90, 32), 0xFF00FF00);
+    child.clipsToBounds = YES;
     image = _cr_win32_window_render(window);
     ASSERT_EQ(window_px(image, window, 70, 32), 0xFF00FF00);
     ASSERT_EQ(window_px(image, window, 90, 32), 0xFFFFFFFF);
