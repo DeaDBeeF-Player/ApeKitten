@@ -1597,8 +1597,8 @@ static NSString *_cr_case_mapped(NSString *self, int mode) {
 
 - (int)intValue { return atoi([self UTF8String]); }
 - (NSInteger)integerValue { return (NSInteger)strtoll([self UTF8String], NULL, 10); }
-- (double)doubleValue { return _CRPlatformStrtod([self UTF8String], NULL); }
-- (float)floatValue { return (float)_CRPlatformStrtod([self UTF8String], NULL); }
+- (double)doubleValue { return _CRDecimalNumber([self UTF8String], NULL); }
+- (float)floatValue { return (float)_CRDecimalNumber([self UTF8String], NULL); }
 - (BOOL)boolValue {
     const char *s = [self UTF8String];
     while (*s == ' ' || *s == '\t') s++;

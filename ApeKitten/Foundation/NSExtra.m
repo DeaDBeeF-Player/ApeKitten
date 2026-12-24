@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
 #import "_CRPlatform.h"
 #import "_CRUtf.h"
 
@@ -983,12 +984,15 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     return copy;
 }
 
+/* (as on macOS: a number with a plus sign is none, nor is one too large for a double) */
 - (NSNumber *)numberFromString:(NSString *)string {
     if (!string || string.length == 0) return nil;
     const char *s = [string UTF8String];
+    while (isspace((unsigned char)*s)) s++;
+    if (*s == '+') return nil;
     char *end = NULL;
-    double val = _CRPlatformStrtod(s, &end);
-    if (end == s) return nil;
+    double val = _CRDecimalNumber(s, &end);
+    if (end == s || !isfinite(val)) return nil;
     while (*end && isspace((unsigned char)*end)) end++;
     if (*end != '\0') return nil;
     if (!_allowsFloats) {
@@ -1152,7 +1156,7 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     [self _skipWhitespace];
     if (_byteLoc >= _n) return NO;
     char *end = NULL;
-    double v = _CRPlatformStrtod(_bytes + _byteLoc, &end);
+    double v = _CRDecimalNumber(_bytes + _byteLoc, &end);
     if (end == _bytes + _byteLoc) return NO;
     [self _advanceTo:(size_t)(end - _bytes)];
     if (result) *result = v;

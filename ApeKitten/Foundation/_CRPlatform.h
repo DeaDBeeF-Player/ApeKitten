@@ -29,6 +29,24 @@ extern int _CRPlatformSnprintf(char *buffer, size_t size, const char *format, ..
    (64 bits) */
 extern int _CRPlatformVsnprintfLongDouble(char *buffer, size_t size, const char *format, va_list ap);
 
+/* _CRPlatformStrtod for the numbers which NSString, NSScanner and NSNumberFormatter read: decimal ones only. strtod also
+   takes "inf", "nan" and hexadecimal numbers: here the first two are no numbers, and "0x10" is a 0 before an "x". */
+static inline double _CRDecimalNumber(const char *text, char **end) {
+    const char *p = text;
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
+    int negative = *p == '-';
+    if (*p == '-' || *p == '+') p++;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        if (end) *end = (char *)p + 1;
+        return negative ? -0.0 : 0.0;
+    }
+    if (*p != '.' && (*p < '0' || *p > '9')) {
+        if (end) *end = (char *)text;
+        return 0.0;
+    }
+    return _CRPlatformStrtod(text, end);
+}
+
 /* --- Code pages ---
    Text in one of the system's encodings, by its number on Windows: 932 (Shift-JIS), 1250 to 1254, 28592 (ISO Latin-2).
    The result is to be freed, its length is in *length; NULL when the conversion failed. The systems differ in what they

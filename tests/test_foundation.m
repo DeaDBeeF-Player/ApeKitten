@@ -770,6 +770,48 @@ static void test_user_defaults_of_several_processes(void) {
     }
 }
 
+/* Only decimal numbers are numbers (the expected values are those of macOS): "0x10" is a 0 before an "x", "inf" and "nan"
+   are none. A formatter takes no plus sign either, and nothing which is too large. */
+static void test_only_decimal_numbers_are_read(void) {
+    static const struct {
+        const char *text;
+        double value;   /* doubleValue and what the scanner reads */
+        int length;     /* what the scanner takes, -1 when there is no number */
+        BOOL formatter; /* whether the formatter takes it */
+    } cases[] = {
+        { "0x10", 0, 1, NO }, { "0X1p3", 0, 1, NO }, { "-0x10", 0, 2, NO }, { "+0x1", 0, 2, NO },
+        { "inf", 0, -1, NO }, { "-inf", 0, -1, NO }, { "INFINITY", 0, -1, NO }, { "+inf", 0, -1, NO },
+        { "nan", 0, -1, NO }, { "NaN", 0, -1, NO }, { "nan(12)", 0, -1, NO },
+        { "+5", 5, 2, NO }, { " +5", 5, 3, NO }, { "+.5", 0.5, 3, NO }, { "+-5", 0, -1, NO }, { "- 5", 0, -1, NO },
+        { "-5", -5, 2, YES }, { ".5", 0.5, 2, YES }, { "-.5", -0.5, 3, YES }, { "5.", 5, 2, YES }, { "  7", 7, 3, YES },
+        { "0", 0, 1, YES }, { "00012", 12, 5, YES }, { "1e3", 1000, 3, YES }, { "1E+3", 1000, 4, YES }, { "1.5e-3", 0.0015, 6, YES },
+        { "1e", 1, 1, NO }, { "1ex", 1, 1, NO }, { "7x", 7, 1, NO }, { "1,5", 1, 1, NO }, { "1.2.3", 1.2, 3, NO },
+        { "1e400", INFINITY, 5, NO }, { "-1e400", -INFINITY, 6, NO },
+        { ".", 0, -1, NO }, { "-", 0, -1, NO }, { "+", 0, -1, NO }, { "", 0, -1, NO }, { "e3", 0, -1, NO }, { ".e3", 0, -1, NO },
+    };
+    NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        NSString *text = @(cases[i].text);
+        double scanned = -7;
+        float scannedFloat = -7;
+        NSScanner *scanner = [NSScanner scannerWithString:text], *floatScanner = [NSScanner scannerWithString:text];
+        BOOL found = [scanner scanDouble:&scanned], foundFloat = [floatScanner scanFloat:&scannedFloat];
+        BOOL number = cases[i].length >= 0;
+        NSNumber *formatted = [formatter numberFromString:text];
+        BOOL right = text.doubleValue == cases[i].value && text.floatValue == (float)cases[i].value && found == number
+            && foundFloat == number && scanned == (number ? cases[i].value : -7)
+            && scannedFloat == (number ? (float)cases[i].value : -7) && (formatted != nil) == cases[i].formatter
+            && (!formatted || formatted.doubleValue == cases[i].value);
+        if (number) right = right && (int)scanner.scanLocation == cases[i].length && (int)floatScanner.scanLocation == cases[i].length;
+        if (!right) {
+            fprintf(stderr, "  \"%s\": doubleValue %g, scanned %d %g to %d, formatter %s\n", cases[i].text, text.doubleValue, found,
+                    scanned, (int)scanner.scanLocation, formatted.description.UTF8String);
+        }
+        ASSERT_TRUE(right);
+    }
+    ASSERT_TRUE(signbit(@"-0x10".doubleValue));
+}
+
 /* Foundation reads numbers with a decimal point, whatever locale the program has set for the C library */
 static void test_reading_numbers_in_a_locale_with_a_decimal_comma(void) {
     char before[128];
@@ -2268,6 +2310,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_user_defaults_files_which_fail);
 #endif
     RUN_TEST(test_user_defaults_of_several_processes);
+    RUN_TEST(test_only_decimal_numbers_are_read);
     RUN_TEST(test_reading_numbers_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_writing_numbers_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_json_numbers_in_a_locale_with_a_decimal_comma);
