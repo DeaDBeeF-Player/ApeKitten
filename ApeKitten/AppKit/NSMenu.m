@@ -183,14 +183,18 @@ static NSMenu *g_openContextMenu;
 /* Its submenus which are open, the outer ones first */
 static NSArray<NSMenu *> *g_openSubmenus;
 
+void _CRSubmenusChanged(NSArray<NSMenu *> *open, NSArray<NSMenu *> *chain) {
+    NSUInteger same = 0;
+    while (same < open.count && same < chain.count && open[same] == chain[same]) same++;
+    for (NSUInteger i = open.count; i > same; i--) _CRMenuDidClose(open[i - 1]);
+    for (NSUInteger i = same; i < chain.count; i++) _CRMenuWillOpen(chain[i]);
+}
+
 void _CRContextSubmenusAreOpen(NSArray<NSMenu *> *chain) {
     if (!g_openContextMenu) return; /* what the toolkit takes down after the menu closed */
     NSArray<NSMenu *> *open = g_openSubmenus;
-    NSUInteger same = 0;
-    while (same < open.count && same < chain.count && open[same] == chain[same]) same++;
     g_openSubmenus = [chain copy];
-    for (NSUInteger i = open.count; i > same; i--) _CRMenuDidClose(open[i - 1]);
-    for (NSUInteger i = same; i < chain.count; i++) _CRMenuWillOpen(chain[i]);
+    _CRSubmenusChanged(open, chain);
 }
 
 void _CRContextSubmenuClosed(NSMenu *submenu) {

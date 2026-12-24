@@ -39,7 +39,7 @@ static BOOL _cr_event_already_handled(GtkEventController *ctrl, _CREventRing *ri
     return NO;
 }
 
-static _CREventRing g_pressedEvents;
+static _CREventRing g_pressedEvents, g_releasedEvents;
 
 /* The entry of a table cell has no controllers of its views (it is a native widget), so a press on it comes to the view
    around it. When the table lets the field at (x, y) of the widget have the click (its row is selected already, or it is
@@ -80,24 +80,47 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
                      [view _windowPointFromGtkX:x y:y]);
 }
 
+/* A point of the gesture's widget, which belongs to the view, in the window of the view */
+static BOOL _cr_forwarded_point(GtkGestureClick *gesture, NSView *view, double x, double y, NSPoint *point) {
+    GtkWidget *source = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (!view->_peer || !gtk_widget_compute_point(source, view->_peer, &in, &out)) return NO;
+    *point = [view _windowPointFromGtkX:out.x y:out.y];
+    return YES;
+}
+
+static __weak NSView *g_forwardedSecondaryPress; /* the view which got the press, until it gets the release */
+
 static void _cr_forwarded_secondary_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y,
                                                gpointer user_data) {
     /* a view below the pointer with its own controller has handled it already */
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
-    GtkWidget *source = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
-    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
-    if (!view->_peer || !gtk_widget_compute_point(source, view->_peer, &in, &out)) return;
+    NSPoint point;
+    if (!_cr_forwarded_point(gesture, view, x, y, &point)) return;
     NSEventModifierFlags flags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
-    NSPoint point = [view _windowPointFromGtkX:out.x y:out.y];
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    g_forwardedSecondaryPress = nil; /* (a release while the view's menu is open is the menu's) */
     _CRViewForwardedSecondaryDown(view, n_press, flags, point);
+    g_forwardedSecondaryPress = view;
+}
+
+static void _cr_forwarded_secondary_released_cb(GtkGestureClick *gesture, int n_press, double x, double y,
+                                                gpointer user_data) {
+    NSView *view = (__bridge NSView *)user_data;
+    NSPoint point;
+    if (g_forwardedSecondaryPress != view) return;
+    g_forwardedSecondaryPress = nil;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_releasedEvents)) return;
+    if (!_cr_forwarded_point(gesture, view, x, y, &point)) return;
+    _CRViewMouseUp(view, GDK_BUTTON_SECONDARY, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)), point);
 }
 
 void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
     GtkGesture *click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_SECONDARY);
     g_signal_connect(click, "pressed", G_CALLBACK(_cr_forwarded_secondary_pressed_cb), (__bridge void *)view);
+    g_signal_connect(click, "released", G_CALLBACK(_cr_forwarded_secondary_released_cb), (__bridge void *)view);
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
 }
 
@@ -117,10 +140,10 @@ static void _cr_control_secondary_pressed_cb(GtkGestureClick *gesture, int n_pre
 void _cr_control_install_menu_click(GtkWidget *widget, void *view) {
     GtkGesture *click = _cr_gtk_add_click(widget, GDK_BUTTON_SECONDARY, GTK_PHASE_CAPTURE);
     g_signal_connect(click, "pressed", G_CALLBACK(_cr_control_secondary_pressed_cb), view);
+    g_signal_connect(click, "released", G_CALLBACK(_cr_forwarded_secondary_released_cb), view);
 }
 
 static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
-    static _CREventRing g_releasedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_releasedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));

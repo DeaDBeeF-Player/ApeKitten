@@ -862,6 +862,105 @@ static void test_bar_menu_shows_the_items_of_its_delegate_when_it_opens(void) {
     ASSERT_TRUE(barKept);
     ASSERT_TRUE(same_strings(delegate.target.chosen, (@[ @"Two", @"Deep Two", @"One", @"Optional" ])));
 }
+
+/* The submenu of the entry with this title in a menu of the bar, once it is opened as the pointer does it */
+static GtkWidget *open_bar_submenu(GtkWidget *bar, const char *title) {
+    GtkWidget *entry = bar_entry(bar, title);
+    if (!entry) return NULL;
+#if CR_GTK == 3
+    GtkWidget *page = gtk_menu_item_get_submenu(GTK_MENU_ITEM(entry));
+    gtk_menu_shell_select_item(GTK_MENU_SHELL(gtk_widget_get_parent(entry)), entry);
+#else
+    GtkWidget *page = popover_menu_in(entry); /* (a popover in the one of the menu, not a page as in a context menu) */
+    g_signal_emit_by_name(entry, "clicked");
+#endif
+    pump(200); /* (GTK 3 opens it after a moment) */
+    return page;
+}
+
+/* As in AppKit: the delegates of the submenus of a menu of the bar hear that they open and close, like those of a context
+   menu; also when the menu was filled anew, and each time it opens */
+static void test_submenus_of_a_bar_menu_tell_their_delegates(void) {
+    [NSApplication sharedApplication];
+    MTSubmenuDelegate *delegate = [[MTSubmenuDelegate alloc] init];
+    NSMenu *previous = NSApp.mainMenu;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *file = add_submenu(main, @"File", @[ @"Plain" ]);
+    NSMenuItem *outer = add_submenu(file.submenu, @"Outer", @[ @"Leaf" ]);
+    NSMenuItem *inner = add_submenu(outer.submenu, @"Inner", @[]);
+    [inner.submenu addItemWithTitle:@"Item" action:@selector(chosen:) keyEquivalent:@""].target = delegate;
+    file.submenu.delegate = outer.submenu.delegate = inner.submenu.delegate = delegate;
+    add_submenu(main, @"Edit", @[ @"Copy" ]);
+    NSApp.mainMenu = main;
+    NSWindow *window = show_window(nil);
+    pump(20);
+    GtkWidget *bar = bar_of(window);
+    NSArray<NSString *> *closed = nil, *left = nil, *chosen = nil, *refilled = nil;
+    [delegate.log removeAllObjects];
+    if (bar) {
+        /* the whole menu is closed with a submenu open */
+        GtkWidget *opened = open_bar_menu(bar, 0);
+        open_bar_submenu(bar, "Outer");
+        close_bar_menu(bar, opened);
+        pump(100);
+        closed = [delegate.log copy];
+        [delegate.log removeAllObjects];
+
+        /* only the submenu is left */
+        opened = open_bar_menu(bar, 0);
+        GtkWidget *page = open_bar_submenu(bar, "Outer");
+#if CR_GTK == 3
+        (void)page;
+        open_bar_submenu(bar, "Plain");
+#else
+        /* (as GTK does it when the pointer goes to another item; gtk_popover_popdown closes the menu around it too) */
+        if (page) gtk_widget_set_visible(page, FALSE);
+        pump(200);
+#endif
+        left = [delegate.log copy];
+        [delegate.log removeAllObjects];
+
+        /* an item of the inner submenu is chosen */
+        open_bar_submenu(bar, "Outer");
+        GtkWidget *last = open_bar_submenu(bar, "Inner");
+        GtkWidget *item = last ? _cr_gtk_test_menu_entry(last, "Item") : NULL;
+#if CR_GTK == 3
+        if (item) gtk_menu_shell_activate_item(GTK_MENU_SHELL(last), item, TRUE);
+#else
+        if (item) g_signal_emit_by_name(item, "clicked");
+#endif
+        pump(20);
+        close_bar_menu(bar, opened);
+        pump(100);
+        chosen = [delegate.log copy];
+        [delegate.log removeAllObjects];
+
+        /* the submenu is another one now */
+        [file.submenu removeAllItems];
+        [file.submenu addItemWithTitle:@"First" action:@selector(terminate:) keyEquivalent:@""];
+        [file.submenu addItemWithTitle:@"Second" action:@selector(terminate:) keyEquivalent:@""];
+        NSMenuItem *other = add_submenu(file.submenu, @"Other", @[ @"Leaf" ]);
+        other.submenu.delegate = delegate;
+        pump(20);
+        bar = bar_of(window);
+        opened = bar ? open_bar_menu(bar, 0) : NULL;
+        if (opened) open_bar_submenu(bar, "Other");
+        if (opened) close_bar_menu(bar, opened);
+        pump(100);
+        refilled = [delegate.log copy];
+    }
+    NSApp.mainMenu = previous;
+    [window close];
+    pump(5);
+    fprintf(stderr, "    closed: %s\n    left: %s\n    chosen: %s\n    refilled: %s\n",
+            [closed componentsJoinedByString:@", "].UTF8String, [left componentsJoinedByString:@", "].UTF8String,
+            [chosen componentsJoinedByString:@", "].UTF8String, [refilled componentsJoinedByString:@", "].UTF8String);
+    ASSERT_TRUE(same_strings(closed, (@[ @"open File", @"open Outer", @"close Outer", @"close File" ])));
+    ASSERT_TRUE(same_strings(left, (@[ @"open File", @"open Outer", @"close Outer" ])));
+    ASSERT_TRUE(same_strings(chosen, (@[ @"open Outer", @"open Inner", @"close Inner", @"close Outer", @"close File",
+                                         @"action" ])));
+    ASSERT_TRUE(same_strings(refilled, (@[ @"open File", @"open Other", @"close Other", @"close File" ])));
+}
 #endif
 
 #if !defined(_WIN32) && CR_GTK == 4
@@ -1029,12 +1128,17 @@ static NSToolbarItem *item_named(NSToolbar *toolbar, NSString *ident) {
 /* A view which counts the secondary clicks that come to it */
 @interface MTSecondaryClickView : NSView
 @property (nonatomic) int clicks;
+@property (nonatomic) int releases;
 @end
 
 @implementation MTSecondaryClickView
 - (void)rightMouseDown:(NSEvent *)event {
     (void)event;
     _clicks++;
+}
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
+    _releases++;
 }
 @end
 
@@ -1095,12 +1199,12 @@ static void test_native_controls_show_their_context_menu(void) {
     NSArray<NSString *> *ofSlider = menu_log_of_click(slider);
     NSArray<NSString *> *ofButton = menu_log_of_click(button);
     NSArray<NSString *> *ofField = menu_log_of_click(field);
-    int clicksWithMenus = content.clicks;
+    int clicksWithMenus = content.clicks, releasesWithMenus = content.releases;
 #if defined(_WIN32) || CR_GTK == 3 /* (GTK 4: the test's press is for the control alone, it does not go on) */
     secondary_click(slider);
     secondary_click(button);
 #endif
-    int clicksWithout = content.clicks;
+    int clicksWithout = content.clicks, releasesWithout = content.releases - releasesWithMenus;
     double value = slider.doubleValue, toolbarValue = inToolbar.doubleValue;
     [window close];
     pump(5);
@@ -1111,8 +1215,10 @@ static void test_native_controls_show_their_context_menu(void) {
     ASSERT_EQ(clicksWithMenus, 0);
 #if defined(_WIN32) || CR_GTK == 3
     ASSERT_EQ(clicksWithout, 2);
+    ASSERT_EQ(releasesWithout, 2);
 #else
     (void)clicksWithout;
+    (void)releasesWithout;
 #endif
     ASSERT_DOUBLE_EQ(value, 80, 1e-9);
     ASSERT_DOUBLE_EQ(toolbarValue, 80, 1e-9);
@@ -1153,10 +1259,15 @@ static void test_real_secondary_click_on_a_control_without_a_menu_reaches_the_vi
     slider.frame = NSMakeRect(60, 60, 200, 24);
     NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
     button.frame = NSMakeRect(60, 110, 100, 30);
+    NSImageView *picture = [[NSImageView alloc] initWithFrame:NSMakeRect(200, 110, 60, 60)];
     [content addSubview:slider];
     [content addSubview:button];
+    [content addSubview:picture];
     NSWindow *window = show_window(content);
-    BOOL sent = real_secondary_click(button, 0.5);
+    BOOL sent = real_secondary_click(picture, 0.5);
+    int ofPicture = content.clicks, picturesReleases = content.releases;
+    content.clicks = content.releases = 0;
+    sent = real_secondary_click(button, 0.5) && sent;
     int ofButton = content.clicks;
     sent = real_secondary_click(slider, 0.2) && sent; /* the trough */
     int ofTrough = content.clicks - ofButton;
@@ -1165,6 +1276,7 @@ static void test_real_secondary_click_on_a_control_without_a_menu_reaches_the_vi
     sent = real_secondary_click(slider, 0.5) && sent; /* the knob */
     int ofKnob = content.clicks - ofButton - ofTrough;
     double afterKnob = slider.doubleValue;
+    int releases = content.releases; /* (as in AppKit the view hears of the release too) */
 
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
     [menu addItemWithTitle:@"Item" action:@selector(terminate:) keyEquivalent:@""];
@@ -1178,11 +1290,18 @@ static void test_real_secondary_click_on_a_control_without_a_menu_reaches_the_vi
     pump(400);
     int withMenu = content.clicks - before;
     double afterMenu = slider.doubleValue;
+    int releasesWithMenu = content.releases - releases;
     [window close];
     pump(5);
     fprintf(stderr, "    clicks: button %d, trough %d (value %g), knob %d (value %g), with a menu %d (value %g)\n",
             ofButton, ofTrough, afterTrough, ofKnob, afterKnob, withMenu, afterMenu);
+    fprintf(stderr, "    picture %d, released %d; releases of the controls %d, with a menu %d\n", ofPicture,
+            picturesReleases, releases, releasesWithMenu);
     ASSERT_TRUE(sent);
+    ASSERT_EQ(ofPicture, 1);
+    ASSERT_EQ(picturesReleases, 1);
+    ASSERT_EQ(releases, 3);
+    ASSERT_EQ(releasesWithMenu, 0);
     ASSERT_EQ(ofButton, 1);
     ASSERT_EQ(ofTrough, 1);
     ASSERT_DOUBLE_EQ(afterTrough, 50, 1e-9);
@@ -1540,6 +1659,7 @@ void run_menus_toolbars_tests(void) {
     RUN_TEST(test_menu_delegate_hears_a_bar_menu_open_and_close);
 #ifndef _WIN32
     RUN_TEST(test_bar_menu_shows_the_items_of_its_delegate_when_it_opens);
+    RUN_TEST(test_submenus_of_a_bar_menu_tell_their_delegates);
 #endif
 #if !defined(_WIN32) && CR_GTK == 4
     RUN_TEST(test_disabled_item_with_a_submenu_is_insensitive);

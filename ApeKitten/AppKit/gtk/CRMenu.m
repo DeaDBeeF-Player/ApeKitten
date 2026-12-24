@@ -366,6 +366,88 @@ NSString *_crb_menu_program_name(void) {
     return name ? @(name) : nil;
 }
 
+/* --- The menus of the bar which are open ---
+   The object of a menu of the bar (GTK 3: the item, GTK 4: its popover) remembers the menu while it is open, and the
+   submenus which are open in it, the outer ones first */
+
+static NSArray<NSMenu *> *_cr_bar_submenus(GObject *object) {
+    return (__bridge NSArray<NSMenu *> *)g_object_get_data(object, "cr-open-submenus");
+}
+
+static void _cr_bar_submenus_are_open(GObject *object, NSArray<NSMenu *> *chain) {
+    if (!g_object_get_data(object, "cr-menu-open")) return; /* what GTK takes down after the menu closed */
+    NSArray<NSMenu *> *open = _cr_bar_submenus(object);
+    g_object_set_data_full(object, "cr-open-submenus", chain.count ? (void *)CFBridgingRetain([chain copy]) : NULL,
+                           chain.count ? _cr_cf_release_cb : NULL);
+    _CRSubmenusChanged(open, chain);
+}
+
+/* A submenu which is a widget of its own, shown and hidden: a GtkMenu (GTK 3), or a popover in the popover of a menu of
+   the bar (GTK 4, whose context menus have pages instead). The submenus from the outermost one to this one; *bar is the
+   object of the menu of the bar they are in, or NULL (in a context menu). */
+static NSArray<NSMenu *> *_cr_submenu_chain(GtkWidget *submenu, GObject **bar) {
+    NSMutableArray<NSMenu *> *chain = [NSMutableArray array];
+    *bar = NULL;
+    for (GtkWidget *w = submenu; w;) {
+        void *menu = g_object_get_data(G_OBJECT(w), "cr-submenu");
+#if CR_GTK == 3
+        GtkWidget *item = gtk_menu_get_attach_widget(GTK_MENU(w));
+        GtkWidget *around = item ? gtk_widget_get_parent(item) : NULL;
+        if (!menu) { /* the context menu itself, or the menu of the item of the bar */
+            if (around && GTK_IS_MENU_BAR(around)) *bar = G_OBJECT(item);
+            break;
+        }
+        if (around && !GTK_IS_MENU(around)) around = NULL;
+#else
+        GtkWidget *parent = gtk_widget_get_parent(w);
+        GtkWidget *around = parent ? gtk_widget_get_ancestor(parent, GTK_TYPE_POPOVER_MENU) : NULL;
+        if (!menu) {
+            *bar = G_OBJECT(w);
+            break;
+        }
+#endif
+        [chain insertObject:(__bridge NSMenu *)menu atIndex:0];
+        w = around;
+    }
+    return chain;
+}
+
+static void _cr_submenu_shown_cb(GtkWidget *submenu, gpointer user_data) {
+    (void)user_data;
+    GObject *bar;
+    NSArray<NSMenu *> *chain = _cr_submenu_chain(submenu, &bar);
+    if (bar) _cr_bar_submenus_are_open(bar, chain);
+    else _CRContextSubmenusAreOpen(chain);
+}
+
+static void _cr_submenu_hidden_cb(GtkWidget *submenu, gpointer user_data) {
+    (void)user_data;
+    void *menu = g_object_get_data(G_OBJECT(submenu), "cr-submenu");
+    if (!menu) return;
+    GObject *bar;
+    (void)_cr_submenu_chain(submenu, &bar);
+    if (!bar) {
+        _CRContextSubmenuClosed((__bridge NSMenu *)menu);
+        return;
+    }
+    NSArray<NSMenu *> *open = _cr_bar_submenus(bar);
+    for (NSUInteger i = 0; i < open.count; i++) {
+        if (open[i] != (__bridge NSMenu *)menu) continue;
+        _cr_bar_submenus_are_open(bar, [open subarrayWithRange:NSMakeRange(0, i)]);
+        return;
+    }
+}
+
+/* The widget of a submenu tells when it opens and closes. (Called again for a menu of the bar each time it opens: it may
+   have other items then, and the same widget may stand for another submenu.) */
+static void _cr_menu_connect_submenu(GtkWidget *widget, NSMenu *submenu) {
+    BOOL connected = g_object_get_data(G_OBJECT(widget), "cr-submenu") != NULL;
+    g_object_set_data_full(G_OBJECT(widget), "cr-submenu", (void *)CFBridgingRetain(submenu), _cr_cf_release_cb);
+    if (connected) return;
+    g_signal_connect(widget, "show", G_CALLBACK(_cr_submenu_shown_cb), NULL);
+    g_signal_connect(widget, "hide", G_CALLBACK(_cr_submenu_hidden_cb), NULL);
+}
+
 #if CR_GTK == 3
 /* GTK 3 context menu: a GtkMenu built from the same GMenuModel as the GTK 4 popover (so validation, check marks,
    accelerator labels, separators, submenus and the actions are the same code), shown at the event or under the
@@ -420,28 +502,8 @@ static GdkRectangle _cr_widget_rect_in_window(GtkWidget *widget, int x, int y, i
     return r;
 }
 
-/* A submenu is a GtkMenu of its own, which is shown and hidden */
-static void _cr_context_submenu_shown_cb(GtkWidget *submenu, gpointer user_data) {
-    (void)user_data;
-    NSMutableArray<NSMenu *> *chain = [NSMutableArray array];
-    for (GtkWidget *w = submenu; w && GTK_IS_MENU(w);) {
-        void *menu = g_object_get_data(G_OBJECT(w), "cr-submenu");
-        if (!menu) break; /* the context menu itself */
-        [chain insertObject:(__bridge NSMenu *)menu atIndex:0];
-        GtkWidget *item = gtk_menu_get_attach_widget(GTK_MENU(w));
-        w = item ? gtk_widget_get_parent(item) : NULL;
-    }
-    _CRContextSubmenusAreOpen(chain);
-}
-
-static void _cr_context_submenu_hidden_cb(GtkWidget *submenu, gpointer user_data) {
-    (void)user_data;
-    void *menu = g_object_get_data(G_OBJECT(submenu), "cr-submenu");
-    if (menu) _CRContextSubmenuClosed((__bridge NSMenu *)menu);
-}
-
 /* The items of a GtkMenu made from the model of a node are those of the node, in order, with separators between them */
-static void _cr_context_menu_connect_submenus(GtkWidget *gtkMenu, _CRMenuNode *node) {
+static void _cr_menu_connect_submenus(GtkWidget *gtkMenu, _CRMenuNode *node) {
     GList *children = gtk_container_get_children(GTK_CONTAINER(gtkMenu));
     guint index = 0;
     for (GList *l = children; l && index < node->entries->len; l = l->next) {
@@ -449,11 +511,8 @@ static void _cr_context_menu_connect_submenus(GtkWidget *gtkMenu, _CRMenuNode *n
         _CRMenuEntry *e = &g_array_index(node->entries, _CRMenuEntry, index++);
         GtkWidget *submenu = e->submenu ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(l->data)) : NULL;
         if (!submenu) continue;
-        g_object_set_data_full(G_OBJECT(submenu), "cr-submenu",
-                               (void *)CFBridgingRetain(((__bridge NSMenuItem *)e->item).submenu), _cr_cf_release_cb);
-        g_signal_connect(submenu, "show", G_CALLBACK(_cr_context_submenu_shown_cb), NULL);
-        g_signal_connect(submenu, "hide", G_CALLBACK(_cr_context_submenu_hidden_cb), NULL);
-        _cr_context_menu_connect_submenus(submenu, e->submenu);
+        _cr_menu_connect_submenu(submenu, ((__bridge NSMenuItem *)e->item).submenu);
+        _cr_menu_connect_submenus(submenu, e->submenu);
     }
     g_list_free(children);
 }
@@ -475,7 +534,7 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     g_object_ref_sink(gtkMenu);
     gtk_widget_insert_action_group(gtkMenu, CR_CONTEXT_ACTIONS, G_ACTION_GROUP(group));
     gtk_menu_attach_to_widget(GTK_MENU(gtkMenu), parent, NULL);
-    _cr_context_menu_connect_submenus(gtkMenu, g_object_get_data(G_OBJECT(group), "cr-root-node"));
+    _cr_menu_connect_submenus(gtkMenu, g_object_get_data(G_OBJECT(group), "cr-root-node"));
 
     /* the event which opens the menu decides the device and the time; outside an event handler (a timer, a
        programmatic call) GTK would warn about a missing trigger event, so a press of the pointer is made up */
@@ -649,6 +708,13 @@ static NSMenu *_cr_menubar_submenu_at(gpointer group, int index) {
     return nil;
 }
 
+/* What was built from the menu of the index-th item of the bar, or NULL */
+static _CRMenuNode *_cr_menubar_node_at(gpointer group, int index) {
+    _CRMenuNode *root = g_object_get_data(G_OBJECT(group), "cr-root-node");
+    if (!root || index < 0 || (guint)index >= root->entries->len) return NULL;
+    return g_array_index(root->entries, _CRMenuEntry, index).submenu;
+}
+
 /* A menu of the bar opened (the GTK 3 item was selected, the GTK 4 popover shown) or closed: its delegate hears of
    it (menuWillOpen:, menuDidClose:), once for each opening; the object remembers the menu which is open */
 static void _cr_menubar_menu_opened(GObject *object, gpointer group, int index) {
@@ -661,6 +727,7 @@ static void _cr_menubar_menu_opened(GObject *object, gpointer group, int index) 
 static void _cr_menubar_menu_closed(GObject *object) {
     void *open = g_object_get_data(object, "cr-menu-open");
     if (!open) return;
+    _cr_bar_submenus_are_open(object, @[]);
     NSMenu *menu = (__bridge NSMenu *)open; /* (kept by this reference when the data lets go of it) */
     g_object_set_data(object, "cr-menu-open", NULL);
     _CRMenuDidClose(menu);
@@ -697,6 +764,9 @@ static void _cr_menubar_item_opened_cb(GtkMenuItem *item, gpointer user_data) {
     int index = g_list_index(children, item);
     g_list_free(children);
     _cr_menubar_menu_opened(G_OBJECT(item), user_data, index);
+    _CRMenuNode *node = _cr_menubar_node_at(user_data, index);
+    GtkWidget *menu = gtk_menu_item_get_submenu(item);
+    if (node && menu) _cr_menu_connect_submenus(menu, node);
 }
 
 static void _cr_menubar_item_closed_cb(GtkMenuItem *item, gpointer user_data) {
@@ -718,21 +788,6 @@ static void _cr_menubar_pressed_cb(GtkGestureClick *gesture, gint n_press, gdoub
     g_object_set_data(G_OBJECT(user_data), "cr-last-press-ms", GUINT_TO_POINTER((guint)(g_get_monotonic_time() / 1000)));
 }
 
-/* Each item of a GTK 4 bar has its menu in a popover of its own. A menu is also opened without a press: from the
-   keyboard, and when the pointer or the arrow keys move along the bar. The press that opens one (the same event, so a
-   moment before) has brought it up to date already, so it is not done twice. */
-static void _cr_menubar_popover_shown_cb(GtkWidget *popover, gpointer user_data) {
-    guint pressed = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(user_data), "cr-last-press-ms"));
-    if (!pressed || (guint)(g_get_monotonic_time() / 1000) - pressed > 100) _cr_menu_refresh_group(user_data);
-    _cr_menubar_menu_opened(G_OBJECT(popover), user_data,
-                            GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popover), "cr-bar-index")));
-}
-
-static void _cr_menubar_popover_hidden_cb(GtkWidget *popover, gpointer user_data) {
-    (void)user_data;
-    _cr_menubar_menu_closed(G_OBJECT(popover));
-}
-
 static GtkWidget *_cr_find_popover_menu(GtkWidget *widget) {
     if (GTK_IS_POPOVER_MENU(widget)) return widget;
     for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
@@ -740,6 +795,45 @@ static GtkWidget *_cr_find_popover_menu(GtkWidget *widget) {
         if (found) return found;
     }
     return NULL;
+}
+
+/* The buttons of the items in a menu, in order; those in the popover of a submenu, which is inside of its button, not */
+static void _cr_menubar_collect_buttons(GtkWidget *widget, GPtrArray *buttons) {
+    for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
+        if (g_strcmp0(G_OBJECT_TYPE_NAME(c), "GtkModelButton") == 0) g_ptr_array_add(buttons, c);
+        else _cr_menubar_collect_buttons(c, buttons);
+    }
+}
+
+/* The submenus in a menu of the bar are popovers of their own */
+static void _cr_menubar_connect_submenus(GtkWidget *popover, _CRMenuNode *node) {
+    GPtrArray *buttons = g_ptr_array_new();
+    _cr_menubar_collect_buttons(popover, buttons);
+    for (guint i = 0; i < node->entries->len && buttons->len == node->entries->len; i++) {
+        _CRMenuEntry *e = &g_array_index(node->entries, _CRMenuEntry, i);
+        GtkWidget *submenu = e->submenu ? _cr_find_popover_menu(g_ptr_array_index(buttons, i)) : NULL;
+        if (!submenu) continue;
+        _cr_menu_connect_submenu(submenu, ((__bridge NSMenuItem *)e->item).submenu);
+        _cr_menubar_connect_submenus(submenu, e->submenu);
+    }
+    g_ptr_array_free(buttons, TRUE);
+}
+
+/* Each item of a GTK 4 bar has its menu in a popover of its own. A menu is also opened without a press: from the
+   keyboard, and when the pointer or the arrow keys move along the bar. The press that opens one (the same event, so a
+   moment before) has brought it up to date already, so it is not done twice. */
+static void _cr_menubar_popover_shown_cb(GtkWidget *popover, gpointer user_data) {
+    guint pressed = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(user_data), "cr-last-press-ms"));
+    if (!pressed || (guint)(g_get_monotonic_time() / 1000) - pressed > 100) _cr_menu_refresh_group(user_data);
+    int index = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popover), "cr-bar-index"));
+    _cr_menubar_menu_opened(G_OBJECT(popover), user_data, index);
+    _CRMenuNode *node = _cr_menubar_node_at(user_data, index);
+    if (node) _cr_menubar_connect_submenus(popover, node);
+}
+
+static void _cr_menubar_popover_hidden_cb(GtkWidget *popover, gpointer user_data) {
+    (void)user_data;
+    _cr_menubar_menu_closed(G_OBJECT(popover));
 }
 
 static void _cr_menubar_connect_popovers(GtkWidget *bar, gpointer group) {
