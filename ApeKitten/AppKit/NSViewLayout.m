@@ -341,6 +341,7 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     NSSize intrinsic = [v _layoutIntrinsicContentSize];
     BOOL hasW = (intrinsic.width != NSViewNoIntrinsicMetric && intrinsic.width >= 0.0);
     BOOL hasH = (intrinsic.height != NSViewNoIntrinsicMetric && intrinsic.height >= 0.0);
+    BOOL ownW = hasW; /* the view says it, not its widget */
     int minW = hasW ? (int)ceil(intrinsic.width) : 0;
     int natW = minW;
     int minH = hasH ? (int)ceil(intrinsic.height) : 0;
@@ -455,6 +456,11 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     if (hugH >= CR_REQUIRED) hugH = 999.0;
     if (crV >= CR_REQUIRED) crV = 999.0;
     if (hugV >= CR_REQUIRED) hugV = 999.0;
+
+    /* A field for input has no width of its own in AppKit, only one from the toolkit here. So its hugging holds nothing
+       back, whatever its priority is; the toolkit's width only decides where nothing else does (weaker than any
+       priority a program can give, 1 is the least) */
+    if (!ownW && [v isKindOfClass:[NSTextField class]] && _cr_has_no_intrinsic_width(v)) hugH = 0.5;
 
     double minPriW = _cr_minimum_priority(crH);
     /* a width which only the toolkit gives the view does not make a window larger */

@@ -3020,6 +3020,83 @@ static void test_the_first_of_equal_views_is_stretched(void) {
     }
 }
 
+/* A field for input has no width of its own, so it does not hold back a constraint of the priority of its hugging: the
+   labels of a form end as far to the left as the longest one allows, and the fields take the rest. Popup buttons have a
+   width, and two of them outweigh the constraint. (Measured on macOS 27.) */
+static void test_fields_do_not_hug_a_width(void) {
+    for (int kind = 0; kind < 2; kind++) {
+        NSWindow *window = resizable_window(480, 120);
+        NSView *content = window.contentView;
+        NSTextField *labels[2] = { label(@"A long label:"), label(@"Short:") };
+        NSView *views[2];
+        for (int i = 0; i < 2; i++) {
+            if (kind == 0) {
+                views[i] = field();
+            } else {
+                NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+                [popup addItemWithTitle:@"Item"];
+                views[i] = popup;
+            }
+            labels[i].translatesAutoresizingMaskIntoConstraints = views[i].translatesAutoresizingMaskIntoConstraints = NO;
+            [labels[i] setContentHuggingPriority:NSLayoutPriorityDefaultHigh
+                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
+            [content addSubview:labels[i]];
+            [content addSubview:views[i]];
+            [NSLayoutConstraint activateConstraints:@[
+                [labels[i].leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:20],
+                [labels[i].trailingAnchor constraintEqualToAnchor:labels[0].trailingAnchor],
+                [labels[i].topAnchor constraintEqualToAnchor:content.topAnchor constant:4 + i * 40],
+                [views[i].leadingAnchor constraintEqualToAnchor:labels[i].trailingAnchor constant:8],
+                [views[i].trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
+                [views[i].topAnchor constraintEqualToAnchor:content.topAnchor constant:4 + i * 40],
+            ]];
+        }
+        NSLayoutConstraint *narrow = [labels[0].trailingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20];
+        narrow.priority = NSLayoutPriorityDefaultLow;
+        narrow.active = YES;
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        NSRect first = [labels[0] alignmentRectForFrame:labels[0].frame];
+        NSRect second = [labels[1] alignmentRectForFrame:labels[1].frame];
+        NSRect view = [views[0] alignmentRectForFrame:views[0].frame];
+        NSRect other = [views[1] alignmentRectForFrame:views[1].frame];
+        NSRect popup = NSMakeRect(0, 0, views[0].intrinsicContentSize.width, 20);
+        CGFloat own = kind == 0 ? 0 : [views[0] alignmentRectForFrame:popup].size.width;
+        [window close];
+        ASSERT_DOUBLE_EQ(NSMaxX(second), NSMaxX(first), 1.0);
+        ASSERT_DOUBLE_EQ(view.origin.x, NSMaxX(first) + 8, 1.0);
+        ASSERT_DOUBLE_EQ(NSMaxX(view), 460, 1.0);
+        ASSERT_DOUBLE_EQ(other.size.width, view.size.width, 1.0);
+        if (kind == 0) ASSERT_DOUBLE_EQ(first.origin.x, 20, 1.0);
+        else ASSERT_DOUBLE_EQ(view.size.width, own, 2.0);
+    }
+}
+
+/* Of a field and a control in a row the field is stretched, though it was added last and hugs harder (macOS 27) */
+static void test_a_field_is_stretched_beside_a_control(void) {
+    NSWindow *window = resizable_window(434, 100);
+    NSView *content = window.contentView;
+    NSButton *push = button(@"Push");
+    NSTextField *input = field();
+    push.translatesAutoresizingMaskIntoConstraints = input.translatesAutoresizingMaskIntoConstraints = NO;
+    [input setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [content addSubview:push];
+    [content addSubview:input];
+    [NSLayoutConstraint activateConstraints:@[
+        [push.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [push.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [input.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [input.leadingAnchor constraintEqualToAnchor:push.trailingAnchor constant:8],
+        [input.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    CGFloat pushWidth = push.frame.size.width, own = push.intrinsicContentSize.width, inputWidth = input.frame.size.width;
+    [window close];
+    ASSERT_DOUBLE_EQ(pushWidth, own, 1.5);
+    ASSERT_DOUBLE_EQ(inputWidth, 434 - 8 - own, 1.5);
+}
+
 /* The height of a popup button is that of its font: an item in a script which another, taller font shows changes
    nothing, neither in the menu nor when it is the chosen one (which fonts there are depends on the system: a title of
    two lines is higher everywhere) */
@@ -3977,6 +4054,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_form_beside_a_list_keeps_its_width);
     RUN_TEST(test_help_button_stays_round_when_its_row_is_pushed);
     RUN_TEST(test_the_first_of_equal_views_is_stretched);
+    RUN_TEST(test_fields_do_not_hug_a_width);
+    RUN_TEST(test_a_field_is_stretched_beside_a_control);
     RUN_TEST(test_popup_buttons_are_equally_high);
     RUN_TEST(test_a_window_grows_for_constraints_above_500);
     RUN_TEST(test_a_window_is_no_smaller_than_its_split_panes_need);
