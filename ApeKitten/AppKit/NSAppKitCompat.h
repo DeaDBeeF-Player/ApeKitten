@@ -280,7 +280,8 @@ typedef NS_ENUM(NSInteger, NSLayoutAttribute) {
     NSLayoutAttributeCenterX = 9,
     NSLayoutAttributeCenterY = 10,
     NSLayoutAttributeLastBaseline = 11,
-    NSLayoutAttributeFirstBaseline = 12
+    NSLayoutAttributeFirstBaseline = 12,
+    NSLayoutAttributeNotAnAttribute = 0
 } NS_SWIFT_NAME(NSLayoutConstraint.Attribute);
 
 typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {

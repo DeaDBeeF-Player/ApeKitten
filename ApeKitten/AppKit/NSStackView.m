@@ -33,7 +33,6 @@
     NSEdgeInsets _edgeInsets;
     NSMutableArray<NSView *> *_arrangedSubviews;
     NSInteger _alignment;
-    BOOL _alignmentSet; /* until the program sets one, it follows the orientation */
     NSLayoutPriority _stackHuggingH, _stackHuggingV;
 }
 
@@ -41,6 +40,7 @@
     self = [super initWithFrame:frameRect];
     if (self) {
         _orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        _alignment = NSLayoutAttributeCenterY;
         _spacing = 8.0;
         _distribution = NSStackViewDistributionGravityAreas;
         _detachesHiddenViews = YES;
@@ -50,10 +50,27 @@
     return self;
 }
 
+/* As AppKit (measured on macOS 27): the alignment turns with the stack, to the edge (the top is the leading one) or the
+   centre of the other axis. The baselines have no counterpart and stay. */
+static NSInteger stack_turned_alignment(NSInteger alignment, BOOL vertical) {
+    switch (alignment) {
+        case NSLayoutAttributeTop: return vertical ? NSLayoutAttributeLeading : alignment;
+        case NSLayoutAttributeBottom: return vertical ? NSLayoutAttributeTrailing : alignment;
+        case NSLayoutAttributeCenterY: return vertical ? NSLayoutAttributeCenterX : alignment;
+        case NSLayoutAttributeLeft:
+        case NSLayoutAttributeLeading: return vertical ? alignment : NSLayoutAttributeTop;
+        case NSLayoutAttributeRight:
+        case NSLayoutAttributeTrailing: return vertical ? alignment : NSLayoutAttributeBottom;
+        case NSLayoutAttributeCenterX: return vertical ? alignment : NSLayoutAttributeCenterY;
+        default: return alignment;
+    }
+}
+
 - (NSUserInterfaceLayoutOrientation)orientation { return _orientation; }
 - (void)setOrientation:(NSUserInterfaceLayoutOrientation)orientation {
     if (_orientation == orientation) return;
     _orientation = orientation;
+    _alignment = stack_turned_alignment(_alignment, orientation == NSUserInterfaceLayoutOrientationVertical);
     [self _invalidateAutoLayout];
 }
 
@@ -76,17 +93,37 @@
     [self _invalidateAutoLayout];
 }
 
-- (NSInteger)alignment {
-    if (_alignmentSet) return _alignment;
-    return _orientation == NSUserInterfaceLayoutOrientationVertical ? NSLayoutAttributeCenterX
-                                                                    : NSLayoutAttributeCenterY;
-}
+- (NSInteger)alignment { return _alignment; }
 
+/* As AppKit (measured on macOS 27): an alignment of the other axis turns the stack (Leading makes a row a column), and
+   Width and Height read back as none, which aligns like Trailing or Bottom. */
 - (void)setAlignment:(NSInteger)alignment {
-    BOOL same = self.alignment == alignment;
-    _alignmentSet = YES;
+    NSUserInterfaceLayoutOrientation orientation = _orientation;
+    switch (alignment) {
+        case NSLayoutAttributeWidth:
+        case NSLayoutAttributeHeight:
+            alignment = NSLayoutAttributeNotAnAttribute;
+            break;
+        case NSLayoutAttributeLeft:
+        case NSLayoutAttributeRight:
+        case NSLayoutAttributeLeading:
+        case NSLayoutAttributeTrailing:
+        case NSLayoutAttributeCenterX:
+            orientation = NSUserInterfaceLayoutOrientationVertical;
+            break;
+        case NSLayoutAttributeTop:
+        case NSLayoutAttributeBottom:
+        case NSLayoutAttributeCenterY:
+        case NSLayoutAttributeFirstBaseline:
+        case NSLayoutAttributeLastBaseline:
+            orientation = NSUserInterfaceLayoutOrientationHorizontal;
+            break;
+        default:
+            break;
+    }
+    if (_alignment == alignment && _orientation == orientation) return;
     _alignment = alignment;
-    if (same) return;
+    _orientation = orientation;
     [self _invalidateAutoLayout];
 }
 
@@ -310,10 +347,7 @@
 
             if (alignment == NSLayoutAttributeTop) {
                 _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, 990.0);
-            } else if (alignment == NSLayoutAttributeBottom) {
-                _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, 990.0);
-            } else if (alignment == NSLayoutAttributeHeight) {
-                _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, 990.0);
+            } else if (alignment == NSLayoutAttributeBottom || alignment == NSLayoutAttributeNotAnAttribute) {
                 _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, 990.0);
             } else {
                 /* Default / CenterY / FirstBaseline / LastBaseline: center vertically */
@@ -347,17 +381,14 @@
             _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 1, CR_REQUIRED);
             _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, -1, CR_REQUIRED);
 
-            if (alignment == NSLayoutAttributeWidth) {
-                /* fill the stack's width (beaten by a Required width of the view) */
-                _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, 990.0);
-                _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, 990.0);
-            } else if (alignment == NSLayoutAttributeTrailing || alignment == NSLayoutAttributeRight) {
+            if (alignment == NSLayoutAttributeTrailing || alignment == NSLayoutAttributeRight ||
+                alignment == NSLayoutAttributeNotAnAttribute) {
                 _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, 990.0);
             } else if (alignment == NSLayoutAttributeCenterX) {
                 uint32_t vCX[4] = { cL, cW, sL, sW }; double cCX[4] = { 1.0, 0.5, -1.0, -0.5 };
                 _cr_layout_ctx_add_eq(ctx, vCX, cCX, 4, -0.5 * (inL - inR), 0, 990.0);
             } else {
-                /* leading, also what no attribute gives */
+                /* leading, also a baseline which was set before the stack was turned */
                 _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, 990.0);
             }
 

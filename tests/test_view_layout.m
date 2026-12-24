@@ -1560,6 +1560,57 @@ static void test_split_view_possible_positions(void) {
     }
 }
 
+/* The alignment of a stack turns with it, and an alignment of the other axis turns the stack. Width and Height read back
+   as none; the baselines stay. */
+static void test_stack_alignment_belongs_to_the_orientation(void) {
+    enum { none = 0, left, right, top, bottom, leading, trailing, width, height, centerX, centerY, last, first };
+    /* set; the alignment then and whether the stack is a column (-1: as before); and after it is made a row, a column */
+    const struct { int set, reads, column, row, turned; } cases[] = {
+        { none, none, -1, none, none },          { left, left, 1, top, left },
+        { right, right, 1, bottom, right },      { top, top, 0, top, leading },
+        { bottom, bottom, 0, bottom, trailing }, { leading, leading, 1, top, leading },
+        { trailing, trailing, 1, bottom, trailing }, { width, none, -1, none, none },
+        { height, none, -1, none, none },        { centerX, centerX, 1, centerY, centerX },
+        { centerY, centerY, 0, centerY, centerX }, { last, last, 0, last, last },
+        { first, first, 0, first, first },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        for (int column = 0; column < 2; column++) {
+            for (int to = 0; to < 2; to++) {
+                NSStackView *stack = [[NSStackView alloc] initWithFrame:NSZeroRect];
+                stack.orientation = column;
+                stack.alignment = cases[i].set;
+                ASSERT_EQ(stack.alignment, cases[i].reads);
+                ASSERT_EQ(stack.orientation, cases[i].column < 0 ? column : cases[i].column);
+                stack.orientation = to;
+                ASSERT_EQ(stack.alignment, to ? cases[i].turned : cases[i].row);
+            }
+        }
+    }
+
+    NSView *a = plain(0, 0), *b = plain(0, 0);
+    for (NSView *view in @[ a, b ]) {
+        [view.widthAnchor constraintEqualToConstant:view == a ? 20 : 50].active = YES;
+        [view.heightAnchor constraintEqualToConstant:view == a ? 20 : 50].active = YES;
+    }
+    NSStackView *stack = stack_of(@[ a, b ], NO, NSStackViewDistributionGravityAreas);
+    stack.alignment = NSLayoutAttributeTrailing;
+    NSWindow *window = show(stack, 200, 200);
+    ASSERT_FRAME(a, 180, 180, 20, 20);
+    ASSERT_FRAME(b, 150, 122, 50, 50);
+    stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    pump();
+    ASSERT_FRAME(a, 0, 0, 20, 20);
+    ASSERT_FRAME(b, 28, 0, 50, 50);
+    stack.alignment = NSLayoutAttributeHeight;
+    pump();
+    ASSERT_FRAME(a, 0, 0, 20, 20);
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    pump();
+    ASSERT_FRAME(a, 180, 180, 20, 20);
+    [window close];
+}
+
 #if !defined(_WIN32) && !defined(__APPLE__)
 /* An index before the first or after the last place ends the program (on macOS it raises NSRangeException) */
 static void test_split_view_insert_out_of_range(void) {
@@ -3460,6 +3511,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_insert_moves_an_arranged_view);
     RUN_TEST(test_split_view_remove_takes_the_view_out);
     RUN_TEST(test_split_view_possible_positions);
+    RUN_TEST(test_stack_alignment_belongs_to_the_orientation);
 #if !defined(_WIN32) && !defined(__APPLE__)
     RUN_TEST(test_split_view_insert_out_of_range);
 #endif

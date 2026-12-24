@@ -56,12 +56,12 @@ static void test_stack_view_defaults(void) {
     ASSERT_EQ(stack.distribution, NSStackViewDistributionGravityAreas);
     ASSERT_DOUBLE_EQ(stack.spacing, 8, 0);
     ASSERT_EQ(stack.alignment, NSLayoutAttributeCenterY);
-    /* the alignment follows the orientation until the program sets one */
+    /* the alignment follows the orientation, also one which the program set */
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     ASSERT_EQ(stack.alignment, NSLayoutAttributeCenterX);
     stack.alignment = NSLayoutAttributeLeading;
     stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    ASSERT_EQ(stack.alignment, NSLayoutAttributeLeading);
+    ASSERT_EQ(stack.alignment, NSLayoutAttributeTop);
 }
 
 static void test_column_centres_views_and_stretches_those_without_a_width(void) {
