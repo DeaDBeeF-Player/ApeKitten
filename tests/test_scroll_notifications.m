@@ -191,8 +191,9 @@ static void test_clip_view_scrolls_in_its_own_coordinates(void) {
         CGFloat shown = scroll.contentSize.height;
         BOOL fromTop = flippedClip && !flippedDocument;
 
-        [document scrollPoint:NSMakePoint(0, 100)]; /* the document's own coordinates, whatever the clip view's are */
-        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 100.0, 0.5);
+        /* a point of the document, which goes to the origin of the clip view's bounds: to the top of a flipped one */
+        [document scrollPoint:NSMakePoint(0, 200)];
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, fromTop ? 200 - shown : 200, 0.5);
         [scroll.contentView scrollToPoint:NSZeroPoint];
         ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, fromTop ? 300 - shown : 0, 0.5);
         [scroll.contentView scrollToPoint:NSMakePoint(0, 50)];
@@ -289,8 +290,8 @@ static void test_clip_view_bounds_have_the_scroll_offset(void) {
         pump(200);
         NSClipView *clip = scroll.contentView;
         ASSERT_TRUE(clip.postsBoundsChangedNotifications);
-        [document scrollPoint:NSMakePoint(0, 60)];
         BOOL fromTop = flippedClip && !flippedDocument;
+        [document scrollPoint:NSMakePoint(0, fromTop ? 160 : 60)];
         CGFloat y = fromTop ? 340 : 60;
         CGFloat w = scroll.contentSize.width; /* (the scroller may take a part of the width) */
         ASSERT_DOUBLE_EQ(scroll.contentSize.height, 100.0, 0.01);
@@ -313,6 +314,57 @@ static void test_clip_view_bounds_have_the_scroll_offset(void) {
     ASSERT_TRUE(NSEqualPoints(empty.contentView.bounds.origin, NSZeroPoint));
     NSClipView *loose = [[NSClipView alloc] initWithFrame:NSMakeRect(5, 5, 50, 40)];
     ASSERT_TRUE(NSEqualRects(loose.bounds, NSMakeRect(0, 0, 50, 40)));
+}
+
+/* A clip view is flipped when its document is, or when a subclass says so; it finds the views in its document by a point
+   of the scroll view, and a rect is scrolled to by the least way whatever is flipped (the numbers are those of macOS) */
+static void test_clip_view_is_flipped_with_its_document(void) {
+    [NSApplication sharedApplication];
+    NSClipView *loose = [[NSClipView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+    ASSERT_FALSE(loose.isFlipped);
+    loose.documentView = [[CRNotifyFlipped alloc] initWithFrame:NSMakeRect(0, 0, 20, 200)];
+    ASSERT_TRUE(loose.isFlipped);
+    for (int k = 0; k < 4; k++) {
+        BOOL flippedDocument = (k & 1) != 0, flippedClip = (k & 2) != 0, fromTop = flippedClip && !flippedDocument;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 200)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(10, 20, 100, 100)];
+        scroll.hasVerticalScroller = YES;
+        if (flippedClip) scroll.contentView = [[CRNotifyFlippedClip alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        NSRect frame = NSMakeRect(0, 0, 60, 500);
+        NSView *document = flippedDocument ? [[CRNotifyFlipped alloc] initWithFrame:frame]
+                                           : [[NSView alloc] initWithFrame:frame];
+        NSView *inner = [[NSView alloc] initWithFrame:NSMakeRect(0, 200, 60, 30)];
+        [document addSubview:inner];
+        scroll.documentView = document;
+        [window.contentView addSubview:scroll];
+        [window makeKeyAndOrderFront:nil];
+        pump(200);
+        NSClipView *clip = scroll.contentView;
+        ASSERT_EQ(clip.isFlipped, flippedDocument || flippedClip);
+
+        [clip scrollToPoint:NSMakePoint(0, 200)]; /* the document shows from 200 to 300 */
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 200, 0.5);
+        /* the points count from the top left of the scroll view */
+        ASSERT_TRUE([clip hitTest:NSMakePoint(5, flippedDocument ? 10 : 90)] == inner);
+        ASSERT_TRUE([clip hitTest:NSMakePoint(5, 50)] == document);
+        ASSERT_TRUE([clip hitTest:NSMakePoint(80, 50)] == clip); /* beside the document */
+        ASSERT_TRUE([clip hitTest:NSMakePoint(-1, 50)] == nil);
+        ASSERT_TRUE([clip hitTest:NSMakePoint(5, 101)] == nil);
+
+        ASSERT_FALSE([document scrollRectToVisible:NSMakeRect(0, 250, 5, 10)]);
+        ASSERT_TRUE([document scrollRectToVisible:NSMakeRect(0, 10, 5, 10)]);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 10, 0.5);
+        ASSERT_TRUE([document scrollRectToVisible:NSMakeRect(0, 480, 5, 10)]);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 390, 0.5);
+        [document scrollPoint:NSMakePoint(0, 250)];
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, fromTop ? 150 : 250, 0.5);
+        clip.hidden = YES;
+        ASSERT_TRUE([clip hitTest:NSMakePoint(5, 50)] == nil);
+        [window close];
+    }
 }
 
 #ifndef __APPLE__
@@ -831,6 +883,9 @@ static void test_scroll_rect_to_visible(void) {
     ASSERT_DOUBLE_EQ(shown.origin.y, f.scroll.documentVisibleRect.origin.y, 0.5);
     ASSERT_DOUBLE_EQ(shown.size.height, height, 0.5);
     NSView *loose = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 30)];
+#ifdef __APPLE__
+    loose.clipsToBounds = YES; /* (a view which does not clip, the default since macOS 14, shows without limits there) */
+#endif
     ASSERT_TRUE(NSEqualRects(loose.visibleRect, loose.bounds));
     ASSERT_FALSE([loose scrollRectToVisible:NSMakeRect(0, 0, 10, 10)]);
     [f.window close];
@@ -1180,6 +1235,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_scroll_to_first_and_last_position);
     RUN_TEST(test_clip_view_scrolls_in_its_own_coordinates);
     RUN_TEST(test_clip_view_bounds_have_the_scroll_offset);
+    RUN_TEST(test_clip_view_is_flipped_with_its_document);
     RUN_TEST(test_places_follow_a_scroll_at_once);
 #ifndef __APPLE__
     RUN_TEST(test_tracking_areas_count_for_their_rect);

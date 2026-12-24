@@ -69,6 +69,9 @@ void _CRScrollViewViewportChanged(NSView *view) {
 }
 
 @implementation NSClipView
+/* As in AppKit it is flipped when its document is; a subclass may say more */
+- (BOOL)isFlipped { return self.documentView.isFlipped; }
+
 /* The scroll view's own: the part of it which shows the document */
 - (NSRect)frame {
     return [_superview isKindOfClass:[NSScrollView class]] ? [(NSScrollView *)_superview _clipFrame] : [super frame];
@@ -85,7 +88,7 @@ void _CRScrollViewViewportChanged(NSView *view) {
     if (self.isFlipped && !document.isFlipped) visible.origin.y = document.frame.size.height - NSMaxY(visible);
     return NSMakeRect(visible.origin.x, visible.origin.y, size.width, size.height);
 }
-/* (kept to the document, as -scrollToPoint: is here) */
+/* (kept to the document, as in AppKit) */
 - (void)setBoundsOrigin:(NSPoint)newOrigin { [self scrollToPoint:newOrigin]; }
 - (NSRect)documentVisibleRect {
     NSRect visible;
@@ -94,6 +97,7 @@ void _CRScrollViewViewportChanged(NSView *view) {
     }
     return self.bounds;
 }
+/* (AppKit goes beyond the document too, until the next change of a size; the scrolled areas of the toolkits do not) */
 - (void)scrollToPoint:(NSPoint)newOrigin {
     if (![_superview isKindOfClass:[NSScrollView class]]) return;
     NSScrollView *scroll = (NSScrollView *)_superview;
@@ -102,6 +106,15 @@ void _CRScrollViewViewportChanged(NSView *view) {
        top of a document which is not (that needs no height: the document may not be laid out yet) */
     if (self.isFlipped && document && !document.isFlipped) [scroll _crScrollToOffset:newOrigin];
     else [document scrollPoint:newOrigin];
+}
+/* It has no widget and no subviews: the document is found through the scroll view, whose coordinates the point has */
+- (NSView *)hitTest:(NSPoint)point {
+    if (![_superview isKindOfClass:[NSScrollView class]] || [(NSScrollView *)_superview contentView] != self) {
+        return [super hitTest:point];
+    }
+    if (self.isHidden || !NSPointInRect(point, self.frame)) return nil;
+    NSView *document = [(NSScrollView *)_superview documentView];
+    return [document hitTest:[self convertPoint:point fromView:_superview]] ?: self;
 }
 @end
 
@@ -526,8 +539,12 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
 - (void)_crScrollPoint:(NSPoint)point inView:(NSView *)view {
     if (!_peer || !_documentView) return;
     NSPoint offset = [view convertPoint:point toView:_documentView];
-    /* the point goes to the top left of what shows of a flipped document, to the bottom left of another */
-    if (!_documentView.isFlipped) offset.y = _documentView.frame.size.height - offset.y - [self _clipFrame].size.height;
+    /* as in AppKit the point goes to the origin of the clip view's bounds: the top left of what shows when the clip view
+       is flipped (as with a flipped document), else the bottom left */
+    if (!_documentView.isFlipped) {
+        offset.y = _documentView.frame.size.height - offset.y;
+        if (!_clipView.isFlipped) offset.y -= [self _clipFrame].size.height;
+    }
     [self _crScrollToOffset:offset];
 }
 

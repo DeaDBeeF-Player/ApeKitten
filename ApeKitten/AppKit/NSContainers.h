@@ -16,7 +16,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign) BOOL copiesOnScroll;
 @property (nonatomic, readonly) NSRect documentVisibleRect;
-/* The origin of the bounds of a scroll view's clip view is how far the document is scrolled. Both methods scroll. */
+/* The origin of the bounds of a scroll view's clip view is how far the document is scrolled. Both methods scroll, not
+   beyond the document (in AppKit -scrollToPoint: does). */
 - (void)scrollToPoint:(NSPoint)newOrigin;
 - (void)setBoundsOrigin:(NSPoint)newOrigin;
 @end

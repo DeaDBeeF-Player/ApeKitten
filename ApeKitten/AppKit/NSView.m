@@ -799,6 +799,8 @@ NSArray<NSView *> *_CRTrackingViews(void) {
     if (target.origin.y < shown.origin.y + header) origin.y = target.origin.y - header;
     else if (NSMaxY(target) > NSMaxY(shown)) origin.y = fmin(target.origin.y, NSMaxY(target) - shown.size.height);
     if (origin.x == shown.origin.x && origin.y == shown.origin.y) return NO;
+    /* (the point which is scrolled to is at the top of what shows in a flipped clip view) */
+    if (scroll.contentView.isFlipped && !document.isFlipped) origin.y += shown.size.height;
     [document scrollPoint:origin];
     NSRect now = scroll.documentVisibleRect;
     return now.origin.x != shown.origin.x || now.origin.y != shown.origin.y;
