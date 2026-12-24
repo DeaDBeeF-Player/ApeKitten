@@ -144,6 +144,9 @@ typedef enum {
 /* Allocates the subviews now, from the size the view has: for a view which adds subviews between two layout passes of
    the toolkit (the rows of a table), so that they do not wait for a pass which the toolkit may not make */
 - (void)_layoutNow;
+/* Gives the views below this one their frames now, for -layoutSubtreeIfNeeded; their widgets follow with the next
+   layout of the toolkit */
+- (void)_layoutFramesBelow;
 /* For a view which places its subviews itself: the size it asks for (the default: none) */
 - (void)_measureOwnLayoutVertical:(BOOL)vertical minimum:(int *)minimum natural:(int *)natural;
 /* If the view is the document of a scroll view: what says its size changed, constraints or the mask */

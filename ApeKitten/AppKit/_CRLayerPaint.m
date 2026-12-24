@@ -346,6 +346,7 @@ static void _cr_paint_view_layers(NSView *view, CALayer *root, CGContextRef cg, 
         root.frame = CGRectMake(0, 0, w, h);
         root.bounds = CGRectMake(0, 0, w, h);
     }
+    view.needsLayout = NO;
     [view layout]; /* views set up their layers (colours, frames) here */
     id<CALayerDelegate> del = root.delegate;
     if ([del respondsToSelector:@selector(layoutSublayersOfLayer:)]) {

@@ -102,6 +102,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
         _compressionResistanceV = NSLayoutPriorityDefaultHigh;
         _translatesAutoresizingMaskIntoConstraints = YES;
         _autoresizesSubviews = YES;
+        _needsLayout = YES;
         _postsFrameChangedNotifications = YES;
         _postsBoundsChangedNotifications = YES;
         if (_cr_overrides_update_tracking_areas(self)) _cr_tracking_view_add(self);
@@ -969,6 +970,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 
 - (NSRect)frame { return _frame; }
 - (void)_postFrameChangeFrom:(NSRect)old {
+    if (!NSEqualSizes(old.size, _frame.size)) _needsLayout = YES;
     if (_framePostsHeld == 0 && _postsFrameChangedNotifications && !NSEqualRects(old, _frame)) {
         [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:self];
     }
@@ -1091,7 +1093,35 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 }
 
 - (void)layout {}
-- (void)layoutSubtreeIfNeeded { [self layout]; }
+
+/* Calls -layout of the views which need it, the outer ones first, also of hidden ones. As in AppKit a view which says in its
+   own -layout that it needs one gets no second. YES: one of them has a -layout of its own, which may have changed others. */
+static BOOL _cr_lay_out_what_needs(NSView *view) {
+    BOOL called = NO;
+    if (view.needsLayout) {
+        view.needsLayout = NO;
+        if (class_getMethodImplementation(object_getClass(view), @selector(layout)) !=
+            class_getMethodImplementation([NSView class], @selector(layout))) {
+            [view layout];
+            view.needsLayout = NO;
+            called = YES;
+        }
+    }
+    for (NSView *sub in [view _viewsBelow]) {
+        if (_cr_lay_out_what_needs(sub)) called = YES;
+    }
+    return called;
+}
+
+/* As in AppKit (measured): afterwards the views below have the frames which their constraints, masks and containers give
+   them in the size this view has, and -layout was called for this view and those below which need it: new ones, those
+   with another size, and those which the program marked. What a -layout changed is laid out too. */
+- (void)layoutSubtreeIfNeeded {
+    for (int pass = 0; pass < 10; pass++) {
+        [self _layoutFramesBelow];
+        if (!_cr_lay_out_what_needs(self)) return;
+    }
+}
 
 /* --- Display --- */
 

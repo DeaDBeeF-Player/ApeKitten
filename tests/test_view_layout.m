@@ -1834,6 +1834,131 @@ static void test_split_view_position_reaches_the_views_in_the_panes(void) {
     ASSERT_DOUBLE_EQ(panes, 500, 1.0);
 }
 
+/* Writes each -layout, with the size which the view has then */
+@interface CRLayoutLogView : NSView {
+@public
+    NSMutableString *log;
+    NSString *name;
+    void (^atLayout)(void);
+}
+@end
+
+@implementation CRLayoutLogView
+- (void)layout {
+    [super layout];
+    [log appendFormat:@"%@(%gx%g) ", name, self.frame.size.width, self.frame.size.height];
+    if (atLayout) atLayout();
+}
+@end
+
+static CRLayoutLogView *layout_log_view(NSString *name, NSMutableString *log, CGFloat w, CGFloat h) {
+    CRLayoutLogView *view = [[CRLayoutLogView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+    view->name = name;
+    view->log = log;
+    return view;
+}
+
+static BOOL laid_out(NSView *view, NSMutableString *log, NSString *expected) {
+    [log setString:@""];
+    [view layoutSubtreeIfNeeded];
+    BOOL same = [log isEqualToString:expected];
+    if (!same) fprintf(stderr, "  laid out: %s\n", log.UTF8String);
+    return same;
+}
+
+/* Which views -layoutSubtreeIfNeeded calls -layout for, in which order (measured on macOS, for views without a window) */
+static void test_layout_subtree_calls_layout_where_it_is_needed(void) {
+    NSMutableString *log = [NSMutableString string];
+    CRLayoutLogView *o = layout_log_view(@"o", log, 200, 100), *a = layout_log_view(@"a", log, 100, 50);
+    CRLayoutLogView *b = layout_log_view(@"b", log, 50, 25), *h = layout_log_view(@"h", log, 10, 10);
+    a.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    h.hidden = YES;
+    [o addSubview:a];
+    [a addSubview:b];
+    [o addSubview:h];
+    ASSERT_TRUE(laid_out(o, log, @"o(200x100) a(100x50) b(50x25) h(10x10) "));
+    ASSERT_TRUE(laid_out(o, log, @""));
+    b.needsLayout = YES;
+    ASSERT_TRUE(laid_out(o, log, @"b(50x25) "));
+    o.needsLayout = YES;
+    ASSERT_TRUE(laid_out(b, log, @"")); /* (only the views below) */
+    ASSERT_TRUE(laid_out(o, log, @"o(200x100) "));
+    [o setFrameSize:NSMakeSize(220, 120)];
+    ASSERT_TRUE(laid_out(o, log, @"o(220x120) a(120x70) "));
+    [b setFrameOrigin:NSMakePoint(3, 3)];
+    ASSERT_TRUE(laid_out(o, log, @""));
+
+    __weak CRLayoutLogView *outer = o, *self_ = b;
+    __block int times = 0;
+    b->atLayout = ^{
+        if (times++ == 0) outer.needsLayout = YES;
+        self_.needsLayout = YES;
+    };
+    b.needsLayout = YES;
+    ASSERT_TRUE(laid_out(o, log, @"b(50x25) o(220x120) "));
+    b->atLayout = nil;
+}
+
+/* The frames are those of the constraints when -layoutSubtreeIfNeeded returns, without a turn of the main loop: before the
+   window is shown and later, through nested views, a stack and the panes of a split view */
+static void test_layout_subtree_gives_the_frames_at_once(void) {
+    NSWindow *window = resizable_window(300, 200);
+    NSView *box = plain(200, 100), *c = plain(0, 0), *e = plain(0, 0);
+    [window.contentView addSubview:box];
+    [box addSubview:c];
+    [c addSubview:e];
+    c.translatesAutoresizingMaskIntoConstraints = e.translatesAutoresizingMaskIntoConstraints = NO;
+    NSLayoutConstraint *cw = [c.widthAnchor constraintEqualToConstant:80], *ew = [e.widthAnchor constraintEqualToConstant:30];
+    [NSLayoutConstraint activateConstraints:@[
+        cw, [c.heightAnchor constraintEqualToConstant:40], [c.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:7],
+        [c.topAnchor constraintEqualToAnchor:box.topAnchor],
+        ew, [e.heightAnchor constraintEqualToConstant:20], [e.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:4],
+        [e.topAnchor constraintEqualToAnchor:c.topAnchor],
+    ]];
+    [box layoutSubtreeIfNeeded];
+    ASSERT_FRAME(c, 7, 60, 80, 40);
+    ASSERT_FRAME(e, 4, 20, 30, 20);
+
+    [window orderFront:nil];
+    pump();
+    ASSERT_FRAME(e, 4, 20, 30, 20);
+    ew.constant = 35;
+    cw.constant = 90;
+    [box layoutSubtreeIfNeeded];
+    ASSERT_FRAME(c, 7, 60, 90, 40);
+    ASSERT_FRAME(e, 4, 20, 35, 20);
+    ASSERT_DOUBLE_EQ([e convertPoint:NSZeroPoint toView:box].x, 11, 0.5);
+    pump(); /* the widgets follow */
+    ASSERT_FRAME(c, 7, 60, 90, 40);
+    ASSERT_FRAME(e, 4, 20, 35, 20);
+    ASSERT_DOUBLE_EQ(e.bounds.size.width, 35, 0.5);
+
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 201, 60)];
+    split.vertical = YES;
+    split.dividerStyle = NSSplitViewDividerStyleThin;
+    [split addArrangedSubview:plain(100, 60)];
+    [split addArrangedSubview:plain(100, 60)];
+    NSView *inner = plain(0, 0), *right = split.arrangedSubviews[1];
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [right addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+        [inner.leadingAnchor constraintEqualToAnchor:right.leadingAnchor constant:5],
+        [inner.trailingAnchor constraintEqualToAnchor:right.trailingAnchor constant:-5],
+        [inner.topAnchor constraintEqualToAnchor:right.topAnchor],
+        [inner.bottomAnchor constraintEqualToAnchor:right.bottomAnchor],
+    ]];
+    [window.contentView addSubview:split];
+    [window.contentView layoutSubtreeIfNeeded];
+    ASSERT_FRAME(inner, 5, 0, 90, 60);
+    [split setPosition:60 ofDividerAtIndex:0];
+    [window.contentView layoutSubtreeIfNeeded];
+    ASSERT_FRAME(inner, 5, 0, 130, 60);
+    pump();
+    ASSERT_FRAME(inner, 5, 0, 130, 60);
+    ASSERT_DOUBLE_EQ(inner.bounds.size.width, 130, 1.0);
+    [window close];
+}
+
 /* The pane which came for the one which held its size holds its own */
 static void test_split_view_new_pane_holds_its_size(void) {
     NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
@@ -3257,6 +3382,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_collapsed_pane_shows_elsewhere);
 #endif
     RUN_TEST(test_split_view_position_reaches_the_views_in_the_panes);
+    RUN_TEST(test_layout_subtree_calls_layout_where_it_is_needed);
+    RUN_TEST(test_layout_subtree_gives_the_frames_at_once);
     RUN_TEST(test_split_view_hidden_view_of_an_item_keeps_its_room);
     RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_set_frame_goes_through_size_and_origin);

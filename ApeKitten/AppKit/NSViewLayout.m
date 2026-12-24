@@ -806,11 +806,15 @@ static void _cr_give_frame(NSView *view, NSRect frame) {
     g_askedInSetFrame = askedBefore;
 }
 
+/* The views get their frames now (-_layoutFramesBelow), their widgets with the next layout of the toolkit */
+static BOOL g_framesOnly;
+
 /* Places the view's widget (from the top left of the superview's), as large as the frame which the view has now */
 static void _cr_place_peer(NSView *view, CGFloat x, CGFloat y) {
     CRViewPeer peer = [view _peer];
     if (!peer) return;
     NSSize size = view->_frame.size;
+    if (g_framesOnly) return; /* (_cr_give_frame has noted that the frame is ahead) */
     view->_sizeAheadOfPeer = NO;
     view->_originAheadOfPeer = NO;
     _crb_view_place(peer, (int)x, (int)y, MAX((int)size.width, 1), MAX((int)size.height, 1));
@@ -1376,8 +1380,36 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
     /* (a view which was not allocated yet has the toolkit's default size, or none) */
     if (w <= 1 || h <= 1) return;
     inside = YES;
+    BOOL framesOnly = g_framesOnly; /* (a table which follows the frame of its scroll view places its rows) */
+    g_framesOnly = NO;
     _CRViewLayoutAllocate(self, peer, w, h);
+    g_framesOnly = framesOnly;
     inside = NO;
+}
+
+/* solved: the layout of a view above has solved this one too. A table lays its rows out itself, when it has its size. */
+static void _cr_frames_below(NSView *view, BOOL solved) {
+    CRViewPeer peer = [view _peer];
+    NSSize size = view.bounds.size;
+    if (!peer || size.width < 1.0 || size.height < 1.0 || [view isKindOfClass:[NSTableView class]]) return;
+    BOOL plain = _crb_view_hosts_subviews(peer) && !_crb_view_has_custom_layout(peer);
+    if (plain && solved) {
+        _cr_al_allocate_solved_children(view);
+    } else if (plain) {
+        _cr_al_allocate_tree(view, (int)size.width, (int)size.height);
+    } else if ([view isKindOfClass:[NSSplitView class]]) {
+        [view _layoutSubviewsWidth:(int)size.width height:(int)size.height];
+    }
+    for (NSView *sub in [view _viewsBelow]) _cr_frames_below(sub, plain && sub->_hasSolvedLayout);
+}
+
+/* The views below this one get the frames which the next layout of the toolkit would give them, in the size which this
+   view has now */
+- (void)_layoutFramesBelow {
+    if (g_framesOnly) return;
+    g_framesOnly = YES;
+    _cr_frames_below(self, NO);
+    g_framesOnly = NO;
 }
 
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
@@ -1403,7 +1435,9 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
     /* The allocated frame; the design frame (the autoresizing basis) is left alone */
     _frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
     CRViewPeer peer = [self _peer];
-    if (peer) {
+    if (g_framesOnly) {
+        _sizeAheadOfPeer = _originAheadOfPeer = YES;
+    } else if (peer) {
         /* (before the views in this one are placed: what they convert goes by the widget, the y of the frame may still
            be counted from the top) */
         _sizeAheadOfPeer = NO;
