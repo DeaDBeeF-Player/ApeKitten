@@ -761,7 +761,27 @@ static void post_mouse(DividerRig r, UINT message, WPARAM wparam, double x, doub
 }
 #define pointer_settle() ((void)0)
 #else
-#define pointer_settle() pump()
+static gboolean count_frame(GtkWidget *widget, GdkFrameClock *clock, gpointer frames) {
+    (void)widget;
+    (void)clock;
+    ++*(int *)frames;
+    return G_SOURCE_CONTINUE;
+}
+
+/* Runs the main loop until the split view has drawn a frame (at most two seconds): what an event of the pointer changed
+   is laid out in the first frame after it, and that one is over when the second begins */
+static void pump_a_frame(GtkWidget *split) {
+    int frames = 0;
+    gint64 end = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+    guint tick = gtk_widget_add_tick_callback(split, count_frame, &frames, NULL);
+    while (frames < 2 && g_get_monotonic_time() < end) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+    gtk_widget_remove_tick_callback(split, tick);
+    while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+}
+#define pointer_settle() pump_a_frame([r.split _gtkWidget])
 #endif
 
 /* The pointer, over (x, y) of the split view (its coordinates, y from the top): the button goes down, moves, goes up */

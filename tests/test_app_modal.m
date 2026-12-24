@@ -231,6 +231,74 @@ static void press_first_button_of_alert(void) {
 #endif
 }
 
+/* Whether the alert is on the screen, where a key press can reach it */
+static BOOL alert_is_shown(void) {
+    void *alert = open_alert();
+#ifdef _WIN32
+    return alert && IsWindowVisible(alert);
+#else
+    if (!alert || !gtk_widget_get_mapped(alert)) return NO;
+#if CR_GTK == 4
+    return gdk_surface_get_mapped(gtk_native_get_surface(GTK_NATIVE(alert)));
+#else
+    return YES;
+#endif
+#endif
+}
+
+/* Something is done to an alert once it is on the screen. `answers`: it is expected to go away then, which is waited
+   for; else it is expected to stay, and is looked at after a moment. One which has stayed gets its first button
+   pressed, so that every alert ends. */
+@interface CRAlertProbe : NSObject {
+@public
+    void (^act)(void);
+    BOOL answers;
+    BOOL stayed; /* it was still there afterwards */
+    BOOL over;
+    NSDate *shown, *acted;
+}
+@end
+
+@implementation CRAlertProbe
+- (void)step {
+    if (!acted) {
+        if (!shown && alert_is_shown()) shown = [NSDate date];
+        if (shown && -shown.timeIntervalSinceNow > 0.1) { /* (the toolkit has settled the focus) */
+            act();
+            acted = [NSDate date];
+        }
+    } else if (!open_alert()) {
+        over = YES;
+    } else if (-acted.timeIntervalSinceNow > (answers ? 5.0 : 0.3)) {
+        stayed = YES;
+        over = YES;
+        press_first_button_of_alert();
+    }
+    if (!over) after(0.01, ^{ [self step]; });
+}
+@end
+
+static BOOL pump_until(BOOL (^done)(void));
+
+/* Shows the alert, as a sheet of the parent or on its own, does `act` to it and returns its answer */
+static NSModalResponse answer_of_alert(NSAlert *alert, NSWindow *sheetParent, BOOL answers, BOOL *stayed, void (^act)(void)) {
+    CRAlertProbe *probe = [[CRAlertProbe alloc] init];
+    probe->act = [act copy];
+    probe->answers = answers;
+    __block NSModalResponse code = 0;
+    after(0.01, ^{ [probe step]; });
+    if (sheetParent) {
+        [alert beginSheetModalForWindow:sheetParent completionHandler:^(NSModalResponse response) { code = response; }];
+        pump_until(^BOOL { return code != 0 && probe->over; });
+    } else {
+        code = [alert runModal];
+        pump_until(^BOOL { return probe->over; });
+    }
+    pump();
+    *stayed = probe->stayed;
+    return code;
+}
+
 /* As measured on macOS: only a button "Cancel" answers Escape, the one button of an alert does not */
 static void test_escape_in_an_alert(void) {
     if (!can_press_keys()) return;
@@ -243,20 +311,10 @@ static void test_escape_in_an_alert(void) {
             NSAlert *alert = [[NSAlert alloc] init];
             alert.messageText = @"Escape";
             for (NSString *title in sets[i]) [alert addButtonWithTitle:title];
-            __block BOOL stayed = NO;
-            __block NSModalResponse code = 0;
-            after(0.3, ^{ press_escape_in_alert(); });
-            after(0.9, ^{
-                stayed = open_alert() != NULL;
-                press_first_button_of_alert();
+            BOOL stayed = NO;
+            NSModalResponse code = answer_of_alert(alert, sheet ? parent : nil, answers[i] != 0, &stayed, ^{
+                press_escape_in_alert();
             });
-            if (sheet) {
-                [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) { code = response; }];
-                for (int turn = 0; turn < 40 && (!code || turn < 20); turn++) pump();
-            } else {
-                code = [alert runModal];
-                for (int turn = 0; turn < 20; turn++) pump(); /* the second timer */
-            }
             ASSERT_EQ(stayed, answers[i] == 0);
             ASSERT_EQ(code, answers[i] ? answers[i] : NSAlertFirstButtonReturn);
         }
@@ -378,23 +436,12 @@ static void test_closing_an_alert_is_escape(void) {
             NSAlert *alert = [[NSAlert alloc] init];
             alert.messageText = @"Close";
             for (NSString *title in sets[i]) [alert addButtonWithTitle:title];
-            __block BOOL stayed = NO, closable = YES;
-            __block NSModalResponse code = 0;
-            after(0.3, ^{
+            BOOL stayed = NO;
+            __block BOOL closable = YES;
+            NSModalResponse code = answer_of_alert(alert, sheet ? parent : nil, answers[i] != 0, &stayed, ^{
                 closable = alert_has_close_button();
                 close_alert_from_outside();
             });
-            after(0.9, ^{
-                stayed = open_alert() != NULL;
-                press_first_button_of_alert();
-            });
-            if (sheet) {
-                [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) { code = response; }];
-                for (int turn = 0; turn < 40 && (!code || turn < 20); turn++) pump();
-            } else {
-                code = [alert runModal];
-                for (int turn = 0; turn < 20; turn++) pump(); /* the second timer */
-            }
             ASSERT_EQ(code, answers[i] ? answers[i] : NSAlertFirstButtonReturn);
             ASSERT_EQ(stayed, answers[i] == 0);
             ASSERT_TRUE(!closable);
@@ -440,20 +487,10 @@ static void test_alert_buttons_and_their_escape(void) {
             [alert addButtonWithTitle:@"Yes"];
             NSButton *second = [alert addButtonWithTitle:given ? @"No" : @"Cancel"];
             second.keyEquivalent = given ? @"\033" : @"";
-            __block BOOL stayed = NO;
-            __block NSModalResponse code = 0;
-            after(0.3, ^{ press_escape_in_alert(); });
-            after(0.9, ^{
-                stayed = open_alert() != NULL;
-                press_first_button_of_alert();
+            BOOL stayed = NO;
+            NSModalResponse code = answer_of_alert(alert, sheet ? parent : nil, given, &stayed, ^{
+                press_escape_in_alert();
             });
-            if (sheet) {
-                [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) { code = response; }];
-                for (int turn = 0; turn < 40 && (!code || turn < 20); turn++) pump();
-            } else {
-                code = [alert runModal];
-                for (int turn = 0; turn < 20; turn++) pump(); /* the second timer */
-            }
             ASSERT_EQ(code, given ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn);
             ASSERT_EQ(stayed, !given);
         }

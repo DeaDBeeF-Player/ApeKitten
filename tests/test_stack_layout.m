@@ -209,10 +209,17 @@ static void test_hugging_of_a_stack(void) {
     const NSLayoutPriority values[] = { 1, 100, 250, 251, 400, 501, 750, 1000 };
     const NSLayoutPriority views[] = { 249, 252, 500, 751 };
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
+        /* a window with the eight stacks of a value, side by side and over each other (not as the content of the window:
+           more than 500 would make the window smaller on macOS) */
+        NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
+        CRStackSized *pairs[4][2][2];
         for (size_t k = 0; k < sizeof(views) / sizeof(views[0]); k++) {
             for (int other = 0; other < 2; other++) { /* 1: the content hugging */
                 CRStackSized *a = sized(40, views[k]), *b = sized(50, views[k]);
+                pairs[k][other][0] = a;
+                pairs[k][other][1] = b;
                 NSStackView *stack = stack_of(@[ a, b ], NO, 300, 100);
+                stack.frame = NSMakeRect(300 * other, 100 * (CGFloat)k, 300, 100);
                 if (other) {
                     [stack setContentHuggingPriority:values[i] forOrientation:across];
                     [stack setContentHuggingPriority:values[i] forOrientation:down];
@@ -220,13 +227,17 @@ static void test_hugging_of_a_stack(void) {
                     [stack setHuggingPriority:values[i] forOrientation:across];
                     [stack setHuggingPriority:values[i] forOrientation:down];
                 }
-                /* (not as the content of the window: more than 500 would make the window smaller on macOS) */
-                NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
                 [content addSubview:stack];
-                NSWindow *window = show_window(content, 300, 100);
+            }
+        }
+        NSWindow *window = show_window(content, 600, 400);
+        NSRect frames[4][2][2];
+        for (int n = 0; n < 16; n++) frames[n / 4][n / 2 % 2][n % 2] = pairs[n / 4][n / 2 % 2][n % 2].frame;
+        [window close];
+        for (size_t k = 0; k < sizeof(views) / sizeof(views[0]); k++) {
+            for (int other = 0; other < 2; other++) {
                 BOOL stretched = (other ? 250 : values[i]) > views[k];
-                NSRect first = a.frame, second = b.frame;
-                [window close];
+                NSRect first = frames[k][other][0], second = frames[k][other][1];
                 ASSERT_DOUBLE_EQ(first.size.width, stretched ? 242 : 40, 1.0);
                 ASSERT_DOUBLE_EQ(second.size.width, 50, 1.0);
                 ASSERT_DOUBLE_EQ(first.size.height, stretched ? 100 : 20, 1.0);

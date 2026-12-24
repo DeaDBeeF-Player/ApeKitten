@@ -621,9 +621,10 @@ static void test_long_cell_text_is_cut_with_an_ellipsis(void) {
     NSRect next = [tv frameOfCellAtColumn:1 row:0];
     for (int selected = 0; selected < 2; selected++) {
     if (selected) { /* a selected row has the white text on the accent colour: ink is what is not the colour of the row */
+        render_make_key(f.window); /* (in a window which is not key the row is grey) */
         [f.window makeFirstResponder:tv];
         [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
-        WAIT_FOR(chroma(selected_row_pixel(tv)) > 60); /* (the row is painted in the accent colour) */
+        ASSERT_TRUE(WAIT_FOR(chroma(selected_row_pixel(tv)) > 60)); /* (the row is painted in the accent colour) */
     }
     CRRender r = render_view(tv);
     unsigned background = render_pixel(r, (int)NSMaxX(next) - 4, (int)NSMidY(cell));

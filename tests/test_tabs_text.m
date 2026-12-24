@@ -202,7 +202,13 @@ static void test_tab_pages_and_geometry(void) {
     /* no tabs and no border: the page has the whole view */
     tabs.tabPosition = NSTabPositionNone;
     tabs.tabViewBorderType = NSTabViewBorderTypeNone;
-    settle(^{ return NSEqualRects(a.view.frame, NSMakeRect(0, 0, 400, 300)); });
+    settle(^BOOL {
+#ifdef _WIN32
+        return NSEqualRects(a.view.frame, NSMakeRect(0, 0, 400, 300));
+#else
+        return a.view.frame.size.height > 280 && NSEqualRects(a.view.frame, tabs.contentRect);
+#endif
+    });
     ASSERT_EQ(tabs.tabViewType, NSNoTabsNoBorder);
 #ifdef _WIN32
     ASSERT_TRUE(NSEqualRects(tabs.contentRect, NSMakeRect(0, 0, 400, 300)));

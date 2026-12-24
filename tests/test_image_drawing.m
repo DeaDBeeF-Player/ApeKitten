@@ -18,13 +18,20 @@
 #include <pthread.h>
 #include <stdint.h>
 
-/* The ARGB32 pixel (premultiplied, native endian) of the image at (x, y) counted from the top; 0 outside */
-static uint32_t image_pixel(NSImage *image, int x, int y) {
+/* The bitmap of the image as it is now (it lives as long as the image and the autorelease pool). A loop over the pixels
+   asks for it once, before the first one: each call asks the display for the scale of the screen, which takes longer
+   than the rest of the loop. */
+static cairo_surface_t *image_bitmap(NSImage *image) {
     cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (surf) cairo_surface_flush(surf);
+    return surf;
+}
+
+/* The ARGB32 pixel (premultiplied, native endian) of the bitmap at (x, y) counted from the top; 0 outside */
+static uint32_t bitmap_pixel(cairo_surface_t *surf, int x, int y) {
     if (!surf) {
         return 0;
     }
-    cairo_surface_flush(surf);
     int w = cairo_image_surface_get_width(surf);
     int h = cairo_image_surface_get_height(surf);
     if (x < 0 || y < 0 || x >= w || y >= h) {
@@ -34,12 +41,17 @@ static uint32_t image_pixel(NSImage *image, int x, int y) {
     return ((const uint32_t *)row)[x];
 }
 
+/* The same for one pixel of an image */
+static uint32_t image_pixel(NSImage *image, int x, int y) {
+    return bitmap_pixel(image_bitmap(image), x, y);
+}
+
 static int image_pixel_width(NSImage *image) {
-    return cairo_image_surface_get_width((cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil]);
+    return cairo_image_surface_get_width(image_bitmap(image));
 }
 
 static int image_pixel_height(NSImage *image) {
-    return cairo_image_surface_get_height((cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil]);
+    return cairo_image_surface_get_height(image_bitmap(image));
 }
 
 #define RED 0xFFFF0000u
@@ -47,9 +59,11 @@ static int image_pixel_height(NSImage *image) {
 /* Counts the pixels which are not `color` */
 static int count_other_pixels(NSImage *image, uint32_t color) {
     int bad = 0;
-    for (int y = 0; y < image_pixel_height(image); y++) {
-        for (int x = 0; x < image_pixel_width(image); x++) {
-            if (image_pixel(image, x, y) != color) {
+    cairo_surface_t *bitmap = image_bitmap(image);
+    int width = cairo_image_surface_get_width(bitmap), height = cairo_image_surface_get_height(bitmap);
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            if (bitmap_pixel(bitmap, x, y) != color) {
                 bad++;
             }
         }
@@ -697,9 +711,10 @@ static int text_alpha(CGFloat alpha) {
             NSForegroundColorAttributeName: [NSColor redColor] }];
     });
     int highest = 0;
+    cairo_surface_t *bitmap = image_bitmap(image);
     for (int y = 0; y < 40; y++) {
         for (int x = 0; x < 40; x++) {
-            int a = (int)(image_pixel(image, x, y) >> 24);
+            int a = (int)(bitmap_pixel(bitmap, x, y) >> 24);
             if (a > highest) highest = a;
         }
     }
@@ -766,9 +781,10 @@ static void test_text_and_images_through_a_mask(void) {
             }
         });
         int inside = 0, outside = 0;
+        cairo_surface_t *bitmap = image_bitmap(image);
         for (int y = 0; y < 40; y++) {
             for (int x = 0; x < 40; x++) {
-                if (!image_pixel(image, x, y)) continue;
+                if (!bitmap_pixel(bitmap, x, y)) continue;
                 if (x < 20) inside++;
                 else outside++;
             }
@@ -852,9 +868,10 @@ static void test_text_and_images_turn_with_the_transform(void) {
                     return YES;
                 }];
                 int left = 60, right = -1, top = 60, bottom = -1;
+                cairo_surface_t *bitmap = image_bitmap(image);
                 for (int y = 0; y < 60; y++) {
                     for (int x = 0; x < 60; x++) {
-                        if ((image_pixel(image, x, y) >> 24) < 100) continue;
+                        if ((bitmap_pixel(bitmap, x, y) >> 24) < 100) continue;
                         if (x < left) left = x;
                         if (x > right) right = x;
                         if (y < top) top = y;
@@ -867,7 +884,7 @@ static void test_text_and_images_turn_with_the_transform(void) {
                 double toRight = 0, toBottom = 0;
                 for (int y = top; y <= bottom; y++) {
                     for (int x = left; x <= right; x++) {
-                        double alpha = image_pixel(image, x, y) >> 24;
+                        double alpha = bitmap_pixel(bitmap, x, y) >> 24;
                         toRight += alpha * (x - middleX);
                         toBottom += alpha * (y - middleY);
                     }
@@ -939,15 +956,16 @@ typedef struct {
 } QuarteredBox;
 
 static int shows_quarters(NSImage *image, QuarteredBox box, const char *what) {
+    cairo_surface_t *bitmap = image_bitmap(image);
     for (int y = 0; y < 24; y++) {
         for (int x = 0; x < 24; x++) {
             uint32_t want = GREY;
             if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) {
                 want = y < box.middleY ? (x < box.middleX ? RED : GREEN) : (x < box.middleX ? BLUE : WHITE);
             }
-            if (!pixel_near(image_pixel(image, x, y), want, 1)) {
+            if (!pixel_near(bitmap_pixel(bitmap, x, y), want, 1)) {
                 fprintf(stderr, "  %s: pixel %d, %d is %08x, expected %08x\n", what, x, y,
-                        (unsigned)image_pixel(image, x, y), (unsigned)want);
+                        (unsigned)bitmap_pixel(bitmap, x, y), (unsigned)want);
                 return 0;
             }
         }
@@ -994,9 +1012,10 @@ static void test_image_source_rectangles(void) {
                 (void)c;
                 [picture drawInRect:NSMakeRect(4, 2, 16, 16) fromRect:from operation:(NSUInteger)op fraction:1];
             });
+            cairo_surface_t *turnedBitmap = image_bitmap(turned), *plainBitmap = image_bitmap(plain);
             for (int y = 0; y < 24; y++) {
                 for (int x = 0; x < 24; x++) {
-                    ASSERT_EQ(image_pixel(turned, x, y), image_pixel(plain, x, 23 - y));
+                    ASSERT_EQ(bitmap_pixel(turnedBitmap, x, y), bitmap_pixel(plainBitmap, x, 23 - y));
                 }
             }
         }
@@ -1478,10 +1497,12 @@ static NSImage *string_image(NSFont *font) {
 
 static int same_pixels(NSImage *a, NSImage *b) {
     int drawn = 0;
-    for (int y = 0; y < image_pixel_height(a); y++) {
-        for (int x = 0; x < image_pixel_width(a); x++) {
-            if (image_pixel(a, x, y) != image_pixel(b, x, y)) return 0;
-            drawn |= image_pixel(a, x, y) != 0;
+    cairo_surface_t *first = image_bitmap(a), *second = image_bitmap(b);
+    int width = cairo_image_surface_get_width(first), height = cairo_image_surface_get_height(first);
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            if (bitmap_pixel(first, x, y) != bitmap_pixel(second, x, y)) return 0;
+            drawn |= bitmap_pixel(first, x, y) != 0;
         }
     }
     return drawn;
@@ -1688,10 +1709,11 @@ static void test_graphics_context_is_per_thread(void) {
 #define GREEN 0xFF00FF00u
 
 static int count_pixels_of(NSImage *image, uint32_t color, BOOL rightHalf) {
-    int count = 0, width = image_pixel_width(image);
-    for (int y = 0; y < image_pixel_height(image); y++) {
+    cairo_surface_t *bitmap = image_bitmap(image);
+    int count = 0, width = cairo_image_surface_get_width(bitmap), height = cairo_image_surface_get_height(bitmap);
+    for (int y = 0; y < height; y++) {
         for (int x = rightHalf ? width / 2 : 0; x < (rightHalf ? width : width / 2); x++) {
-            count += image_pixel(image, x, y) == color;
+            count += bitmap_pixel(bitmap, x, y) == color;
         }
     }
     return count;

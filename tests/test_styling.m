@@ -132,14 +132,16 @@ static void test_text_field_height_follows_its_font(void) {
 
 /* GTK 3 fades the colours of a widget over ~200 ms after a change of its state (the focus, the checked and the
    insensitive state, the selected tab...). A reading of a colour right after such a change (a pixel test, and the
-   user's eye, AppKit changes at once) must see the end colour: the widget is drawn right after the change and a
-   second later, and the two must be the same. Returns the number of pixels which differ. */
+   user's eye, AppKit changes at once) must see the end colour: the widget is drawn right after the change and again
+   when a fade would be over, and the two must be the same. Returns the number of pixels which differ. The caller has
+   let the window settle; it is settled again when this returns, for the next change. */
+#define FADE_MS 500 /* more than twice as long as the longest one */
+
 static int pixels_changing_after(NSView *view, void (^change)(void)) {
-    pump(900); /* the settled look */
     change();
     pump(25);
     CRRender early = render_view(view);
-    pump(900);
+    pump(FADE_MS);
     CRRender late = render_view(view);
     int count = 0;
     if (early.width != late.width || early.height != late.height) count = -1;
@@ -180,6 +182,7 @@ static void test_state_changes_of_controls_show_their_final_colours_at_once(void
     NSWindow *window = show_window(stack, 260, 420);
     render_make_key(window);
     [window makeFirstResponder:other];
+    pump(FADE_MS);
 
     int unstable = 0;
 #define CHECK_FINAL(view, change) do { \

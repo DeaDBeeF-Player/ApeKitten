@@ -1250,11 +1250,14 @@ static void test_drag_and_drop_between_views(void) {
     _cr_gtk_test_real_move(top, px + 10, py + 10);
     pump_events_until(^BOOL { return left.began; });
     ASSERT_TRUE(left.began);
+    int enteredA = rightA.entered, updatedA = rightA.updated;
     _cr_gtk_test_real_move(top, 170, 40);
-    _cr_gtk_test_real_move(top, 172, 42);
-    int enteredA = rightA.entered;
-    pump_events_until(^BOOL { return rightA.entered == enteredA + 1 && rightA.updated >= 2; });
+    pump_events_until(^BOOL { return rightA.entered == enteredA + 1; });
     ASSERT_EQ(rightA.entered, enteredA + 1);
+    /* (a move of its own: GTK makes one event of two which come together) */
+    _cr_gtk_test_real_move(top, 172, 42);
+    pump_events_until(^BOOL { return rightA.updated > updatedA; });
+    ASSERT_TRUE(rightA.updated > updatedA);
     ASSERT_TRUE(_cr_gtk_test_real_escape(top));
     pump_events_until(^BOOL { return left.ended == endedBefore + 1; });
     ASSERT_EQ(left.ended, endedBefore + 1);
@@ -2761,13 +2764,14 @@ static gboolean reclick_driver(gpointer user_data) {
     } else if (d->stage == 2 && d->button == 3 && d->b.opened == 1 && menuB && _cr_gtk_test_mapped(menuB)) {
         d->stage = 3;
         _cr_gtk_test_popover_popdown(menuB);
-    } else if (d->stage == 2 && d->button == 1 && menuA && !_cr_gtk_test_mapped(menuA)) {
-        d->stage = 3; /* dismissed by the left click */
+    } else if (d->stage == 2 && d->button == 1 && (!menuA || !_cr_gtk_test_mapped(menuA))) {
+        d->stage = 3; /* dismissed by the left click (it is taken off the view when it has closed) */
     }
     return d->stage == 3 ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
 }
 
-static void run_menu_reclick(unsigned button, int *aOpened, int *bOpened, int *bLeft) {
+/* Returns whether the sequence came to its end */
+static BOOL run_menu_reclick(unsigned button, int *aOpened, int *bOpened, int *bLeft) {
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
@@ -2779,7 +2783,7 @@ static void run_menu_reclick(unsigned button, int *aOpened, int *bOpened, int *b
     [window makeKeyAndOrderFront:nil];
     pump_until_timeout(^BOOL { return widget_laid_out([a _gtkWidget]) && widget_laid_out([b _gtkWidget]); }, 15000);
     MenuReclickDriver d = { _cr_gtk_toplevel([a _gtkWidget]), [a _gtkWidget], [b _gtkWidget], 0, 0, 0, button, NO, a, b };
-    if (!_cr_gtk_test_real_pointer_available(d.top)) { *aOpened = -1; [window orderOut:nil]; return; }
+    if (!_cr_gtk_test_real_pointer_available(d.top)) { *aOpened = -1; [window orderOut:nil]; return NO; }
     guint timer = g_timeout_add(30, reclick_driver, &d);
     MenuReclickDriver *dp = &d;
     pump_until_timeout(^BOOL { return dp->stage == 3; }, 10000);
@@ -2789,22 +2793,25 @@ static void run_menu_reclick(unsigned button, int *aOpened, int *bOpened, int *b
     *bOpened = b.opened;
     *bLeft = b.leftDowns;
     [window orderOut:nil];
+    return d.stage == 3;
 }
 
 /* A right click on another view while a context menu is open closes the menu and opens the menu of that view, as in
  * AppKit; a click of the primary button only closes it */
 static void test_context_menu_right_click_elsewhere_reopens(void) {
     int a = 0, b = 0, left = 0;
-    run_menu_reclick(3, &a, &b, &left);
+    BOOL ended = run_menu_reclick(3, &a, &b, &left);
     if (a < 0) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    ASSERT_TRUE(ended);
     ASSERT_EQ(a, 1);
     ASSERT_EQ(b, 1);
 }
 
 static void test_context_menu_left_click_elsewhere_only_closes(void) {
     int a = 0, b = 0, left = 0;
-    run_menu_reclick(1, &a, &b, &left);
+    BOOL closed = run_menu_reclick(1, &a, &b, &left);
     if (a < 0) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    ASSERT_TRUE(closed);
     ASSERT_EQ(a, 1);
     ASSERT_EQ(b, 0);
     ASSERT_EQ(left, 0);

@@ -266,6 +266,7 @@ static void server_stop(void) {
 @property (nonatomic, strong) NSData *data;
 @property (nonatomic, strong) NSURLResponse *response;
 @property (nonatomic, strong) NSError *error;
+@property (nonatomic, strong) NSDate *ended; /* when the handler was called (of the requests of fetch_create_request) */
 @end
 
 @implementation TestFetch
@@ -290,6 +291,7 @@ static TestFetch *fetch_create_request(NSURLRequest *request) {
         fetch.data = data;
         fetch.response = response;
         fetch.error = error;
+        fetch.ended = [NSDate date];
         atomic_fetch_add(&fetch->calls, 1);
     }];
     return fetch;
@@ -513,20 +515,25 @@ static void test_url_request(void) {
 static void test_url_timeout(void) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address(@"/silent")]];
     ASSERT_TRUE(request.timeoutInterval == 60);
-    NSString *const paths[] = { @"/silent", @"/half" };
-    for (int i = 0; i < 2; i++) {
+    /* the three at the same time: they do nothing but wait */
+    NSString *const paths[] = { @"/silent", @"/half", @"/slow" };
+    TestFetch *fetches[3];
+    NSDate *start = [NSDate date];
+    for (int i = 0; i < 3; i++) {
         request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address(paths[i])]];
         request.timeoutInterval = 1.5;
-        NSDate *start = [NSDate date];
-        TestFetch *fetch = fetch_request(request);
-        NSTimeInterval seconds = -[start timeIntervalSinceNow];
-        ASSERT_FAILED(fetch, NSURLErrorTimedOut);
+        fetches[i] = fetch_create_request(request);
+        [fetches[i].task resume];
+    }
+    for (int i = 0; i < 2; i++) {
+        fetch_wait(fetches[i], 40000);
+        ASSERT_FAILED(fetches[i], NSURLErrorTimedOut);
+        NSTimeInterval seconds = [fetches[i].ended timeIntervalSinceDate:start];
         ASSERT_TRUE(seconds > 1.4);
         ASSERT_TRUE(seconds < 6); /* (the server is silent for 10 seconds) */
     }
-    request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address(@"/slow")]];
-    request.timeoutInterval = 1.5;
-    ASSERT_HTTP(fetch_request(request), 200, "0123456789");
+    fetch_wait(fetches[2], 40000);
+    ASSERT_HTTP(fetches[2], 200, "0123456789");
 }
 
 /* --- What a request says --- */

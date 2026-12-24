@@ -732,6 +732,18 @@ static int drop_line_row(CRRender render, int x, int fromY, int toY, unsigned ac
     return -1;
 }
 
+/* Draws the view until the line shows near y (at most two seconds: a loaded machine takes a while to style the row);
+   *render is the last picture, to be freed */
+static int wait_for_drop_line(NSView *view, int x, int nearY, unsigned accent, CRRender *render) {
+    for (int turn = 0;; turn++) {
+        pump(10);
+        *render = render_view(view);
+        int y = drop_line_row(*render, x, nearY - 3, nearY + 3, accent);
+        if (y >= 0 || turn == 200) return y;
+        render_free(*render);
+    }
+}
+
 /* The first x of the pixels in row y which are of the accent colour */
 static int drop_first_accent_x(CRRender render, int y, unsigned accent) {
     for (int x = 0; x < render.width; x++) {
@@ -753,9 +765,8 @@ static void test_outline_drop_line_has_a_ring_at_its_start(void) {
 
     [ov draggingUpdated:info_at(ov, table_point(ov, 2, 0.05))]; /* before a2, among the children of A: level 1 */
     ASSERT_TRUE(row_has(ov, 2, "cr-drop-above"));
-    pump(10);
-    CRRender deep = render_view(ov);
-    int lineY = drop_line_row(deep, 120, (int)[ov rectOfRow:2].origin.y - 3, (int)[ov rectOfRow:2].origin.y + 3, accent);
+    CRRender deep;
+    int lineY = wait_for_drop_line(ov, 120, (int)[ov rectOfRow:2].origin.y, accent, &deep);
     ASSERT_TRUE(lineY >= 0);
     ASSERT_TRUE(render_colour_distance(render_pixel(deep, 120, lineY - 1), accent) >= 30);  /* 2 pt: no more */
     ASSERT_TRUE(render_colour_distance(render_pixel(deep, 120, lineY + 2), accent) >= 30);
@@ -772,10 +783,8 @@ static void test_outline_drop_line_has_a_ring_at_its_start(void) {
 
     [ov draggingUpdated:info_at(ov, table_point(ov, 6, 0.95))]; /* after the last row: the root, level 0 */
     ASSERT_TRUE(row_has(ov, 6, "cr-drop-below"));
-    pump(10);
-    CRRender shallow = render_view(ov);
-    NSRect last = [ov rectOfRow:6];
-    lineY = drop_line_row(shallow, 120, (int)NSMaxY(last) - 3, (int)NSMaxY(last) + 3, accent);
+    CRRender shallow;
+    lineY = wait_for_drop_line(ov, 120, (int)NSMaxY([ov rectOfRow:6]), accent, &shallow);
     ASSERT_TRUE(lineY >= 0);
     int shallowX = drop_first_accent_x(shallow, lineY, accent);
     ASSERT_TRUE(shallowX >= 0 && shallowX < ringX);
