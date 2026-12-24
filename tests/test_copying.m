@@ -63,6 +63,8 @@ static void test_color_equality_of_color_spaces(void) {
     ASSERT_TRUE(colors_differ(NSColor.whiteColor, white));
     ASSERT_TRUE(colors_equal([NSColor.whiteColor colorUsingColorSpace:space], white));
     ASSERT_TRUE(colors_equal(NSColor.grayColor, [NSColor colorWithWhite:0.5 alpha:1]));
+    ASSERT_TRUE(colors_equal(NSColor.lightGrayColor, [NSColor colorWithWhite:2.0 / 3.0 alpha:1]));
+    ASSERT_TRUE(colors_equal(NSColor.darkGrayColor, [NSColor colorWithWhite:1.0 / 3.0 alpha:1]));
     ASSERT_TRUE(colors_differ(NSColor.grayColor, [NSColor colorWithRed:0.5 green:0.5 blue:0.5 alpha:1]));
     ASSERT_TRUE(colors_equal(NSColor.clearColor, [NSColor colorWithWhite:0 alpha:0]));
     ASSERT_TRUE(colors_differ(NSColor.clearColor, [NSColor colorWithRed:0 green:0 blue:0 alpha:0]));
@@ -83,6 +85,12 @@ static void test_color_equality_of_semantic_colors(void) {
     ASSERT_TRUE(colors_equal(NSColor.labelColor, NSColor.labelColor));
     ASSERT_TRUE(colors_equal(NSColor.systemRedColor, NSColor.systemRedColor));
     ASSERT_TRUE(colors_differ(NSColor.labelColor, NSColor.secondaryLabelColor));
+    /* these look alike, but are three colours */
+    ASSERT_TRUE(colors_equal(NSColor.textColor, NSColor.textColor));
+    ASSERT_TRUE(colors_equal(NSColor.controlTextColor, NSColor.controlTextColor));
+    ASSERT_TRUE(colors_differ(NSColor.labelColor, NSColor.textColor));
+    ASSERT_TRUE(colors_differ(NSColor.labelColor, NSColor.controlTextColor));
+    ASSERT_TRUE(colors_differ(NSColor.textColor, NSColor.controlTextColor));
     NSColor *now = [NSColor.systemRedColor colorUsingColorSpace:space];
     ASSERT_DOUBLE_EQ(now.greenComponent, NSColor.systemRedColor.greenComponent, 1e-9);
     ASSERT_TRUE(colors_differ(NSColor.systemRedColor, now));

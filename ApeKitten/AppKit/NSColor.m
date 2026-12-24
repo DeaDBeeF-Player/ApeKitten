@@ -168,8 +168,8 @@ void _CRColorsRefresh(void) {
 + (NSColor *)whiteColor { return [self colorWithWhite:1.0 alpha:1.0]; }
 + (NSColor *)clearColor { return [self colorWithWhite:0.0 alpha:0.0]; }
 + (NSColor *)grayColor { return [self colorWithWhite:0.5 alpha:1.0]; }
-+ (NSColor *)lightGrayColor { return [self colorWithWhite:0.67 alpha:1.0]; }
-+ (NSColor *)darkGrayColor { return [self colorWithWhite:0.33 alpha:1.0]; }
++ (NSColor *)lightGrayColor { return [self colorWithWhite:2.0 / 3.0 alpha:1.0]; }
++ (NSColor *)darkGrayColor { return [self colorWithWhite:1.0 / 3.0 alpha:1.0]; }
 + (NSColor *)redColor { return [self colorWithRed:1.0 green:0.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)greenColor { return [self colorWithRed:0.0 green:1.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)blueColor { return [self colorWithRed:0.0 green:0.0 blue:1.0 alpha:1.0]; }
@@ -182,7 +182,7 @@ void _CRColorsRefresh(void) {
 + (NSColor *)secondaryLabelColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.62)); }
 + (NSColor *)tertiaryLabelColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.45)); }
 + (NSColor *)quaternaryLabelColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.25)); }
-+ (NSColor *)textColor { return [self labelColor]; }
++ (NSColor *)textColor { CR_DYN(_cr_rgb(theme->viewForeground)); }
 + (NSColor *)textBackgroundColor { CR_DYN(_cr_rgb(theme->viewBackground)); }
 + (NSColor *)controlBackgroundColor { CR_DYN(_cr_rgb(theme->viewBackground)); }
 + (NSColor *)windowBackgroundColor { CR_DYN(_cr_rgb(theme->windowBackground)); }
@@ -196,7 +196,7 @@ void _CRColorsRefresh(void) {
 + (NSColor *)unemphasizedSelectedTextBackgroundColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.16)); }
 + (NSColor *)unemphasizedSelectedTextColor { return [self labelColor]; }
 + (NSColor *)separatorColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.16)); }
-+ (NSColor *)controlTextColor { return [self labelColor]; }
++ (NSColor *)controlTextColor { CR_DYN(_cr_rgb(theme->viewForeground)); }
 + (NSColor *)alternateSelectedControlTextColor { CR_DYN(_cr_rgb(theme->accentForeground)); }
 + (NSColor *)gridColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.10)); }
 + (NSColor *)headerColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.34)); }
@@ -265,7 +265,7 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 
 /* As in AppKit, which keeps the components as floats: equal when they are the same floats, in a colour of the same
    kind (a grey is not equal to the same grey in RGB); a semantic colour is equal to itself only. Not as in AppKit: the
-   semantic colours which are one object here (labelColor, textColor and controlTextColor, for example) are equal. */
+   semantic colours which are one object here (labelColor and selectedTextColor, for example) are equal. */
 - (BOOL)isEqual:(id)object {
     if (object == self) return YES;
     if (![object isKindOfClass:[NSColor class]]) return NO;
