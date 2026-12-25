@@ -445,6 +445,220 @@ static void test_text_colour_of_labels_and_fields(void) {
     [win close];
 }
 
+/* --- the size of a font which the program did not set: 13 points as in AppKit, not that of the desktop --- */
+
+/* A table whose cells are text fields made with a frame, without a font, set up again each time they are used */
+@interface FontCellTable : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@end
+
+@implementation FontCellTable {
+@public
+    NSInteger _made, _rows;
+}
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return _rows;
+}
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    (void)row;
+    NSTableCellView *cell = [tableView makeViewWithIdentifier:tableColumn.identifier owner:self];
+    if (!cell) {
+        _made++;
+        cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 200, 17)];
+        cell.identifier = tableColumn.identifier;
+        NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 1, 200, 16)];
+        field.bordered = NO;
+        field.drawsBackground = NO;
+        [cell addSubview:field];
+        cell.textField = field;
+    }
+    cell.textField.selectable = NO;
+    cell.textField.editable = YES;
+    cell.textField.stringValue = @"Equalizer";
+    return cell;
+}
+@end
+
+/* How wide the text is which the view draws (the pixels, not what the widget says its font is) */
+static int drawn_text_width(NSView *view) {
+    CRRender r = render_view(view);
+    int first = -1, last = -1;
+    unsigned background = render_pixel(r, r.width - 1, r.height / 2);
+    for (int x = 0; x < r.width; x++) {
+        for (int y = 0; y < r.height; y++) {
+            if (render_colour_distance(render_pixel(r, x, y), background) <= 90) continue;
+            if (first < 0) first = x;
+            last = x;
+        }
+    }
+    render_free(r);
+    return first < 0 ? 0 : last - first + 1;
+}
+
+/* The font of the desktop, large enough that nobody takes it for the one of the application; NULL: the former one */
+static void set_desktop_font(const char *name) {
+    static gchar *former;
+    GtkSettings *settings = gtk_settings_get_default();
+    if (name) {
+        g_object_get(settings, "gtk-font-name", &former, NULL);
+        g_object_set(settings, "gtk-font-name", name, NULL);
+    } else {
+        g_object_set(settings, "gtk-font-name", former, NULL);
+        g_clear_pointer(&former, g_free);
+    }
+}
+
+/* A cell which is used again has the font it had */
+static void test_field_of_a_cell_keeps_its_font_when_the_table_is_reloaded(void) {
+    [NSApplication sharedApplication];
+    set_desktop_font("Sans 24");
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 260, 100)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    column.width = 240;
+    [table addTableColumn:column];
+    FontCellTable *source = [FontCellTable new];
+    source->_rows = 1;
+    table.dataSource = source;
+    table.delegate = source;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 280, 120)];
+    scroll.documentView = table;
+    NSWindow *win = show_window(scroll, 280, 120);
+    double sizes[4];
+    int widths[4];
+    for (int i = 0; i < 4; i++) {
+        if (i == 1) [table reloadData];
+        if (i == 2) {
+            [table reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:0] columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+        }
+        if (i == 3) {
+            source->_rows = 0;
+            [table reloadData];
+            pump(60);
+            source->_rows = 1;
+            [table reloadData];
+        }
+        if (i > 0) pump(60);
+        NSTextField *field = ((NSTableCellView *)[table viewAtColumn:0 row:0 makeIfNecessary:YES]).textField;
+        sizes[i] = widget_font_size([field _gtkWidget]);
+        widths[i] = drawn_text_width(field);
+        fprintf(stderr, "    font %g, text %d wide\n", sizes[i], widths[i]);
+    }
+    [win close];
+    set_desktop_font(NULL);
+
+    ASSERT_EQ((int)source->_made, 1); /* (else the test shows nothing) */
+    for (int i = 0; i < 4; i++) {
+        ASSERT_DOUBLE_EQ(sizes[i], 13, 0.01);
+        ASSERT_TRUE(widths[i] > 0);
+        ASSERT_EQ(widths[i], widths[0]);
+    }
+}
+
+/* The font of the text a control shows: of its widget, or of the first one in it with a text */
+static GtkWidget *text_widget_of(GtkWidget *w) {
+    if (GTK_IS_LABEL(w)) return w;
+    if (GTK_IS_EDITABLE(w)) return _cr_gtk_editable_text_widget(w);
+    GtkWidget *label = _cr_gtk_test_find_type(w, GTK_TYPE_LABEL);
+    return label ?: w;
+}
+
+/* Controls which are taken out of their window, get another text there, are asked for their size and come back */
+static void test_controls_keep_their_font_when_they_leave_the_window_and_return(void) {
+    [NSApplication sharedApplication];
+    set_desktop_font("Sans 24");
+    NSButton *button = [NSButton buttonWithTitle:@"before" target:nil action:nil];
+    NSButton *check = [NSButton checkboxWithTitle:@"before" target:nil action:nil];
+    NSTextField *large = [NSTextField textFieldWithString:@"before"];
+    large.font = [NSFont systemFontOfSize:17];
+    NSArray<NSControl *> *controls = @[
+        [NSTextField labelWithString:@"before"], [NSTextField textFieldWithString:@"before"],
+        [[NSSearchField alloc] initWithFrame:NSZeroRect], [[NSSecureTextField alloc] initWithFrame:NSZeroRect],
+        [[NSComboBox alloc] initWithFrame:NSZeroRect], button, check, large
+    ];
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 380)];
+    for (NSUInteger i = 0; i < controls.count; i++) {
+        controls[i].frame = NSMakeRect(10, 10 + 40 * (CGFloat)i, 250, 30);
+        [content addSubview:controls[i]];
+    }
+    /* (a text view has contexts of its own for its text: the text is looked at) */
+    NSTextView *textView = [[NSTextView alloc] initWithFrame:NSMakeRect(10, 330, 250, 40)];
+    textView.string = @"Equalizer";
+    [content addSubview:textView];
+    NSWindow *win = show_window(content, 300, 380);
+    int textWidth = drawn_text_width(textView);
+    [textView removeFromSuperview];
+    textView.string = @"";
+    textView.string = @"Equalizer";
+    (void)textView.fittingSize;
+    [content addSubview:textView];
+    double before[8], after[8];
+    for (NSUInteger i = 0; i < controls.count; i++) before[i] = widget_font_size(text_widget_of([controls[i] _gtkWidget]));
+    for (NSControl *control in controls) {
+        [control removeFromSuperview];
+        if ([control isKindOfClass:[NSButton class]]) ((NSButton *)control).title = @"after"; else control.stringValue = @"after";
+        (void)control.intrinsicContentSize;
+        [content addSubview:control];
+    }
+    pump(60);
+    for (NSUInteger i = 0; i < controls.count; i++) {
+        after[i] = widget_font_size(text_widget_of([controls[i] _gtkWidget]));
+        fprintf(stderr, "    %s: %g, then %g\n", NSStringFromClass([controls[i] class]).UTF8String, before[i], after[i]);
+    }
+    int textWidthAfter = drawn_text_width(textView);
+    fprintf(stderr, "    NSTextView: text %d wide, then %d\n", textWidth, textWidthAfter);
+
+    /* what a field may do and how it looks says nothing about its font */
+    NSTextField *field = (NSTextField *)controls[1];
+    double states[4];
+    field.editable = NO;
+    pump(20);
+    states[0] = widget_font_size([field _gtkWidget]);
+    field.selectable = NO;
+    field.bezeled = NO;
+    pump(20);
+    states[1] = widget_font_size([field _gtkWidget]);
+    field.enabled = NO;
+    pump(20);
+    states[2] = widget_font_size([field _gtkWidget]);
+    field.enabled = field.editable = field.bezeled = YES;
+    pump(20);
+    states[3] = widget_font_size([field _gtkWidget]);
+    [win close];
+    set_desktop_font(NULL);
+
+    for (int i = 0; i < 8; i++) {
+        ASSERT_DOUBLE_EQ(before[i], i == 7 ? 17 : 13, 0.01);
+        ASSERT_DOUBLE_EQ(after[i], i == 7 ? 17 : 13, 0.01);
+    }
+    for (int i = 0; i < 4; i++) ASSERT_DOUBLE_EQ(states[i], 13, 0.01);
+    ASSERT_TRUE(textWidth > 0);
+    ASSERT_TRUE(abs(textWidthAfter - textWidth) <= 2); /* (the edges of the letters may fall between other pixels) */
+}
+
+/* A field has another font while it is out of the window, and back in it the first one again (the text of a selected
+   row of a source list is made bold after the delegate has set up its cell) */
+static void test_field_which_gets_its_former_font_back_in_the_window_has_it(void) {
+    [NSApplication sharedApplication];
+    NSTextField *field = [NSTextField textFieldWithString:@"before"];
+    field.font = [NSFont boldSystemFontOfSize:20];
+    field.frame = NSMakeRect(10, 10, 250, 30);
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 60)];
+    [content addSubview:field];
+    NSWindow *win = show_window(content, 300, 60);
+    [field removeFromSuperview];
+    field.font = [NSFont systemFontOfSize:15];
+    field.stringValue = @"after";
+    [content addSubview:field];
+    field.font = [NSFont boldSystemFontOfSize:20];
+    pump(60);
+    double size = widget_font_size([field _gtkWidget]);
+    PangoContext *context = gtk_widget_get_pango_context(text_widget_of([field _gtkWidget]));
+    PangoWeight weight = pango_font_description_get_weight(pango_context_get_font_description(context));
+    [win close];
+    ASSERT_DOUBLE_EQ(size, 20, 0.01);
+    ASSERT_EQ((int)weight, (int)PANGO_WEIGHT_BOLD);
+}
+
 /* a window made while the dark appearance is on has the class from the start */
 static void test_window_made_in_dark_appearance_has_the_dark_class(void) {
     [NSApplication sharedApplication];
@@ -562,4 +776,7 @@ void run_styling_tests(void) {
     RUN_TEST(test_window_made_in_dark_appearance_has_the_dark_class);
     RUN_TEST(test_text_colour_of_labels_and_fields);
     RUN_TEST(test_fonts_and_colours_in_a_locale_with_a_decimal_comma);
+    RUN_TEST(test_field_of_a_cell_keeps_its_font_when_the_table_is_reloaded);
+    RUN_TEST(test_controls_keep_their_font_when_they_leave_the_window_and_return);
+    RUN_TEST(test_field_which_gets_its_former_font_back_in_the_window_has_it);
 }

@@ -50,6 +50,62 @@ static char *_cr_widget_font_declarations(GtkWidget *w, NSFont *font) {
     return with;
 }
 
+/* GTK gives the text of a widget its font in a Pango context, which it makes when it is asked for (for a new text, or to
+   measure it), and changes when the style of the widget has changed. A widget which is taken out of its window gets a new
+   context: made out there, it has the font of a widget without a window, the desktop's (11 pt, which is 14.67 px, say), or
+   the font which was set there. If the style is, back in the window, the one the widget had when it was last there, then
+   for GTK nothing has changed, and the wrong font stays. So the font of the context is compared with the one of the
+   style. */
+static void _cr_widget_check_font(GtkWidget *w, gpointer data) {
+#if CR_GTK == 3
+    gboolean text = GTK_IS_ENTRY(w) || GTK_IS_LABEL(w) || GTK_IS_CELL_VIEW(w);
+#else
+    gboolean text = GTK_IS_TEXT(w) || GTK_IS_LABEL(w);
+#endif
+    if (text) {
+        PangoContext *context = gtk_widget_get_pango_context(w);
+        PangoContext *fresh = gtk_widget_create_pango_context(w); /* (from the style as it is now) */
+        const PangoFontDescription *has = pango_context_get_font_description(context);
+        const PangoFontDescription *wants = pango_context_get_font_description(fresh);
+        if (has && wants && !pango_font_description_equal(has, wants)) {
+#if CR_GTK == 3
+            g_signal_emit_by_name(w, "style-updated"); /* (the widget takes everything from its style again) */
+#else
+            pango_context_set_font_description(context, wants); /* (its layouts notice it) */
+            gtk_widget_queue_resize(w);
+#endif
+        }
+        g_object_unref(fresh);
+    }
+    _cr_gtk_foreach_child(w, _cr_widget_check_font, data);
+}
+
+static void _cr_widget_check_font_in_window(GtkWidget *w) {
+#if CR_GTK == 3
+    if (gtk_widget_is_toplevel(gtk_widget_get_toplevel(w))) _cr_widget_check_font(w, NULL);
+#else
+    if (gtk_widget_get_root(w)) _cr_widget_check_font(w, NULL);
+#endif
+}
+
+#if CR_GTK == 3
+static void _cr_widget_window_changed_cb(GtkWidget *w, GtkWidget *previous, gpointer data) {
+    (void)previous;
+    (void)data;
+    _cr_widget_check_font_in_window(w);
+}
+#else
+static void _cr_widget_window_changed_cb(GtkWidget *w, GParamSpec *pspec, gpointer data) {
+    (void)pspec;
+    (void)data;
+    _cr_widget_check_font_in_window(w);
+}
+#endif
+
+void _cr_widget_keep_font(GtkWidget *w) {
+    g_signal_connect(w, CR_GTK == 3 ? "hierarchy-changed" : "notify::root", G_CALLBACK(_cr_widget_window_changed_cb), NULL);
+}
+
 #if CR_GTK == 3
 static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
     if (!w) return;
@@ -103,7 +159,10 @@ static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
 
 void _crb_control_set_font(CRViewPeer peer, NSFont *font) {
     _cr_widget_apply_font(peer, font);
-    if (peer) gtk_widget_queue_resize(peer);
+    if (!peer) return;
+    /* (also here: the font can become again the one the widget had when it was last in the window) */
+    _cr_widget_check_font_in_window(peer);
+    gtk_widget_queue_resize(peer);
 }
 
 /* --- Buttons --- */

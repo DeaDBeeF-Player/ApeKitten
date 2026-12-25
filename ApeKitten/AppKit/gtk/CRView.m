@@ -31,7 +31,10 @@ void _crb_view_adopt(CRViewPeer peer, void *view) {
     g_object_set_data(G_OBJECT(widget), "cr-nsview", view);
     /* Lets the widget tree dump (see docs/DEBUGGING.md) show the owning NSView class */
     gtk_widget_set_name(widget, class_getName(object_getClass(owner)));
-    if (_cr_widget_is_native_control(widget)) _cr_control_install_menu_click(widget, view);
+    if (_cr_widget_is_native_control(widget)) {
+        _cr_control_install_menu_click(widget, view);
+        _cr_widget_keep_font(widget);
+    }
 }
 
 gboolean _cr_widget_is_native_control(GtkWidget *widget) {
