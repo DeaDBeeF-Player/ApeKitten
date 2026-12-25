@@ -524,11 +524,10 @@ static void test_highlight_sends_no_action(void) {
 
 #ifndef __APPLE__
 
-/* The pixels of the button; on Windows it is a control of the system, which draws itself */
-static CRRender picture_of(NSButton *button) {
 #ifdef _WIN32
+/* The pixels of a control of the system, which draws itself (render_view does not show it) */
+static CRRender picture_of_window(HWND hwnd) {
     CRRender r = { 0, 0, NULL };
-    HWND hwnd = _cr_win32_view([button _peer])->hwnd;
     RECT box;
     if (!hwnd || !GetClientRect(hwnd, &box)) return r;
     r.width = box.right;
@@ -549,6 +548,13 @@ static CRRender picture_of(NSButton *button) {
     DeleteDC(memory);
     ReleaseDC(NULL, screen);
     return r;
+}
+#endif
+
+/* The pixels of the button; on Windows it is a control of the system */
+static CRRender picture_of(NSButton *button) {
+#ifdef _WIN32
+    return picture_of_window(_cr_win32_view([button _peer])->hwnd);
 #else
     return render_view(button);
 #endif
@@ -940,12 +946,28 @@ static void wait_for_appearance(NSString *name, BOOL dark) {
     pump();
 }
 
-/* The luminance of the middle of a view, where its picture is */
-static double middle_luminance(NSView *view, CGFloat x) {
-    CRRender r = render_view(view);
-    double result = render_luminance(render_pixel(r, (int)x, r.height / 2));
+/* The luminance of the middle of a button, or of a segment (30 points wide) of a segmented control, where the picture is,
+   and of the face of the control beside the picture; NO when there are no pixels */
+static BOOL picture_luminance(NSView *view, int segment, double *picture, double *beside) {
+    CRRender r;
+    double width = segment < 0 ? view.frame.size.width : 30, left = 0;
+#ifdef _WIN32
+    _CRWin32View *peer = _cr_win32_view([view _peer]);
+    if (segment >= 0) peer = peer->children[(NSUInteger)segment]; /* each one is a control of the system */
+    r = picture_of_window(peer->hwnd);
+    double scale = r.width / width;
+#else
+    r = render_view(view);
+    double scale = 1;
+    if (segment > 0) left = 30 * segment;
+#endif
+    int x = (int)((left + width / 2) * scale), y = r.height / 2;
+    int next = (int)((left + width / 2 + 11) * scale); /* (the picture is 16 points wide) */
+    BOOL there = r.pixels && next < r.width;
+    *picture = there ? render_luminance(render_pixel(r, x, y)) : 0;
+    *beside = there ? render_luminance(render_pixel(r, next, y)) : 0;
     render_free(r);
-    return result;
+    return there;
 }
 
 /* The pictures of controls which are shown already have the colour of the text after each change of the appearance */
@@ -970,10 +992,13 @@ static void test_pictures_follow_the_appearance(void) {
         if (step) wait_for_appearance(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua, dark);
         for (int i = 0; i < 7; i++) {
             NSView *view = i < 4 ? segments : views[(NSUInteger)i - 3];
-            double light = middle_luminance(view, i < 4 ? 15 + 30 * i : view.frame.size.width / 2);
-            if ((light > 0.5) == dark) continue;
-            printf("    step %d, %s, %s with picture %d: luminance %g\n", step, dark ? "dark" : "light",
-                   i < 4 ? "segment" : "button", i % 4, light);
+            double picture, beside;
+            BOOL there = picture_luminance(view, i < 4 ? i : -1, &picture, &beside);
+            /* (a picture which is not drawn has the luminance of what is beside it) */
+            double contrast = dark ? picture - beside : beside - picture;
+            if (there && (picture > 0.5) == dark && contrast > 0.3) continue;
+            printf("    step %d, %s, %s with picture %d: luminance %g, beside it %g\n", step, dark ? "dark" : "light",
+                   i < 4 ? "segment" : "button", i % 4, picture, beside);
             wrong++;
         }
     }
