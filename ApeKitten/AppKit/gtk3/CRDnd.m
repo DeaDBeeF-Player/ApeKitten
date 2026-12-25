@@ -10,7 +10,8 @@
  * NSWindow's toplevel is one instead (gtk_drag_dest_set with motion tracking, installed with the input router), and
  * the views are found the way the router finds them for a click: the view under the pointer (-hitTest:), then its
  * superviews, until one has registered dragged types which the drag offers. A native widget which is a drop site
- * itself (a text entry) is asked by GTK first, as the widgets below the toplevel always are. The GTK signals become the
+ * itself (a text entry) is asked by GTK first, as the widgets below the toplevel always are; it leaves the drag to the
+ * views unless its text can take it (_cr_entry_leaves_drag in gtk/CRTextField.m). The GTK signals become the
  * NSDraggingDestination calls of AppKit:
  *   drag-motion   draggingEntered: when the view under the pointer is another one (draggingExited: for the old one),
  *                 draggingUpdated: otherwise; the operation it returns is the gdk_drag_status;

@@ -1179,7 +1179,24 @@ static void point_at(GtkWidget *top, NSTableView *t, NSInteger row, double frac)
     pump(4);
 }
 
+static void point_at_x(GtkWidget *top, NSTableView *t, NSInteger row, int tableX, double frac) {
+    int x = 0, y = 0;
+    gtk_widget_translate_coordinates([t _gtkWidget], top, tableX, (int)table_point(t, row, frac).y, &x, &y);
+    _cr_gtk_test_real_move(top, x, y);
+    pump(4);
+}
+
 static BOOL called(DndTableDS *ds, NSString *call) { return [ds.calls containsObject:call]; }
+
+/* A view which takes every drop and counts them */
+@interface DndDropView : NSView
+@property (nonatomic, assign) int drops;
+@end
+@implementation DndDropView
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { (void)sender; return NSDragOperationCopy; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { (void)sender; return NSDragOperationCopy; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender { (void)sender; _drops++; return YES; }
+@end
 
 static BOOL drag_icon_shown(void) {
     GList *windows = gtk_window_list_toplevels();
@@ -1371,6 +1388,122 @@ static void test_gtk3_outline_drag_and_table_row_onto_outline(void) {
     ASSERT_TRUE(!any_feedback(ov));
     [window orderOut:nil];
 }
+
+/* The cells are views with a check box and a text field (a native entry): a drag over them is the table's, wherever the
+   pointer is in the row, and a drop on the text is a drop on the row */
+static void test_gtk3_table_of_views_takes_drops_on_its_fields(void) {
+    for (int kind = DndFieldSelectable; kind <= DndFieldStatic; kind++) {
+        DndViewDS *ds = [DndViewDS new];
+        ds.kind = (DndFieldKind)kind;
+        NSTableView *t = make_view_table(ds, NSMakeRect(0, 0, 200, 220));
+        [t setDraggingSourceOperationMask:NSDragOperationMove forLocal:YES];
+        [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+        NSWindow *window = show_in_window(@[ t ], 220);
+        GtkWidget *top = _cr_gtk_toplevel([t _gtkWidget]);
+        if (!_cr_gtk_test_real_pointer_available(top)) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+
+        point_at_x(top, t, 3, 190, 0.5); /* beside the views of the cell */
+        ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+        point_at_x(top, t, 3, 190, 0.2);
+        point_at_x(top, t, 2, 190, 0.5);
+        pump_until(^BOOL { return called(ds, @"willBegin"); });
+        ASSERT_TRUE(called(ds, @"willBegin"));
+        ASSERT_TRUE(same_rows(ds.dragRows, [NSIndexSet indexSetWithIndex:3]));
+
+        /* the text, the check box, the text near the edge of the row, and the text again */
+        point_at_x(top, t, 1, 80, 0.5);
+        pump_until(^BOOL { return row_has(t, 1, "cr-drop-on"); });
+        ASSERT_TRUE(row_has(t, 1, "cr-drop-on"));
+        point_at_x(top, t, 0, 10, 0.5);
+        pump_until(^BOOL { return row_has(t, 0, "cr-drop-on"); });
+        ASSERT_TRUE(row_has(t, 0, "cr-drop-on"));
+        point_at_x(top, t, 1, 80, 0.2);
+        pump_until(^BOOL { return row_has(t, 1, "cr-drop-above"); });
+        ASSERT_TRUE(row_has(t, 1, "cr-drop-above"));
+        point_at_x(top, t, 0, 80, 0.5);
+        pump_until(^BOOL { return row_has(t, 0, "cr-drop-on"); });
+        ASSERT_TRUE(row_has(t, 0, "cr-drop-on"));
+        ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+        pump_until(^BOOL { return ds.endedCount == 1; });
+        ASSERT_TRUE(called(ds, @"accept"));
+        ASSERT_EQ(ds.acceptedRow, 0);
+        ASSERT_EQ((long long)ds.acceptedOp, (long long)NSTableViewDropOn);
+        ASSERT_EQ((long long)ds.endedOp, (long long)NSDragOperationMove);
+        NSTextField *field = [(NSTableCellView *)[t viewAtColumn:0 row:0 makeIfNecessary:YES] textField];
+        ASSERT_STR_EQ([field.stringValue UTF8String], "r0"); /* the text of the drag did not go into the field */
+        ASSERT_TRUE(!any_feedback(t));
+        ASSERT_TRUE(wait_for_the_drag_icon_to_go());
+        [window close];
+    }
+}
+
+/* A field on its own: text dropped on one which can be edited goes into it, any other drop goes to the view around it */
+static void test_gtk3_field_takes_text_and_leaves_the_rest(void) {
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 220));
+    [t setDraggingSourceOperationMask:(NSDragOperationMove | NSDragOperationCopy) forLocal:YES];
+    [t setDraggingSourceOperationMask:NSDragOperationCopy forLocal:NO];
+    DndDropView *around = [[DndDropView alloc] initWithFrame:NSMakeRect(220, 0, 200, 220)];
+    [around registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    NSTextField *editable = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 150, 180, 26)];
+    NSTextField *readOnly = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 60, 180, 26)];
+    readOnly.editable = NO;
+    readOnly.selectable = YES;
+    [around addSubview:editable];
+    [around addSubview:readOnly];
+    NSWindow *window = show_in_window(@[ t, around ], 440);
+    GtkWidget *top = _cr_gtk_toplevel([t _gtkWidget]);
+    if (!_cr_gtk_test_real_pointer_available(top)) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+
+    for (int turn = 0; turn < 2; turn++) {
+        NSTextField *over = turn ? editable : readOnly;
+        [ds.calls removeAllObjects];
+        point_at(top, t, 1, 0.5);
+        ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+        point_at(top, t, 1, 0.9);
+        point_at(top, t, 3, 0.5);
+        pump_until(^BOOL { return called(ds, @"willBegin"); });
+        int x = 0, y = 0;
+        gtk_widget_translate_coordinates([over _gtkWidget], top, 60, 12, &x, &y);
+        _cr_gtk_test_real_move(top, x, y);
+        pump(10);
+        _cr_gtk_test_real_move(top, x + 2, y);
+        pump(10);
+        ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+        pump_until(^BOOL { return ds.endedCount == turn + 1; });
+        ASSERT_EQ(ds.endedCount, turn + 1);
+        ASSERT_EQ(around.drops, 1); /* the drop on the read only field, and not the one on the other */
+        ASSERT_TRUE(wait_for_the_drag_icon_to_go());
+    }
+    ASSERT_STR_EQ([readOnly.stringValue UTF8String], "");
+    ASSERT_STR_EQ([editable.stringValue UTF8String], "1");
+    [window close];
+}
+#endif
+
+#if !defined(_WIN32) && CR_GTK == 4
+/* GTK 4 has no pointer for a real drag here: the widgets which a drag over a field of a cell meets, from the one under
+   the pointer to the table, are asked for drop targets of their own. Only the table has one. */
+static void test_gtk4_fields_of_a_table_are_no_drop_targets(void) {
+    for (int kind = DndFieldSelectable; kind <= DndFieldStatic; kind++) {
+        DndViewDS *ds = [DndViewDS new];
+        ds.kind = (DndFieldKind)kind;
+        NSTableView *t = make_view_table(ds, NSMakeRect(0, 0, 200, 220));
+        [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+        NSWindow *window CLOSED_AT_END = show_in_window(@[ t ], 220);
+        GtkWidget *table = [t _gtkWidget];
+        NSPoint p = table_point(t, 1, 0.5);
+        for (int x = 10; x < 200; x += 70) { /* the check box, the text, the end of it */
+            GtkWidget *w = gtk_widget_pick(table, x, p.y, GTK_PICK_DEFAULT);
+            ASSERT_TRUE(w != NULL);
+            for (; w && w != table; w = gtk_widget_get_parent(w)) {
+                ASSERT_TRUE(_cr_gtk_test_controller_of_type(w, GTK_TYPE_DROP_TARGET, 0) == NULL);
+            }
+            ASSERT_TRUE(w == table);
+        }
+        ASSERT_TRUE(_cr_gtk_test_controller_of_type(table, GTK_TYPE_DROP_TARGET, 0) != NULL);
+    }
+}
 #endif
 
 void run_table_dnd_tests(void) {
@@ -1396,5 +1529,10 @@ void run_table_dnd_tests(void) {
     RUN_TEST(test_gtk3_table_drag_reorders_rows_in_one_table);
     RUN_TEST(test_gtk3_table_drag_to_another_table_and_escape);
     RUN_TEST(test_gtk3_outline_drag_and_table_row_onto_outline);
+    RUN_TEST(test_gtk3_table_of_views_takes_drops_on_its_fields);
+    RUN_TEST(test_gtk3_field_takes_text_and_leaves_the_rest);
+#endif
+#if !defined(_WIN32) && CR_GTK == 4
+    RUN_TEST(test_gtk4_fields_of_a_table_are_no_drop_targets);
 #endif
 }
