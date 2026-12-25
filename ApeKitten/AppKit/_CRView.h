@@ -230,11 +230,16 @@ extern BOOL _CRViewLayerClipsSubviews(NSView *view, int width, int height, CGFlo
 extern void _CRViewClipToLayer(NSView *view, CGContextRef c, int width, int height);
 /* Paints the layer tree and drawRect: (under the sublayers) into c, which has its origin at the top left of the view, y
    pointing down. drawRect: is left out for a view with a layer which the program set. The subviews come after, painted by
-   whoever walks the tree; that one also fades the view with them, clips them to the layer, and draws the border. */
+   whoever walks the tree; that one also fades the view with them, clips them to the layer, and draws the shadow and the
+   border. */
 extern void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int height);
 /* The border of the view's layer, which as in AppKit lies over the subviews: whether there is one, and painting it into c,
    which is as for _CRViewDraw */
 extern BOOL _CRViewHasBorder(NSView *view, int width, int height);
 extern void _CRViewDrawBorder(NSView *view, CGContextRef c, int width, int height);
+/* The shadow of the view's layer, which comes before _CRViewDraw and, as in AppKit, shows outside of the view, unless that
+   clips: whether there is one, with what it covers (*rect, in the space of c, whole points), and painting it into c */
+extern BOOL _CRViewHasShadow(NSView *view, int width, int height, CGRect *rect);
+extern void _CRViewDrawShadow(NSView *view, CGContextRef c, int width, int height);
 
 #endif /* APEKITTEN_CRVIEW_H */

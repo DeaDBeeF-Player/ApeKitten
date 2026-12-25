@@ -42,17 +42,25 @@ static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int b
 static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
     int w = gtk_widget_get_width(widget);
     int h = gtk_widget_get_height(widget);
+    double radius = 0;
+    gboolean clips = _cr_view_clips_children(widget, w, h, &radius);
     if (_cr_view_paint_needed(widget, w, h)) {
         /* what the painting autoreleases goes when it is done (not when the program ends) */
         @autoreleasepool {
             graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
+            GdkRectangle shadow;
+            if (_cr_view_has_shadow(widget, w, h, &shadow)) {
+                graphene_rect_t outside = GRAPHENE_RECT_INIT((float)shadow.x, (float)shadow.y, (float)shadow.width,
+                                                             (float)shadow.height);
+                cairo_t *cr = gtk_snapshot_append_cairo(snapshot, clips ? &bounds : &outside);
+                _cr_view_paint_shadow(widget, cr, w, h);
+                cairo_destroy(cr);
+            }
             cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
             _cr_view_paint(widget, cr, w, h);
             cairo_destroy(cr);
         }
     }
-    double radius = 0;
-    gboolean clips = _cr_view_clips_children(widget, w, h, &radius);
     if (clips) {
         GskRoundedRect shape;
         gsk_rounded_rect_init_from_rect(&shape, &GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h), (float)radius);

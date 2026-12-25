@@ -181,8 +181,11 @@ void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible)
     double right = MIN(visible.origin.x + visible.size.width, v->x + v->width);
     double bottom = MIN(visible.origin.y + visible.size.height, v->y + v->height);
     BOOL shows = right > left && bottom > top;
-    /* (what is in a peer which does not clip can show where the peer itself does not) */
-    BOOL clips = v->children.count == 0 || _cr_win32_view_clips_children(v);
+    /* (what is in a peer which does not clip, and the shadow of its layer, can show where the peer itself does not) */
+    CGRect shadowRect;
+    BOOL shadow = v->view && v->hostsSubviews &&
+                  _CRViewHasShadow((__bridge NSView *)v->view, v->width, v->height, &shadowRect);
+    BOOL clips = (v->children.count == 0 && !shadow) || _cr_win32_view_clips_children(v);
     if (!shows && clips) return;
     NSRect part = clips ? NSMakeRect(left - v->x, top - v->y, right - left, bottom - top)
                         : NSOffsetRect(visible, -v->x, -v->y);
@@ -192,7 +195,8 @@ void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible)
     if (clips) CGContextClipToRect(context, bounds);
     double opacity = v->opacity; /* (painting can change it, for the next time) */
     if (opacity < 1) _crb_begin_group(context);
-    /* what the peer paints itself stays inside of it in any case */
+    if (shadow) _CRViewDrawShadow((__bridge NSView *)v->view, context, v->width, v->height);
+    /* what else the peer paints itself stays inside of it in any case */
     if (shows) {
         CGContextSaveGState(context);
         if (!clips) CGContextClipToRect(context, bounds);

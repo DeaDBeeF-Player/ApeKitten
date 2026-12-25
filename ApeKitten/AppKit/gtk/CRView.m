@@ -181,6 +181,12 @@ void _crb_view_set_tooltip(CRViewPeer peer, NSString *toolTip) {
 }
 
 void _crb_view_invalidate(CRViewPeer peer) {
+#if CR_GTK == 3
+    if (_cr_view_widget_is_view((GtkWidget *)peer)) {
+        _cr_view_widget_queue_draw((GtkWidget *)peer);
+        return;
+    }
+#endif
     gtk_widget_queue_draw((GtkWidget *)peer);
 }
 
@@ -407,6 +413,17 @@ gboolean _cr_view_has_border(GtkWidget *widget, int w, int h) {
 
 void _cr_view_paint_border(GtkWidget *widget, cairo_t *cr, int w, int h) {
     _CRViewDrawBorder(_cr_view_of_view_widget(widget), cr, w, h);
+}
+
+gboolean _cr_view_has_shadow(GtkWidget *widget, int w, int h, GdkRectangle *rect) {
+    CGRect r;
+    if (!_CRViewHasShadow(_cr_view_of_view_widget(widget), w, h, &r)) return FALSE;
+    *rect = (GdkRectangle){ (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height };
+    return TRUE;
+}
+
+void _cr_view_paint_shadow(GtkWidget *widget, cairo_t *cr, int w, int h) {
+    _CRViewDrawShadow(_cr_view_of_view_widget(widget), cr, w, h);
 }
 
 /* --- Points and widgets of a view, in GTK's terms --- */

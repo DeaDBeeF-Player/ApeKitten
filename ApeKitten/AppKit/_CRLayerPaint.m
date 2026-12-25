@@ -214,44 +214,54 @@ static void _cr_paint_layer_border(CALayer *layer, CGContextRef cg, double w, do
     CGContextRestoreGState(cg);
 }
 
-/* Paints a layer and its sublayers with an opacity (that of the layer): shadow (blurred when shadowRadius > 0),
-   background, contents, delegate drawLayer:inContext: / drawInContext:, text, what the view draws (content, for the
-   root layer of a view), sublayers, and (with `bordered`) border.
+static BOOL _cr_layer_has_shadow(CALayer *layer) {
+    return layer.shadowOpacity > 0.0f && ([layer _backgroundColorObject] || layer.contents || layer.borderWidth > 0.0);
+}
+
+static double _cr_layer_blur(CALayer *layer) {
+    return fmin(fmax(layer.shadowRadius, 0.0), 64.0);
+}
+
+/* The shadow of a layer of the size w x h at the origin of the context, blurred when shadowRadius > 0 */
+static void _cr_paint_layer_shadow(CALayer *layer, CGContextRef cg, double w, double h, double alpha) {
+    if (!_cr_layer_has_shadow(layer)) return;
+    CGFloat rgba[4];
+    double blur = _cr_layer_blur(layer);
+    _cr_layer_color([layer _shadowColorObject] ?: [NSColor blackColor], alpha * layer.shadowOpacity, rgba);
+    CGContextSaveGState(cg);
+    CGContextTranslateCTM(cg, layer.shadowOffset.width, layer.shadowOffset.height);
+    if (blur > 0.0) {
+        _crb_fill_blurred_rounded_rect(cg, CGSizeMake(w, h), layer.cornerRadius, blur, rgba);
+    } else {
+        _CRContextAddRoundedRect(cg, w, h, layer.cornerRadius);
+        _crb_fill_path(cg, rgba);
+    }
+    CGContextRestoreGState(cg);
+}
+
+/* Paints a layer and its sublayers with an opacity (that of the layer): shadow, background, contents, delegate
+   drawLayer:inContext: / drawInContext:, text, what the view draws (content, for the root layer of a view), sublayers and
+   border; without `edges` neither the shadow nor the border.
    A sublayer's frame is in its parent's coordinates; the space of the context is the layer tree's (y up for a view
    that is not flipped, set up by the caller). */
-static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int depth, double alpha, BOOL bordered,
+static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int depth, double alpha, BOOL edges,
                             void (^content)(void)) {
     if (!layer || layer.hidden || alpha <= 0.0 || depth > 32) return;
     double w = rect.size.width, h = rect.size.height;
     if (w <= 0 || h <= 0) return;
     if (alpha < 1.0 && (content || !_cr_layer_is_one_piece(layer))) {
         _crb_begin_group(cg);
-        _cr_paint_layer(layer, cg, rect, depth, 1.0, bordered, content);
+        _cr_paint_layer(layer, cg, rect, depth, 1.0, edges, content);
         _crb_end_group(cg, alpha);
         return;
     }
-    CGFloat rgba[4];
     CGContextSaveGState(cg);
     CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y);
     CGAffineTransform base = _crb_get_ctm(cg);
     id bg = [layer _backgroundColorObject];
     id contents = layer.contents;
 
-    if (layer.shadowOpacity > 0.0f && (bg || contents || layer.borderWidth > 0.0)) {
-        id shadow = [layer _shadowColorObject] ?: [NSColor blackColor];
-        double blurR = layer.shadowRadius;
-        if (blurR > 64.0) blurR = 64.0;
-        _cr_layer_color(shadow, alpha * layer.shadowOpacity, rgba);
-        CGContextSaveGState(cg);
-        CGContextTranslateCTM(cg, layer.shadowOffset.width, layer.shadowOffset.height);
-        if (blurR > 0.0) {
-            _crb_fill_blurred_rounded_rect(cg, CGSizeMake(w, h), layer.cornerRadius, blurR, rgba);
-        } else {
-            _CRContextAddRoundedRect(cg, w, h, layer.cornerRadius);
-            _crb_fill_path(cg, rgba);
-        }
-        CGContextRestoreGState(cg);
-    }
+    if (edges) _cr_paint_layer_shadow(layer, cg, w, h, alpha);
     if (bg) {
         _CRContextAddRoundedRect(cg, w, h, layer.cornerRadius);
         _cr_layer_paint_path(cg, NO, bg, base, alpha);
@@ -295,7 +305,7 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
     }
     CGContextRestoreGState(cg);
 
-    if (bordered) _cr_paint_layer_border(layer, cg, w, h, alpha);
+    if (edges) _cr_paint_layer_border(layer, cg, w, h, alpha);
     CGContextRestoreGState(cg);
 }
 
@@ -311,7 +321,7 @@ static BOOL _cr_enter_layer_space(NSView *view, CGContextRef cg, int h) {
 }
 
 static void _cr_paint_view_layers(NSView *view, CALayer *root, CGContextRef cg, int w, int h, CGFloat opacity,
-                                  BOOL bordered, void (^content)(void));
+                                  BOOL edges, void (^content)(void));
 
 void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef cg, int w, int h) {
     _cr_paint_view_layers(view, root, cg, w, h, root.opacity, YES, nil);
@@ -333,8 +343,24 @@ void _CRViewPaintLayerBorder(NSView *view, CALayer *root, CGContextRef cg, int w
     CGContextRestoreGState(cg);
 }
 
+CGRect _CRViewLayerShadowRect(NSView *view, CALayer *root, int w, int h) {
+    if (!_cr_layer_has_shadow(root)) return CGRectZero;
+    double blur = _cr_layer_blur(root), dx = root.shadowOffset.width, dy = root.shadowOffset.height;
+    if (![view isFlipped]) dy = -dy;
+    double pad = blur > 0.0 ? ceil(3.0 * blur) + 4.0 : 0.0; /* (as wide as the backends paint the blur, or wider) */
+    double left = floor(dx - pad), top = floor(dy - pad);
+    return CGRectMake(left, top, ceil(dx + w + pad) - left, ceil(dy + h + pad) - top);
+}
+
+void _CRViewPaintLayerShadow(NSView *view, CALayer *root, CGContextRef cg, int w, int h) {
+    CGContextSaveGState(cg);
+    _cr_enter_layer_space(view, cg, h);
+    _cr_paint_layer_shadow(root, cg, w, h, 1.0);
+    CGContextRestoreGState(cg);
+}
+
 static void _cr_paint_view_layers(NSView *view, CALayer *root, CGContextRef cg, int w, int h, CGFloat opacity,
-                                  BOOL bordered, void (^content)(void)) {
+                                  BOOL edges, void (^content)(void)) {
     if (getenv("APEKITTEN_DEBUG_LAYERS")) {
         fprintf(stderr, "layer paint %s %dx%d sublayers=%lu\n", class_getName(object_getClass(view)), w, h,
                 (unsigned long)root.sublayers.count);
@@ -346,11 +372,18 @@ static void _cr_paint_view_layers(NSView *view, CALayer *root, CGContextRef cg, 
         root.frame = CGRectMake(0, 0, w, h);
         root.bounds = CGRectMake(0, 0, w, h);
     }
+    CGRect shadow = _CRViewLayerShadowRect(view, root, w, h);
     view.needsLayout = NO;
     [view layout]; /* views set up their layers (colours, frames) here */
     id<CALayerDelegate> del = root.delegate;
     if ([del respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
         [del layoutSublayersOfLayer:root];
+    }
+    CGRect now = _CRViewLayerShadowRect(view, root, w, h);
+    if (!edges && !NSEqualRects(NSRectFromCGRect(shadow), NSRectFromCGRect(now))) {
+        /* the shadow was painted before that (_CRViewPaintLayerShadow), and lies where this paint may not reach */
+        __weak NSView *weak = view;
+        dispatch_async(dispatch_get_main_queue(), ^{ weak.needsDisplay = YES; });
     }
     CGContextSaveGState(cg);
     BOOL flipped = CGContextIsFlipped(cg) != 0, turned = _cr_enter_layer_space(view, cg, h);
@@ -367,7 +400,7 @@ static void _cr_paint_view_layers(NSView *view, CALayer *root, CGContextRef cg, 
         CGContextRestoreGState(cg);
         _cr_layer_painting = YES;
     };
-    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, opacity, bordered, drawing);
+    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, opacity, edges, drawing);
     CGContextRestoreGState(cg);
     _cr_layer_painting = wasPainting;
 }

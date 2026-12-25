@@ -637,6 +637,85 @@ static void test_paint_covers_what_sticks_out_of_a_moved_view(void) {
     [window close];
 }
 
+/* The same after the view got another size, which its subview does not follow: hidden, shown, moved, clipped, and with the
+   subview taken out. A view which clips has only itself painted. */
+static void test_paint_covers_what_sticks_out_of_a_resized_view(void) {
+    [NSApplication sharedApplication];
+    CRDirtyView *root = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    root->flippedView = YES;
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(100, 60, 40, 40)];
+    CRStickyTitle *title = [[CRStickyTitle alloc] initWithFrame:NSMakeRect(-30, -10, 100, 60)];
+    [box addSubview:title];
+    [root addSubview:box];
+    NSWindow *window = window_with(root, NSMakeSize(300, 200));
+    NSRect whole = NSMakeRect(70, 50, 100, 60);
+    [box setFrameSize:NSMakeSize(50, 40)];
+    pump();
+    for (int step = 0; step < 7; step++) {
+        root->draws = 0;
+        if (step == 0) box.hidden = YES;
+        if (step == 1) box.hidden = NO;
+        if (step == 2) box.frame = NSMakeRect(100, 120, 50, 40);
+        if (step == 3) box.frame = NSMakeRect(100, 60, 60, 40);
+        if (step == 4) box.clipsToBounds = YES;
+        if (step == 5) box.clipsToBounds = NO;
+        if (step == 6) [title removeFromSuperview];
+        pump();
+        ASSERT_TRUE(root->draws >= 1);
+        ASSERT_TRUE(NSContainsRect(root->lastDirty, whole));
+        if (step == 2) ASSERT_TRUE(NSContainsRect(root->lastDirty, NSOffsetRect(whole, 0, 60)));
+#if defined(CR_GTK) && CR_GTK == 3
+        if (step != 4) continue;
+        /* (the other backends paint the whole view) */
+        root->draws = 0;
+        box.needsDisplay = YES;
+        pump();
+        ASSERT_TRUE(root->draws >= 1);
+        ASSERT_NEAR_RECT(root->lastDirty, box.frame);
+#endif
+    }
+    [window close];
+}
+
+/* The shadow of a view's layer goes with the view too, and what it leaves when it changes is painted */
+static void test_paint_covers_the_shadow_of_a_layer(void) {
+    [NSApplication sharedApplication];
+    CRDirtyView *root = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    root->flippedView = YES;
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(100, 60, 40, 40)];
+    box.wantsLayer = YES;
+    box.layer.backgroundColor = [NSColor blueColor].CGColor;
+    box.layer.shadowOpacity = 1;
+    box.layer.shadowRadius = 0;
+    box.layer.shadowOffset = CGSizeMake(30, 0);
+    [root addSubview:box];
+    NSWindow *window = window_with(root, NSMakeSize(300, 200));
+    NSRect right = NSMakeRect(100, 60, 70, 40), left = NSMakeRect(70, 60, 70, 40);
+    root->draws = 0;
+    box.layer.shadowOffset = CGSizeMake(-30, 0);
+    pump();
+    ASSERT_TRUE(root->draws >= 1);
+    ASSERT_TRUE(NSContainsRect(root->lastDirty, NSUnionRect(left, right)));
+    root->draws = 0;
+    box.frame = NSMakeRect(100, 120, 40, 40);
+    pump();
+    ASSERT_TRUE(root->draws >= 1);
+    ASSERT_TRUE(NSContainsRect(root->lastDirty, NSUnionRect(left, NSOffsetRect(left, 0, 60))));
+    root->draws = 0;
+    box.layer.shadowOpacity = 0;
+    pump();
+    ASSERT_TRUE(root->draws >= 1);
+    ASSERT_TRUE(NSContainsRect(root->lastDirty, NSOffsetRect(left, 0, 60)));
+#if defined(CR_GTK) && CR_GTK == 3
+    root->draws = 0;
+    box.needsDisplay = YES;
+    pump();
+    ASSERT_TRUE(root->draws >= 1);
+    ASSERT_NEAR_RECT(root->lastDirty, box.frame);
+#endif
+    [window close];
+}
+
 /* A frame which counts for others is laid out: a view tied to the moved one by a constraint follows it, the views in one
    which gets another size keep to its edges, and a moved view stays where it is in the next layout */
 static void test_paint_view_moved_with_others_tied_to_it_is_laid_out(void) {
@@ -783,6 +862,8 @@ void run_paint_clip_tests(void) {
     RUN_TEST(test_paint_view_moved_in_a_scroll_makes_no_layout_in_a_view_which_is_not_flipped);
     RUN_TEST(test_paint_view_around_a_moved_one_is_painted_in_part);
     RUN_TEST(test_paint_covers_what_sticks_out_of_a_moved_view);
+    RUN_TEST(test_paint_covers_what_sticks_out_of_a_resized_view);
+    RUN_TEST(test_paint_covers_the_shadow_of_a_layer);
     RUN_TEST(test_paint_view_moved_with_others_tied_to_it_is_laid_out);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_paint);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_idle_block);

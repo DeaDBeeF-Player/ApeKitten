@@ -187,9 +187,9 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   Push buttons and pop-up buttons with a title keep the square look of the system's controls.
 - A search field is an `EDIT` whose frame is its non-client area, painted over what is behind it: a rounded rectangle
   (7 pt), a magnifier, and a clear button while there is text.
-- As in AppKit a view cuts off what is in it only with `clipsToBounds` (or `masksToBounds` of its layer); the panes of
-  a split view and what a scroll view shows are always cut off. A native control is clipped by those ancestors only on
-  an edge they cut by more than `-clipTolerance` points (a pop-up button, which the system makes taller than the 21 pt
+- As in AppKit a view cuts off what is in it, and the shadow of its layer, only with `clipsToBounds` (or
+  `masksToBounds` of its layer); the panes of a split view and what a scroll view shows are always cut off. A native
+  control is clipped by those ancestors only on an edge they cut by more than `-clipTolerance` points (a pop-up button, which the system makes taller than the 21 pt
   frame it is given, is not cut at the top and bottom by a container of 20 pt).
 - Behind a native control its parent's back buffer is used as the background brush; the control is repainted when
   what is behind it changes. What a view paints over a native control is hidden by the control.

@@ -1418,6 +1418,18 @@ void _CRViewDrawBorder(NSView *view, CGContextRef c, int width, int height) {
     if (_CRViewHasBorder(view, width, height)) _CRViewPaintLayerBorder(view, view.layer, c, width, height);
 }
 
+BOOL _CRViewHasShadow(NSView *view, int width, int height, CGRect *rect) {
+    CALayer *layer = view.layer;
+    if (!layer || width <= 0 || height <= 0 || _CRViewLayerOpacity(view) <= 0.0) return NO;
+    *rect = _CRViewLayerShadowRect(view, layer, width, height);
+    return rect->size.width > 0.0 && rect->size.height > 0.0;
+}
+
+void _CRViewDrawShadow(NSView *view, CGContextRef c, int width, int height) {
+    CGRect rect;
+    if (_CRViewHasShadow(view, width, height, &rect)) _CRViewPaintLayerShadow(view, view.layer, c, width, height);
+}
+
 /* --- Which views take the keyboard focus by themselves ---
    AppKit: a click gives the focus only to a view whose class says it accepts the first responder (NSView's default is
    no), and push-type controls (buttons, checkboxes, radio buttons, popup buttons, segmented controls, sliders, color

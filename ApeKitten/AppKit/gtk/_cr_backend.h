@@ -54,6 +54,11 @@ extern void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child);
 extern void _cr_view_widget_replace(GtkWidget *widget, GtkWidget *old, GtkWidget *child);
 /* Moves a child just above (or below) a sibling of it, in drawing and in picking */
 extern void _cr_view_widget_restack(GtkWidget *widget, GtkWidget *child, GtkWidget *sibling, gboolean above);
+#if CR_GTK == 3
+/* Has the widget painted again. What shows outside of it may be other than at its last allocation: the view clips now, or
+   no longer, or the shadow of its layer has changed. */
+extern void _cr_view_widget_queue_draw(GtkWidget *widget);
+#endif
 
 /* --- Input ---
    GTK 4: every view widget has its own event controllers (gtk4/CRViewInput.m). GTK 3: a windowless widget gets no
@@ -99,5 +104,9 @@ extern void _cr_view_clip_children(GtkWidget *widget, cairo_t *cr, int width, in
 /* The border of the view's layer, which is painted after the children: whether there is one, and painting it */
 extern gboolean _cr_view_has_border(GtkWidget *widget, int width, int height);
 extern void _cr_view_paint_border(GtkWidget *widget, cairo_t *cr, int width, int height);
+/* The shadow of the view's layer, which is painted first and shows outside of the widget: whether there is one, with what it
+   covers (from the top left of the widget), and painting it */
+extern gboolean _cr_view_has_shadow(GtkWidget *widget, int width, int height, GdkRectangle *rect);
+extern void _cr_view_paint_shadow(GtkWidget *widget, cairo_t *cr, int width, int height);
 
 #endif /* APEKITTEN_CR_BACKEND_H */

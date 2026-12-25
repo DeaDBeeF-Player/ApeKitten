@@ -14,8 +14,7 @@
  *  - a GTK 3 allocation is relative to the window of the parent, not to the parent widget: the children are placed by
  *    _cr_gtk_allocate_child, which adds the parent's own allocation origin;
  *  - the draw area is clipped by GTK to the clip of the widget (gtk_widget_set_clip: its allocation, with what sticks
- *    out of it added), and the cairo origin of draw is the top left of the widget: the subviews show outside of a view
- *    which does not clip, what a view draws itself does not (a layer's shadow outside the view is lost);
+ *    out of it added, _cr_al_own_clip), and the cairo origin of draw is the top left of the widget;
  *  - the container owns the children (a reference each, through gtk_widget_set_parent) and draws them itself, in the
  *    order they were added.
  */
@@ -49,13 +48,55 @@ static void _cr_al_get_preferred_height_for_width(GtkWidget *widget, gint width,
     _cr_al_measure_impl(widget, GTK_ORIENTATION_VERTICAL, width, minimum, natural);
 }
 
+/* --- What shows outside of the widget ---
+   GTK draws and invalidates only what is in the clip of a widget. The clip is the allocation until the widget sets another
+   one, which GTK then adds to the clips of the widgets around it in the same window. A child which keeps its place is not
+   allocated again with its parent and adds nothing then, so the parent goes by the clips of its children, as the containers
+   of GTK do. */
+
+/* Whether nothing shows outside: the subviews are cut off at the edges, and the shadow */
+static gboolean _cr_al_clips(GtkWidget *widget, int w, int h) {
+    double radius = 0;
+    return g_object_get_data(G_OBJECT(widget), CR_GTK_CLIPS_KEY) || _cr_view_clips_children(widget, w, h, &radius);
+}
+
+static void _cr_al_own_clip(GtkWidget *widget, GtkAllocation *clip) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    gtk_widget_get_allocation(widget, clip);
+    if (_cr_al_clips(widget, clip->width, clip->height)) return;
+    GdkRectangle part;
+    int x = clip->x, y = clip->y;
+    if (_cr_view_has_shadow(widget, clip->width, clip->height, &part)) {
+        part.x += x;
+        part.y += y;
+        gdk_rectangle_union(clip, &part, clip);
+    }
+    for (guint i = 0; i < self->views->len; i++) {
+        GtkWidget *child = g_ptr_array_index(self->views, i);
+        if (!gtk_widget_get_visible(child) || !gtk_widget_get_child_visible(child)) continue;
+        gtk_widget_get_clip(child, &part);
+        gdk_rectangle_union(clip, &part, clip);
+    }
+}
+
 static void _cr_al_size_allocate(GtkWidget *widget, GtkAllocation *allocation) {
     /* the allocation first: the children are placed relative to it */
     gtk_widget_set_allocation(widget, allocation);
-    /* GTK adds this to the clip of the widgets around it in the same window: it draws and invalidates only what is in
-       their clips. (Not only for a parent which does not clip: whether it does can change without another allocation.) */
-    gtk_widget_set_clip(widget, allocation);
     _cr_al_allocate_impl(widget, allocation->width, allocation->height);
+    GtkAllocation clip;
+    _cr_al_own_clip(widget, &clip);
+    gtk_widget_set_clip(widget, &clip);
+}
+
+void _cr_view_widget_queue_draw(GtkWidget *widget) {
+    gtk_widget_queue_draw(widget);
+    if (!gtk_widget_get_visible(widget)) return; /* (allocated when it is shown) */
+    GtkAllocation old, clip;
+    gtk_widget_get_clip(widget, &old);
+    _cr_al_own_clip(widget, &clip);
+    if (gdk_rectangle_equal(&old, &clip)) return;
+    gtk_widget_set_clip(widget, &clip);
+    gtk_widget_queue_draw(widget);
 }
 
 /* --- Drawing --- */
@@ -69,20 +110,22 @@ static gboolean _cr_al_draw(GtkWidget *widget, cairo_t *cr) {
     int w = gtk_widget_get_allocated_width(widget);
     int h = gtk_widget_get_allocated_height(widget);
     if (gtk_widget_get_opacity(widget) <= 0.0) return FALSE; /* (GTK would paint it all and then show nothing of it) */
+    gboolean clips = _cr_al_clips(widget, w, h);
     if (_cr_view_paint_needed(widget, w, h)) {
         /* what the painting autoreleases goes when it is done (not when the program ends) */
         @autoreleasepool {
             cairo_save(cr);
+            if (!clips) _cr_view_paint_shadow(widget, cr, w, h);
             cairo_rectangle(cr, 0, 0, w, h);
             cairo_clip(cr);
+            if (clips) _cr_view_paint_shadow(widget, cr, w, h);
             _cr_view_paint(widget, cr, w, h);
             cairo_restore(cr);
         }
     }
     void *args[2] = { widget, cr };
-    double radius = 0;
     cairo_save(cr);
-    if (g_object_get_data(G_OBJECT(widget), CR_GTK_CLIPS_KEY) || _cr_view_clips_children(widget, w, h, &radius)) {
+    if (clips) {
         cairo_rectangle(cr, 0, 0, w, h);
         cairo_clip(cr);
     }

@@ -209,7 +209,7 @@ The locale of the C library belongs to the program, as on macOS: `+[NSApplicatio
 
 Other differences:
 
-- Views clip to their bounds on GTK3 (no overflow drawing).
+- What shows outside of a view which does not clip (its subviews, the shadow of its layer) is in the clip of its widget on GTK3 (`gtk_widget_set_clip`), which GTK paints and invalidates; GTK4 finds it in what the widget recorded. What `-drawRect:` draws is cut off at the bounds of the view on both, and on Windows: how far it reaches is not known before it draws. On macOS it shows outside as well.
 - Menu bars and context menus use `GtkMenuBar`/`GtkMenu` on GTK3 (no popover arrow), `GtkPopoverMenuBar`/`GtkPopoverMenu` on GTK4; `NSPopover` is a `GtkPopover` on both.
 - File dialogs are `GtkFileChooserNative` on GTK3, `GtkFileDialog` on GTK4.
 - A color well in a popover opens the colour panel, a window of its own. On GTK4 the popover, which holds the input grab, is out of the way until the panel is closed; on GTK3 it stays. The panel opens beside the popover, or beside the well (on X11; on Wayland the compositor chooses the place), and once the user has moved it, where it was left.

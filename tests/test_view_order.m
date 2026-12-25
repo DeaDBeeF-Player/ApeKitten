@@ -1580,6 +1580,145 @@ static void test_a_subview_shows_outside_of_its_view(void) {
     }
 }
 
+/* A subview which keeps its place shows whole outside of its view also after the view, or one around it, got another
+   size, and after the view clipped for a while in between */
+static void test_a_subview_shows_outside_of_a_resized_view(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    NSView *outer = [[NSView alloc] initWithFrame:NSMakeRect(60, 30, 60, 40)];
+    CROrderView *box = view_at(0, 0, 40, 40, [NSColor redColor]);
+    [box addSubview:view_at(-20, -10, 80, 60, [NSColor blueColor])];
+    [outer addSubview:box];
+    [content addSubview:outer];
+    NSWindow *window = show_window(content);
+    ASSERT_SHOWS(content, 45, 50, 0x0000FF);
+    for (int step = 0; step < 4; step++) {
+        if (step == 0) [box setFrameSize:NSMakeSize(50, 40)];
+        if (step == 1) [outer setFrameSize:NSMakeSize(70, 40)];
+        if (step == 2) box.clipsToBounds = YES;
+        if (step == 2) pump();
+        if (step == 2) [box setFrameSize:NSMakeSize(30, 40)];
+        if (step == 3) box.clipsToBounds = NO;
+        pump();
+        ASSERT_SHOWS(content, 80, 50, 0x0000FF);
+        unsigned outside = step == 2 ? 0xFFFFFF : 0x0000FF;
+        ASSERT_SHOWS(content, 45, 50, outside); /* left of the view, above, below and right */
+        ASSERT_SHOWS(content, 80, 23, outside);
+        ASSERT_SHOWS(content, 80, 77, outside);
+        ASSERT_SHOWS(content, 115, 50, outside);
+    }
+    [window close];
+}
+
+/* The shadow of a view's layer lies outside of the view (measured on macOS): under the views in it and beside it, its
+   offset in the coordinates of the view. masksToBounds cuts it off. */
+static void test_the_shadow_of_a_layer_shows_outside_of_the_view(void) {
+    for (int flipped = 0; flipped < 2; flipped++) {
+        CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+        CROrderView *box = [[flipped ? [CROrderFlippedView class] : [CROrderView class] alloc]
+            initWithFrame:NSMakeRect(60, 30, 40, 40)];
+        box->fill = [NSColor redColor];
+        [content addSubview:view_at(20, 0, 20, 100, [NSColor greenColor])];
+        [content addSubview:box];
+        [content addSubview:view_at(110, 0, 20, 100, [NSColor greenColor])];
+        box.wantsLayer = YES;
+        box.layer.backgroundColor = [NSColor redColor].CGColor;
+        box.layer.shadowColor = [NSColor blueColor].CGColor;
+        box.layer.shadowOpacity = 1;
+        box.layer.shadowRadius = 0;
+        box.layer.shadowOffset = CGSizeMake(0, 15);
+        int beside = flipped ? 80 : 20, other = 100 - beside;
+        NSWindow *window = show_window(content);
+        ASSERT_SHOWS(content, 80, 50, 0xFF0000);
+        ASSERT_SHOWS(content, 80, beside, 0x0000FF);
+        ASSERT_SHOWS(content, 80, other, 0xFFFFFF);
+        box.layer.shadowOffset = CGSizeMake(20, 0);
+        pump();
+        ASSERT_SHOWS(content, 80, beside, 0xFFFFFF);
+        ASSERT_SHOWS(content, 105, 50, 0x0000FF);
+        ASSERT_SHOWS(content, 115, 50, 0x00FF00); /* (a view over it) */
+        box.layer.shadowOffset = CGSizeMake(-40, 0);
+        pump();
+        ASSERT_SHOWS(content, 30, 50, 0x0000FF); /* (over the view below) */
+        ASSERT_SHOWS(content, 30, 20, 0x00FF00);
+        box.layer.masksToBounds = YES;
+        pump();
+        ASSERT_SHOWS(content, 50, 50, 0xFFFFFF);
+        ASSERT_SHOWS(content, 80, 50, 0xFF0000);
+        box.layer.masksToBounds = NO;
+        pump();
+        ASSERT_SHOWS(content, 50, 50, 0x0000FF);
+        box.layer.shadowOffset = CGSizeMake(0, 0);
+        box.layer.shadowRadius = 6;
+        pump();
+        CRRender r = render_view(content);
+        unsigned close = render_pixel(r, 56, 50), away = render_pixel(r, 41, 50);
+        render_free(r);
+        ASSERT_TRUE(render_colour_distance(close, 0xFFFFFF) > 60);
+        ASSERT_TRUE(render_colour_distance(away, 0xFFFFFF) <= 30);
+        box.layer.shadowOpacity = 0;
+        pump();
+        ASSERT_SHOWS(content, 56, 50, 0xFFFFFF);
+        [window close];
+    }
+}
+
+/* Gives its layer a shadow in -layout, when the first paint has begun */
+@interface CRLateShadowView : CROrderView
+@end
+
+@implementation CRLateShadowView
+- (void)layout {
+    [super layout];
+    self.layer.backgroundColor = [NSColor redColor].CGColor;
+    self.layer.shadowColor = [NSColor blueColor].CGColor;
+    self.layer.shadowOpacity = 1;
+    self.layer.shadowRadius = 0;
+    self.layer.shadowOffset = CGSizeMake(20, 0);
+}
+@end
+
+static void test_the_shadow_which_a_layout_sets_shows(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    CRLateShadowView *box = [[CRLateShadowView alloc] initWithFrame:NSMakeRect(60, 30, 40, 40)];
+    box->fill = [NSColor redColor];
+    box.wantsLayer = YES;
+    [content addSubview:box];
+    NSWindow *window = show_window(content);
+    ASSERT_SHOWS(content, 80, 50, 0xFF0000);
+    ASSERT_SHOWS(content, 110, 50, 0x0000FF);
+    [window close];
+}
+
+/* A subview of a view which has no width or no height shows whole (measured on macOS), whether the frame or constraints
+   say it */
+static void test_a_subview_of_a_view_without_a_size_shows(void) {
+    for (int kind = 1; kind < 6; kind++) {
+        CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+        NSSize sizes[] = { { 0, 0 }, { 0, 40 }, { 40, 0 } };
+        NSView *none = [[NSView alloc] initWithFrame:(NSRect){ { 60, 30 }, sizes[kind % 3] }];
+        [none addSubview:view_at(5, 5, 50, 50, [NSColor blueColor])];
+        [content addSubview:none];
+        if (kind >= 3) {
+            none.translatesAutoresizingMaskIntoConstraints = NO;
+            [NSLayoutConstraint activateConstraints:@[
+                [none.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:60],
+                [none.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-30],
+                [none.widthAnchor constraintEqualToConstant:sizes[kind % 3].width],
+                [none.heightAnchor constraintEqualToConstant:sizes[kind % 3].height] ]];
+        }
+        NSWindow *window = show_window(content);
+        for (int pass = 0; pass < 2; pass++) {
+            ASSERT_SHOWS(content, 67, 18, 0x0000FF);
+            ASSERT_SHOWS(content, 112, 62, 0x0000FF);
+            ASSERT_SHOWS(content, 62, 40, 0xFFFFFF);
+            ASSERT_SHOWS(content, 118, 40, 0xFFFFFF);
+            content.needsLayout = YES;
+            pump();
+        }
+        [window close];
+    }
+}
+
 /* What a view draws itself stays inside of it, also in a paint of what is beside it */
 static void test_a_view_beside_what_is_painted_shows_its_subview(void) {
     CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
@@ -1777,6 +1916,10 @@ void run_view_order_tests(void) {
     RUN_TEST(test_drawing_takes_the_place_of_the_layer_contents);
     RUN_TEST(test_masks_to_bounds_clips_the_subviews);
     RUN_TEST(test_a_subview_shows_outside_of_its_view);
+    RUN_TEST(test_a_subview_shows_outside_of_a_resized_view);
+    RUN_TEST(test_the_shadow_of_a_layer_shows_outside_of_the_view);
+    RUN_TEST(test_the_shadow_which_a_layout_sets_shows);
+    RUN_TEST(test_a_subview_of_a_view_without_a_size_shows);
     RUN_TEST(test_a_view_beside_what_is_painted_shows_its_subview);
     RUN_TEST(test_a_pane_clips_its_subviews);
     RUN_TEST(test_the_border_lies_over_the_subviews);
