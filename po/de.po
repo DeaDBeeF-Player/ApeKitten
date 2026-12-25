@@ -84,7 +84,7 @@ msgstr "Symbolleiste einblenden"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Exit Full Screen"
-msgstr "Vollbildmodus beenden"
+msgstr "Vollbildmodus aus"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Enter Full Screen"

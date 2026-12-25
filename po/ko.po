@@ -60,7 +60,7 @@ msgstr "사이드바 보기"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Hide Sidebar"
-msgstr "사이드바 숨기기"
+msgstr "사이드바 가리기"
 
 #: ApeKitten/AppKit/NSTextField.m
 msgid "Typing"
@@ -76,7 +76,7 @@ msgstr "사이드바 보기 또는 숨기기"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Hide Toolbar"
-msgstr "도구 막대 숨기기"
+msgstr "도구 막대 가리기"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Show Toolbar"
@@ -84,7 +84,7 @@ msgstr "도구 막대 보기"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Exit Full Screen"
-msgstr "전체 화면 끝내기"
+msgstr "전체 화면 종료"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Enter Full Screen"

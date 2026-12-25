@@ -55,11 +55,11 @@ msgstr "打开"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Show Sidebar"
-msgstr "显示侧边栏"
+msgstr "显示边栏"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Hide Sidebar"
-msgstr "隐藏侧边栏"
+msgstr "隐藏边栏"
 
 #: ApeKitten/AppKit/NSTextField.m
 msgid "Typing"
@@ -83,11 +83,11 @@ msgstr "显示工具栏"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Exit Full Screen"
-msgstr "退出全屏"
+msgstr "退出全屏幕"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Enter Full Screen"
-msgstr "进入全屏"
+msgstr "进入全屏幕"
 
 #: ApeKitten/AppKit/_CRColorPicker.m
 msgid "Picker"
@@ -239,7 +239,7 @@ msgstr "撤销"
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format
 msgid "Undo %@"
-msgstr "撤销%@"
+msgstr "撤销 %@"
 
 #: ApeKitten/Foundation/NSServices.m
 msgid "Redo"
@@ -248,4 +248,4 @@ msgstr "重做"
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format
 msgid "Redo %@"
-msgstr "重做%@"
+msgstr "重做 %@"

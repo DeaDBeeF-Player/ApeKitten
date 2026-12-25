@@ -55,11 +55,11 @@ msgstr "Buka"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Show Sidebar"
-msgstr "Tampilkan Bilah Samping"
+msgstr "Tampilkan Bar Samping"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Hide Sidebar"
-msgstr "Sembunyikan Bilah Samping"
+msgstr "Sembunyikan Bar Samping"
 
 #: ApeKitten/AppKit/NSTextField.m
 msgid "Typing"
@@ -75,11 +75,11 @@ msgstr "Tampilkan atau sembunyikan bilah samping"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Hide Toolbar"
-msgstr "Sembunyikan Bilah Alat"
+msgstr "Sembunyikan Bar Alat"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Show Toolbar"
-msgstr "Tampilkan Bilah Alat"
+msgstr "Tampilkan Bar Alat"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Exit Full Screen"
@@ -234,18 +234,18 @@ msgstr "Pilih Semu&a"
 
 #: ApeKitten/Foundation/NSServices.m
 msgid "Undo"
-msgstr "Urungkan"
+msgstr "Tak Jadi"
 
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format
 msgid "Undo %@"
-msgstr "Urungkan %@"
+msgstr "Tak Jadi %@"
 
 #: ApeKitten/Foundation/NSServices.m
 msgid "Redo"
-msgstr "Ulangi"
+msgstr "Jadi Lagi"
 
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format
 msgid "Redo %@"
-msgstr "Ulangi %@"
+msgstr "Jadi Lagi %@"

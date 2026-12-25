@@ -56,11 +56,11 @@ msgstr "Öppna"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Show Sidebar"
-msgstr "Visa sidofält"
+msgstr "Visa sidofältet"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Hide Sidebar"
-msgstr "Dölj sidofält"
+msgstr "Göm sidofältet"
 
 #: ApeKitten/AppKit/NSTextField.m
 msgid "Typing"
@@ -76,19 +76,19 @@ msgstr "Visa eller dölj sidofältet"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Hide Toolbar"
-msgstr "Dölj verktygsfält"
+msgstr "Göm verktygsfältet"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Show Toolbar"
-msgstr "Visa verktygsfält"
+msgstr "Visa verktygsfältet"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Exit Full Screen"
-msgstr "Avsluta helskärm"
+msgstr "Lämna helskärmsläge"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Enter Full Screen"
-msgstr "Använd helskärm"
+msgstr "Helskärmsläge"
 
 #: ApeKitten/AppKit/_CRColorPicker.m
 msgid "Picker"

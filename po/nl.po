@@ -56,11 +56,11 @@ msgstr "Openen"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Show Sidebar"
-msgstr "Toon zijbalk"
+msgstr "Toon navigatiekolom"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Hide Sidebar"
-msgstr "Verberg zijbalk"
+msgstr "Verberg navigatiekolom"
 
 #: ApeKitten/AppKit/NSTextField.m
 msgid "Typing"
@@ -76,19 +76,19 @@ msgstr "De zijbalk tonen of verbergen"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Hide Toolbar"
-msgstr "Verberg werkbalk"
+msgstr "Verberg knoppenbalk"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Show Toolbar"
-msgstr "Toon werkbalk"
+msgstr "Toon knoppenbalk"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Exit Full Screen"
-msgstr "Volledig scherm verlaten"
+msgstr "Schakel schermvullende weergave uit"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Enter Full Screen"
-msgstr "Volledig scherm"
+msgstr "Schakel schermvullende weergave in"
 
 #: ApeKitten/AppKit/_CRColorPicker.m
 msgid "Picker"
@@ -244,7 +244,7 @@ msgstr "%@ ongedaan maken"
 
 #: ApeKitten/Foundation/NSServices.m
 msgid "Redo"
-msgstr "Opnieuw"
+msgstr "Herhalen"
 
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format

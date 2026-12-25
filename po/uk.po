@@ -88,7 +88,7 @@ msgstr "Вийти з повноекранного режиму"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Enter Full Screen"
-msgstr "Повноекранний режим"
+msgstr "Увійти до повноекранного режиму"
 
 #: ApeKitten/AppKit/_CRColorPicker.m
 msgid "Picker"
@@ -240,7 +240,7 @@ msgstr "Скасувати"
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format
 msgid "Undo %@"
-msgstr "Скасувати %@"
+msgstr "Скасувати (%@)"
 
 #: ApeKitten/Foundation/NSServices.m
 msgid "Redo"
@@ -249,4 +249,4 @@ msgstr "Повторити"
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format
 msgid "Redo %@"
-msgstr "Повторити %@"
+msgstr "Повторити (%@)"

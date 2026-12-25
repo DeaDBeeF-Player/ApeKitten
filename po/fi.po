@@ -60,7 +60,7 @@ msgstr "Näytä sivupalkki"
 
 #: ApeKitten/AppKit/NSSplitViewController.m
 msgid "Hide Sidebar"
-msgstr "Piilota sivupalkki"
+msgstr "Kätke sivupalkki"
 
 #: ApeKitten/AppKit/NSTextField.m
 msgid "Typing"
@@ -76,7 +76,7 @@ msgstr "Näytä tai piilota sivupalkki"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Hide Toolbar"
-msgstr "Piilota työkalupalkki"
+msgstr "Kätke työkalupalkki"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Show Toolbar"

@@ -84,11 +84,11 @@ msgstr "Vis verktøylinje"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Exit Full Screen"
-msgstr "Avslutt fullskjerm"
+msgstr "Avslutt fullskjermmodus"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Enter Full Screen"
-msgstr "Start fullskjerm"
+msgstr "Gå til fullskjermmodus"
 
 #: ApeKitten/AppKit/_CRColorPicker.m
 msgid "Picker"

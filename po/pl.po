@@ -84,11 +84,11 @@ msgstr "Pokaż pasek narzędzi"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Exit Full Screen"
-msgstr "Wyłącz pełny ekran"
+msgstr "Opuść tryb pełnoekranowy"
 
 #: ApeKitten/AppKit/NSWindow.m
 msgid "Enter Full Screen"
-msgstr "Włącz pełny ekran"
+msgstr "Tryb pełnoekranowy"
 
 #: ApeKitten/AppKit/_CRColorPicker.m
 msgid "Picker"
@@ -240,7 +240,7 @@ msgstr "Cofnij"
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format
 msgid "Undo %@"
-msgstr "Cofnij: %@"
+msgstr "Cofnij %@"
 
 #: ApeKitten/Foundation/NSServices.m
 msgid "Redo"
@@ -249,4 +249,4 @@ msgstr "Ponów"
 #: ApeKitten/Foundation/NSServices.m
 #, objc-format
 msgid "Redo %@"
-msgstr "Ponów: %@"
+msgstr "Ponów %@"
