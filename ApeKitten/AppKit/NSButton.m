@@ -301,7 +301,7 @@
         [self _updateImageContent];
     } else {
         if (_title) {
-            _crb_check_set_title(_peer, _title);
+            _crb_check_set_title(_peer, _title, _imagePosition != NSImageOnly);
         }
         if (_isRadio && _pushes) _crb_radio_set_toggles(_peer);
         [self _applyMark];
@@ -333,13 +333,25 @@
     NSString *shown = _title ?: @"";
     if (!_peer) return;
     if (_isCheckbox && !_showsPicture) {
-        _crb_check_set_title(_peer, shown);
+        _crb_check_set_title(_peer, shown, _imagePosition != NSImageOnly);
     } else if (_showsPicture || [self _pictureForState]) {
         [self _updateImageContent];
     } else {
         _crb_button_set_label(_peer, (_bezelStyle == NSBezelStyleHelpButton && shown.length == 0) ? @"?" : shown);
     }
     [self _widgetSizeChanged];
+}
+
+- (void)setImagePosition:(NSUInteger)imagePosition {
+    BOOL changed = (imagePosition == NSImageOnly) != (_imagePosition == NSImageOnly);
+    _imagePosition = imagePosition;
+    if (!changed || !_peer || !_isCheckbox || _showsPicture) return;
+    _crb_check_set_title(_peer, _title ?: @"", imagePosition != NSImageOnly);
+    [self _widgetSizeChanged];
+}
+
+- (void)highlight:(BOOL)flag {
+    if (_peer) _crb_button_set_highlighted(_peer, flag);
 }
 
 /* The picture which shows. That of a check box or radio button and of a push button which toggles is the alternate one

@@ -33,6 +33,8 @@
 @synthesize wraps = _wraps;
 @synthesize sendsActionOnEndEditing = _sendsActionOnEndEditing;
 @synthesize truncatesLastVisibleLine = _truncatesLastVisibleLine;
+@synthesize accessibilityLabel = _accessibilityLabel;
+@synthesize accessibilityElement = _accessibilityElement;
 
 /* The control, if the cell has one */
 - (NSControl *)_control {
@@ -49,6 +51,8 @@
     copy->_wraps = _wraps;
     copy->_sendsActionOnEndEditing = _sendsActionOnEndEditing;
     copy->_truncatesLastVisibleLine = _truncatesLastVisibleLine;
+    copy->_accessibilityLabel = [_accessibilityLabel copy];
+    copy->_accessibilityElement = _accessibilityElement;
     copy->_font = self.font;
     copy->_formatter = self.formatter;
     copy->_usesSingleLineMode = self.usesSingleLineMode;

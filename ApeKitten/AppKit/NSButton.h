@@ -43,6 +43,9 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 @property (nonatomic, assign) NSUInteger keyEquivalentModifierMask;
 @property (nonatomic, assign) NSUInteger bezelStyle;
 @property (nonatomic, assign, getter=isBordered) BOOL bordered;
+/* With NSImageOnly a check box or radio button which shows its mark is only the mark: the title is not drawn and takes no
+   room (it stays the name assistive technology reads). Every other value, and any value on a button with a picture,
+   changes nothing. */
 @property (nonatomic, assign) NSUInteger imagePosition;
 @property (nonatomic, assign) NSUInteger imageScaling;
 /* YES: clicks go from off to mixed, on and off (those on a radio button of a group still only switch it on). A radio button of
@@ -51,6 +54,8 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 
 + (instancetype)buttonWithTitle:(NSString *)title target:(nullable id)target action:(SEL _Nullable)action;
 - (void)performClick:(nullable id)sender;
+/* The look of a button which is held down, until it is told otherwise. It sends no action and changes no state. */
+- (void)highlight:(BOOL)flag;
 + (instancetype)buttonWithImage:(NSImage *)image target:(nullable id)target action:(SEL _Nullable)action;
 + (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(nullable id)target action:(SEL _Nullable)action;
 + (instancetype)checkboxWithTitle:(NSString *)title target:(nullable id)target action:(SEL _Nullable)action NS_SWIFT_NAME(init(checkboxWithTitle:target:action:));

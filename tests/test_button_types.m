@@ -451,6 +451,77 @@ static void test_mixed_radio_button_in_a_group(void) {
     [window close];
 }
 
+/* NSImageOnly: a check box or radio button is only its mark, whatever its title is */
+static void test_mark_without_the_title(void) {
+    for (int radio = 0; radio < 2; radio++) {
+        NSString *title = @"A title which is much wider than the mark";
+        NSButton *b = radio ? [NSButton radioButtonWithTitle:title target:nil action:NULL]
+                            : [NSButton checkboxWithTitle:title target:nil action:NULL];
+        NSWindow *window = window_with(@[ b ]);
+        CGFloat wide = b.intrinsicContentSize.width;
+        ASSERT_TRUE(wide > 150);
+        b.imagePosition = NSImageOnly;
+        ASSERT_TRUE(b.intrinsicContentSize.width >= 10 && b.intrinsicContentSize.width <= 26);
+        ASSERT_STR_EQ(b.title.UTF8String, title.UTF8String);
+        b.title = @"Another title which is not shown";
+        ASSERT_TRUE(b.intrinsicContentSize.width <= 26);
+        [b performClick:nil];
+        ASSERT_EQ(b.state, NSControlStateValueOn);
+        b.title = title;
+        b.imagePosition = NSImageLeft;
+        ASSERT_DOUBLE_EQ(b.intrinsicContentSize.width, wide, 1.0);
+        ASSERT_EQ(b.state, NSControlStateValueOn);
+        [window close];
+    }
+}
+
+/* The mark beside a label of several lines in a stack: it is level with the first line, and the label has the rest of the
+   width */
+static void test_mark_beside_a_wrapping_label(void) {
+    NSButton *b = [NSButton checkboxWithTitle:@"Name" target:nil action:NULL];
+    b.imagePosition = NSImageOnly;
+    [b setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [b setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSTextField *text = [NSTextField wrappingLabelWithString:@"A long text which does not fit in one line of the window"];
+    [text setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSStackView *stack = [NSStackView stackViewWithViews:@[ b, text ]];
+    stack.distribution = NSStackViewDistributionFill;
+    stack.alignment = NSLayoutAttributeFirstBaseline;
+    stack.spacing = 6;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    NSWindow *window = window_with(@[]);
+    NSView *content = window.contentView;
+    [content addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [stack.widthAnchor constraintEqualToConstant:200],
+        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
+    ]];
+    pump();
+    NSRect mark = [b convertRect:b.bounds toView:nil], lines = [text convertRect:text.bounds toView:nil];
+    ASSERT_TRUE(lines.size.height > 24 && lines.size.height < 40); /* two lines of 13 points and the leading */
+    ASSERT_DOUBLE_EQ(NSMidY(mark), NSMaxY(lines) - lines.size.height / 4, 3.0);
+    ASSERT_TRUE(mark.size.width <= 26);
+    ASSERT_DOUBLE_EQ(NSMaxX(lines), 200, 3.0);
+    [window close];
+}
+
+/* The look of a held button is no click */
+static void test_highlight_sends_no_action(void) {
+    CRButtonTypeTarget *target = [[CRButtonTypeTarget alloc] init];
+    NSButton *check = [NSButton checkboxWithTitle:@"Title" target:target action:@selector(act:)];
+    NSWindow *window = window_with(@[ check ]);
+    [check highlight:YES];
+    pump();
+    [check highlight:NO];
+    pump();
+    ASSERT_EQ(target->sent, 0);
+    ASSERT_EQ(check.state, NSControlStateValueOff);
+    [check performClick:nil];
+    ASSERT_EQ(target->sent, 1);
+    [window close];
+}
+
 #ifndef __APPLE__
 
 /* The pixels of the button; on Windows it is a control of the system, which draws itself */
@@ -578,6 +649,26 @@ static void test_push_buttons_which_show_their_state(void) {
         render_free(now);
     }
     render_free(off);
+    [window close];
+}
+
+/* highlight: shows the button held down, and as before when it is let go */
+static void test_highlight_is_drawn(void) {
+    render_prepare_colours();
+    NSButton *b = [NSButton buttonWithTitle:@"Title" target:nil action:NULL];
+    NSWindow *window = window_with(@[ b ]);
+    CRRender before = picture_of(b);
+    [b highlight:YES];
+    pump();
+    CRRender held = picture_of(b);
+    ASSERT_TRUE(changed_pixels(before, held) > 50);
+    [b highlight:NO];
+    pump();
+    CRRender after = picture_of(b);
+    ASSERT_EQ(changed_pixels(before, after), 0);
+    render_free(before);
+    render_free(held);
+    render_free(after);
     [window close];
 }
 
@@ -826,7 +917,11 @@ void run_button_types_tests(void) {
     RUN_TEST(test_the_state_is_the_value);
     RUN_TEST(test_clicks_with_mixed_states);
     RUN_TEST(test_mixed_radio_button_in_a_group);
+    RUN_TEST(test_mark_without_the_title);
+    RUN_TEST(test_mark_beside_a_wrapping_label);
+    RUN_TEST(test_highlight_sends_no_action);
 #ifndef __APPLE__
+    RUN_TEST(test_highlight_is_drawn);
     RUN_TEST(test_push_buttons_which_show_their_state);
     RUN_TEST(test_mixed_check_box_is_drawn);
     RUN_TEST(test_check_boxes_and_radio_buttons_keep_their_look);

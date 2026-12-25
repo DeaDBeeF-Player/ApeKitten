@@ -48,6 +48,9 @@ typedef NS_ENUM(NSInteger, NSBackgroundStyle) {
 @property (nonatomic, copy) NSString *stringValue;
 /* The value a formatter makes the string of (the string value without a formatter) */
 @property (nullable, nonatomic, copy) id objectValue;
+/* APEKITTEN STUB: kept, assistive technology is not told */
+@property (nullable, nonatomic, copy) NSString *accessibilityLabel;
+@property (nonatomic, assign, getter=isAccessibilityElement) BOOL accessibilityElement;
 @end
 
 /* APEKITTEN STUB: NSActionCell holds target, action and tag; with a control they are the control's (tag: the cell's) */

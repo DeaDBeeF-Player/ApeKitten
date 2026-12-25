@@ -42,6 +42,8 @@ itself, and gives them to the control it is set on (`-[NSControl setCell:]`: fon
 
 - `NSCell` in AppKit has much more (drawing, `initTextCell:`, `initImageCell:`, `state`, `menu`, `title`, hit testing,
   `trackMouse:...`, ...): none of it exists.
+- `accessibilityLabel`, `accessibilityElement` are only kept (NO until it is set): assistive technology is told nothing of
+  them. The title of a check box or radio button is its name, also with `imagePosition = NSImageOnly`.
 - `NSActionCell`: `target` and `action` are the control's when it has one; `tag` is the cell's own.
 - `lineBreakMode` and `controlSize` are `NSUInteger` (AppKit: `NSLineBreakMode`, `NSControlSize`), as the control's.
 

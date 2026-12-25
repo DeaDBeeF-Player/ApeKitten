@@ -933,6 +933,15 @@ static inline void _cr_gtk_open_uri(GtkWidget *window, const char *uri) {
 #endif
 }
 
+/* What assistive technology calls the widget */
+static inline void _cr_gtk_set_accessible_name(GtkWidget *widget, const char *name) {
+#if CR_GTK == 3
+    atk_object_set_name(gtk_widget_get_accessible(widget), name);
+#else
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
+#endif
+}
+
 /* Check boxes and radio buttons (GTK 3: toggle buttons) */
 static inline gboolean _cr_gtk_check_get_active(GtkWidget *check) {
 #if CR_GTK == 3

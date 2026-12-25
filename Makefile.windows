@@ -78,7 +78,8 @@ CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS) $(LOCA
 BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
 	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRTextField.o CRAlert.o CRMenu.o CRStatus.o \
 	CRContainer.o CRPopover.o CRTabView.o CRTextView.o CRPanels.o CREyedropper.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o \
-	CRPasteboard.o CRClipboardSystem.o CRDrag.o CRDragOLE.o CRActCtx.o CRShellOpenSystem.o CRCxxRuntime.o
+	CRPasteboard.o CRClipboardSystem.o CRDrag.o CRDragOLE.o CRActCtx.o CRShellOpenSystem.o CRAccessibleName.o \
+	CRCxxRuntime.o
 # The shared AppKit code and what it takes along
 SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o Metal.o MediaPlayer.o \
 	CoreImage.o UniformTypeIdentifiers.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
@@ -114,7 +115,8 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_win32_dnd.o test_win32_appearance.o test_win32_workspace.o test_win32_sidebar.o test_win32_combo_box.o \
 	test_win32_toolbar.o test_outline_view.o test_paint_clip.o test_selection_shape.o test_context_menu_outline.o test_table_dnd.o test_table_keys.o test_table_header.o test_field_selection.o test_table_attributed.o test_tabs_text.o test_tab_fit.o test_text_smoothing.o test_text_runs.o test_text_layout.o test_label_runs.o test_truncation.o test_font_traits.o test_text_utf16.o test_pasteboard.o test_menu_shortcuts.o test_menu_literal.o test_search_index.o test_win32_pictures.o test_pdficon_stroke.o \
 	test_drag_image.o test_toolbar_metrics.o test_menus_toolbars.o test_button_types.o test_copying.o \
-	test_localization.o test_win32_session.o test_win32_status.o trash_mock.o clipboard_mock.o shell_mock.o)
+	test_localization.o test_win32_session.o test_win32_status.o trash_mock.o clipboard_mock.o shell_mock.o \
+	accessible_names.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)
@@ -193,7 +195,7 @@ $(BUILD_DIR)/trash_mock.o: CXXFLAGS += -IApeKitten/AppKit/win32 -Itests
 $(BUILD_DIR)/clipboard_mock.o $(BUILD_DIR)/shell_mock.o: CFLAGS += -IApeKitten/AppKit/win32
 
 $(TEST_TARGET): $(CORE_OBJS) $(TEST_APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
-	$(CC) $(LDFLAGS) $(CORE_OBJS) $(TEST_APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(LIBS) -lws2_32 -o $@
+	$(CC) $(LDFLAGS) $(CORE_OBJS) $(TEST_APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(LIBS) -lws2_32 -loleacc -loleaut32 -o $@
 
 # (the samples' sources are all called main.m: each has an object file of its own)
 $(BUILD_DIR)/%-main.o: examples/%/main.m | $(BUILD_DIR)

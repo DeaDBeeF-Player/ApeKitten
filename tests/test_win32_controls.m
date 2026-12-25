@@ -11,8 +11,10 @@
 
 #import <QuartzCore/QuartzCore.h>
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
+#import "../ApeKitten/AppKit/win32/_cr_accessible_name.h"
 #import "../ApeKitten/AppKit/_CRViewLayout.h"
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
+#import "win32/accessible_names.h"
 #import "win32/test_png.h"
 #import "test_harness.h"
 #include <stdlib.h>
@@ -241,6 +243,94 @@ static void test_check_box_and_radio_buttons(void) {
     int minW, minH, natW, natH;
     _crb_view_preferred_size([check _peer], &minW, &minH, &natW, &natH);
     ASSERT_TRUE(natW > 40 && natW < 120 && natH >= 20 && natH < 30);
+    [window close];
+}
+
+/* What a screen reader calls the control */
+static NSString *accessible_name(NSView *view) {
+    WCHAR name[100];
+    HRESULT result = cr_test_accessible_name(native_of(view), name, 100);
+    if (FAILED(result)) return [NSString stringWithFormat:@"(error %lx)", (unsigned long)result];
+    return [NSString stringWithCharacters:(const unichar *)name length:wcslen(name)];
+}
+
+static BOOL is_annotated(HWND hwnd, const wchar_t *name) {
+    const wchar_t *annotated = cr_test_annotated_name(hwnd);
+    return annotated && wcscmp(annotated, name) == 0;
+}
+
+static void annotate_titles(HWND *checkHandle, HWND *radioHandle) {
+    NSWindow *window = new_window(300, 100);
+    NSButton *check = [NSButton checkboxWithTitle:@"Drag & drop" target:nil action:NULL];
+    NSButton *radio = [NSButton radioButtonWithTitle:@"One" target:nil action:NULL];
+    place(window, check, 10, 70, 200, 20);
+    place(window, radio, 10, 40, 200, 20);
+    pump();
+    *checkHandle = native_of(check);
+    *radioHandle = native_of(radio);
+    ASSERT_TRUE(cr_test_annotated_name(*checkHandle) == NULL);
+
+    check.imagePosition = NSImageOnly;
+    radio.imagePosition = NSImageOnly;
+    ASSERT_TRUE(is_annotated(*checkHandle, L"Drag & drop"));
+    ASSERT_TRUE(is_annotated(*radioHandle, L"One"));
+    check.title = @"Another";
+    ASSERT_TRUE(is_annotated(*checkHandle, L"Another"));
+    ASSERT_EQ(GetWindowTextLengthW(*checkHandle), 0); /* (what it draws) */
+
+    check.imagePosition = NSImageLeft;
+    ASSERT_TRUE(cr_test_annotated_name(*checkHandle) == NULL);
+    check.imagePosition = NSImageOnly;
+    ASSERT_TRUE(is_annotated(*checkHandle, L"Another"));
+
+    [check removeFromSuperview]; /* (the radio button goes with its window) */
+    [window close];
+}
+
+/* The title which a check box or radio button does not draw is given to the system as the name of the native control, and
+   is taken back when it shows again and before the control is gone */
+static void test_title_which_is_not_shown_is_annotated(void) {
+    HWND check = NULL, radio = NULL;
+    ASSERT_EQ(cr_test_annotations_begin(), S_OK);
+    @autoreleasepool {
+        annotate_titles(&check, &radio);
+    }
+    pump();
+    cr_test_annotations_end();
+    ASSERT_TRUE(!IsWindow(check) && !IsWindow(radio));
+    ASSERT_TRUE(cr_test_annotated_name(check) == NULL);
+    ASSERT_TRUE(cr_test_annotated_name(radio) == NULL);
+}
+
+/* A check box or radio button which does not draw its title is still called by it */
+static void test_check_box_without_its_title_keeps_its_name(void) {
+    NSWindow *window = new_window(300, 100);
+    NSButton *check = [NSButton checkboxWithTitle:@"Drag & drop" target:nil action:NULL];
+    NSButton *radio = [NSButton radioButtonWithTitle:@"One" target:nil action:NULL];
+    place(window, check, 10, 70, 200, 20);
+    place(window, radio, 10, 40, 200, 20);
+    pump();
+    ASSERT_TRUE([accessible_name(radio) isEqualToString:@"One"]);
+
+    check.imagePosition = NSImageOnly;
+    radio.imagePosition = NSImageOnly;
+    ASSERT_EQ(GetWindowTextLengthW(native_of(check)), 0); /* (what it draws) */
+    if (_cr_accessible_set_name(native_of(check), L"Drag & drop") == E_NOTIMPL) {
+        [window close];
+        SKIP_TEST("the AccPropServices of wine are not implemented");
+    }
+    ASSERT_TRUE([accessible_name(check) isEqualToString:@"Drag & drop"]);
+    ASSERT_TRUE([accessible_name(radio) isEqualToString:@"One"]);
+
+    check.title = @"Another";
+    ASSERT_TRUE([accessible_name(check) isEqualToString:@"Another"]);
+    ASSERT_EQ(GetWindowTextLengthW(native_of(check)), 0);
+
+    /* The title shows again: the name is the text of the control, also when that changes */
+    check.imagePosition = NSImageLeft;
+    ASSERT_TRUE([accessible_name(check) isEqualToString:@"Another"]);
+    SetWindowTextW(native_of(check), L"Text");
+    ASSERT_TRUE([accessible_name(check) isEqualToString:@"Text"]);
     [window close];
 }
 
@@ -1293,6 +1383,8 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_push_button);
     RUN_AND_DRAIN(test_default_button_and_borderless);
     RUN_AND_DRAIN(test_check_box_and_radio_buttons);
+    RUN_AND_DRAIN(test_title_which_is_not_shown_is_annotated);
+    RUN_AND_DRAIN(test_check_box_without_its_title_keeps_its_name);
     RUN_AND_DRAIN(test_check_box_title_breaks_into_lines);
     RUN_AND_DRAIN(test_button_type_change_sends_no_action);
     RUN_AND_DRAIN(test_button_type_change_keeps_the_button_in_place);

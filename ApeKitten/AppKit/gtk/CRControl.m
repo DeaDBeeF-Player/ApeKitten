@@ -322,8 +322,16 @@ void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {
     _cr_gtk_set_child(peer, box);
 }
 
-void _crb_check_set_title(CRViewPeer peer, NSString *title) {
-    _cr_check_set_title(peer, title ? [title UTF8String] : "");
+void _crb_check_set_title(CRViewPeer peer, NSString *title, BOOL shown) {
+    const char *text = title ? [title UTF8String] : "";
+    if (shown) _cr_check_set_title(peer, text);
+    else _cr_gtk_set_child(peer, NULL); /* (an empty label would still have the gap beside the mark) */
+    _cr_gtk_set_accessible_name(peer, text);
+}
+
+void _crb_button_set_highlighted(CRViewPeer peer, BOOL highlighted) {
+    if (highlighted) gtk_widget_set_state_flags(peer, GTK_STATE_FLAG_ACTIVE, FALSE);
+    else gtk_widget_unset_state_flags(peer, GTK_STATE_FLAG_ACTIVE);
 }
 
 BOOL _crb_check_is_on(CRViewPeer peer) {

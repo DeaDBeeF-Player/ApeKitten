@@ -36,6 +36,8 @@ extern CRViewPeer _crb_button_create(void *view);
 extern CRViewPeer _crb_check_create(void *view, BOOL radio);
 /* A click made by the program, done when the call returns; nothing for a disabled button */
 extern void _crb_button_perform_click(CRViewPeer _Nullable peer);
+/* The look of a button of any kind which the user holds down */
+extern void _crb_button_set_highlighted(CRViewPeer peer, BOOL highlighted);
 
 /* A push button */
 extern void _crb_button_set_label(CRViewPeer peer, NSString *label);
@@ -52,7 +54,8 @@ extern void _crb_button_set_default(CRViewPeer peer, BOOL isDefault);
 extern void _crb_button_set_content(CRViewPeer peer, NSImage *_Nullable image, NSString *_Nullable title);
 
 /* A check box or a radio button */
-extern void _crb_check_set_title(CRViewPeer peer, NSString *_Nullable title);
+/* shown NO: only the mark shows, and the title is only the name for assistive technology */
+extern void _crb_check_set_title(CRViewPeer peer, NSString *_Nullable title, BOOL shown);
 extern BOOL _crb_check_is_on(CRViewPeer peer);
 /* notify: a change to "on" or "off" is reported like a click */
 extern void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify);

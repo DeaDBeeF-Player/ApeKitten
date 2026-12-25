@@ -14,6 +14,7 @@
 #ifdef _WIN32
 
 #import "_cr_win32_control.h"
+#import "_cr_accessible_name.h"
 #import "../_CRContainers.h"
 #import "../_CRImage.h"
 #import "../backend/_crb_theme.h"
@@ -618,13 +619,22 @@ void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {
     [b restyle];
 }
 
-void _crb_check_set_title(CRViewPeer peer, NSString *title) {
+/* (The text of the native control is both what it draws and its name: a title which is not shown is not in it, and is
+   given as the name of the control) */
+void _crb_check_set_title(CRViewPeer peer, NSString *title, BOOL shown) {
     _CRWin32Check *b = _cr_check_peer(peer);
     if (!b) return;
-    b->title = [title copy];
+    b->title = shown ? [title copy] : @"";
     b->shownTitle = nil;
-    _cr_set_button_text(b->hwnd, title);
+    _cr_set_button_text(b->hwnd, b->title);
+    WCHAR *name = !shown && title.length ? _cr_win32_wstring(title) : NULL;
+    _cr_accessible_set_name(b->hwnd, name);
+    free(name);
     _cr_win32_control_changed(b);
+}
+
+void _crb_button_set_highlighted(CRViewPeer peer, BOOL highlighted) {
+    if (peer) SendMessageW(_cr_win32_view(peer)->hwnd, BM_SETSTATE, highlighted ? TRUE : FALSE, 0);
 }
 
 BOOL _crb_check_is_on(CRViewPeer peer) {

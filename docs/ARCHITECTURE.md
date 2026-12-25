@@ -146,7 +146,8 @@ ApeKitten/
                           internal header _cr_win32_ui.h; the controls: CRNative.m (native child windows: hosting,
                           clipping, their background, fonts, messages), CRControl.m (buttons, popup, slider,
                           segmented, color well, progress indicator, separator, image view), CRTextField.m (labels and entries),
-                          with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRStatus.m (status items, the icons
+                          with _cr_win32_control.h; CRAccessibleName.c (the name of a control for assistive
+                          technology, when it is not the text it draws); CRMenu.m (menu bar, context menus), CRStatus.m (status items, the icons
                           of the taskbar), CRContainer.m (scroll view), CRPanels.m (file panels), CREyedropper.m,
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),
                           CRShellOpenSystem.c (their system calls, mocked by the tests), CRShellTrash.cpp (the Recycle
