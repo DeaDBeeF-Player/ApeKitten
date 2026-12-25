@@ -270,6 +270,26 @@ static void test_the_name_as_it_was_typed_does_not_replace_a_file_unasked(void) 
     ASSERT_STR_EQ(panel.URL.lastPathComponent.UTF8String, "test.abc");
 }
 
+/* "test" is there too, or alone, and is not the file which is written */
+static void test_the_dialog_does_not_ask_about_the_file_without_the_extension(void) {
+    if (sd_dialog_asks()) SKIP_TEST("the dialog asks itself");
+    NSString *folder = new_folder(@"dialog-other", @[ @"test" ]);
+    NSSavePanel *panel = real_panel(folder, @"test");
+    ASSERT_EQ(run_with_steps(panel, @[ @(SP_SAVE) ]), NSModalResponseOK);
+    ASSERT_TRUE(!g_wrong);
+    ASSERT_STR_EQ(panel.URL.lastPathComponent.UTF8String, "test.abc");
+
+    folder = new_folder(@"dialog-both", @[ @"test", @"test.abc" ]);
+    panel = real_panel(folder, @"test");
+    ASSERT_EQ(run_with_steps(panel, @[ @(SP_SAVE), @(SP_REPLACE) ]), NSModalResponseOK);
+    ASSERT_TRUE(!g_wrong);
+    ASSERT_EQ((int)g_steps.count, 0);
+    ASSERT_STR_EQ(panel.URL.lastPathComponent.UTF8String, "test.abc");
+    NSString *other = [NSString stringWithContentsOfFile:[folder stringByAppendingString:@"/test"]
+                                                encoding:NSUTF8StringEncoding error:NULL];
+    ASSERT_STR_EQ(other.UTF8String, "old");
+}
+
 void run_save_panel_tests(void) {
     RUN_TEST(test_a_saved_name_gets_the_first_allowed_extension);
     RUN_TEST(test_a_save_panel_returns_the_name_with_its_extension);
@@ -277,4 +297,5 @@ void run_save_panel_tests(void) {
     RUN_TEST(test_the_dialog_saves_with_the_extension);
     RUN_TEST(test_the_dialog_does_not_replace_a_file_with_the_extension_unasked);
     RUN_TEST(test_the_name_as_it_was_typed_does_not_replace_a_file_unasked);
+    RUN_TEST(test_the_dialog_does_not_ask_about_the_file_without_the_extension);
 }

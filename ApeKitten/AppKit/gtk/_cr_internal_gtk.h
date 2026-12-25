@@ -142,4 +142,7 @@ extern GtkWidget *_cr_window_peer_widget(CRWindowPeer peer);
    "title", "accept", "folder", "name", "patterns", and on GTK 3 "message" and "createFolders". For the tests. */
 extern NSDictionary *_cr_file_dialog_describe(NSSavePanel *panel);
 
+/* The save dialog while it waits for the answer to a question of ours, which belongs over it; else NULL (CRPanels.m) */
+extern GtkWidget *_cr_panel_asking_dialog(void);
+
 #endif /* APEKITTEN_CR_INTERNAL_GTK_H */

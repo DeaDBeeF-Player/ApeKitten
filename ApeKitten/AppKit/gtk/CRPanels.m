@@ -20,7 +20,15 @@ typedef struct {
     BOOL isMulti;
     BOOL finished;          /* the answer of the dialog has come (GTK 4: also when it was cancelled by us) */
     GCancellable *cancellable; /* GTK 4: ends the dialog when the application terminates */
+    __unsafe_unretained _CRFileDialogRequest *request;
+    GFile *agreedFile;      /* GTK 3: the file which GTK's own save dialog may end with (request.mayEndWithPath) */
 } _CRFileDialogState;
+
+static GtkWidget *g_askingDialog;
+
+GtkWidget *_cr_panel_asking_dialog(void) {
+    return g_askingDialog;
+}
 
 /* From the content types of the desktop (shared-mime-info) */
 BOOL _crb_panel_knows_extension(NSString *extension) {
@@ -65,6 +73,8 @@ static void _cr_file_chooser_response_cb(GtkNativeDialog *dialog, gint response,
             for (GSList *l = files; l; l = l->next) g_list_store_append(store, l->data);
             g_slist_free_full(files, g_object_unref);
             st->multiFiles = G_LIST_MODEL(store);
+        } else if (st->agreedFile) {
+            st->singleFile = g_object_ref(st->agreedFile);
         } else {
             st->singleFile = gtk_file_chooser_get_file(GTK_FILE_CHOOSER(dialog));
         }
@@ -75,6 +85,48 @@ static void _cr_file_chooser_response_cb(GtkNativeDialog *dialog, gint response,
     if (st->loop && g_main_loop_is_running(st->loop)) {
         g_main_loop_quit(st->loop);
     }
+}
+
+/* The native chooser makes a GtkFileChooserDialog of its own in any case, which it shows when there is no portal, but
+   has no function for it: it is the one which was not there before. NULL if there is none. */
+static GtkWidget *_cr_file_chooser_own_dialog(GList *before) {
+    GtkWidget *found = NULL;
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l && !found; l = l->next) {
+        if (GTK_IS_FILE_CHOOSER_DIALOG(l->data) && !g_list_find(before, l->data)) found = l->data;
+    }
+    _cr_gtk_toplevels_free(tops); /* the native chooser holds it */
+    return found;
+}
+
+/* GTK's own save dialog is about to end. This comes after GTK's handler (which holds back what is no file name) and
+   before the one of the native chooser, which closes the dialog: it stays open when the file is not to be replaced. */
+static void _cr_file_chooser_may_end_cb(GtkDialog *dialog, gint response, gpointer user_data) {
+    _CRFileDialogState *st = (_CRFileDialogState *)user_data;
+    if (response != GTK_RESPONSE_ACCEPT) return;
+    BOOL may = NO;
+    if (!g_askingDialog) { /* (a click which waited behind the question asks nothing again) */
+        GFile *file = gtk_file_chooser_get_file(GTK_FILE_CHOOSER(dialog));
+        gchar *p = file ? g_file_get_path(file) : NULL;
+        NSString *path = p ? [NSString stringWithUTF8String:p] : nil;
+        g_free(p);
+        g_askingDialog = GTK_WIDGET(dialog);
+        may = !path || st->request.mayEndWithPath(path);
+        g_askingDialog = NULL;
+        /* the answer is for this file, whatever is selected in the dialog by now */
+        if (may) g_set_object(&st->agreedFile, file);
+        g_clear_object(&file);
+    }
+    if (!may) g_signal_stop_emission_by_name(dialog, "response");
+}
+
+/* Has the panel ask before a file is replaced, in place of GTK, which knows only the name as it was typed. A dialog of
+   the portal is not changed by this: it always asks about that name itself. */
+static void _cr_file_chooser_ask_in_dialog(GtkFileChooserNative *dlg, _CRFileDialogState *st) {
+    GtkWidget *own = g_object_get_data(G_OBJECT(dlg), "apekitten-own-dialog");
+    if (!own || !st->request.mayEndWithPath) return;
+    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dlg), FALSE);
+    g_signal_connect(own, "response", G_CALLBACK(_cr_file_chooser_may_end_cb), st);
 }
 #else
 static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer user_data) {
@@ -204,9 +256,12 @@ static GtkFileChooserNative *_cr_file_dialog_new(_CRFileDialogRequest *r, GtkWin
     GtkFileChooserAction action = r.save ? GTK_FILE_CHOOSER_ACTION_SAVE
                                   : r.directories ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN;
     NSString *accept = _cr_file_dialog_accept_label(r);
+    GList *before = _cr_gtk_toplevels();
     GtkFileChooserNative *dlg = gtk_file_chooser_native_new([r.title UTF8String], parent, action,
                                                             [accept UTF8String],
                                                             [_CRLocalized(@"_Cancel") UTF8String]);
+    g_object_set_data(G_OBJECT(dlg), "apekitten-own-dialog", _cr_file_chooser_own_dialog(before));
+    _cr_gtk_toplevels_free(before);
     GtkFileChooser *chooser = GTK_FILE_CHOOSER(dlg);
     gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
     if (r.save && r.name) gtk_file_chooser_set_current_name(chooser, [r.name UTF8String]);
@@ -216,8 +271,7 @@ static GtkFileChooserNative *_cr_file_dialog_new(_CRFileDialogRequest *r, GtkWin
     GFile *folder = _cr_file_dialog_start_folder(r);
     gtk_file_chooser_set_current_folder_file(chooser, folder, NULL);
     g_object_unref(folder);
-    /* Off by default in GTK 3. (It asks about the name as typed; the native chooser does not pass "confirm-overwrite"
-       on, which could tell it that another name is saved to.) */
+    /* Off by default in GTK 3. The panel asks instead where it can (_cr_file_chooser_ask_in_dialog). */
     if (r.save) gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
     if (!r.directories && r.extensions.count) {
         GtkFileFilter *filter = _cr_file_dialog_filter(r.extensions);
@@ -309,7 +363,7 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parentWindow, _CRFileDialogReques
     BOOL save = request.save;
     _CRFileDialogState st = {
         g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL,
-        !save, request.directories, request.multiple, NO, NULL
+        !save, request.directories, request.multiple, NO, NULL, request, NULL
     };
 #if CR_GTK == 4
     GtkFileDialog *dlg = _cr_file_dialog_new(request);
@@ -327,12 +381,14 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parentWindow, _CRFileDialogReques
     }
 #else
     GtkFileChooserNative *dlg = _cr_file_dialog_new(request, parent);
+    if (save) _cr_file_chooser_ask_in_dialog(dlg, &st); /* before it is shown: its handler has to come first */
     g_signal_connect(dlg, "response", G_CALLBACK(_cr_file_chooser_response_cb), &st);
     gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
 #endif
     _cr_file_dialog_run(&st, dlg);
     g_main_loop_unref(st.loop);
     g_clear_object(&st.cancellable);
+    g_clear_object(&st.agreedFile);
     g_object_unref(dlg);
 
     NSMutableArray<NSString *> *paths = [NSMutableArray array];

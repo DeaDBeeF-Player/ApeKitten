@@ -49,8 +49,9 @@ void sd_answer_dialog(void *dialog, BOOL save) {
     respond(dialog, save ? GTK_RESPONSE_ACCEPT : GTK_RESPONSE_CANCEL);
 }
 
+/* (GTK 3 leaves it to the panel) */
 BOOL sd_dialog_asks(void) {
-    return YES;
+    return CR_GTK == 4;
 }
 
 /* The panel's question, or GTK's own: the name field of GTK 4 completes a name to that of the only file in the folder
@@ -60,6 +61,10 @@ void *sd_question(void) {
 }
 
 BOOL sd_question_fits(void *question, NSString *name) {
+#if CR_GTK == 3
+    /* the dialog stays open behind it */
+    if (!sd_dialog() || gtk_window_get_transient_for(question) != sd_dialog()) return NO;
+#endif
     const char *ours = question_text(question);
     if (ours) {
         NSString *text = [NSString stringWithFormat:@"“%@” already exists. Do you want to replace it?", name];

@@ -163,7 +163,7 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
     gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
     gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
     gtk_window_set_title(GTK_WINDOW(dialog), ""); /* an alert has no title */
-    GtkWidget *parentGtk = _cr_window_peer_widget(parent);
+    GtkWidget *parentGtk = _cr_panel_asking_dialog() ?: _cr_window_peer_widget(parent);
     if (parentGtk && gtk_widget_get_visible(parentGtk)) {
         gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(parentGtk));
         _cr_gtk_window_set_dialog(dialog, TRUE);
