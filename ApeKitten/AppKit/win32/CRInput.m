@@ -422,14 +422,24 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
     NSWindow *window = (__bridge NSWindow *)w->nsWindow; /* kept alive while the key is handled */
     (void)window;
     if (!editing) return _cr_key_down(w, wparam, lparam);
-    /* The characters stay in the queue for the control: only keys with a name, and those with Control or Alt, are
-       the window's to take. AltGr types. */
+    /* The character of a key stays in the queue for the control, unless a local event monitor takes the key. AltGr
+       types. */
     NSEventModifierFlags flags = _cr_win32_modifiers();
     CRKey key = _cr_win32_named_key(wparam, lparam);
     if (!key) {
         BOOL altGr = GetKeyState(VK_RMENU) < 0 && GetKeyState(VK_LCONTROL) < 0 && GetKeyState(VK_RCONTROL) >= 0;
-        if (altGr || !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) return NO;
-        key = (CRKey)_cr_win32_key_char(wparam, lparam);
+        if (altGr || !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) {
+            MSG msg;
+            /* (a dead key or a key of an input method has no character yet: it is the control's) */
+            if (!w->hwnd || !PeekMessageW(&msg, w->hwnd, WM_CHAR, WM_CHAR, PM_NOREMOVE) || msg.wParam < 0x20 ||
+                msg.wParam == 0x7f || IS_HIGH_SURROGATE(msg.wParam) || IS_LOW_SURROGATE(msg.wParam)) {
+                return NO;
+            }
+            key = (CRKey)msg.wParam;
+            if (altGr) flags &= ~(NSEventModifierFlags)(NSEventModifierFlagControl | NSEventModifierFlagOption);
+        } else {
+            key = (CRKey)_cr_win32_key_char(wparam, lparam);
+        }
     }
     if (!key || _CRKeyModifierFlag(key)) return NO;
     unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);
@@ -441,10 +451,11 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
         _crb_window_move_focus((__bridge CRWindowPeer)w, key == CRKeyTab);
         used = YES;
     }
-    if (used && w->hwnd) {
+    if (used) {
+        /* (of any window: who used the key may have taken the control out of this one, a cell of a table) */
         MSG msg;
-        PeekMessageW(&msg, w->hwnd, WM_CHAR, WM_CHAR, PM_REMOVE);
-        PeekMessageW(&msg, w->hwnd, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE);
+        PeekMessageW(&msg, NULL, WM_CHAR, WM_CHAR, PM_REMOVE);
+        PeekMessageW(&msg, NULL, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE);
     }
     return used;
 }

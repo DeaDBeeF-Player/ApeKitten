@@ -416,6 +416,62 @@ static void test_win32_held_key_repeats(void) {
     pump();
 }
 
+/* A local monitor sees a character which is typed into a text field before the field has it, and can take it */
+static void test_win32_monitor_sees_typed_characters(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 120, 24)];
+    [window.contentView addSubview:field];
+    pump();
+    ASSERT_TRUE([window makeFirstResponder:field]);
+    pump();
+    HWND edit = FindWindowExW(_cr_win32_window_hwnd(window), NULL, L"Edit", NULL);
+    ASSERT_TRUE(edit != NULL);
+    __block NSString *seen = @"";
+    __block BOOL takes = NO;
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
+        seen = [seen stringByAppendingString:e.characters];
+        return takes ? nil : e;
+    }];
+    PostMessageW(edit, WM_KEYDOWN, 'K', key_lparam('K', NO));
+    pump();
+    ASSERT_STR_EQ(seen.UTF8String, "k");
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "k");
+    takes = YES;
+    PostMessageW(edit, WM_KEYDOWN, 'L', key_lparam('L', NO));
+    pump();
+    ASSERT_STR_EQ(seen.UTF8String, "kl");
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "k");
+    [NSEvent removeMonitor:monitor];
+    PostMessageW(edit, WM_KEYDOWN, 'M', key_lparam('M', NO));
+    pump();
+    ASSERT_STR_EQ(seen.UTF8String, "kl");
+    ASSERT_EQ(field.stringValue.length, 2);
+
+    /* the monitor takes the field out of the window, as a table does with the views of its cells: the character does
+       not come after it */
+    NSString *before = field.stringValue;
+    __block BOOL removed = NO;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
+        (void)e;
+        [field removeFromSuperview];
+        removed = YES;
+        return nil;
+    }];
+    PostMessageW(edit, WM_KEYDOWN, 'N', key_lparam('N', NO));
+    pump();
+    [NSEvent removeMonitor:monitor];
+    ASSERT_TRUE(removed);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, before.UTF8String);
+    [window.contentView addSubview:field];
+    pump();
+    ASSERT_STR_EQ(field.stringValue.UTF8String, before.UTF8String);
+    [window close];
+    pump();
+}
+
 #endif
 
 #ifndef _WIN32
@@ -897,6 +953,7 @@ void run_key_events_tests(void) {
     RUN_TEST(test_keys_reach_key_down);
 #ifdef _WIN32
     RUN_TEST(test_win32_held_key_repeats);
+    RUN_TEST(test_win32_monitor_sees_typed_characters);
 #endif
 #ifndef _WIN32
     RUN_TEST(test_cyrillic_layout_control_key);
