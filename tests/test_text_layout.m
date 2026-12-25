@@ -14,8 +14,10 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#import "../ApeKitten/AppKit/_CRDrawing.h"
 #import "../ApeKitten/AppKit/_CRTextLayout.h"
 #include "render_view.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -895,6 +897,194 @@ static void test_nsstring_in_a_rect_wraps_by_default(void) {
     ASSERT_TRUE(line.maxY - line.minY < 30);
 }
 
+/* --- The fill and the stroke colour after the text: the expected values are those of macOS --- */
+
+enum { AfterRed = 0xff0000, AfterGreen = 0x00ff00, AfterBlue = 0x0000ff, AfterMagenta = 0xff00ff, AfterBlack = 0 };
+
+static NSColor *after_colour(unsigned rgb) {
+    return [NSColor colorWithDeviceRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+}
+
+static const NSRect kAfterRect = { { 4, 24 }, { 120, 32 } };
+
+/* Draws text in the left part of the canvas with a green fill and a blue stroke colour, set with NSColor and with
+   CoreGraphics. Then four bars, 10 wide and 60 high, are drawn right of it with the colours which are there: a filled and
+   a stroked one with each of the two. The stroked one of CoreGraphics has the line width from before the text, and a
+   clip or a transform which the text left would move or cut the bars. Whether they have the colours, in a context with y
+   pointing up and in one with y pointing down. */
+static BOOL leaves(const char *what, unsigned fill, unsigned stroke, void (^draw)(void)) {
+    BOOL ok = YES;
+    for (int flipped = 0; flipped < 2; flipped++) {
+        Canvas c = canvas_make();
+        CGContextRef cg = c.context;
+        _CRGraphicsContextPush(cg, CanvasH, flipped);
+        [after_colour(AfterGreen) setFill];
+        [after_colour(AfterBlue) setStroke];
+        CGContextSetRGBFillColor(cg, 0, 1, 0, 1);
+        CGContextSetRGBStrokeColor(cg, 0, 0, 1, 1);
+        CGContextSetLineWidth(cg, 10);
+        draw();
+        CGContextFillRect(cg, CGRectMake(130, 10, 10, 60));
+        CGContextBeginPath(cg);
+        CGContextMoveToPoint(cg, 150, 10);
+        CGContextAddLineToPoint(cg, 150, 70);
+        CGContextStrokePath(cg);
+        [NSBezierPath fillRect:NSMakeRect(160, 10, 10, 60)];
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        path.lineWidth = 10;
+        [path moveToPoint:NSMakePoint(180, 10)];
+        [path lineToPoint:NSMakePoint(180, 70)];
+        [path stroke];
+        _CRGraphicsContextPop();
+        for (int bar = 0; bar < 4; bar++) {
+            unsigned expected = bar % 2 ? stroke : fill;
+            for (int corner = 0; corner < 4; corner++) {
+                int x = 130 + bar * 15 + (corner & 1 ? 8 : 1), y = corner & 2 ? 68 : 11;
+                unsigned p = canvas_pixel(c, x, y);
+                if (render_colour_distance(p, expected) <= 6) continue;
+                fprintf(stderr, "  %s, %s: the %s bar of %s is %06x at %d %d, expected %06x\n", what,
+                        flipped ? "flipped" : "not flipped", bar % 2 ? "stroked" : "filled",
+                        bar < 2 ? "CoreGraphics" : "NSBezierPath", p, x, y, expected);
+                ok = NO;
+                break;
+            }
+        }
+        canvas_free(c);
+    }
+    return ok;
+}
+
+/* The pieces of a string and their colours (NSNull: no colour attribute) */
+static NSMutableAttributedString *coloured(NSUInteger mode, NSArray *pieces) {
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] init];
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.lineBreakMode = mode;
+    for (NSUInteger i = 0; i < pieces.count; i += 2) {
+        NSMutableDictionary *attributes = [@{ NSFontAttributeName : [NSFont systemFontOfSize:13],
+                                              NSParagraphStyleAttributeName : style } mutableCopy];
+        if (pieces[i + 1] != [NSNull null]) attributes[NSForegroundColorAttributeName] = pieces[i + 1];
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:pieces[i] attributes:attributes]];
+    }
+    return s;
+}
+
+#define ASSERT_LEAVES(what, fill, stroke, ...) ASSERT_TRUE(leaves(what, fill, stroke, ^{ __VA_ARGS__; }))
+/* The string in a rectangle and at a point */
+#define ASSERT_STRING_LEAVES(what, fill, stroke, string) do { \
+    NSAttributedString *_s = (string); \
+    ASSERT_LEAVES(what " in a rectangle", fill, stroke, [_s drawInRect:kAfterRect]); \
+    ASSERT_LEAVES(what " at a point", fill, stroke, [_s drawAtPoint:kAfterRect.origin]); \
+} while (0)
+
+static void test_text_leaves_its_colour_in_the_context(void) {
+    NSColor *red = after_colour(AfterRed);
+    NSDictionary *attrs = @{ NSForegroundColorAttributeName : red };
+    ASSERT_LEAVES("nothing", AfterGreen, AfterBlue, (void)0);
+    ASSERT_LEAVES("red in a rectangle", AfterRed, AfterRed, [@"Text" drawInRect:kAfterRect withAttributes:attrs]);
+    ASSERT_LEAVES("red at a point", AfterRed, AfterRed, [@"Text" drawAtPoint:kAfterRect.origin withAttributes:attrs]);
+    ASSERT_LEAVES("no attributes in a rectangle", AfterBlack, AfterBlack, [@"Text" drawInRect:kAfterRect withAttributes:nil]);
+    ASSERT_LEAVES("no attributes at a point", AfterBlack, AfterBlack, [@"Text" drawAtPoint:kAfterRect.origin withAttributes:nil]);
+    ASSERT_LEAVES("a space", AfterRed, AfterRed, [@" " drawInRect:kAfterRect withAttributes:attrs]);
+    ASSERT_LEAVES("outside of the clip", AfterRed, AfterRed, [@"Text" drawInRect:NSMakeRect(0, 5000, 100, 20) withAttributes:attrs]);
+    NSDictionary *half = @{ NSForegroundColorAttributeName : [red colorWithAlphaComponent:0.5] };
+    ASSERT_LEAVES("half transparent", 0xff8080, 0xff8080, [@"Text" drawInRect:kAfterRect withAttributes:half]);
+    ASSERT_STRING_LEAVES("attributed, red", AfterRed, AfterRed, coloured(NSLineBreakByWordWrapping, @[ @"Text", red ]));
+    ASSERT_STRING_LEAVES("attributed, no colour", AfterBlack, AfterBlack, coloured(NSLineBreakByWordWrapping, @[ @"Text", [NSNull null] ]));
+}
+
+static void test_text_which_draws_nothing_leaves_the_colours(void) {
+    NSDictionary *attrs = @{ NSForegroundColorAttributeName : after_colour(AfterRed) };
+    ASSERT_LEAVES("empty in a rectangle", AfterGreen, AfterBlue, [@"" drawInRect:kAfterRect withAttributes:attrs]);
+    ASSERT_LEAVES("empty at a point", AfterGreen, AfterBlue, [@"" drawAtPoint:kAfterRect.origin withAttributes:attrs]);
+    ASSERT_STRING_LEAVES("attributed, empty", AfterGreen, AfterBlue, coloured(NSLineBreakByWordWrapping, @[]));
+    ASSERT_LEAVES("a newline", AfterGreen, AfterBlue, [@"\n" drawInRect:kAfterRect withAttributes:attrs]);
+    ASSERT_LEAVES("no width", AfterGreen, AfterBlue, [@"Text" drawInRect:NSMakeRect(4, 24, 0, 20) withAttributes:attrs]);
+    ASSERT_LEAVES("no height", AfterGreen, AfterBlue, [@"Text" drawInRect:NSMakeRect(4, 24, 100, 0) withAttributes:attrs]);
+}
+
+static void test_text_of_several_runs_leaves_the_colour_of_the_last(void) {
+    NSColor *red = after_colour(AfterRed), *magenta = after_colour(AfterMagenta);
+    NSNull *none = [NSNull null];
+    NSUInteger wrap = NSLineBreakByWordWrapping;
+    ASSERT_STRING_LEAVES("red, magenta", AfterMagenta, AfterMagenta, coloured(wrap, @[ @"red ", red, @"mag", magenta ]));
+    ASSERT_STRING_LEAVES("none, red", AfterRed, AfterRed, coloured(wrap, @[ @"none ", none, @"red", red ]));
+    /* a run without a colour attribute is filled with black, and says nothing about the stroke colour */
+    ASSERT_STRING_LEAVES("red, none", AfterBlack, AfterRed, coloured(wrap, @[ @"red ", red, @"none", none ]));
+    ASSERT_STRING_LEAVES("red, magenta, none", AfterBlack, AfterMagenta,
+                         coloured(wrap, @[ @"red ", red, @"mag ", magenta, @"none", none ]));
+    ASSERT_STRING_LEAVES("red, a magenta space", AfterMagenta, AfterMagenta, coloured(wrap, @[ @"red", red, @" ", magenta ]));
+    ASSERT_STRING_LEAVES("a red and a magenta line", AfterMagenta, AfterMagenta, coloured(wrap, @[ @"red\n", red, @"mag", magenta ]));
+    /* the second line does not show */
+    NSAttributedString *lines = coloured(wrap, @[ @"red\n", red, @"mag", magenta ]);
+    ASSERT_LEAVES("a red line, no room for the magenta one", AfterRed, AfterRed,
+                  [lines drawInRect:NSMakeRect(4, 24, 120, floor(lines.size.height / 2))]);
+}
+
+static void test_cut_text_leaves_the_colour_of_what_shows(void) {
+    NSColor *red = after_colour(AfterRed), *magenta = after_colour(AfterMagenta);
+    NSUInteger head = NSLineBreakByTruncatingHead, middle = NSLineBreakByTruncatingMiddle, tail = NSLineBreakByTruncatingTail;
+    ASSERT_LEAVES("tail", AfterRed, AfterRed, [coloured(tail, @[ kLong, red ]) drawInRect:kAfterRect]);
+    ASSERT_LEAVES("tail, magenta end", AfterRed, AfterRed, [coloured(tail, @[ kLong, red, @"end", magenta ]) drawInRect:kAfterRect]);
+    ASSERT_LEAVES("tail, uncoloured end", AfterRed, AfterRed,
+                  [coloured(tail, @[ kLong, red, @"end", [NSNull null] ]) drawInRect:kAfterRect]);
+    ASSERT_LEAVES("tail, magenta from the third letter", AfterMagenta, AfterMagenta,
+                  [coloured(tail, @[ @"A l", red, kLong, magenta ]) drawInRect:kAfterRect]);
+    ASSERT_LEAVES("head, magenta start", AfterRed, AfterRed, [coloured(head, @[ @"start ", magenta, kLong, red ]) drawInRect:kAfterRect]);
+    ASSERT_LEAVES("head, magenta end", AfterMagenta, AfterMagenta, [coloured(head, @[ kLong, red, @"end", magenta ]) drawInRect:kAfterRect]);
+    ASSERT_LEAVES("middle, magenta in the middle", AfterRed, AfterRed,
+                  [coloured(middle, @[ @"start", red, kLong, magenta, @"end", red ]) drawInRect:kAfterRect]);
+    /* AppKit clips this one, and restores the state from before the clip */
+    ASSERT_LEAVES("clipped", AfterGreen, AfterBlue,
+                  [coloured(NSLineBreakByClipping, @[ kLong, red, @"end", magenta ]) drawInRect:kAfterRect]);
+    ASSERT_LEAVES("clipping, but it fits", AfterRed, AfterRed, [coloured(NSLineBreakByClipping, @[ @"Text", red ]) drawInRect:kAfterRect]);
+}
+
+/* The colours of a background and of lines do not stay, only that of the text */
+static void test_decorated_text_leaves_the_colour_of_the_text(void) {
+    NSColor *red = after_colour(AfterRed), *cyan = after_colour(0x00ffff);
+    NSDictionary *decorations[] = {
+        @{ NSBackgroundColorAttributeName : cyan }, @{ NSUnderlineStyleAttributeName : @1 },
+        @{ NSStrikethroughStyleAttributeName : @1 }, @{ NSKernAttributeName : @3 }, @{ NSObliquenessAttributeName : @0.3 },
+        @{ NSBaselineOffsetAttributeName : @3 },
+    };
+    for (size_t i = 0; i < sizeof(decorations) / sizeof(decorations[0]); i++) {
+        NSMutableDictionary *attrs = [decorations[i] mutableCopy];
+        attrs[NSForegroundColorAttributeName] = red;
+        const char *what = [decorations[i].allKeys[0] UTF8String];
+        ASSERT_LEAVES(what, AfterRed, AfterRed, [@"Text" drawInRect:kAfterRect withAttributes:attrs]);
+        ASSERT_LEAVES(what, AfterRed, AfterRed, [@"Text" drawAtPoint:kAfterRect.origin withAttributes:attrs]);
+    }
+}
+
+/* A semantic colour is left as setting it would */
+static void test_text_leaves_a_semantic_colour(void) {
+    render_prepare_colours();
+    NSString *looks[] = { NSAppearanceNameAqua, NSAppearanceNameDarkAqua };
+    for (int i = 0; i < 2; i++) {
+        NSApp.appearance = [NSAppearance appearanceNamed:looks[i]];
+        NSColor *label = [NSColor labelColor];
+        double alpha = label.alphaComponent;
+        double parts[3] = { label.redComponent, label.greenComponent, label.blueComponent };
+        unsigned seen = 0; /* on the white canvas */
+        for (int k = 0; k < 3; k++) seen = seen << 8 | (unsigned)lround((parts[k] * alpha + 1 - alpha) * 255);
+        BOOL ok = leaves("label colour", seen, seen, ^{
+            [@"Text" drawInRect:kAfterRect withAttributes:@{ NSForegroundColorAttributeName : label }];
+        }) && leaves("no colour", AfterBlack, AfterBlack, ^{
+            [@"Text" drawInRect:kAfterRect withAttributes:nil];
+        });
+        NSApp.appearance = nil;
+        ASSERT_TRUE(ok);
+    }
+}
+
+/* The graphics state around the text is restored with the colours from before */
+static void test_the_colour_of_a_text_ends_with_the_saved_state(void) {
+    ASSERT_LEAVES("saved and restored", AfterGreen, AfterBlue,
+                  [NSGraphicsContext saveGraphicsState];
+                  [@"Text" drawInRect:kAfterRect withAttributes:@{ NSForegroundColorAttributeName : after_colour(AfterRed) }];
+                  [NSGraphicsContext restoreGraphicsState]);
+}
+
 /* --- The text of layers: what goes where is that of Core Animation --- */
 
 static _CRTextLayout *layer_layout(NSAttributedString *s, NSSize size, BOOL wrapped, NSUInteger cut, NSTextAlignment align) {
@@ -1150,6 +1340,13 @@ void run_textlayout_tests(void) {
     RUN_TEST(test_textlayout_nsstring_draws_an_underline);
     RUN_TEST(test_textlayout_one_run_is_drawn_as_before);
     RUN_TEST(test_nsstring_in_a_rect_wraps_by_default);
+    RUN_TEST(test_text_leaves_its_colour_in_the_context);
+    RUN_TEST(test_text_which_draws_nothing_leaves_the_colours);
+    RUN_TEST(test_text_of_several_runs_leaves_the_colour_of_the_last);
+    RUN_TEST(test_cut_text_leaves_the_colour_of_what_shows);
+    RUN_TEST(test_decorated_text_leaves_the_colour_of_the_text);
+    RUN_TEST(test_text_leaves_a_semantic_colour);
+    RUN_TEST(test_the_colour_of_a_text_ends_with_the_saved_state);
     RUN_TEST(test_layer_text_wraps_and_cuts_the_last_line);
     RUN_TEST(test_layer_text_paragraphs);
     RUN_TEST(test_layer_text_alignment_of_clipped_lines);

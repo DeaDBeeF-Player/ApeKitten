@@ -44,7 +44,9 @@ typedef NS_OPTIONS(NSInteger, NSStringDrawingOptions) {
 /* Text with one font and colour is drawn by the backend as a whole (and wrapped or truncated by it: a rectangle
    shows one line, truncated at the end). Text of several runs (and any text with an underline, a strikethrough, a
    background colour, a kern or a baseline offset) is laid out by _CRTextLayout and drawn run by run: the line break
-   mode of its paragraph style counts (truncating tail without one). */
+   mode of its paragraph style counts (truncating tail without one).
+   As in AppKit, the text leaves its colour (that of its last run, black without a colour attribute) as the fill and the
+   stroke colour of the context; the rest of the graphics state stays as it was. */
 @interface NSString (NSStringDrawing)
 - (void)drawAtPoint:(NSPoint)point withAttributes:(nullable NSDictionary *)attrs;
 - (void)drawInRect:(NSRect)rect withAttributes:(nullable NSDictionary *)attrs;

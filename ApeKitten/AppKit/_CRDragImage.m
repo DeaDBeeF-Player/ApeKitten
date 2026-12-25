@@ -48,7 +48,10 @@ static void _cr_draw_field_text(NSTextField *field, NSRect rect, BOOL selected) 
         target.origin.y += (target.size.height - line.height) / 2.0;
         target.size.height = line.height;
     }
+    /* (the colour which the text leaves is not for the views drawn after it) */
+    [NSGraphicsContext saveGraphicsState];
     [string drawInRect:target withAttributes:attributes];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 /* A view which the toolkit draws: a button with its mark, a slider, a pop-up button. (A table is a control too, but it
@@ -114,11 +117,10 @@ static void _cr_snapshot_draw(NSView *root, NSView *view, BOOL selected) {
             NSRectFill(rect);
         }
     } else if (_cr_view_draws(view) && ![view isKindOfClass:[NSControl class]] && view.isFlipped == root.isFlipped) {
-        CGContextRef c = NSGraphicsContext.currentContext.CGContext;
-        CGContextSaveGState(c);
-        CGContextTranslateCTM(c, rect.origin.x, rect.origin.y);
+        [NSGraphicsContext saveGraphicsState];
+        CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext, rect.origin.x, rect.origin.y);
         [view drawRect:view.bounds];
-        CGContextRestoreGState(c);
+        [NSGraphicsContext restoreGraphicsState];
     }
     if ([view isKindOfClass:[NSTableRowView class]]) selected = ((NSTableRowView *)view).selected;
     for (NSView *sub in view.subviews) _cr_snapshot_draw(root, sub, selected);

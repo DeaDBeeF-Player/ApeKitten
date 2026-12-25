@@ -262,6 +262,38 @@ static void test_view_snapshot_draws_text_and_images(void) {
     [window close];
 }
 
+/* Fills itself without a colour of its own, which is black, and then draws a text and leaves a fill colour */
+@interface DIUncolouredView : DIFlippedView
+@end
+@implementation DIUncolouredView
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRectFill(self.bounds);
+    [@"x" drawAtPoint:NSMakePoint(0, 100) withAttributes:@{ NSForegroundColorAttributeName : [NSColor redColor] }];
+}
+@end
+
+/* The colour of a text does not go on to the next view: each starts with a graphics state of its own */
+static void test_view_snapshot_keeps_the_colours_of_views_apart(void) {
+    DIFlippedView *view = [[DIFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 160, 24)];
+    NSTextField *label = [NSTextField labelWithString:@"Hello"];
+    label.textColor = [NSColor redColor];
+    label.frame = NSMakeRect(60, 2, 90, 20);
+    [view addSubview:label];
+    for (int i = 0; i < 2; i++) {
+        [view addSubview:[[DIUncolouredView alloc] initWithFrame:NSMakeRect(4 + i * 24, 4, 16, 16)]];
+    }
+    NSWindow *window = window_with(view);
+    NSImage *shot = _CRViewSnapshotImage(view, view.bounds);
+    DIPixels p = pixels_of(shot);
+    ASSERT_TRUE(p.pixels != NULL);
+    unsigned first = pixel_at(p, shot, 12, 12), second = pixel_at(p, shot, 36, 12);
+    free(p.pixels);
+    [window close];
+    ASSERT_EQ(first, 0xff000000u);
+    ASSERT_EQ(second, 0xff000000u);
+}
+
 /* How many pixels in a rectangle of the picture (points, from its top left) are not see-through */
 static int drawn_in(DIPixels p, NSImage *image, NSRect rect) {
     int count = 0;
@@ -585,6 +617,7 @@ void run_drag_image_tests(void) {
     RUN_TEST(test_drag_picture_is_capped);
     RUN_TEST(test_drag_picture_hotspot);
     RUN_TEST(test_view_snapshot_draws_text_and_images);
+    RUN_TEST(test_view_snapshot_keeps_the_colours_of_views_apart);
     RUN_TEST(test_view_snapshot_draws_native_controls);
     RUN_TEST(test_table_rows_have_pictures_with_their_text);
 }

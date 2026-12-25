@@ -342,7 +342,10 @@ typedef struct {
     }
     if ([self _showsTitle] && _title.length > 0) {
         NSRect t = self.titleRect;
+        /* (as in AppKit, the colour of the title does not stay for a subclass which draws after its super) */
+        [NSGraphicsContext saveGraphicsState];
         [_title drawAtPoint:NSMakePoint(t.origin.x + 2.0, t.origin.y) withAttributes:[self _titleAttributes]];
+        [NSGraphicsContext restoreGraphicsState];
     }
 }
 
