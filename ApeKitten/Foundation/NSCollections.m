@@ -131,6 +131,66 @@ typedef enum {
 - (NSSize)sizeValue { return _u.size; }
 - (NSRect)rectValue { return _u.rect; }
 
+/* The numbers of a geometry value: how many there are */
+- (int)_crGetComponents:(double[4])numbers {
+    switch (_kind) {
+        case _CRValPoint:
+            numbers[0] = _u.point.x;
+            numbers[1] = _u.point.y;
+            return 2;
+        case _CRValSize:
+            numbers[0] = _u.size.width;
+            numbers[1] = _u.size.height;
+            return 2;
+        case _CRValRect:
+            numbers[0] = _u.rect.origin.x;
+            numbers[1] = _u.rect.origin.y;
+            numbers[2] = _u.rect.size.width;
+            numbers[3] = _u.rect.size.height;
+            return 4;
+        case _CRValEdgeInsets:
+            numbers[0] = _u.insets.top;
+            numbers[1] = _u.insets.left;
+            numbers[2] = _u.insets.bottom;
+            numbers[3] = _u.insets.right;
+            return 4;
+        default:
+            return 0;
+    }
+}
+
+/* Values of the same type with the same contents are equal (NSNumber has its own comparison) */
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSValue class]]) return NO;
+    NSValue *other = object;
+    if (_kind != other->_kind) return NO;
+    if (_kind == _CRValPointer) return _u.ptr == other->_u.ptr;
+    if (_kind == _CRValRange) return NSEqualRanges(_u.range, other->_u.range);
+    double a[4], b[4];
+    int count = [self _crGetComponents:a];
+    [other _crGetComponents:b];
+    for (int i = 0; i < count; i++) {
+        if (a[i] != b[i]) return NO;
+    }
+    return count != 0;
+}
+
+- (NSUInteger)hash {
+    if (_kind == _CRValPointer) return (NSUInteger)((uintptr_t)_u.ptr >> 4);
+    if (_kind == _CRValRange) return _u.range.location * 31 + _u.range.length;
+    double numbers[4];
+    int count = [self _crGetComponents:numbers];
+    uint64_t hash = 0;
+    for (int i = 0; i < count; i++) {
+        double number = numbers[i] == 0.0 ? 0.0 : numbers[i]; /* -0.0 */
+        uint64_t bits;
+        memcpy(&bits, &number, sizeof(bits));
+        hash = (hash ^ bits) * 1099511628211ULL;
+    }
+    return (NSUInteger)(hash ^ (hash >> 32));
+}
+
 /* Immutable: its own copy, a number too */
 - (id)copyWithZone:(NSZone *)zone {
     (void)zone;

@@ -2369,7 +2369,45 @@ static void test_index_set_with_many_indexes(void) {
     ASSERT_EQ(set.count, n);
 }
 
+/* Values with the same type and contents are equal, so that an array finds one and a set holds one */
+static void test_values_with_the_same_contents_are_equal(void) {
+    int a[8];
+    NSArray<NSValue *> *values = @[
+        [NSValue valueWithPointer:&a[0]], [NSValue valueWithPointer:&a[4]], [NSValue valueWithPointer:NULL],
+        [NSValue valueWithRange:NSMakeRange(1, 2)], [NSValue valueWithRange:NSMakeRange(2, 1)],
+        [NSValue valueWithPoint:NSMakePoint(1, 2)], [NSValue valueWithPoint:NSMakePoint(1, 3)],
+        [NSValue valueWithSize:NSMakeSize(1, 2)], [NSValue valueWithRect:NSMakeRect(1, 2, 3, 4)],
+        [NSValue valueWithRect:NSMakeRect(1, 2, 3, 5)], [NSValue valueWithEdgeInsets:NSEdgeInsetsMake(1, 2, 3, 4)],
+    ];
+    NSArray<NSValue *> *same = @[
+        [NSValue valueWithPointer:&a[0]], [NSValue valueWithPointer:&a[4]], [NSValue valueWithPointer:NULL],
+        [NSValue valueWithRange:NSMakeRange(1, 2)], [NSValue valueWithRange:NSMakeRange(2, 1)],
+        [NSValue valueWithPoint:NSMakePoint(1, 2)], [NSValue valueWithPoint:NSMakePoint(1, 3)],
+        [NSValue valueWithSize:NSMakeSize(1, 2)], [NSValue valueWithRect:NSMakeRect(1, 2, 3, 4)],
+        [NSValue valueWithRect:NSMakeRect(1, 2, 3, 5)], [NSValue valueWithEdgeInsets:NSEdgeInsetsMake(1, 2, 3, 4)],
+    ];
+    for (NSUInteger i = 0; i < values.count; i++) {
+        for (NSUInteger j = 0; j < same.count; j++) {
+            ASSERT_TRUE([values[i] isEqual:same[j]] == (i == j));
+        }
+        ASSERT_EQ(values[i].hash, same[i].hash);
+        ASSERT_EQ([values indexOfObject:same[i]], i);
+        ASSERT_TRUE(![values[i] isEqual:@1] && ![@1 isEqual:values[i]] && ![values[i] isEqual:nil]);
+    }
+    ASSERT_EQ([NSSet setWithArray:[values arrayByAddingObject:same[0]]].count, values.count);
+
+    NSValue *zero = [NSValue valueWithPoint:NSMakePoint(0, 0)];
+    NSValue *negativeZero = [NSValue valueWithPoint:NSMakePoint(-0.0, 0)];
+    ASSERT_TRUE([zero isEqual:negativeZero]);
+    ASSERT_EQ(zero.hash, negativeZero.hash);
+
+    NSMutableArray<NSValue *> *array = [values mutableCopy];
+    [array removeObject:same[1]];
+    ASSERT_EQ(array.count, values.count - 1);
+}
+
 void run_foundation_tests(void) {
+    RUN_TEST(test_values_with_the_same_contents_are_equal);
     RUN_TEST(test_index_set_copies_and_bulk_operations);
     RUN_TEST(test_index_set_with_many_indexes);
 #ifdef _WIN32
