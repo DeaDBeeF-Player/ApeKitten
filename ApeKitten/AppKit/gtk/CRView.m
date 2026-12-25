@@ -33,6 +33,9 @@ void _crb_view_adopt(CRViewPeer peer, void *view) {
     gtk_widget_set_name(widget, class_getName(object_getClass(owner)));
     if (_cr_widget_is_native_control(widget)) {
         _cr_control_install_menu_click(widget, view);
+    }
+    if (_cr_widget_is_native_control(widget) || GTK_IS_NOTEBOOK(widget)) {
+        _cr_gtk_add_class(widget, "cr-control"); /* (the font size) */
         _cr_widget_keep_font(widget);
     }
 }

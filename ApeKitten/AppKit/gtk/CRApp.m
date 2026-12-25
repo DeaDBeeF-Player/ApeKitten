@@ -51,7 +51,9 @@ static void _cr_install_default_style(void) {
     _cr_gtk_css_install_screen(baseProvider, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
     g_object_unref(baseProvider);
     static const char *css =
-        "window { font-size: 13px; }\n"
+        /* (the controls too, not only by way of their window: out of one they would have the size of the desktop's font,
+           and a view which is measured before it is shown would come out too large) */
+        "window, .cr-control { font-size: 13px; }\n"
         /* AppKit changes the look of a control at once (focus, checked, selected, enabled); a theme fades the colours
            over ~200 ms, so a colour read right after a change (a test, a screenshot) is an in-between one. The
            controls change at once, in every theme (the overlay scrollbars keep their fade). */

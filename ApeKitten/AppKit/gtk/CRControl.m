@@ -58,7 +58,8 @@ static char *_cr_widget_font_declarations(GtkWidget *w, NSFont *font) {
    style. */
 static void _cr_widget_check_font(GtkWidget *w, gpointer data) {
 #if CR_GTK == 3
-    gboolean text = GTK_IS_ENTRY(w) || GTK_IS_LABEL(w) || GTK_IS_CELL_VIEW(w);
+    /* (a combo box: its items have the height of its font, see _cr_combo_style_cb) */
+    gboolean text = GTK_IS_ENTRY(w) || GTK_IS_LABEL(w) || GTK_IS_CELL_VIEW(w) || GTK_IS_COMBO_BOX(w);
 #else
     gboolean text = GTK_IS_TEXT(w) || GTK_IS_LABEL(w);
 #endif
@@ -103,6 +104,7 @@ static void _cr_widget_window_changed_cb(GtkWidget *w, GParamSpec *pspec, gpoint
 #endif
 
 void _cr_widget_keep_font(GtkWidget *w) {
+    _cr_widget_check_font(w, NULL); /* (its text may be older than its style class) */
     g_signal_connect(w, CR_GTK == 3 ? "hierarchy-changed" : "notify::root", G_CALLBACK(_cr_widget_window_changed_cb), NULL);
 }
 
@@ -160,8 +162,9 @@ static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
 void _crb_control_set_font(CRViewPeer peer, NSFont *font) {
     _cr_widget_apply_font(peer, font);
     if (!peer) return;
-    /* (also here: the font can become again the one the widget had when it was last in the window) */
-    _cr_widget_check_font_in_window(peer);
+    /* (also here: the font can become again the one the widget had when it was last in the window, and a widget which is
+       in none is measured with it) */
+    _cr_widget_check_font(peer, NULL);
     gtk_widget_queue_resize(peer);
 }
 

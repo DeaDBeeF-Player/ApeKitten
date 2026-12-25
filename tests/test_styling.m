@@ -659,6 +659,65 @@ static void test_field_which_gets_its_former_font_back_in_the_window_has_it(void
     ASSERT_EQ((int)weight, (int)PANGO_WEIGHT_BOLD);
 }
 
+/* A program measures its views before it shows them, to make the window as large as they need */
+static void test_controls_have_their_size_before_they_are_in_a_window(void) {
+    [NSApplication sharedApplication];
+    set_desktop_font("Sans 24");
+    NSTextField *wrapping = [NSTextField wrappingLabelWithString:@"A label whose text is too long for one line of it"];
+    wrapping.preferredMaxLayoutWidth = 150;
+    NSTextField *large = [NSTextField labelWithString:@"A label with a font of its own"];
+    large.font = [NSFont systemFontOfSize:17];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [popup addItemsWithTitles:@[@"First", @"Second"]];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 250, 100)];
+    NSTabViewItem *tab = [[NSTabViewItem alloc] initWithIdentifier:@"tab"];
+    tab.label = @"Tab";
+    tab.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+    [tabs addTabViewItem:tab];
+    NSArray<NSView *> *views = @[
+        [NSTextField labelWithString:@"A label"], wrapping, large, [NSTextField textFieldWithString:@"A field"],
+        [NSButton buttonWithTitle:@"A button" target:nil action:nil],
+        [NSButton checkboxWithTitle:@"A check box" target:nil action:nil], popup, tabs
+    ];
+    double fonts[8];
+    NSSize before[8], after[8];
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 500)];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        /* each fills a view, whose size is asked for */
+        NSView *view = views[i];
+        NSView *holder = [[NSView alloc] initWithFrame:NSMakeRect(10, 10 + 50 * (CGFloat)i, 250, i == 7 ? 100 : 40)];
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [holder addSubview:view];
+        [NSLayoutConstraint activateConstraints:@[
+            [view.topAnchor constraintEqualToAnchor:holder.topAnchor],
+            [view.bottomAnchor constraintEqualToAnchor:holder.bottomAnchor],
+            [view.leadingAnchor constraintEqualToAnchor:holder.leadingAnchor],
+            [view.trailingAnchor constraintEqualToAnchor:holder.trailingAnchor],
+        ]];
+        before[i] = holder.fittingSize;
+        fonts[i] = widget_font_size(text_widget_of([view _gtkWidget]));
+        [content addSubview:holder];
+    }
+
+    NSWindow *win = show_window(content, 300, 500);
+    pump(60);
+    for (NSUInteger i = 0; i < views.count; i++) {
+        after[i] = views[i].superview.fittingSize;
+        fprintf(stderr, "    %s: font %g, %g x %g, in the window %g x %g\n", NSStringFromClass([views[i] class]).UTF8String,
+                fonts[i], before[i].width, before[i].height, after[i].width, after[i].height);
+    }
+    [win close];
+    set_desktop_font(NULL);
+
+    for (int i = 0; i < 8; i++) {
+        ASSERT_DOUBLE_EQ(fonts[i], i == 2 ? 17 : 13, 0.01);
+        ASSERT_TRUE(before[i].height > 0);
+        ASSERT_DOUBLE_EQ(before[i].height, after[i].height, 0.01);
+        /* (GTK 4 makes the list of a popup button, which has its width, only in a window) */
+        if (views[i] != popup) ASSERT_DOUBLE_EQ(before[i].width, after[i].width, 0.01);
+    }
+}
+
 /* a window made while the dark appearance is on has the class from the start */
 static void test_window_made_in_dark_appearance_has_the_dark_class(void) {
     [NSApplication sharedApplication];
@@ -779,4 +838,5 @@ void run_styling_tests(void) {
     RUN_TEST(test_field_of_a_cell_keeps_its_font_when_the_table_is_reloaded);
     RUN_TEST(test_controls_keep_their_font_when_they_leave_the_window_and_return);
     RUN_TEST(test_field_which_gets_its_former_font_back_in_the_window_has_it);
+    RUN_TEST(test_controls_have_their_size_before_they_are_in_a_window);
 }
