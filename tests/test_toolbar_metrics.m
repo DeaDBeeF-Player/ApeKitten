@@ -105,6 +105,19 @@ static NSWindow *open_window(void) {
     return window;
 }
 
+/* A window does not get narrower than its toolbar, and frameRectForContentRect: tells so before it is resized */
+static void test_frame_for_a_content_narrower_than_the_toolbar(void) {
+    NSWindow *window = open_window();
+    NSRect wide = [window frameRectForContentRect:NSMakeRect(0, 0, 900, 200)];
+    ASSERT_DOUBLE_EQ(wide.size.width, 900, 0.5);
+    NSRect frame = [window frameRectForContentRect:NSMakeRect(0, 0, 100, 200)];
+    ASSERT_TRUE(frame.size.width >= 8 * 55);
+    [window setFrame:NSMakeRect(0, 0, 100, frame.size.height) display:YES];
+    pump();
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.width, frame.size.width, 1.0);
+    [window close];
+}
+
 /* The toolbar's buttons and the other segmented controls, the search field and the pop-up button of a
    sidebar (21 pt in a 20 pt container), in one window; the picture test of both backends shows it */
 static NSImage *glyph_image(int kind) {
@@ -443,6 +456,7 @@ void run_toolbarmetrics_tests(void) {
     RUN_TEST(test_picture_of_the_toolbar);
     RUN_TEST(test_picture_of_the_rounded_controls);
     RUN_TEST(test_swapping_the_content_view_keeps_the_toolbar_items);
+    RUN_TEST(test_frame_for_a_content_narrower_than_the_toolbar);
     RUN_TEST(test_items_are_48_high_and_55_wide_at_least_with_the_label_in_11_points);
     RUN_TEST(test_items_are_one_point_apart);
     RUN_TEST(test_toolbar_items_are_centred_in_the_window);
@@ -610,6 +624,7 @@ void run_toolbarmetrics_tests(void) {
     RUN_TEST(test_picture_of_the_toolbar);
     RUN_TEST(test_picture_of_the_rounded_controls);
     RUN_TEST(test_swapping_the_content_view_keeps_the_toolbar_items);
+    RUN_TEST(test_frame_for_a_content_narrower_than_the_toolbar);
     RUN_TEST(test_items_are_48_high_and_55_wide_at_least);
     RUN_TEST(test_the_picture_is_the_32_point_canvas_above_the_label_in_11_points);
     RUN_TEST(test_items_are_one_point_apart);

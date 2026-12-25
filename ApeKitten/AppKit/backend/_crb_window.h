@@ -93,6 +93,8 @@ extern void _crb_window_set_menu(CRWindowPeer _Nonnull peer, NSMenu *_Nullable m
 extern void _crb_window_set_toolbar_visible(CRWindowPeer _Nonnull peer, BOOL visible);
 /* The height the chrome takes above the content */
 extern CGFloat _crb_window_chrome_height(CRWindowPeer _Nonnull peer);
+/* The least width the chrome needs: the window does not get narrower */
+extern CGFloat _crb_window_chrome_width(CRWindowPeer _Nonnull peer);
 
 /* --- Sheets --- */
 

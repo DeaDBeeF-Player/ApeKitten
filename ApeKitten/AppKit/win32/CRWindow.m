@@ -903,6 +903,13 @@ CGFloat _crb_window_chrome_height(CRWindowPeer peer) {
     return height;
 }
 
+CGFloat _crb_window_chrome_width(CRWindowPeer peer) {
+    _CRWin32Window *w = _cr_peer(peer);
+    int width = 0;
+    if (w->toolbar && w->toolbar->visible) _crb_view_measure((__bridge CRViewPeer)w->toolbar, NO, -1, &width, NULL);
+    return width;
+}
+
 void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar, NSMutableArray *toolbarItems,
                             CRViewPeer content) {
     _CRWin32Window *w = _cr_peer(peer);

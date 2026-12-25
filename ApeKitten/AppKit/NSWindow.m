@@ -1187,9 +1187,11 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 }
 
 - (NSRect)frameRectForContentRect:(NSRect)contentRect {
-    /* The menu bar and toolbar are part of the frame, not of the content */
+    /* The menu bar and toolbar are part of the frame, not of the content. The window will not be narrower than they are:
+       the program learns it here, before it lays its content out for the width */
     NSRect frame = contentRect;
     frame.size.height += [self _chromeHeight];
+    if (_peer) frame.size.width = MAX(frame.size.width, _crb_window_chrome_width(_peer));
     return frame;
 }
 

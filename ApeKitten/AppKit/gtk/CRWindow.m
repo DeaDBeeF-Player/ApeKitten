@@ -1409,6 +1409,18 @@ CGFloat _crb_window_chrome_height(CRWindowPeer peer) {
     return total;
 }
 
+CGFloat _crb_window_chrome_width(CRWindowPeer peer) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    GtkWidget *parts[2] = { s->menuBarWidget, s->toolbarWidget };
+    int width = 0;
+    for (int i = 0; i < 2; i++) {
+        int minimum = 0;
+        if (parts[i]) _cr_gtk_measure(parts[i], GTK_ORIENTATION_HORIZONTAL, -1, &minimum, NULL);
+        if (minimum > width) width = minimum;
+    }
+    return (CGFloat)width;
+}
+
 /* --- Sheets ---
    A sheet is modal to its parent only: the two get a GTK window group of their own, so the program's other windows stay
    usable. The window manager is told that it is a modal dialog of its parent, to be put over it. Where it appears is the
