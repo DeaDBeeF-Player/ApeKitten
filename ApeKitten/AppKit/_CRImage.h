@@ -39,6 +39,8 @@ extern void _CRPDFBoxRelease(CRPDFBox *box);
 extern uint32_t _CRImageCacheNewIdent(void);
 /* Drops the bitmaps of an image which goes away (a PDF box, or an image drawn by a handler) */
 extern void _CRImageCacheDropIdent(uint32_t ident);
+/* Drops the bitmaps of all images drawn by a handler: the handlers draw again when they are wanted */
+extern void _CRImageCacheDropHandlerBitmaps(void);
 /* The bitmap of the PDF icon at the pixel size, with a reference of its own (CGImageRelease); NULL when it cannot be
    made. tint: the colour of a template image (nil: the label colour). */
 extern CGImageRef _CRPDFBitmapCopy(CRPDFBox *box, int width, int height, BOOL isTemplate, NSColor *tint);

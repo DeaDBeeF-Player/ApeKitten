@@ -901,6 +901,88 @@ static void test_alternate_image_of_a_push_button(void) {
     [window close];
 }
 
+/* A square, 16 x 16 points. A template: 0 is a PDF, 1 is drawn by a handler, 2 was drawn once. 3: no template, but drawn
+   by a handler in the colour of the text. */
+static NSImage *themed_picture(int kind) {
+    if (kind == 0) {
+        static const char pdf[] = "%PDF-1.4\n"
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 16 16] >>\nendobj\n"
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R >>\nendobj\n"
+            "4 0 obj\n<< /Length 18 >>\nstream\n0 g 2 2 12 12 re f\nendstream\nendobj\n"
+            "trailer\n<< /Size 5 /Root 1 0 R >>\n%%EOF\n";
+        NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:pdf length:sizeof(pdf) - 1]];
+        image.template = YES;
+        return image;
+    }
+    if (kind == 2) {
+        NSImage *image = square(NSColor.blackColor);
+        image.template = YES;
+        return image;
+    }
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [(kind == 1 ? NSColor.blackColor : NSColor.labelColor) setFill];
+        NSRectFill(NSInsetRect(rect, 2, 2));
+        return YES;
+    }];
+    image.template = kind == 1;
+    return image;
+}
+
+static void wait_for_appearance(NSString *name, BOOL dark) {
+    NSApp.appearance = [NSAppearance appearanceNamed:name];
+    for (int i = 0; i < 100; i++) { /* (the theme follows a moment after it is set) */
+        CGFloat red, green, blue, alpha;
+        [NSColor.labelColor getRed:&red green:&green blue:&blue alpha:&alpha];
+        if ((red > 0.5) == dark) break;
+        pump();
+    }
+    pump();
+}
+
+/* The luminance of the middle of a view, where its picture is */
+static double middle_luminance(NSView *view, CGFloat x) {
+    CRRender r = render_view(view);
+    double result = render_luminance(render_pixel(r, (int)x, r.height / 2));
+    render_free(r);
+    return result;
+}
+
+/* The pictures of controls which are shown already have the colour of the text after each change of the appearance */
+static void test_pictures_follow_the_appearance(void) {
+    render_prepare_colours();
+    wait_for_appearance(NSAppearanceNameAqua, NO);
+    NSSegmentedControl *segments = [[NSSegmentedControl alloc] initWithFrame:NSZeroRect];
+    segments.trackingMode = NSSegmentSwitchTrackingMomentary;
+    segments.segmentCount = 4;
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:segments];
+    for (int kind = 0; kind < 4; kind++) {
+        [segments setImage:themed_picture(kind) forSegment:kind];
+        [segments setWidth:30 forSegment:kind];
+        if (kind < 3) [views addObject:[NSButton buttonWithImage:themed_picture(kind) target:nil action:NULL]];
+    }
+    NSWindow *window = window_with(views);
+    segments.frame = NSMakeRect(10, 160, 120, 24);
+    pump();
+    int wrong = 0;
+    for (int step = 0; step < 4; step++) {
+        BOOL dark = step % 2;
+        if (step) wait_for_appearance(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua, dark);
+        for (int i = 0; i < 7; i++) {
+            NSView *view = i < 4 ? segments : views[(NSUInteger)i - 3];
+            double light = middle_luminance(view, i < 4 ? 15 + 30 * i : view.frame.size.width / 2);
+            if ((light > 0.5) == dark) continue;
+            printf("    step %d, %s, %s with picture %d: luminance %g\n", step, dark ? "dark" : "light",
+                   i < 4 ? "segment" : "button", i % 4, light);
+            wrong++;
+        }
+    }
+    [window close];
+    NSApp.appearance = nil;
+    pump();
+    ASSERT_EQ(wrong, 0);
+}
+
 #endif
 
 void run_button_types_tests(void) {
@@ -928,5 +1010,6 @@ void run_button_types_tests(void) {
     RUN_TEST(test_marks_are_drawn);
     RUN_TEST(test_pictures_of_check_boxes_and_radio_buttons_show);
     RUN_TEST(test_alternate_image_of_a_push_button);
+    RUN_TEST(test_pictures_follow_the_appearance);
 #endif
 }

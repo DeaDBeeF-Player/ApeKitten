@@ -155,6 +155,15 @@ void _CRImageCacheDropIdent(uint32_t ident) {
     pthread_mutex_unlock(&g_cacheLock);
 }
 
+void _CRImageCacheDropHandlerBitmaps(void) {
+    pthread_mutex_lock(&g_cacheLock);
+    for (unsigned i = 0; i < g_pdfBitmapCount;) {
+        if (g_pdfBitmaps[i].handler) _cr_pdf_bitmap_drop(i);
+        else i++;
+    }
+    pthread_mutex_unlock(&g_cacheLock);
+}
+
 void _CRPDFBoxRelease(CRPDFBox *box) {
     if (!box) return;
     pthread_mutex_lock(&g_cacheLock);
@@ -214,12 +223,15 @@ static CRPDFBitmap *_cr_find_bitmap_locked(uint32_t ident, int width, int height
 
 /* The bitmap of an image (a PDF box, or an image drawn by a handler: `ident` names it) at the pixel size, made by
    `render` when the cache has none; with a reference of its own (CGImageRelease it); NULL when it cannot be made.
-   tint: the colour of a template image (an image in its own colours: nil). */
+   tint: the colour of a template image (nil: the label colour, as it is now); it says nothing for an image in its own
+   colours. */
 static CGImageRef _cr_cached_bitmap(uint32_t ident, BOOL handler, int width, int height, BOOL is_template,
                                     NSColor *tint, CGImageRef (^render)(int width, int height)) {
     if (width < 1 || height < 1) return NULL;
     if (width > CR_PDF_MAX_PIXELS) width = CR_PDF_MAX_PIXELS;
     if (height > CR_PDF_MAX_PIXELS) height = CR_PDF_MAX_PIXELS;
+    /* (the colour itself, not "none": it is another one after a change of the theme) */
+    if (is_template && !tint) tint = [NSColor labelColor];
     uint32_t tint_key = is_template ? _cr_color_argb(tint) : 0;
     pthread_mutex_lock(&g_cacheLock);
     CRPDFBitmap *found = _cr_find_bitmap_locked(ident, width, height, is_template, tint_key);
@@ -234,7 +246,7 @@ static CGImageRef _cr_cached_bitmap(uint32_t ident, BOOL handler, int width, int
 
     CGImageRef surf = render(width, height);
     if (!surf) return NULL;
-    if (is_template) _CRImageTint(surf, tint ?: [NSColor labelColor]);
+    if (is_template) _CRImageTint(surf, tint);
     size_t bytes = CGImageGetWidth(surf) * 4 * (size_t)height;
 
     pthread_mutex_lock(&g_cacheLock);

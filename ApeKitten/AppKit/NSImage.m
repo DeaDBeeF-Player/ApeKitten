@@ -474,6 +474,8 @@ void _CRRetintTemplateImages(void) {
     for (NSImage *img in images) {
         _CRImageTint(img->_surface, label);
     }
+    /* a handler may have drawn in the colours of the theme, also without a template */
+    _CRImageCacheDropHandlerBitmaps();
 }
 
 /* The picture files of the program, found in the resource directories: "name.pdf" first (drawn from its vectors at
