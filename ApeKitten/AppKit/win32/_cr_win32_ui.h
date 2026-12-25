@@ -297,6 +297,8 @@ BOOL _cr_win32_is_popover_window(NSWindow *window);
 
 /* Closes the file or color dialog which is open: the program is ending */
 void _cr_win32_panel_abort(void);
+/* The save dialog while it waits for the answer to a question of ours, which belongs over it; else NULL */
+HWND _cr_win32_panel_window(void);
 
 /* --- CREvents.m --- */
 

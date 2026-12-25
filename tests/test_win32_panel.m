@@ -5,8 +5,8 @@
 
 /*
  * The file panels (NSOpenPanel, NSSavePanel) on Windows: what a panel asks for, as the shared code hands it to the
- * system's dialog (title, message, prompt, start folder, name, file types). The dialog itself is the shell's and needs a
- * person, so it is not shown. Suite "win32_panel" (--suite=win32_panel).
+ * system's dialog (title, message, prompt, start folder, name, file types). The dialog itself is the shell's and
+ * needs a person, so it is not shown (but see test_save_panel.m). Suite "win32_panel" (--suite=win32_panel).
  */
 #ifdef _WIN32
 

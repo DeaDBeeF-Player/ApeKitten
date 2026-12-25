@@ -11,7 +11,8 @@
  * it, and a view of the main window which uses Escape itself can close the panel. The window flags which the toolkit
  * has are checked as well (GTK 3: focus on map, accept focus). Suite "panels" (--suite=panels).
  * The file panels (NSOpenPanel, NSSavePanel): the title, message, prompt, start folder, name and file types of a panel
- * reach the dialog of the toolkit (made and read back with _cr_file_dialog_describe, not shown).
+ * reach the dialog of the toolkit (made and read back with _cr_file_dialog_describe, not shown). What a save panel
+ * makes of the name: test_save_panel.m.
  * The last test needs a window manager (the focus is the window manager's): it is skipped without one; run it with
  * scripts/xvfb-wm.sh (make test-wm).
  */
@@ -590,6 +591,13 @@ static void test_the_gtk_3_folder_chooser_selects_several_folders_when_the_panel
     ASSERT_TRUE([d[@"multiple"] boolValue]);
 }
 
+/* The dialog of GTK 3 asks about the name as it was typed only when it is told to */
+static void test_the_gtk_3_save_dialog_asks_before_it_replaces_a_file(void) {
+    [NSApplication sharedApplication];
+    ASSERT_TRUE([_cr_file_dialog_describe([NSSavePanel savePanel])[@"asksToReplace"] boolValue]);
+    ASSERT_TRUE(![_cr_file_dialog_describe([NSOpenPanel openPanel])[@"asksToReplace"] boolValue]);
+}
+
 static void test_creating_folders_is_for_a_save_panel_as_on_appkit(void) {
     [NSApplication sharedApplication];
     ASSERT_TRUE([_cr_file_dialog_describe([NSSavePanel savePanel])[@"createFolders"] boolValue]);
@@ -612,6 +620,7 @@ void run_panels_tests(void) {
 #if CR_GTK == 3
     RUN_TEST(test_the_gtk_3_folder_chooser_selects_several_folders_when_the_panel_allows);
     RUN_TEST(test_creating_folders_is_for_a_save_panel_as_on_appkit);
+    RUN_TEST(test_the_gtk_3_save_dialog_asks_before_it_replaces_a_file);
 #endif
     RUN_TEST(test_defaults_of_the_key_and_main_window_questions);
     RUN_TEST(test_a_non_activating_panel_is_shown_without_the_keys);

@@ -65,7 +65,7 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
         return spec.notShownResponse;
     }
 
-    HWND owner = parent ? ((__bridge _CRWin32Window *)parent)->hwnd : NULL;
+    HWND owner = _cr_win32_panel_window() ?: parent ? ((__bridge _CRWin32Window *)parent)->hwnd : NULL;
     if (owner && !IsWindowVisible(owner)) owner = NULL;
 
     NSUInteger count = spec.buttons.count;

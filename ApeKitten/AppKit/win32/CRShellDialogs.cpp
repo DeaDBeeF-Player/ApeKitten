@@ -19,9 +19,68 @@ static void add_item(IShellItem *item, void (*add)(const wchar_t *path, void *da
     }
 }
 
+namespace {
+
+/* What the save dialog asks us while it is open. It is on the stack of _cr_shell_file_dialog, which outlives the
+   dialog's use of it (Unadvise), so the references are not counted. */
+class SaveEvents : public IFileDialogEvents {
+public:
+    const _CRSaveDialogEvents *events;
+
+    explicit SaveEvents(const _CRSaveDialogEvents *e) : events(e) {}
+
+    STDMETHODIMP QueryInterface(REFIID iid, void **object) override {
+        if (IsEqualIID(iid, IID_IUnknown) || IsEqualIID(iid, IID_IFileDialogEvents)) {
+            *object = static_cast<IFileDialogEvents *>(this);
+            return S_OK;
+        }
+        *object = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+
+    /* The dialog is about to close; S_FALSE keeps it open */
+    STDMETHODIMP OnFileOk(IFileDialog *dialog) override {
+        IShellItem *item = NULL;
+        if (FAILED(dialog->GetResult(&item))) return S_OK;
+        HRESULT result = S_OK;
+        PWSTR path = NULL;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            HWND hwnd = NULL;
+            IOleWindow *window = NULL;
+            if (SUCCEEDED(dialog->QueryInterface(IID_IOleWindow, (void **)&window))) {
+                window->GetWindow(&hwnd);
+                window->Release();
+            }
+            PWSTR typed = NULL;
+            if (FAILED(dialog->GetFileName(&typed))) typed = NULL;
+            if (!events->may_end(path, typed, hwnd, events->data)) result = S_FALSE;
+            CoTaskMemFree(typed);
+            CoTaskMemFree(path);
+        }
+        item->Release();
+        return result;
+    }
+    STDMETHODIMP OnOverwrite(IFileDialog *, IShellItem *, FDE_OVERWRITE_RESPONSE *response) override {
+        *response = FDEOR_DEFAULT;
+        return S_OK;
+    }
+    STDMETHODIMP OnFolderChanging(IFileDialog *, IShellItem *) override { return S_OK; }
+    STDMETHODIMP OnFolderChange(IFileDialog *) override { return S_OK; }
+    STDMETHODIMP OnSelectionChange(IFileDialog *) override { return S_OK; }
+    STDMETHODIMP OnShareViolation(IFileDialog *, IShellItem *, FDE_SHAREVIOLATION_RESPONSE *response) override {
+        *response = FDESVR_DEFAULT;
+        return S_OK;
+    }
+    STDMETHODIMP OnTypeChange(IFileDialog *) override { return S_OK; }
+};
+
+} /* namespace */
+
 int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, const wchar_t *title, const wchar_t *name,
                           const wchar_t *prompt, const wchar_t *folder, const wchar_t *filter_name,
-                          const wchar_t *filter,
+                          const wchar_t *filter, const _CRSaveDialogEvents *save_events,
                           void (*add)(const wchar_t *path, void *data), void *data) {
     CR_ACTCTX_SCOPE;
     IFileDialog *dialog = NULL;
@@ -44,12 +103,20 @@ int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, cons
             start->Release();
         }
     }
-    if (filter && !save && !folders) {
+    /* No SetDefaultExtension: the dialog adds that one also to a name with another allowed extension, if no program is
+       registered for it. The caller adds the extension to the path. */
+    if (filter && !folders) {
         COMDLG_FILTERSPEC spec = { filter_name, filter };
         dialog->SetFileTypes(1, &spec);
     }
+    SaveEvents events(save_events);
+    DWORD cookie = 0;
+    bool advised = save && save_events && SUCCEEDED(dialog->Advise(&events, &cookie));
+    if (advised) dialog->SetOptions(options & ~(FILEOPENDIALOGOPTIONS)FOS_OVERWRITEPROMPT); /* may_end asks */
     int chosen = 0;
-    if (SUCCEEDED(dialog->Show((HWND)owner))) {
+    HRESULT shown = dialog->Show((HWND)owner);
+    if (advised) dialog->Unadvise(cookie);
+    if (SUCCEEDED(shown)) {
         IFileOpenDialog *open = NULL;
         IShellItemArray *items = NULL;
         IShellItem *item = NULL;

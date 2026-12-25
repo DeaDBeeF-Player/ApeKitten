@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: ApeKitten\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 03:53+0100\n"
+"POT-Creation-Date: 2026-12-25 15:07+0100\n"
 "PO-Revision-Date: 2026-12-24 02:31+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -17,7 +17,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ApeKitten/AppKit/NSAlert.m
+#: ApeKitten/AppKit/NSAlert.m ApeKitten/AppKit/NSPanels.m
 msgid "Cancel"
 msgstr "Annuleren"
 
@@ -28,6 +28,19 @@ msgstr "OK"
 #: ApeKitten/AppKit/NSColorPanel.m
 msgid "Color"
 msgstr "Kleur"
+
+#: ApeKitten/AppKit/NSPanels.m
+#, objc-format
+msgid "“%@” already exists. Do you want to replace it?"
+msgstr "‘%@’ bestaat al. Wil je het vervangen?"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Replacing it will overwrite its current contents."
+msgstr "Bij vervangen wordt de huidige inhoud overschreven."
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Replace"
+msgstr "Vervangen"
 
 #: ApeKitten/AppKit/NSPanels.m
 msgid "Save"

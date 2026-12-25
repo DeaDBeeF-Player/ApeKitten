@@ -22,6 +22,15 @@ typedef struct {
     GCancellable *cancellable; /* GTK 4: ends the dialog when the application terminates */
 } _CRFileDialogState;
 
+/* From the content types of the desktop (shared-mime-info) */
+BOOL _crb_panel_knows_extension(NSString *extension) {
+    gboolean uncertain = FALSE;
+    char *type = g_content_type_guess([@"name." stringByAppendingString:extension].UTF8String, NULL, 0, &uncertain);
+    BOOL known = type && !g_content_type_is_unknown(type);
+    g_free(type);
+    return known;
+}
+
 /* Runs the nested loop of a file dialog. When the application terminates the loop is quit but the dialog is still
    up: it is closed here, so that no answer arrives later for a state which is gone. The answer is "cancel". */
 static void _cr_file_dialog_run(_CRFileDialogState *st, gpointer dialog) {
@@ -177,7 +186,7 @@ static GtkFileDialog *_cr_file_dialog_new(_CRFileDialogRequest *r) {
     GFile *folder = _cr_file_dialog_start_folder(r);
     gtk_file_dialog_set_initial_folder(dlg, folder);
     g_object_unref(folder);
-    if (!r.save && !r.directories && r.extensions.count) {
+    if (!r.directories && r.extensions.count) {
         GtkFileFilter *filter = _cr_file_dialog_filter(r.extensions);
         GListStore *store = g_list_store_new(GTK_TYPE_FILE_FILTER);
         g_list_store_append(store, filter);
@@ -207,7 +216,10 @@ static GtkFileChooserNative *_cr_file_dialog_new(_CRFileDialogRequest *r, GtkWin
     GFile *folder = _cr_file_dialog_start_folder(r);
     gtk_file_chooser_set_current_folder_file(chooser, folder, NULL);
     g_object_unref(folder);
-    if (!r.save && !r.directories && r.extensions.count) {
+    /* Off by default in GTK 3. (It asks about the name as typed; the native chooser does not pass "confirm-overwrite"
+       on, which could tell it that another name is saved to.) */
+    if (r.save) gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
+    if (!r.directories && r.extensions.count) {
         GtkFileFilter *filter = _cr_file_dialog_filter(r.extensions);
         gtk_file_chooser_add_filter(chooser, filter); /* takes the floating reference */
     }
@@ -223,7 +235,7 @@ static GtkFileChooserNative *_cr_file_dialog_new(_CRFileDialogRequest *r, GtkWin
 
 /* What the dialog of the panel has been given, for the tests (the dialog is made and let go, not shown): "title",
    "accept" (the label, mnemonic as GTK has it), "folder" (a path), "name", "patterns" (the filter's, an array), and
-   on GTK 3 "message" (the label above the list) and "createFolders" */
+   on GTK 3 "message" (the label above the list), "createFolders" and "asksToReplace" */
 NSDictionary *_cr_file_dialog_describe(NSSavePanel *panel) {
     _CRFileDialogRequest *r = [panel _cr_fileDialogRequest];
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
@@ -269,6 +281,7 @@ NSDictionary *_cr_file_dialog_describe(NSSavePanel *panel) {
     GtkWidget *extra = gtk_file_chooser_get_extra_widget(chooser);
     if (extra && GTK_IS_LABEL(extra)) d[@"message"] = @(gtk_label_get_text(GTK_LABEL(extra)));
     d[@"createFolders"] = @(gtk_file_chooser_get_create_folders(chooser) ? YES : NO);
+    d[@"asksToReplace"] = @(gtk_file_chooser_get_do_overwrite_confirmation(chooser) ? YES : NO);
     d[@"multiple"] = @(gtk_file_chooser_get_select_multiple(chooser) ? YES : NO);
     d[@"folders"] = @(gtk_file_chooser_get_action(chooser) == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER ? YES : NO);
 #endif

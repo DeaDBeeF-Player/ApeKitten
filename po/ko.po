@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: ApeKitten\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 03:53+0100\n"
+"POT-Creation-Date: 2026-12-25 15:07+0100\n"
 "PO-Revision-Date: 2026-12-24 02:31+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -17,7 +17,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: ApeKitten/AppKit/NSAlert.m
+#: ApeKitten/AppKit/NSAlert.m ApeKitten/AppKit/NSPanels.m
 msgid "Cancel"
 msgstr "취소"
 
@@ -28,6 +28,19 @@ msgstr "확인"
 #: ApeKitten/AppKit/NSColorPanel.m
 msgid "Color"
 msgstr "색상"
+
+#: ApeKitten/AppKit/NSPanels.m
+#, objc-format
+msgid "“%@” already exists. Do you want to replace it?"
+msgstr "“%@”이(가) 이미 있습니다. 바꾸시겠습니까?"
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Replacing it will overwrite its current contents."
+msgstr "바꾸면 현재 내용을 덮어씁니다."
+
+#: ApeKitten/AppKit/NSPanels.m
+msgid "Replace"
+msgstr "바꾸기"
 
 #: ApeKitten/AppKit/NSPanels.m
 msgid "Save"

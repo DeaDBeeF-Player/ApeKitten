@@ -318,6 +318,8 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_text_signatures.o \
 	$(BUILD_DIR)/test_copying.o \
 	$(BUILD_DIR)/test_panels.o \
+	$(BUILD_DIR)/test_save_panel.o \
+	$(BUILD_DIR)/save_dialog_driver_gtk.o \
 	$(BUILD_DIR)/test_color_panel.o \
 	$(BUILD_DIR)/test_selection_loop.o \
 	$(BUILD_DIR)/test_styling.o \
@@ -1076,6 +1078,12 @@ $(BUILD_DIR)/test_field_editing.o: tests/test_field_editing.m tests/test_harness
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_panels.o: tests/test_panels.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_save_panel.o: tests/test_save_panel.m tests/test_harness.h tests/save_dialog_driver.h ApeKitten/AppKit/backend/_crb_panel.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/save_dialog_driver_gtk.o: tests/save_dialog_driver_gtk.m tests/save_dialog_driver.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_color_panel.o: tests/test_color_panel.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h ApeKitten/AppKit/_CRColorModel.h ApeKitten/AppKit/_CRColorPicker.h ApeKitten/AppKit/_CRColorPanel.h | $(BUILD_DIR)

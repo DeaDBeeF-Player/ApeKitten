@@ -186,6 +186,7 @@ extern void run_field_editing_tests(void);
 extern void run_text_signatures_tests(void);
 extern void run_copying_tests(void);
 extern void run_panels_tests(void);
+extern void run_save_panel_tests(void);
 extern void run_color_panel_tests(void);
 extern void run_selection_loop_tests(void);
 extern void run_styling_tests(void);
@@ -307,6 +308,7 @@ static const TestSuite g_suites[] = {
     { "textsignatures", 0, run_text_signatures_tests },
     { "copying", 0, run_copying_tests },
     { "panels", 0, run_panels_tests },
+    { "savepanel", 0, run_save_panel_tests },
     { "colorpanel", 0, run_color_panel_tests },
     { "selectionloop", 0, run_selection_loop_tests },
     { "styling", 0, run_styling_tests },

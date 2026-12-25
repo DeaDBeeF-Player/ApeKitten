@@ -176,12 +176,21 @@ void _cr_actctx_leave(_CRActCtxScope *scope);
 /* --- The file dialog (CRShellDialogs.cpp) --- */
 
 /* owner: an HWND or NULL; title, name (the suggested one, save only), prompt (the label of the accept button), folder
-   (a full path to start in) and filter (open files only: the patterns "*.mp3;*.flac" of what can be chosen, which the
-   dialog shows as filter_name) may be NULL. add is called with the path of each chosen item which has one.
+   (a full path to start in) and filter (files only: the patterns "*.mp3;*.flac" of what can be chosen, which the dialog
+   shows as filter_name) may be NULL. add is called with the path of each chosen item which has one.
+   save_events (save only, may be NULL): asked before the dialog closes; the dialog then does not ask itself whether a
+   file is replaced.
    0: cancelled, or there is no dialog. */
+typedef struct {
+    /* path: what the dialog would answer with. typed: the text of its name field, or NULL. dialog: its HWND, or NULL.
+       0: the dialog stays open. */
+    int (*may_end)(const wchar_t *path, const wchar_t *typed, void *dialog, void *data);
+    void *data;
+} _CRSaveDialogEvents;
+
 int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, const wchar_t *title, const wchar_t *name,
                           const wchar_t *prompt, const wchar_t *folder, const wchar_t *filter_name,
-                          const wchar_t *filter,
+                          const wchar_t *filter, const _CRSaveDialogEvents *save_events,
                           void (*add)(const wchar_t *path, void *data), void *data);
 
 /* --- The Recycle Bin (CRShellTrash.cpp) --- */

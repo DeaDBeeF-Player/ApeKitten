@@ -236,7 +236,9 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 
 ## Panels and pasteboard
 
-- The open and save panels are `IFileDialog`; the paths they return have forward slashes.
+- The open and save panels are `IFileDialog`; the paths they return have forward slashes. When the save dialog is about to
+  close (`IFileDialogEvents`), the panel works out the name with the allowed extension and asks before it replaces a file;
+  the dialog stays open when the answer is no.
 - The color panel is the library's own window (`NSColorPanel.m`, `_CRColorPicker.m`). It is owned by the window of the
   color well it was opened from, so it stays above that one, and it takes the keys, but it is not modal. A transient
   popover stays open while the panel is used. It opens beside that popover, or beside the well, and where the user moved

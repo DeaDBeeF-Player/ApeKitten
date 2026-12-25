@@ -39,15 +39,37 @@ NS_ASSUME_NONNULL_BEGIN
 /* the folder to start in, a path in UTF-8: the panel's directoryURL, else the folder of the last accepted dialog; nil
    when there is neither (the backend picks: the home folder, or the system's own last folder) */
 @property (nonatomic, copy, nullable) NSString *directory;
-/* open files only: the extensions which can be chosen (lower case, no dot); empty: any file */
+/* files only: the extensions which can be chosen (lower case, no dot), for the list of files; empty: any file. When
+   saving, the backend adds none of them to the name itself: that is for savedPath. */
 @property (nonatomic, copy) NSArray<NSString *> *extensions;
 @property (nonatomic) BOOL canCreateDirectories;
+/* save only: the path which is saved to when the dialog answers with this one (an extension may be added) */
+@property (nonatomic, copy, nullable) NSString * (^savedPath)(NSString *path);
+/* save only: whether the dialog may end with this path. Asks the user when the file which is saved to exists. For a
+   dialog which asks nothing itself and can stay open when the answer is NO; it calls this before it closes. Another one
+   asks before the file with the path it answers with is replaced; the shared code then asks about the path with an
+   extension added, and shows the dialog again when the answer is NO. */
+@property (nonatomic, copy, nullable) BOOL (^mayEndWithPath)(NSString *path);
 @end
 
-/* The request of a panel as it is now (the shared code's; also the hook of the tests) */
+/* The request of a panel as it is now (the shared code's; also the hook of the tests), and the steps of a save panel,
+   which tests replace */
 @interface NSSavePanel (_CRFileDialog)
 - (_CRFileDialogRequest *)_cr_fileDialogRequest;
+- (NSInteger)_cr_runDialog:(_CRFileDialogRequest *)request
+                 forWindow:(nullable NSWindow *)window
+                     paths:(NSArray<NSString *> *_Nullable *_Nonnull)paths;
+/* Whether the user agrees to replace the file */
+- (BOOL)_cr_askToReplace:(NSString *)path;
 @end
+
+/* The name which is saved to when the user gave this one. extensions: the allowed ones, the first is added to a name
+   which has none of them (in any case); empty: any name. othersAllowed: another extension which the system knows is
+   kept. */
+extern NSString *_CRSavedFileName(NSString *name, NSArray<NSString *> *extensions, BOOL othersAllowed);
+
+/* Whether the system knows files with this extension (no dot) */
+extern BOOL _crb_panel_knows_extension(NSString *extension);
 
 /* The answer of an open panel's dialog, as the panel keeps it (-URL, -URLs); also the hook of the tests */
 @interface NSOpenPanel (_CRFileDialog)
