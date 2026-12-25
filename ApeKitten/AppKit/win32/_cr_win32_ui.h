@@ -203,10 +203,14 @@ void _cr_win32_view_stack_native(_CRWin32View *v, HWND window, HWND *below);
 
 /* --- CRNative.m --- */
 
-/* What the native controls send to their parent (WM_COMMAND, WM_DRAWITEM, the colours...); NO: not from one */
+/* What the native controls send to their parent (WM_COMMAND, WM_DRAWITEM, the colours...); NO: not from one. Also
+   WM_ERASEBKGND and WM_PRINTCLIENT: YES while a control is painted for a picture. */
 BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
 /* The window was painted: the native controls over what has changed are painted again */
 void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v);
+/* Paints the native controls of the peer and of what is in it into the context, whose origin is at the top left of the
+   peer, y pointing down, without what is behind them */
+void _cr_win32_native_paint_picture(_CRWin32View *v, CGContextRef context);
 
 /* The program (or Tab) gave the peer the focus: a text field selects its text then */
 void _cr_win32_focused_by_program(_CRWin32View *v);

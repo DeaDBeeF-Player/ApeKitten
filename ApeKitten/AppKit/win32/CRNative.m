@@ -305,6 +305,86 @@ void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v) {
     for (_CRWin32View *child in v->children) _cr_win32_native_refresh(w, child);
 }
 
+/* --- A picture of the native controls ---
+   A native control paints itself over what is behind it. For a picture without that, it is painted twice, over black and
+   over white: a pixel which comes out the same is the control's own, one which does not lets the background through by the
+   difference. */
+
+/* While a control is painted for a picture: it, and the plain colour which is behind it then */
+static __unsafe_unretained _CRWin32Control *g_pictured;
+static HBRUSH g_picture_brush;
+static COLORREF g_picture_colour;
+
+/* The control over a plain colour (0 or 0xffffff), as an image; the caller releases it */
+static CGImageRef _cr_native_over(_CRWin32Control *peer, int width, int height, COLORREF colour) {
+    CGImageRef image = _cr_image_create((size_t)width, (size_t)height);
+    HBITMAP bitmap = image ? (HBITMAP)_cr_image_hbitmap(image) : NULL;
+    if (!bitmap) {
+        CGImageRelease(image);
+        return NULL;
+    }
+    HDC dc = CreateCompatibleDC(NULL);
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    RECT all = { 0, 0, width, height };
+    g_pictured = peer;
+    g_picture_colour = colour;
+    g_picture_brush = CreateSolidBrush(colour);
+    FillRect(dc, &all, g_picture_brush);
+    SendMessageW(peer->hwnd, WM_PRINT, (WPARAM)dc, PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+    g_pictured = nil;
+    DeleteObject(g_picture_brush);
+    g_picture_brush = NULL;
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    return image;
+}
+
+static void _cr_native_paint_picture(_CRWin32Control *peer, CGContextRef context) {
+    double scale = _cr_win32_peer_scale(peer);
+    RECT frame = { 0, 0, (LONG)(peer->width * scale + 0.5), (LONG)(peer->height * scale + 0.5) }, window;
+    RECT place = [peer nativeRectForFrame:frame scale:scale];
+    GetWindowRect(peer->hwnd, &window);
+    int width = window.right - window.left, height = window.bottom - window.top;
+    /* (a combo box's window includes its list) */
+    int closed = frame.bottom;
+    if (height > closed * 2 && closed > 0) height = closed;
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return;
+    CGImageRef black = _cr_native_over(peer, width, height, RGB(0, 0, 0));
+    CGImageRef white = _cr_native_over(peer, width, height, RGB(255, 255, 255));
+    if (black && white) {
+        size_t blackStride, whiteStride;
+        unsigned char *b = _cr_image_pixels(black, &blackStride), *w = _cr_image_pixels(white, &whiteStride);
+        for (int y = 0; y < height; y++) {
+            unsigned char *over = b + (size_t)y * blackStride;
+            const unsigned char *other = w + (size_t)y * whiteStride;
+            for (int x = 0; x < width; x++, over += 4, other += 4) {
+                /* (what is over black is the colour times its alpha already; the fringes of ClearType have an alpha for
+                   each colour, of which the picture can keep only one) */
+                int through = ((other[0] - over[0]) + (other[1] - over[1]) + (other[2] - over[2])) / 3;
+                int alpha = 255 - (through < 0 ? 0 : through > 255 ? 255 : through);
+                for (int i = 0; i < 3; i++) over[i] = over[i] > alpha ? (unsigned char)alpha : over[i];
+                over[3] = (unsigned char)alpha;
+            }
+        }
+        _crb_draw_image(context, CGRectMake(place.left / scale, place.top / scale, width / scale, height / scale), black, 1.0);
+    }
+    CGImageRelease(black);
+    CGImageRelease(white);
+}
+
+void _cr_win32_native_paint_picture(_CRWin32View *v, CGContextRef context) {
+    if (!v->visible || v->paneHidden || v->opacity <= 0 || v->width <= 0 || v->height <= 0) return;
+    if (v->hwnd && !g_pictured && [v isKindOfClass:[_CRWin32Control class]] && !((_CRWin32Control *)v)->inert) {
+        _cr_native_paint_picture((_CRWin32Control *)v, context);
+    }
+    for (_CRWin32View *child in [v->children copy]) {
+        CGContextSaveGState(context);
+        CGContextTranslateCTM(context, child->x, child->y);
+        _cr_win32_native_paint_picture(child, context);
+        CGContextRestoreGState(context);
+    }
+}
+
 /* --- Messages a native control sends to its parent --- */
 
 static void _cr_text_colours(HDC dc) {
@@ -376,11 +456,21 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
                 _cr_own_text_colour((HDC)wparam, (HWND)lparam);
                 return YES;
             }
-            if (!peer->background) return NO;
+            HBRUSH behind = peer == g_pictured ? g_picture_brush : peer->background;
+            if (!behind) return NO;
             _cr_text_colours((HDC)wparam);
             _cr_own_text_colour((HDC)wparam, (HWND)lparam);
             SetBrushOrgEx((HDC)wparam, 0, 0, NULL);
-            *result = (LRESULT)peer->background;
+            *result = (LRESULT)behind;
+            return YES;
+        }
+        case WM_ERASEBKGND:
+        case WM_PRINTCLIENT: {
+            /* a control which is painted for a picture asks its parent for what is behind it */
+            if (!g_pictured) return NO;
+            RECT clip;
+            if (GetClipBox((HDC)wparam, &clip) != ERROR) FillRect((HDC)wparam, &clip, g_picture_brush);
+            *result = message == WM_ERASEBKGND;
             return YES;
         }
         default:
@@ -434,12 +524,14 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
     CGContextRelease(made);
     CGContextRef c = image ? _crb_image_context(image) : NULL;
     if (c) {
+        BOOL pictured = self == g_pictured; /* (over a plain colour) */
         CRThemeRGB bg = _crb_theme()->windowBackground;
+        if (pictured) bg.r = bg.g = bg.b = g_picture_colour ? 1.0 : 0.0;
         CGContextSetRGBFillColor(c, bg.r, bg.g, bg.b, 1.0);
         CGContextFillRect(c, CGRectMake(0, 0, pw, ph));
         /* what is behind the button */
         _CRWin32Window *w = _cr_win32_view_window(self);
-        if (w && w->back) {
+        if (!pictured && w && w->back) {
             RECT r;
             GetWindowRect(hwnd, &r);
             MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);

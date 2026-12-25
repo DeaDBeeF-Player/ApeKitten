@@ -494,12 +494,14 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             return 0;
         }
         case WM_ERASEBKGND:
+            if (_cr_win32_control_message(w, message, wparam, lparam, &(LRESULT){ 0 })) return 1;
             /* The window's own DC: what was uncovered (a control moved or went away, the window has grown) would be black
                until WM_PAINT, which comes after the layout. The last picture is good enough until then. Or a DC of
                another window: a native control paints its background with its parent's. */
             _cr_window_copy_back(w, (HDC)wparam);
             return 1;
         case WM_PRINTCLIENT:
+            if (_cr_win32_control_message(w, message, wparam, lparam, &(LRESULT){ 0 })) return 0;
             _cr_window_copy_back(w, (HDC)wparam);
             return 0;
         case WM_SETFOCUS:

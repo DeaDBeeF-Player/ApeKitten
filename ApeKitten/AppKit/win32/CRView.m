@@ -477,6 +477,17 @@ BOOL _crb_view_paint_keeps_hidden_parts(void) {
     return NO;
 }
 
+void _crb_view_paint_picture(CRViewPeer peer, CGContextRef c) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    _CRWin32Window *w = _cr_win32_view_window(v);
+    if (!w || !w->hwnd || !_crb_view_is_visible(peer)) return;
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, -v->x, -v->y);
+    _cr_win32_view_paint(v, c, NSMakeRect(v->x, v->y, v->width, v->height));
+    CGContextRestoreGState(c);
+    _cr_win32_native_paint_picture(v, c);
+}
+
 /* --- Focus --- */
 
 void _crb_view_grab_focus(CRViewPeer peer) {

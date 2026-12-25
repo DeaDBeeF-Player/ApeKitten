@@ -20,6 +20,7 @@
 #define APEKITTEN_CRB_VIEW_H
 
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #include "CRViewPeer.h"
 
 @class NSView, NSWindow, NSDraggingSession, NSDraggingItem, NSEvent;
@@ -79,6 +80,10 @@ extern void _crb_view_invalidate_rect(CRViewPeer peer, double x, double y, doubl
    the view scrolls, without painting it again (so all of the clip of a paint has to be drawn); NO: a paint of such a
    view needs only the part which shows, the toolkit paints the view again when it scrolls */
 extern BOOL _crb_view_paint_keeps_hidden_parts(void);
+/* Paints the peer and all that is in it as they look on the screen now, native controls too, into c, which has the origin
+   at the top left of the peer, y pointing down. What is behind the peer is not painted: the picture is see-through there.
+   Nothing is painted while the peer does not show in a window. */
+extern void _crb_view_paint_picture(CRViewPeer peer, CGContextRef c);
 
 /* --- Focus --- */
 

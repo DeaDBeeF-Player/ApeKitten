@@ -262,6 +262,77 @@ static void test_view_snapshot_draws_text_and_images(void) {
     [window close];
 }
 
+/* How many pixels in a rectangle of the picture (points, from its top left) are not see-through */
+static int drawn_in(DIPixels p, NSImage *image, NSRect rect) {
+    int count = 0;
+    for (int y = 0; y < p.height; y++) {
+        for (int x = 0; x < p.width; x++) {
+            NSPoint at = NSMakePoint((x + 0.5) * image.size.width / p.width, (y + 0.5) * image.size.height / p.height);
+            if (NSPointInRect(at, rect) && alpha_of(p.pixels[(size_t)y * (size_t)p.width + (size_t)x]) > 60) count++;
+        }
+    }
+    return count;
+}
+
+/* The controls which the toolkit draws are in the picture too, where they are and as they look now (a check box with
+   its mark), and what is around them stays see-through. In a view with y pointing down and in one with y up. */
+static void test_view_snapshot_draws_native_controls(void) {
+    for (int flipped = 0; flipped < 2; flipped++) {
+        NSRect frame = NSMakeRect(0, 0, 260, 120);
+        NSView *view = flipped ? [[DIFlippedView alloc] initWithFrame:frame] : [[NSView alloc] initWithFrame:frame];
+        NSButton *check = [NSButton checkboxWithTitle:@"" target:nil action:NULL];
+        NSButton *push = [NSButton buttonWithTitle:@"Push" target:nil action:NULL];
+        NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        [popup addItemWithTitle:@"Item"];
+        NSSlider *slider = [NSSlider sliderWithValue:0.5 minValue:0 maxValue:1 target:nil action:NULL];
+        NSArray<NSView *> *controls = @[ check, push, popup, slider ];
+        NSRect frames[] = { NSMakeRect(10, 10, 20, 20), NSMakeRect(60, 6, 90, 30), NSMakeRect(10, 60, 110, 30),
+                            NSMakeRect(140, 64, 100, 24) };
+        for (NSUInteger i = 0; i < controls.count; i++) {
+            controls[i].frame = frames[i];
+            [view addSubview:controls[i]];
+        }
+        NSWindow *window = window_with(view);
+        int marks[2] = { 0, 0 };
+        for (int on = 0; on < 2; on++) {
+            check.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+            pump();
+            NSImage *shot = _CRViewSnapshotImage(view, view.bounds);
+            DIPixels p = pixels_of(shot);
+            ASSERT_TRUE(p.pixels != NULL);
+            CGFloat tall = view.bounds.size.height;
+            int all = 0;
+            for (NSUInteger i = 0; i < controls.count; i++) {
+                NSRect at = [view convertRect:controls[i].bounds fromView:controls[i]];
+                if (!flipped) at.origin.y = tall - NSMaxY(at);
+                int drawn = drawn_in(p, shot, at);
+                ASSERT_TRUE(drawn > 30);
+                all += drawn_in(p, shot, NSInsetRect(at, -4, -4)); /* (a pop-up button may be taller than its frame) */
+                if (i > 0) continue;
+                for (int y = (int)at.origin.y; y < NSMaxY(at); y++) {
+                    for (int x = (int)at.origin.x; x < NSMaxX(at); x++) {
+                        unsigned v = pixel_at(p, shot, x + 0.5, y + 0.5);
+                        marks[on] += alpha_of(v) - (red_of(v) + green_of(v) + blue_of(v)) / 3;
+                    }
+                }
+            }
+            ASSERT_EQ(drawn_in(p, shot, NSMakeRect(0, 0, shot.size.width, shot.size.height)), all); /* nothing else */
+            ASSERT_EQ(alpha_of(pixel_at(p, shot, 45, 20)), 0);
+            free(p.pixels);
+        }
+        ASSERT_TRUE(abs(marks[1] - marks[0]) > 1000); /* the mark, or the fill of a box which is on */
+
+        /* a hidden control is not in it */
+        for (NSView *control in controls) control.hidden = YES;
+        pump();
+        NSImage *shot = _CRViewSnapshotImage(view, view.bounds);
+        DIPixels p = pixels_of(shot);
+        ASSERT_EQ(drawn_in(p, shot, NSMakeRect(0, 0, shot.size.width, shot.size.height)), 0);
+        free(p.pixels);
+        [window close];
+    }
+}
+
 /* A table of three rows of text which writes its rows as strings */
 @interface DITableDS : NSObject <NSTableViewDataSource>
 @end
@@ -514,5 +585,6 @@ void run_drag_image_tests(void) {
     RUN_TEST(test_drag_picture_is_capped);
     RUN_TEST(test_drag_picture_hotspot);
     RUN_TEST(test_view_snapshot_draws_text_and_images);
+    RUN_TEST(test_view_snapshot_draws_native_controls);
     RUN_TEST(test_table_rows_have_pictures_with_their_text);
 }

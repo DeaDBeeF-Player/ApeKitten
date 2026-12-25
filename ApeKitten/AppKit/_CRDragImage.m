@@ -11,6 +11,7 @@
  */
 
 #import "_CRView.h"
+#import "backend/_crb_drawing.h"
 #import <objc/runtime.h>
 
 /* The pictures of a drag are about as big as a few rows */
@@ -50,9 +51,32 @@ static void _cr_draw_field_text(NSTextField *field, NSRect rect, BOOL selected) 
     [string drawInRect:target withAttributes:attributes];
 }
 
-/* Draws the view (at rect in the coordinates of the root, which the context draws in) and its subviews. The views
-   which are a native widget on a backend are drawn from their model, as they would be seen: text fields, image views;
-   the others by their drawRect:. The background of a row is not drawn (the picture of a dragged row has no
+/* A view which the toolkit draws: a button with its mark, a slider, a pop-up button. (A table is a control too, but it
+   is drawn by its rows.) */
+static BOOL _cr_view_is_native(NSView *view) {
+    return ([view isKindOfClass:[NSControl class]] && ![view isKindOfClass:[NSTableView class]]) ||
+           [view isKindOfClass:[NSProgressIndicator class]];
+}
+
+/* What the toolkit draws of the view, into rect */
+static void _cr_draw_native(NSView *view, NSRect rect, BOOL flipped) {
+    CRViewPeer peer = [view _peer];
+    if (!peer) return;
+    CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(c);
+    /* (the peer draws from its top left corner, y pointing down) */
+    CGContextTranslateCTM(c, rect.origin.x, flipped ? rect.origin.y : NSMaxY(rect));
+    if (!flipped) {
+        CGContextScaleCTM(c, 1.0, -1.0);
+        _crb_set_flipped(c, YES);
+    }
+    _crb_view_paint_picture(peer, c);
+    CGContextRestoreGState(c);
+}
+
+/* Draws the view (at rect in the coordinates of the root, which the context draws in) and its subviews. Text fields and
+   image views are drawn from their model, as they would be seen; the other controls by the toolkit, as they look on the
+   screen; the rest by their drawRect:. The background of a row is not drawn (the picture of a dragged row has no
    highlight), only a selected row gets the colour of the selection. */
 static void _cr_snapshot_draw(NSView *root, NSView *view, BOOL selected) {
     if (view.isHidden) return;
@@ -78,6 +102,10 @@ static void _cr_snapshot_draw(NSView *root, NSView *view, BOOL selected) {
             [image drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0
                 respectFlipped:YES hints:nil];
         }
+        return;
+    }
+    if (_cr_view_is_native(view)) {
+        _cr_draw_native(view, rect, root.isFlipped);
         return;
     }
     if ([view isKindOfClass:[NSTableRowView class]]) {
