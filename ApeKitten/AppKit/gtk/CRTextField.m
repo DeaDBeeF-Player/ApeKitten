@@ -92,7 +92,7 @@ static int _cr_entry_pass_through_windows(GdkWindow *parent, GtkWidget *entry, g
 static void _cr_entry_apply_inert(GtkWidget *entry) {
     GdkWindow *w = gtk_widget_get_window(entry);
     if (!w) return;
-    _cr_entry_pass_through_windows(w, entry, g_object_get_data(G_OBJECT(entry), "cr-inert") != NULL);
+    _cr_entry_pass_through_windows(w, entry, g_object_get_data(G_OBJECT(entry), CR_ENTRY_INERT_KEY) != NULL);
 }
 
 static void _cr_entry_realize_cb(GtkWidget *entry, gpointer ud) {
@@ -102,31 +102,8 @@ static void _cr_entry_realize_cb(GtkWidget *entry, gpointer ud) {
 
 static void _cr_entry_set_delegate_interactive(GtkWidget *entry, gboolean interactive) {
     if (!entry || !GTK_IS_ENTRY(entry)) return;
-    g_object_set_data(G_OBJECT(entry), "cr-inert", interactive ? NULL : GINT_TO_POINTER(1));
+    g_object_set_data(G_OBJECT(entry), CR_ENTRY_INERT_KEY, interactive ? NULL : GINT_TO_POINTER(1));
     _cr_entry_apply_inert(entry);
-}
-
-/* GTK 3: a GtkEntry is a drop site for text, and it answers every drag over it, also with "no" where it cannot take the
-   drop (it is not editable, or the drag has no text). GTK then asks none of the widgets around it, and the pass-through
-   windows of an inert entry make no difference, because GTK looks for the drop site by the places of the widgets: a
-   table took no drop where the pointer was on the text of a row. In AppKit a field which does not take the drag leaves it
-   to the views around it. So the entry is passed over unless the text can go into it. */
-static gboolean _cr_entry_leaves_drag(GtkWidget *entry, GdkDragContext *context) {
-    return g_object_get_data(G_OBJECT(entry), "cr-inert") || !gtk_editable_get_editable(GTK_EDITABLE(entry)) ||
-           gtk_drag_dest_find_target(entry, context, NULL) == GDK_NONE;
-}
-
-/* (the entry's own handlers come after these, unless the emission stops: FALSE is then the answer) */
-static gboolean _cr_entry_drag_motion_cb(GtkWidget *entry, GdkDragContext *context, gint x, gint y, guint time, gpointer ud) {
-    (void)x; (void)y; (void)time; (void)ud;
-    if (_cr_entry_leaves_drag(entry, context)) g_signal_stop_emission_by_name(entry, "drag-motion");
-    return FALSE;
-}
-
-static gboolean _cr_entry_drag_drop_cb(GtkWidget *entry, GdkDragContext *context, gint x, gint y, guint time, gpointer ud) {
-    (void)x; (void)y; (void)time; (void)ud;
-    if (_cr_entry_leaves_drag(entry, context)) g_signal_stop_emission_by_name(entry, "drag-drop");
-    return FALSE;
 }
 #endif
 
@@ -266,6 +243,7 @@ void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count) {
    -_peerUnfocused (ends editing, drops the selected text) */
 static void _cr_entry_connect_focus(GtkWidget *entry, void *field) {
     _cr_entry_connect_selection(entry);
+    _cr_dnd_install_entry(entry);
 #if CR_GTK == 4
     GtkEventController *focus = gtk_event_controller_focus_new();
     g_signal_connect(focus, "leave", G_CALLBACK(_cr_cell_focus_leave_cb), field);
@@ -274,8 +252,6 @@ static void _cr_entry_connect_focus(GtkWidget *entry, void *field) {
 #else /* GTK 3 has no focus controller: the focus is "focus-in/out-event" (out also with the window) */
     g_signal_connect(entry, "focus-out-event", G_CALLBACK(_cr_entry_focus_out_cb), field);
     g_signal_connect(entry, "focus-in-event", G_CALLBACK(_cr_entry_focus_in_cb), field);
-    g_signal_connect(entry, "drag-motion", G_CALLBACK(_cr_entry_drag_motion_cb), NULL);
-    g_signal_connect(entry, "drag-drop", G_CALLBACK(_cr_entry_drag_drop_cb), NULL);
 #endif
 }
 

@@ -11,7 +11,7 @@
  * the views are found the way the router finds them for a click: the view under the pointer (-hitTest:), then its
  * superviews, until one has registered dragged types which the drag offers. A native widget which is a drop site
  * itself (a text entry) is asked by GTK first, as the widgets below the toplevel always are; it leaves the drag to the
- * views unless its text can take it (_cr_entry_leaves_drag in gtk/CRTextField.m). The GTK signals become the
+ * views unless its text can take it (_cr_dnd_install_entry). The GTK signals become the
  * NSDraggingDestination calls of AppKit:
  *   drag-motion   draggingEntered: when the view under the pointer is another one (draggingExited: for the old one),
  *                 draggingUpdated: otherwise; the operation it returns is the gdk_drag_status;
@@ -478,6 +478,34 @@ void _cr_dnd_install_window(GtkWidget *toplevel, void *objc_window) {
     g_signal_connect(toplevel, "drag-leave", G_CALLBACK(_cr_dnd_leave_cb), objc_window);
     g_signal_connect(toplevel, "drag-drop", G_CALLBACK(_cr_dnd_drop_cb), objc_window);
     g_signal_connect(toplevel, "drag-data-received", G_CALLBACK(_cr_dnd_data_received_cb), objc_window);
+}
+
+/* A GtkEntry is a drop site for text, and it answers every drag over it, also with "no" where it cannot take the drop (it
+   is not editable, or the drag has no text). GTK then asks none of the widgets around it, and the pass-through windows of
+   an inert entry make no difference, because GTK looks for the drop site by the places of the widgets: a table took no
+   drop where the pointer was on the text of a row. In AppKit a field which does not take the drag leaves it to the views
+   around it. So the entry is passed over unless the text can go into it. */
+static gboolean _cr_entry_leaves_drag(GtkWidget *entry, GdkDragContext *context) {
+    return g_object_get_data(G_OBJECT(entry), CR_ENTRY_INERT_KEY) || !gtk_editable_get_editable(GTK_EDITABLE(entry)) ||
+           gtk_drag_dest_find_target(entry, context, NULL) == GDK_NONE;
+}
+
+/* (the entry's own handlers come after these, unless the emission stops: FALSE is then the answer) */
+static gboolean _cr_entry_drag_motion_cb(GtkWidget *entry, GdkDragContext *context, gint x, gint y, guint time, gpointer ud) {
+    (void)x; (void)y; (void)time; (void)ud;
+    if (_cr_entry_leaves_drag(entry, context)) g_signal_stop_emission_by_name(entry, "drag-motion");
+    return FALSE;
+}
+
+static gboolean _cr_entry_drag_drop_cb(GtkWidget *entry, GdkDragContext *context, gint x, gint y, guint time, gpointer ud) {
+    (void)x; (void)y; (void)time; (void)ud;
+    if (_cr_entry_leaves_drag(entry, context)) g_signal_stop_emission_by_name(entry, "drag-drop");
+    return FALSE;
+}
+
+void _cr_dnd_install_entry(GtkWidget *entry) {
+    g_signal_connect(entry, "drag-motion", G_CALLBACK(_cr_entry_drag_motion_cb), NULL);
+    g_signal_connect(entry, "drag-drop", G_CALLBACK(_cr_entry_drag_drop_cb), NULL);
 }
 
 /* --- Source --- */

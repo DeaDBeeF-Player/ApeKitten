@@ -288,6 +288,13 @@ gboolean _cr_view_widget_is_view(GtkWidget *widget) {
     return widget && G_TYPE_CHECK_INSTANCE_TYPE(widget, _cr_auto_layout_gtk_widget_get_type());
 }
 
+void _cr_widget_paint_picture(GtkWidget *widget, cairo_t *cr) {
+    /* the layout which is still to be done comes first: GTK draws nothing of a widget which waits for its place */
+    GtkWidget *top = gtk_widget_get_toplevel(widget);
+    if (GTK_IS_WINDOW(top)) gtk_container_check_resize(GTK_CONTAINER(top));
+    gtk_widget_draw(widget, cr);
+}
+
 void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child) {
     gtk_container_add(GTK_CONTAINER(widget), child);
     _cr_gtk_show_new(child);

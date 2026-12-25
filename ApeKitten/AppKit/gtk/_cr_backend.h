@@ -60,6 +60,13 @@ extern void _cr_view_widget_restack(GtkWidget *widget, GtkWidget *child, GtkWidg
 extern void _cr_view_widget_queue_draw(GtkWidget *widget);
 #endif
 
+/* Paints any widget and what is in it as it looks now, into cr, which has its origin at the top left of the widget */
+extern void _cr_widget_paint_picture(GtkWidget *widget, cairo_t *cr);
+/* Has a new text entry leave a drag which its text cannot take to the views around it (gtk3/CRDnd.m, gtk4/CRViewDnd.m) */
+extern void _cr_dnd_install_entry(GtkWidget *entry);
+/* Object data of an entry which lets the pointer through (the field of a cell which is not being edited), GTK 3 */
+#define CR_ENTRY_INERT_KEY "cr-inert"
+
 /* --- Input ---
    GTK 4: every view widget has its own event controllers (gtk4/CRViewInput.m). GTK 3: a windowless widget gets no
    events, so one router per toplevel (gtk3/CRInput.m) hit tests the views and calls the same dispatch bodies (_CRView*

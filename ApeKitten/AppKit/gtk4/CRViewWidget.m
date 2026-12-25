@@ -116,6 +116,21 @@ gboolean _cr_view_widget_is_view(GtkWidget *widget) {
     return widget && G_TYPE_CHECK_INSTANCE_TYPE(widget, _cr_auto_layout_gtk_widget_get_type());
 }
 
+void _cr_widget_paint_picture(GtkWidget *widget, cairo_t *cr) {
+    GdkPaintable *paintable = gtk_widget_paintable_new(widget);
+    int width = gdk_paintable_get_intrinsic_width(paintable), height = gdk_paintable_get_intrinsic_height(paintable);
+    if (width > 0 && height > 0) {
+        GtkSnapshot *snapshot = gtk_snapshot_new();
+        gdk_paintable_snapshot(paintable, snapshot, width, height);
+        GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
+        if (node) {
+            gsk_render_node_draw(node, cr);
+            gsk_render_node_unref(node);
+        }
+    }
+    g_object_unref(paintable);
+}
+
 void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child) {
     gtk_widget_set_parent(child, widget);
 }

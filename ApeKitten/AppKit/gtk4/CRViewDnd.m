@@ -264,6 +264,11 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     return FALSE;
 }
 
+/* Nothing to do: the drop target of a GtkText takes only what its text can take, else GTK 4 asks the widgets around it */
+void _cr_dnd_install_entry(GtkWidget *entry) {
+    (void)entry;
+}
+
 /* The drop target of a view's widget is kept as data of the widget */
 void _crb_view_register_drag_types(CRViewPeer peer, void *view, NSArray *types) {
     /* a drag of files usually offers its paths as text too: the view which asked for files gets the files */

@@ -222,25 +222,7 @@ void _crb_view_paint_picture(CRViewPeer peer, CGContextRef c) {
     GtkWidget *widget = (GtkWidget *)peer;
     if (!gtk_widget_get_mapped(widget)) return;
     cairo_save(c);
-#if CR_GTK == 3
-    /* the layout which is still to be done comes first: GTK draws nothing of a widget which waits for its place */
-    GtkWidget *top = gtk_widget_get_toplevel(widget);
-    if (GTK_IS_WINDOW(top)) gtk_container_check_resize(GTK_CONTAINER(top));
-    gtk_widget_draw(widget, c);
-#else
-    GdkPaintable *paintable = gtk_widget_paintable_new(widget);
-    int width = gdk_paintable_get_intrinsic_width(paintable), height = gdk_paintable_get_intrinsic_height(paintable);
-    if (width > 0 && height > 0) {
-        GtkSnapshot *snapshot = gtk_snapshot_new();
-        gdk_paintable_snapshot(paintable, snapshot, width, height);
-        GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
-        if (node) {
-            gsk_render_node_draw(node, c);
-            gsk_render_node_unref(node);
-        }
-    }
-    g_object_unref(paintable);
-#endif
+    _cr_widget_paint_picture(widget, c);
     cairo_restore(c);
 }
 
