@@ -196,6 +196,23 @@ void _crb_wait_for_event(void) {
     g_main_context_iteration(g_main_context_default(), TRUE);
 }
 
+/* --- Keys which are held --- */
+
+static guint g_heldKeycode; /* of the last key which went down, 0 when it is up */
+
+void _CRGtkKeyWentDown(guint keycode) {
+    _CRKeyRepeats = keycode != 0 && keycode == g_heldKeycode;
+    g_heldKeycode = keycode;
+}
+
+void _CRGtkKeyWentUp(guint keycode) {
+    if (keycode == g_heldKeycode) g_heldKeycode = 0;
+}
+
+void _CRGtkForgetHeldKey(void) {
+    g_heldKeycode = 0;
+}
+
 /* --- The widget with the keyboard focus --- */
 
 NSView *_crb_focus_view(CRViewPeer focus) {

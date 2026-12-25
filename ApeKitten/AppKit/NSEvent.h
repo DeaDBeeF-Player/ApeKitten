@@ -73,6 +73,8 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 @property (nullable, nonatomic, copy) NSString *characters;
 @property (nullable, nonatomic, copy) NSString *charactersIgnoringModifiers;
 @property (nonatomic, assign) unsigned short keyCode;
+/* A key down of a key which is held: not the first one of the press */
+@property (nonatomic, assign, getter=isARepeat) BOOL ARepeat;
 @property (nonatomic, assign) CGFloat deltaX;
 @property (nonatomic, assign) CGFloat deltaY;
 @property (nonatomic, assign) CGFloat scrollingDeltaX;

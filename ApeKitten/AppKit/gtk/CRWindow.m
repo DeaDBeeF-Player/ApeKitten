@@ -487,6 +487,7 @@ static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint 
         _CRWindowFlagsChanged(window, key, keycode, flags, YES);
         return FALSE;
     }
+    _CRGtkKeyWentDown(keycode);
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
     return _CRWindowKeyPressed(window, focus, key, keycode, flags) ? TRUE : FALSE;
 }
@@ -494,6 +495,7 @@ static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint 
 static void _cr_window_key_released_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state,
                                        gpointer user_data) {
     (void)c;
+    _CRGtkKeyWentUp(keycode);
     _CRWindowFlagsChanged((__bridge NSWindow *)user_data, _CRKeyFromGdk(keyval), keycode,
                           _CRModifierFlagsFromGdk(state), NO);
 }
@@ -524,6 +526,7 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
     if (!win || !_cr_state(win)) return;
+    _CRGtkForgetHeldKey();
     _CRWindowKeyStateChanged(win, gtk_window_is_active(GTK_WINDOW(object)) ? YES : NO);
 }
 

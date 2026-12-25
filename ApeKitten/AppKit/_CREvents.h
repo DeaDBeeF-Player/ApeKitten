@@ -35,6 +35,10 @@ extern BOOL g_cr_key_down_unhandled;
    and scrollWheel: at the end of the chain): nobody in the chain took it. */
 extern BOOL g_cr_mouse_unhandled;
 
+/* The key press which the backend hands over comes from a key which is held (-[NSEvent isARepeat]). The backend sets it
+   before each _CRWindowKeyPressed. */
+extern BOOL _CRKeyRepeats;
+
 /* Key presses of a window go through the local monitors first; YES when one of them took the event */
 extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
 

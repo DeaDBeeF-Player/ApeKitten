@@ -16,5 +16,10 @@ extern guint _CRGdkKeyvalFromKey(CRKey key);
 extern NSEventModifierFlags _CRModifierFlagsFromGdk(GdkModifierType state);
 /* The state of the modifier keys held for the flags (Caps Lock is no part of it) */
 extern GdkModifierType _CRGdkStateFromModifierFlags(NSEventModifierFlags flags);
+/* A key of a window goes down or up: GDK does not say that a press is a repeat of a key which is held, it is one when
+   there was no release before it. The release can go to another window, so a change of the active one ends the hold. */
+extern void _CRGtkKeyWentDown(guint keycode);
+extern void _CRGtkKeyWentUp(guint keycode);
+extern void _CRGtkForgetHeldKey(void);
 
 #endif /* APEKITTEN_CR_EVENTS_GTK_H */

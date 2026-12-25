@@ -573,6 +573,7 @@ static gboolean _cr_router_key_pressed_cb(GtkEventControllerKey *ctrl, guint key
         _CRWindowFlagsChanged(r->window, key, keycode, flags, YES);
         return FALSE;
     }
+    _CRGtkKeyWentDown(keycode);
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(r->toplevel));
     if (_CRWindowKeyPressed(r->window, focus, key, keycode, flags)) return TRUE;
     /* (the window may have given it to keyDown: already, looking for someone who cancels on Escape) */
@@ -606,6 +607,7 @@ static void _cr_router_key_released_cb(GtkEventControllerKey *ctrl, guint keyval
         _CRWindowFlagsChanged(r->window, key, keycode, flags, NO);
         return;
     }
+    _CRGtkKeyWentUp(keycode);
     NSView *view = _cr_router_focus_view(r->toplevel);
     if (!view) view = _cr_router_focus_ancestor_view(r->toplevel);
     if (view) _CRViewKeyUp(view, key, keycode, flags);

@@ -321,6 +321,41 @@ static void test_ordinary_keys_stay_key_downs(void) {
     [window orderOut:nil];
 }
 
+/* A held key: the presses after the first one say that they repeat, until the key is up; the event names its window */
+static void test_held_key_repeats(void) {
+    OEView *view = [[OEView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSWindow *window = make_window(view);
+    [window makeFirstResponder:view];
+    pump(5);
+    __block int seen = 0, repeats = 0;
+    __block NSWindow *eventWindow = nil;
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
+        seen++;
+        if (e.isARepeat) repeats++;
+        eventWindow = e.window;
+        return nil;
+    }];
+    send_key(window, GDK_KEY_a, 38, YES, 0);
+    ASSERT_EQ(seen, 1);
+    ASSERT_EQ(repeats, 0);
+    ASSERT_TRUE(eventWindow == window);
+    send_key(window, GDK_KEY_a, 38, YES, 0);
+    send_key(window, GDK_KEY_a, 38, YES, 0);
+    ASSERT_EQ(seen, 3);
+    ASSERT_EQ(repeats, 2);
+    send_key(window, GDK_KEY_a, 38, NO, 0);
+    send_key(window, GDK_KEY_a, 38, YES, 0);
+    ASSERT_EQ(seen, 4);
+    ASSERT_EQ(repeats, 2);
+    /* another key while this one is held is a press of its own */
+    send_key(window, GDK_KEY_b, 56, YES, 0);
+    ASSERT_EQ(seen, 5);
+    ASSERT_EQ(repeats, 2);
+    send_key(window, GDK_KEY_b, 56, NO, 0);
+    [NSEvent removeMonitor:monitor];
+    [window orderOut:nil];
+}
+
 /* A local monitor for flagsChanged sees the event first, and may take it */
 static void test_flags_changed_local_monitor(void) {
     OEView *view = [[OEView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
@@ -397,6 +432,7 @@ void run_other_events_tests(void) {
     RUN_TEST(test_modifier_keys_give_flags_changed);
     RUN_TEST(test_caps_lock_gives_flags_changed);
     RUN_TEST(test_ordinary_keys_stay_key_downs);
+    RUN_TEST(test_held_key_repeats);
     RUN_TEST(test_flags_changed_local_monitor);
     RUN_TEST(test_real_shift_key_flags);
 }

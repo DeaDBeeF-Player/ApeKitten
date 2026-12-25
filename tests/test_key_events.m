@@ -379,6 +379,45 @@ static void test_keys_reach_key_down(void) {
     pump();
 }
 
+#ifdef _WIN32
+
+/* The system says that a key was down already when its press comes: the press of a held key */
+static void test_win32_held_key_repeats(void) {
+    KEView *view = [[KEView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = view;
+    pump();
+    ASSERT_TRUE([window makeFirstResponder:view]);
+    __block int seen = 0, repeats = 0;
+    __block NSWindow *eventWindow = nil;
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
+        seen++;
+        if (e.isARepeat) repeats++;
+        eventWindow = e.window;
+        return e;
+    }];
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    PostMessageW(hwnd, WM_KEYDOWN, VK_F5, key_lparam(VK_F5, NO));
+    pump();
+    ASSERT_EQ(seen, 1);
+    ASSERT_EQ(repeats, 0);
+    ASSERT_TRUE(eventWindow == window);
+    ASSERT_TRUE(!view.last.isARepeat);
+    PostMessageW(hwnd, WM_KEYDOWN, VK_F5, key_lparam(VK_F5, NO) | ((LPARAM)KF_REPEAT << 16));
+    pump();
+    ASSERT_EQ(seen, 2);
+    ASSERT_EQ(repeats, 1);
+    ASSERT_TRUE(view.last.isARepeat);
+    [NSEvent removeMonitor:monitor];
+    [window close];
+    pump();
+}
+
+#endif
+
 #ifndef _WIN32
 
 @interface KEShortcutTarget : NSObject {
@@ -856,6 +895,9 @@ void run_key_events_tests(void) {
     RUN_TEST(test_gdk_key_codes_by_position);
 #endif
     RUN_TEST(test_keys_reach_key_down);
+#ifdef _WIN32
+    RUN_TEST(test_win32_held_key_repeats);
+#endif
 #ifndef _WIN32
     RUN_TEST(test_cyrillic_layout_control_key);
 #endif

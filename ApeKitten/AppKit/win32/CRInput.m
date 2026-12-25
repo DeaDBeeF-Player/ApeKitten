@@ -397,6 +397,7 @@ static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
     }
     if (!key) return NO;
     CRViewPeer focus = (__bridge CRViewPeer)w->focus;
+    _CRKeyRepeats = (HIWORD(lparam) & KF_REPEAT) != 0;
     BOOL used = _CRWindowKeyPressed(window, focus, key, keycode, flags);
     /* (the window may have given it to keyDown: already, looking for someone who cancels on Escape) */
     if (!used && !_CRWindowKeyReachedView()) {
@@ -433,6 +434,7 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
     if (!key || _CRKeyModifierFlag(key)) return NO;
     unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);
     CRViewPeer focus = (__bridge CRViewPeer)w->focus;
+    _CRKeyRepeats = (HIWORD(lparam) & KF_REPEAT) != 0;
     BOOL used = _CRWindowKeyPressed(window, focus, key, keycode, flags);
     if (!used && (key == CRKeyTab || key == CRKeyBackTab) &&
         !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) && w->nsWindow) {

@@ -730,9 +730,12 @@ void _CRWindowFlagsChanged(NSWindow *window, CRKey key, unsigned keycode, NSEven
     _CRSetCurrentEvent(prevEvent);
 }
 
+BOOL _CRKeyRepeats; /* see _CREvents.h */
+
 NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = type;
+    ev.ARepeat = type == NSEventTypeKeyDown && _CRKeyRepeats;
     ev.keyCode = _cr_mac_key_code(key, keycode);
     ev.modifierFlags = flags | _cr_key_kind_flags(key);
     /* the keys AppKit gives as private characters (NS...FunctionKey) or controls */

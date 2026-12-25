@@ -392,6 +392,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
 /* The key is the current event while the window handles it (monitors, key equivalents, the buttons it presses) */
 BOOL _CRWindowKeyPressed(NSWindow *window, CRViewPeer focus, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, key, keycode, flags);
+    ev.window = window;
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     g_keyReachedView = NO;
     BOOL used =_cr_window_key_pressed(window, ev, focus, key, keycode, flags);
