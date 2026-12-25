@@ -139,7 +139,7 @@ static NSWindingRule g_defaultWindingRule = NSWindingRuleNonZero;
         return;
     }
     CGContextAddRect(cg, NSRectToCGRect(rect));
-    _CRFillCurrentPath(NO);
+    CGContextFillPath(cg);
 }
 
 + (void)strokeRect:(NSRect)rect {
@@ -299,7 +299,7 @@ static void _cr_include_curve(double range[2], double p0, double p1, double p2, 
     CGContextSetLineJoin(cg, kCGLineJoinRound);
     CGContextSetLineCap(cg, kCGLineCapRound);
     [self _replayOn:cg];
-    _CRStrokeCurrentPath();
+    CGContextStrokePath(cg);
     CGContextRestoreGState(cg);
 }
 
@@ -309,7 +309,8 @@ static void _cr_include_curve(double range[2], double p0, double p1, double p2, 
         return;
     }
     [self _replayOn:cg];
-    _CRFillCurrentPath(_windingRule == NSWindingRuleEvenOdd);
+    if (_windingRule == NSWindingRuleEvenOdd) CGContextEOFillPath(cg);
+    else CGContextFillPath(cg);
 }
 
 @end

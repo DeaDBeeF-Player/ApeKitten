@@ -70,10 +70,16 @@ struct Edges {
     EdgePixel *pixels() { return (EdgePixel *)(this + 1); }
 };
 
+/* The colour of the fills or of the strokes */
+struct Colour {
+    double rgba[4];
+    int is_pattern; /* the picture of _cr_gfx_set_pattern is in place of the colour */
+    CGImage *tile;  /* a reference of each state, or NULL */
+    double place[6];
+};
+
 struct State {
-    double fill[4], stroke[4];
-    double source[4]; /* what a colour which was not set stands for: the last colour used, black at first */
-    int has_fill, has_stroke;
+    Colour fill, stroke;
     double alpha;
     double width;
     int hairline;
@@ -512,15 +518,7 @@ void end_paint(CGContext *c) {
 
 /* --- painting --- */
 
-/* The colour of a fill or stroke: the one set, else the last one used. Without the global alpha, which the painting
-   applies. */
-void resolve_color(CGContext *c, int stroke, double rgba[4]) {
-    State &s = c->cur;
-    if (stroke ? s.has_stroke : s.has_fill) memcpy(s.source, stroke ? s.stroke : s.fill, sizeof(s.source));
-    memcpy(rgba, s.source, sizeof(s.source));
-}
-
-/* A colour as it is painted */
+/* A colour as it is painted: with the global alpha */
 Gdiplus::Color painted_color(const CGContext *c, const double rgba[4]) {
     const double faded[4] = { rgba[0], rgba[1], rgba[2], rgba[3] * c->cur.alpha };
     return to_color(faded);
@@ -1019,6 +1017,21 @@ struct CGImage *_cr_image_decode(const void *bytes, size_t length) {
     return image;
 }
 
+/* What a copy of a state holds */
+static void retain_state(State &s) {
+    if (s.mask) s.mask->refs++;
+    if (s.edges) s.edges->refs++;
+    if (s.fill.tile) _cr_image_retain(s.fill.tile);
+    if (s.stroke.tile) _cr_image_retain(s.stroke.tile);
+}
+
+static void release_state(State &s) {
+    release_coverage(s.mask);
+    release_edges(s.edges);
+    if (s.fill.tile) _cr_image_release(s.fill.tile);
+    if (s.stroke.tile) _cr_image_release(s.stroke.tile);
+}
+
 struct CGContext *_cr_gfx_create(struct CGImage *target) {
     if (!target) return NULL;
     CGContext *c = (CGContext *)calloc(1, sizeof(*c));
@@ -1033,7 +1046,7 @@ struct CGContext *_cr_gfx_create(struct CGImage *target) {
     setup_graphics(c->g);
     c->target = _cr_image_retain(target);
     State &s = c->cur;
-    s.source[3] = 1.0;
+    s.fill.rgba[3] = s.stroke.rgba[3] = 1.0; /* black */
     s.alpha = 1.0;
     s.width = 1.0;
     s.miter = 10.0;
@@ -1053,12 +1066,8 @@ void _cr_gfx_release(struct CGContext *c) {
     flush(c);
     delete c->g;
     _cr_image_release(c->target);
-    release_coverage(c->cur.mask);
-    release_edges(c->cur.edges);
-    for (int i = 0; i < c->sp; i++) {
-        release_coverage(c->stack[i].state.mask);
-        release_edges(c->stack[i].state.edges);
-    }
+    release_state(c->cur);
+    for (int i = 0; i < c->sp; i++) release_state(c->stack[i].state);
     free(c->stack);
     free((void *)c->pts);
     free(c->types);
@@ -1081,16 +1090,14 @@ void _cr_gfx_save(struct CGContext *c) {
         c->cap = n;
     }
     c->stack[c->sp].state = c->cur;
-    if (c->cur.mask) c->cur.mask->refs++;
-    if (c->cur.edges) c->cur.edges->refs++;
+    retain_state(c->cur);
     c->stack[c->sp].token = c->g->Save();
     c->sp++;
 }
 
 void _cr_gfx_restore(struct CGContext *c) {
     if (!c || c->sp <= (c->group ? c->group->sp : 0)) return;
-    release_coverage(c->cur.mask);
-    release_edges(c->cur.edges);
+    release_state(c->cur);
     c->sp--;
     c->cur = c->stack[c->sp].state;
     c->g->Restore(c->stack[c->sp].token);
@@ -1465,12 +1472,21 @@ void _cr_gfx_clip_mask(struct CGContext *c, double x, double y, double w, double
 
 void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]) {
     if (!c) return;
-    State &s = c->cur;
-    memcpy(stroke ? s.stroke : s.fill, rgba, 4 * sizeof(double));
-    if (stroke) s.has_stroke = 1;
-    else s.has_fill = 1;
-    double k[4];
-    resolve_color(c, stroke, k);
+    Colour &colour = stroke ? c->cur.stroke : c->cur.fill;
+    if (colour.tile) _cr_image_release(colour.tile);
+    colour.tile = NULL;
+    colour.is_pattern = 0;
+    memcpy(colour.rgba, rgba, sizeof(colour.rgba));
+}
+
+void _cr_gfx_set_pattern(struct CGContext *c, int stroke, struct CGImage *tile, const double place[6]) {
+    if (!c) return;
+    Colour &colour = stroke ? c->cur.stroke : c->cur.fill;
+    CGImage *before = colour.tile;
+    colour.tile = tile ? _cr_image_retain(tile) : NULL;
+    colour.is_pattern = 1;
+    memcpy(colour.place, place, sizeof(colour.place));
+    if (before) _cr_image_release(before);
 }
 
 void _cr_gfx_set_alpha(struct CGContext *c, double alpha) {
@@ -1603,25 +1619,10 @@ void _cr_gfx_add_arc(struct CGContext *c, double x, double y, double radius, dou
     }
 }
 
-void _cr_gfx_draw_path(struct CGContext *c, int fill, int even_odd, int stroke) {
+void _cr_gfx_paint_path(struct CGContext *c, int stroke, const double rgba[4]) {
     if (!c) return;
-    double rgba[4];
-    if (fill) {
-        resolve_color(c, 0, rgba);
-        fill_current(c, rgba, even_odd);
-    }
-    if (stroke) {
-        resolve_color(c, 1, rgba);
-        stroke_current(c, rgba);
-    }
-    clear_path(c);
-}
-
-void _cr_gfx_paint_path(struct CGContext *c, int even_odd, int stroke, const double rgba[4]) {
-    if (!c) return;
-    memcpy(c->cur.source, rgba, sizeof(c->cur.source));
     if (stroke) stroke_current(c, rgba);
-    else fill_current(c, rgba, even_odd);
+    else fill_current(c, rgba, 0);
     clear_path(c);
 }
 
@@ -1647,10 +1648,8 @@ static uint32_t sample_tile(const CGImage *tile, double u, double v, int exact) 
 }
 
 /* The shape is painted into a group in white, its pixels take the colours of the picture, and the group is painted: so it
-   has the soft edges, the clip and the masks of any other shape. */
-void _cr_gfx_paint_path_pattern(struct CGContext *c, int even_odd, int stroke, struct CGImage *tile,
-                                const double place[6], double alpha) {
-    if (!c) return;
+   has the soft edges, the clip and the masks of any other shape. The path stays. */
+static void paint_pattern(CGContext *c, int even_odd, int stroke, CGImage *tile, const double place[6], double alpha) {
     Mat m = {place[0], place[1], place[2], place[3], place[4], place[5]}, to_tile;
     int exact = fabs(m.a - 1) < 1e-6 && fabs(m.d - 1) < 1e-6 && fabs(m.b) < 1e-6 && fabs(m.c) < 1e-6;
     if (exact) { /* a picture at its own size goes pixel for pixel */
@@ -1679,6 +1678,26 @@ void _cr_gfx_paint_path_pattern(struct CGContext *c, int even_odd, int stroke, s
             }
         }
         _cr_gfx_end_group(c, alpha);
+    }
+}
+
+void _cr_gfx_paint_path_pattern(struct CGContext *c, int even_odd, int stroke, struct CGImage *tile,
+                                const double place[6], double alpha) {
+    if (!c) return;
+    paint_pattern(c, even_odd, stroke, tile, place, alpha);
+    clear_path(c);
+}
+
+void _cr_gfx_draw_path(struct CGContext *c, int fill, int even_odd, int stroke) {
+    if (!c) return;
+    const State &s = c->cur;
+    if (fill) {
+        if (s.fill.is_pattern) paint_pattern(c, even_odd, 0, s.fill.tile, s.fill.place, 1.0);
+        else fill_current(c, s.fill.rgba, even_odd);
+    }
+    if (stroke) {
+        if (s.stroke.is_pattern) paint_pattern(c, 0, 1, s.stroke.tile, s.stroke.place, 1.0);
+        else stroke_current(c, s.stroke.rgba);
     }
     clear_path(c);
 }

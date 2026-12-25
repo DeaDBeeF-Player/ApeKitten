@@ -907,11 +907,11 @@ static NSColor *after_colour(unsigned rgb) {
 
 static const NSRect kAfterRect = { { 4, 24 }, { 120, 32 } };
 
-/* Draws text in the left part of the canvas with a green fill and a blue stroke colour, set with NSColor and with
-   CoreGraphics. Then four bars, 10 wide and 60 high, are drawn right of it with the colours which are there: a filled and
-   a stroked one with each of the two. The stroked one of CoreGraphics has the line width from before the text, and a
-   clip or a transform which the text left would move or cut the bars. Whether they have the colours, in a context with y
-   pointing up and in one with y pointing down. */
+/* Draws text (or something else) in the left part of the canvas with a green fill and a blue stroke colour. Then four bars,
+   10 wide and 60 high, are drawn right of it with the colours which are there: a filled and a stroked one with CoreGraphics
+   and with NSBezierPath. The stroked one of CoreGraphics has the line width from before the text, and a clip or a transform
+   which the text left would move or cut the bars. Whether they have the colours, in a context with y pointing up and in one
+   with y pointing down. */
 static BOOL leaves(const char *what, unsigned fill, unsigned stroke, void (^draw)(void)) {
     BOOL ok = YES;
     for (int flipped = 0; flipped < 2; flipped++) {
@@ -1083,6 +1083,171 @@ static void test_the_colour_of_a_text_ends_with_the_saved_state(void) {
                   [NSGraphicsContext saveGraphicsState];
                   [@"Text" drawInRect:kAfterRect withAttributes:@{ NSForegroundColorAttributeName : after_colour(AfterRed) }];
                   [NSGraphicsContext restoreGraphicsState]);
+}
+
+/* --- The colours of NSColor and of CoreGraphics are the same two; the expected values are those of macOS --- */
+
+static CGContextRef current_cg(void) {
+    return [NSGraphicsContext currentContext].CGContext;
+}
+
+static void test_either_api_sets_the_colours_of_both(void) {
+    NSColor *red = after_colour(AfterRed);
+    ASSERT_LEAVES("NSColor, both", AfterRed, AfterRed, [red set]);
+    ASSERT_LEAVES("NSColor, fill", AfterRed, AfterBlue, [red setFill]);
+    ASSERT_LEAVES("NSColor, stroke", AfterGreen, AfterRed, [red setStroke]);
+    ASSERT_LEAVES("CoreGraphics, fill", AfterRed, AfterBlue, CGContextSetRGBFillColor(current_cg(), 1, 0, 0, 1));
+    ASSERT_LEAVES("CoreGraphics, stroke", AfterGreen, AfterRed, CGContextSetRGBStrokeColor(current_cg(), 1, 0, 0, 1));
+    ASSERT_LEAVES("NSColor, then CoreGraphics", AfterMagenta, AfterRed, [red set]; CGContextSetRGBFillColor(current_cg(), 1, 0, 1, 1));
+    ASSERT_LEAVES("CoreGraphics, then NSColor", AfterRed, AfterMagenta,
+                  CGContextSetRGBFillColor(current_cg(), 0, 0, 0, 1);
+                  CGContextSetRGBStrokeColor(current_cg(), 1, 0, 1, 1);
+                  [red setFill]);
+    ASSERT_LEAVES("half of the alpha", 0xff8080, 0xff8080, [red set]; CGContextSetAlpha(current_cg(), 0.5));
+}
+
+static void test_either_api_restores_the_colours_of_both(void) {
+    NSColor *red = after_colour(AfterRed);
+    ASSERT_LEAVES("CGContextRestoreGState", AfterGreen, AfterBlue,
+                  CGContextSaveGState(current_cg());
+                  [red set];
+                  CGContextRestoreGState(current_cg()));
+    ASSERT_LEAVES("restoreGraphicsState", AfterGreen, AfterBlue,
+                  [NSGraphicsContext saveGraphicsState];
+                  CGContextSetRGBFillColor(current_cg(), 1, 0, 0, 1);
+                  CGContextSetRGBStrokeColor(current_cg(), 1, 0, 0, 1);
+                  [NSGraphicsContext restoreGraphicsState]);
+    ASSERT_LEAVES("saved with one, restored with the other", AfterGreen, AfterBlue,
+                  CGContextSaveGState(current_cg());
+                  [red set];
+                  [NSGraphicsContext restoreGraphicsState]);
+}
+
+static void test_the_colours_of_deeply_nested_states(void) {
+    NSColor *magenta = after_colour(AfterMagenta);
+    ASSERT_LEAVES("20 of 100 restored", 0xcc0000, 0xcc0000,
+                  for (int i = 0; i < 100; i++) {
+                      [after_colour((unsigned)lround(i / 100.0 * 255) << 16) set];
+                      [NSGraphicsContext saveGraphicsState];
+                  }
+                  [magenta set];
+                  for (int i = 0; i < 20; i++) [NSGraphicsContext restoreGraphicsState]);
+    ASSERT_LEAVES("100 of 100 restored", AfterGreen, AfterBlue,
+                  for (int i = 0; i < 100; i++) {
+                      [NSGraphicsContext saveGraphicsState];
+                      [after_colour((unsigned)i << 16) set];
+                  }
+                  for (int i = 0; i < 100; i++) [NSGraphicsContext restoreGraphicsState]);
+}
+
+static void test_a_pattern_is_the_colour_of_both(void) {
+    /* (the picture is only magenta: where the pattern lies is a matter of other tests) */
+    NSColor *pattern = [NSColor colorWithPatternImage:[NSImage imageWithSize:NSMakeSize(4, 4) flipped:NO
+                                                              drawingHandler:^BOOL(NSRect r) {
+        [after_colour(AfterMagenta) set];
+        NSRectFill(r);
+        return YES;
+    }]];
+    ASSERT_LEAVES("both", AfterMagenta, AfterMagenta, [pattern set]);
+    ASSERT_LEAVES("fill", AfterMagenta, AfterBlue, [pattern setFill]);
+    ASSERT_LEAVES("stroke", AfterGreen, AfterMagenta, [pattern setStroke]);
+    ASSERT_LEAVES("then a colour of CoreGraphics", AfterRed, AfterMagenta,
+                  [pattern set];
+                  CGContextSetRGBFillColor(current_cg(), 1, 0, 0, 1));
+    ASSERT_LEAVES("restored away", AfterGreen, AfterBlue,
+                  CGContextSaveGState(current_cg());
+                  [pattern set];
+                  CGContextRestoreGState(current_cg()));
+    ASSERT_LEAVES("restored", AfterMagenta, AfterMagenta,
+                  [pattern set];
+                  CGContextSaveGState(current_cg());
+                  CGContextSetRGBFillColor(current_cg(), 1, 0, 0, 1);
+                  CGContextSetRGBStrokeColor(current_cg(), 1, 0, 0, 1);
+                  CGContextRestoreGState(current_cg()));
+    ASSERT_LEAVES("half of the alpha", 0xff80ff, 0xff80ff, [pattern set]; CGContextSetAlpha(current_cg(), 0.5));
+    ASSERT_LEAVES("text", AfterMagenta, AfterMagenta,
+                  [@"Text" drawInRect:kAfterRect withAttributes:@{ NSForegroundColorAttributeName : pattern }]);
+
+    /* the fill does not use up the path of the stroke */
+    Canvas c = canvas_make();
+    _CRGraphicsContextPush(c.context, CanvasH, YES);
+    [pattern setFill];
+    [after_colour(AfterRed) setStroke];
+    CGContextSetLineWidth(c.context, 6);
+    CGContextAddRect(c.context, CGRectMake(20, 20, 40, 40));
+    CGContextDrawPath(c.context, kCGPathFillStroke);
+    [pattern setStroke];
+    CGContextAddRect(c.context, CGRectMake(120, 20, 40, 40));
+    CGContextDrawPath(c.context, kCGPathStroke);
+    _CRGraphicsContextPop();
+    unsigned inside = canvas_pixel(c, 40, 40), edge = canvas_pixel(c, 40, 20);
+    unsigned other = canvas_pixel(c, 140, 40), otherEdge = canvas_pixel(c, 140, 20);
+    canvas_free(c);
+    ASSERT_EQ(inside, AfterMagenta);
+    ASSERT_EQ(edge, AfterRed);
+    ASSERT_EQ(other, 0xffffff);
+    ASSERT_EQ(otherEdge, AfterMagenta);
+}
+
+/* What the library draws with colours of its own does not change those of the program */
+static void test_pictures_and_shapes_leave_the_colours(void) {
+    NSRect rect = NSMakeRect(4, 4, 60, 60);
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(8, 8) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        [after_colour(AfterRed) set];
+        NSRectFill(r);
+        return YES;
+    }];
+    ASSERT_LEAVES("a picture", AfterGreen, AfterBlue, [image drawInRect:rect]);
+    NSImage *symbol = [NSImage imageNamed:NSImageNameAddTemplate];
+    ASSERT_LEAVES("a template picture", AfterGreen, AfterBlue, [symbol drawInRect:rect]);
+    NSGradient *gradient = [[NSGradient alloc] initWithStartingColor:after_colour(AfterRed) endingColor:after_colour(AfterMagenta)];
+    ASSERT_LEAVES("a gradient", AfterGreen, AfterBlue, [gradient drawInRect:rect angle:30]);
+    ASSERT_LEAVES("a gradient of one circle", AfterGreen, AfterBlue,
+                  [gradient drawFromCenter:NSMakePoint(30, 30) radius:10 toCenter:NSMakePoint(30, 30) radius:10
+                                   options:NSGradientDrawsBeforeStartingLocation]);
+    ASSERT_LEAVES("paths", AfterGreen, AfterBlue,
+                  NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect:rect];
+                  [path fill];
+                  [path stroke]);
+    CALayer *layer = [CALayer layer];
+    layer.backgroundColor = (__bridge CGColorRef)after_colour(AfterMagenta);
+    layer.borderColor = (__bridge CGColorRef)[NSColor redColor];
+    layer.borderWidth = 3;
+    layer.cornerRadius = 5;
+    NSView *noView = nil;
+    ASSERT_LEAVES("a layer", AfterGreen, AfterBlue, _CRViewPaintLayerTree(noView, layer, current_cg(), 100, 60));
+}
+
+/* A drawing starts with black, not with a colour which was used before, and brings back the colours from before it */
+static void test_drawing_starts_with_black(void) {
+    Canvas c = canvas_make();
+    CGContextSetRGBFillColor(c.context, 1, 0, 0, 1);
+    CGContextSetRGBStrokeColor(c.context, 1, 0, 1, 1);
+    CGContextSetLineWidth(c.context, 10);
+    _CRGraphicsContextPush(c.context, CanvasH, YES);
+    CGContextFillRect(c.context, CGRectMake(0, 0, 20, 20));
+    CGContextStrokeRect(c.context, CGRectMake(35, 5, 20, 20));
+    [NSBezierPath fillRect:NSMakeRect(70, 0, 20, 20)];
+    [NSBezierPath strokeRect:NSMakeRect(105.5, 5, 20, 20)]; /* (one wide, whatever the line width of the context) */
+    [after_colour(AfterGreen) set];
+    _CRGraphicsContextPop();
+    CGContextFillRect(c.context, CGRectMake(0, 40, 20, 20));
+    CGContextStrokeRect(c.context, CGRectMake(35, 45, 20, 20));
+    unsigned seen[] = { canvas_pixel(c, 10, 10), canvas_pixel(c, 35, 15), canvas_pixel(c, 80, 10), canvas_pixel(c, 105, 15),
+                        canvas_pixel(c, 10, 50), canvas_pixel(c, 35, 55) };
+    canvas_free(c);
+    const unsigned expected[] = { AfterBlack, AfterBlack, AfterBlack, AfterBlack, AfterRed, AfterMagenta };
+    for (int i = 0; i < 6; i++) ASSERT_EQ(seen[i], expected[i]);
+
+    /* a colour which was never set is black too, also after the other one was set and used */
+    c = canvas_make();
+    CGContextSetRGBFillColor(c.context, 1, 0, 0, 1);
+    CGContextFillRect(c.context, CGRectMake(0, 0, 20, 20));
+    CGContextSetLineWidth(c.context, 10);
+    CGContextStrokeRect(c.context, CGRectMake(35, 5, 20, 20));
+    unsigned stroked = canvas_pixel(c, 35, 15);
+    canvas_free(c);
+    ASSERT_EQ(stroked, AfterBlack);
 }
 
 /* --- The text of layers: what goes where is that of Core Animation --- */
@@ -1347,6 +1512,12 @@ void run_textlayout_tests(void) {
     RUN_TEST(test_decorated_text_leaves_the_colour_of_the_text);
     RUN_TEST(test_text_leaves_a_semantic_colour);
     RUN_TEST(test_the_colour_of_a_text_ends_with_the_saved_state);
+    RUN_TEST(test_either_api_sets_the_colours_of_both);
+    RUN_TEST(test_either_api_restores_the_colours_of_both);
+    RUN_TEST(test_the_colours_of_deeply_nested_states);
+    RUN_TEST(test_a_pattern_is_the_colour_of_both);
+    RUN_TEST(test_pictures_and_shapes_leave_the_colours);
+    RUN_TEST(test_drawing_starts_with_black);
     RUN_TEST(test_layer_text_wraps_and_cuts_the_last_line);
     RUN_TEST(test_layer_text_paragraphs);
     RUN_TEST(test_layer_text_alignment_of_clipped_lines);

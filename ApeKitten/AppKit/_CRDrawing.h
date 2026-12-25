@@ -25,15 +25,13 @@ extern BOOL _CRIsMainThread(void);
 /* Takes back every transform applied to the current graphics context since it was made */
 extern void _CRGraphicsContextResetCTM(void);
 
-/* The colour of the current graphics context: what -[NSColor setFill] or -setStroke set */
+/* -[NSColor setFill] and -setStroke: the colour of the current graphics context, the one which CGContextSetRGBFillColor or
+   CGContextSetRGBStrokeColor sets */
 extern void _CRSetCurrentColor(BOOL stroke, const CGFloat rgba[_Nonnull 4]);
-/* The same with a colour which is a pattern (+[NSColor colorWithPatternImage:]) */
-extern void _CRSetCurrentPattern(BOOL stroke, NSColor *pattern);
-/* Fills or strokes the current path of the current graphics context with that colour. The pattern begins at the bottom left
+/* The same with a colour which is a pattern (+[NSColor colorWithPatternImage:]). The pattern begins at the bottom left
    corner of what is drawn into (the view, the image), upright, whatever transform the program made: so it is in AppKit in a
    view of a window, flipped or not. */
-extern void _CRFillCurrentPath(BOOL evenOdd);
-extern void _CRStrokeCurrentPath(void);
+extern void _CRSetCurrentPattern(BOOL stroke, NSColor *pattern);
 /* Fills or strokes the current path of c with a pattern whose first picture stands upright on `bottom` at x = 0 in the space
    of `base`, a transform of _crb_get_ctm in which y points down if it is flipped */
 extern void _CRPaintPathWithPattern(CGContextRef c, BOOL stroke, BOOL evenOdd, NSColor *pattern, CGAffineTransform base,

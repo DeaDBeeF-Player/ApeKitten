@@ -15,12 +15,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The graphics state which Cairo has no place for: separate fill and stroke colours and the global alpha. It lives
-   on the cairo_t (user data) and is saved and restored with it. A colour counts only after it was set. The sources
-   keep the colours as they were set: the global alpha is applied when something is painted. */
+/* The colour of the fills or of the strokes */
 typedef struct {
-    int hasFill, hasStroke;
-    double fill[4], stroke[4];
+    double rgba[4];
+    int isPattern; /* the picture of _crb_set_pattern is in place of the colour */
+    cairo_surface_t *tile; /* a reference of each state, or NULL */
+    CGAffineTransform place;
+} _CRCGColor;
+
+/* The graphics state which Cairo has no place for: separate fill and stroke colours and the global alpha. It lives
+   on the cairo_t (user data) and is saved and restored with it. The source of the cairo_t is not a part of it: each painting
+   operation sets its own. The colours are kept as they were set: the global alpha is applied when something is painted. */
+typedef struct {
+    _CRCGColor fill, stroke;
     double alpha;
     double lineWidth; /* 1 at first, as in CoreGraphics (cairo has 2) */
     int hairline; /* lines are one device pixel wide instead (_crb_set_hairline) */
@@ -31,7 +38,7 @@ typedef struct {
     int orientation; /* of _crb_set_flipped: 1 y points down, -1 up, 0 not set */
     cairo_matrix_t base; /* the transform at that time */
     cairo_pattern_t *mask; /* the product of the masks of CGContextClipToMask, for the identity matrix, or NULL */
-} _CRCGColors;
+} _CRCGState;
 
 /* An open group of _crb_begin_group: states below sp are not restored inside of it */
 typedef struct _CRCGGroup {
@@ -40,8 +47,8 @@ typedef struct _CRCGGroup {
 } _CRCGGroup;
 
 typedef struct {
-    _CRCGColors cur;
-    _CRCGColors *stack;
+    _CRCGState cur;
+    _CRCGState *stack;
     int sp, cap;
     _CRCGGroup *group; /* the innermost one */
     double deviceScale; /* of _cr_cg_set_device_scale, or 0 */
@@ -49,12 +56,23 @@ typedef struct {
 
 static const cairo_user_data_key_t g_cgDataKey;
 
+/* What a copy of a state holds */
+static void _cr_cg_state_retain(_CRCGState *s) {
+    if (s->mask) cairo_pattern_reference(s->mask);
+    if (s->fill.tile) cairo_surface_reference(s->fill.tile);
+    if (s->stroke.tile) cairo_surface_reference(s->stroke.tile);
+}
+
+static void _cr_cg_state_release(_CRCGState *s) {
+    if (s->mask) cairo_pattern_destroy(s->mask);
+    if (s->fill.tile) cairo_surface_destroy(s->fill.tile);
+    if (s->stroke.tile) cairo_surface_destroy(s->stroke.tile);
+}
+
 static void _cr_cg_data_free(void *p) {
     _CRCGData *d = p;
-    if (d->cur.mask) cairo_pattern_destroy(d->cur.mask);
-    for (int i = 0; i < d->sp; i++) {
-        if (d->stack[i].mask) cairo_pattern_destroy(d->stack[i].mask);
-    }
+    _cr_cg_state_release(&d->cur);
+    for (int i = 0; i < d->sp; i++) _cr_cg_state_release(&d->stack[i]);
     while (d->group) {
         _CRCGGroup *outer = d->group->outer;
         free(d->group);
@@ -69,6 +87,7 @@ static _CRCGData *_cr_cg_data(CGContextRef c) {
     if (d) return d;
     d = calloc(1, sizeof(*d));
     if (!d) return NULL;
+    d->cur.fill.rgba[3] = d->cur.stroke.rgba[3] = 1.0; /* black */
     d->cur.alpha = 1.0;
     d->cur.lineWidth = 1.0;
     cairo_matrix_init_identity(&d->cur.base);
@@ -82,15 +101,6 @@ static _CRCGData *_cr_cg_data(CGContextRef c) {
 int _cr_cg_singular(CGContextRef c) {
     _CRCGData *d = c ? cairo_get_user_data(c, &g_cgDataKey) : NULL;
     return d && d->cur.singular;
-}
-
-/* Makes the colour for fill (stroke == 0) or stroke the current source, if one was set */
-static void _cr_cg_apply_color(CGContextRef c, int stroke) {
-    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
-    if (!d) return;
-    if (stroke ? !d->cur.hasStroke : !d->cur.hasFill) return;
-    const double *k = stroke ? d->cur.stroke : d->cur.fill;
-    cairo_set_source_rgba(c, k[0], k[1], k[2], k[3]);
 }
 
 int _crb_context_text_flags(CGContextRef c) {
@@ -239,13 +249,13 @@ void CGContextSaveGState(CGContextRef c) {
     if (d) {
         if (d->sp == d->cap) {
             int ncap = d->cap ? d->cap * 2 : 8;
-            _CRCGColors *ns = realloc(d->stack, (size_t)ncap * sizeof(*ns));
+            _CRCGState *ns = realloc(d->stack, (size_t)ncap * sizeof(*ns));
             if (!ns) return;
             d->stack = ns;
             d->cap = ncap;
         }
         d->stack[d->sp++] = d->cur;
-        if (d->cur.mask) cairo_pattern_reference(d->cur.mask);
+        _cr_cg_state_retain(&d->cur);
     }
 }
 
@@ -254,7 +264,7 @@ void CGContextRestoreGState(CGContextRef c) {
     /* a restore without a save does nothing, as with CoreGraphics; for cairo it is an error for good */
     _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
     if (!d || d->sp <= (d->group ? d->group->sp : 0)) return;
-    if (d->cur.mask) cairo_pattern_destroy(d->cur.mask);
+    _cr_cg_state_release(&d->cur);
     d->cur = d->stack[--d->sp];
     cairo_restore(c);
 }
@@ -479,24 +489,27 @@ void CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask) {
     cairo_set_matrix(c, &user);
 }
 
-void CGContextSetRGBFillColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
-    if (!c) return;
+/* Puts a colour in place of the one for strokes or for fills; it brings its own reference to a picture */
+static void _cr_cg_set_color(CGContextRef c, BOOL stroke, _CRCGColor color) {
     _CRCGData *d = _cr_cg_data(c);
-    if (d) {
-        d->cur.hasFill = 1;
-        d->cur.fill[0] = red; d->cur.fill[1] = green; d->cur.fill[2] = blue; d->cur.fill[3] = alpha;
-    }
-    cairo_set_source_rgba(c, red, green, blue, alpha);
+    _CRCGColor *was = !d ? NULL : stroke ? &d->cur.stroke : &d->cur.fill;
+    cairo_surface_t *unused = was ? was->tile : color.tile;
+    if (was) *was = color;
+    if (unused) cairo_surface_destroy(unused);
+}
+
+void CGContextSetRGBFillColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
+    if (c) _cr_cg_set_color(c, NO, (_CRCGColor){ .rgba = { red, green, blue, alpha } });
 }
 
 void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
+    if (c) _cr_cg_set_color(c, YES, (_CRCGColor){ .rgba = { red, green, blue, alpha } });
+}
+
+void _crb_set_pattern(CGContextRef c, BOOL stroke, CGImageRef tile, CGAffineTransform place) {
     if (!c) return;
-    _CRCGData *d = _cr_cg_data(c);
-    if (d) {
-        d->cur.hasStroke = 1;
-        d->cur.stroke[0] = red; d->cur.stroke[1] = green; d->cur.stroke[2] = blue; d->cur.stroke[3] = alpha;
-    }
-    cairo_set_source_rgba(c, red, green, blue, alpha);
+    if (tile) cairo_surface_reference(tile);
+    _cr_cg_set_color(c, stroke, (_CRCGColor){ .isPattern = 1, .tile = tile, .place = place });
 }
 
 void CGContextSetAlpha(CGContextRef c, CGFloat alpha) {
@@ -586,19 +599,41 @@ void CGContextSetLineDash(CGContextRef c, CGFloat phase, const CGFloat *lengths,
     cairo_set_dash(c, lengths, (int)count, phase);
 }
 
+/* Fills or strokes the path with the colour of the graphics state; the path is used up unless it is kept */
+static void _cr_cg_paint_path(CGContextRef c, BOOL stroke, BOOL evenOdd, BOOL keep) {
+    _CRCGData *d = _cr_cg_data(c);
+    if (!d) return;
+    const _CRCGColor *color = stroke ? &d->cur.stroke : &d->cur.fill;
+    if (color->isPattern) {
+        cairo_path_t *path = keep ? cairo_copy_path(c) : NULL;
+        _crb_paint_path_pattern(c, stroke, evenOdd, color->tile, color->place, 1.0);
+        if (!path) return;
+        cairo_new_path(c);
+        if (path->status == CAIRO_STATUS_SUCCESS && path->num_data > 0) cairo_append_path(c, path);
+        cairo_path_destroy(path);
+        return;
+    }
+    cairo_set_source_rgba(c, color->rgba[0], color->rgba[1], color->rgba[2], color->rgba[3]);
+    if (stroke) {
+        _cr_cg_prepare_stroke(c);
+        _cr_cg_stroke(c);
+        return;
+    }
+    cairo_set_fill_rule(c, evenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
+    _cr_cg_fill(c, keep);
+    cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
+}
+
 void CGContextFillRect(CGContextRef c, CGRect rect) {
     if (!c || _cr_cg_singular(c)) return;
     cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
-    _cr_cg_apply_color(c, 0);
-    _cr_cg_fill(c, 0);
+    _cr_cg_paint_path(c, NO, NO, NO);
 }
 
 void CGContextStrokeRect(CGContextRef c, CGRect rect) {
     if (!c || _cr_cg_singular(c)) return;
     cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
-    _cr_cg_apply_color(c, 1);
-    _cr_cg_prepare_stroke(c);
-    _cr_cg_stroke(c);
+    _cr_cg_paint_path(c, YES, NO, NO);
 }
 
 void CGContextBeginPath(CGContextRef c) {
@@ -638,13 +673,6 @@ void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) {
     if (!c) return;
     cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3]);
     _cr_cg_fill(c, 0);
-}
-
-void _crb_eofill_path(CGContextRef c, const CGFloat rgba[4]) {
-    if (!c) return;
-    cairo_set_fill_rule(c, CAIRO_FILL_RULE_EVEN_ODD);
-    _crb_fill_path(c, rgba);
-    cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
 }
 
 void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) {
@@ -694,43 +722,24 @@ void _crb_paint_path_pattern(CGContextRef c, BOOL stroke, BOOL evenOdd, CGImageR
 }
 
 void CGContextStrokePath(CGContextRef c) {
-    if (!c) return;
-    _cr_cg_apply_color(c, 1);
-    _cr_cg_prepare_stroke(c);
-    _cr_cg_stroke(c);
+    if (c) _cr_cg_paint_path(c, YES, NO, NO);
 }
 
 void CGContextFillPath(CGContextRef c) {
-    if (!c) return;
-    cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
-    _cr_cg_apply_color(c, 0);
-    _cr_cg_fill(c, 0);
+    if (c) _cr_cg_paint_path(c, NO, NO, NO);
 }
 
 void CGContextEOFillPath(CGContextRef c) {
-    if (!c) return;
-    cairo_set_fill_rule(c, CAIRO_FILL_RULE_EVEN_ODD);
-    _cr_cg_apply_color(c, 0);
-    _cr_cg_fill(c, 0);
-    cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
+    if (c) _cr_cg_paint_path(c, NO, YES, NO);
 }
 
 void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode) {
     if (!c) return;
-    int fill = mode != kCGPathStroke;
-    int stroke = mode == kCGPathStroke || mode == kCGPathFillStroke || mode == kCGPathEOFillStroke;
-    if (fill) {
-        cairo_set_fill_rule(c, (mode == kCGPathEOFill || mode == kCGPathEOFillStroke) ? CAIRO_FILL_RULE_EVEN_ODD
-                                                                                      : CAIRO_FILL_RULE_WINDING);
-        _cr_cg_apply_color(c, 0);
-        _cr_cg_fill(c, stroke);
-        cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
+    BOOL stroke = mode == kCGPathStroke || mode == kCGPathFillStroke || mode == kCGPathEOFillStroke;
+    if (mode != kCGPathStroke) {
+        _cr_cg_paint_path(c, NO, mode == kCGPathEOFill || mode == kCGPathEOFillStroke, stroke);
     }
-    if (stroke) {
-        _cr_cg_apply_color(c, 1);
-        _cr_cg_prepare_stroke(c);
-        _cr_cg_stroke(c);
-    }
+    if (stroke) _cr_cg_paint_path(c, YES, NO, NO);
 }
 
 /* Makes the image, which lies at rect, the source; the transform is that of its pixels afterwards. NO: nothing to draw.

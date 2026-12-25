@@ -72,6 +72,8 @@ void _cr_gfx_clip_mask(struct CGContext *c, double x, double y, double w, double
 void _cr_gfx_clip_path(struct CGContext *c, int even_odd);
 
 void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]);
+/* _crb_set_pattern; the state keeps a reference to the picture */
+void _cr_gfx_set_pattern(struct CGContext *c, int stroke, struct CGImage *tile, const double place[6]);
 void _cr_gfx_set_alpha(struct CGContext *c, double alpha);
 void _cr_gfx_set_interpolation(struct CGContext *c, int quality); /* CGInterpolationQuality */
 double _cr_gfx_alpha(struct CGContext *c);
@@ -102,7 +104,7 @@ void _cr_gfx_add_arc(struct CGContext *c, double x, double y, double radius, dou
 /* Fill and/or stroke the path with the colours of the state, then drop it */
 void _cr_gfx_draw_path(struct CGContext *c, int fill, int even_odd, int stroke);
 /* The same with a colour of its own (fill, or stroke) */
-void _cr_gfx_paint_path(struct CGContext *c, int even_odd, int stroke, const double rgba[4]);
+void _cr_gfx_paint_path(struct CGContext *c, int stroke, const double rgba[4]);
 /* The same with a picture which repeats (_crb_paint_path_pattern): place leads from its pixels to those of the target */
 void _cr_gfx_paint_path_pattern(struct CGContext *c, int even_odd, int stroke, struct CGImage *tile,
                                 const double place[6], double alpha);

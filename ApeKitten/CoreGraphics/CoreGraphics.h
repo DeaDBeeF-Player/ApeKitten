@@ -55,8 +55,8 @@ extern CGRect CGContextGetClipBoundingBox(CGContextRef c);
 extern void CGContextClip(CGContextRef c);
 extern void CGContextEOClip(CGContextRef c);
 
-/* Colors & drawing. Fill and stroke colours are separate, as in CoreGraphics; the colour of a call which has not
-   been set is whatever the underlying source is (so code which only sets one colour keeps working). */
+/* Colors & drawing. The fill and the stroke colour are a part of the graphics state, black at first, and the same ones which
+   -[NSColor set], setFill and setStroke set. */
 extern void CGContextSetRGBFillColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
 extern void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
 /* A global alpha, part of the graphics state, multiplied into everything which is painted afterwards: colours

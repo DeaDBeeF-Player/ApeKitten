@@ -48,10 +48,7 @@ static void _cr_draw_field_text(NSTextField *field, NSRect rect, BOOL selected) 
         target.origin.y += (target.size.height - line.height) / 2.0;
         target.size.height = line.height;
     }
-    /* (the colour which the text leaves is not for the views drawn after it) */
-    [NSGraphicsContext saveGraphicsState];
     [string drawInRect:target withAttributes:attributes];
-    [NSGraphicsContext restoreGraphicsState];
 }
 
 /* A view which the toolkit draws: a button with its mark, a slider, a pop-up button. (A table is a control too, but it
@@ -80,17 +77,20 @@ static void _cr_draw_native(NSView *view, NSRect rect, BOOL flipped) {
 /* Draws the view (at rect in the coordinates of the root, which the context draws in) and its subviews. Text fields and
    image views are drawn from their model, as they would be seen; the other controls by the toolkit, as they look on the
    screen; the rest by their drawRect:. The background of a row is not drawn (the picture of a dragged row has no
-   highlight), only a selected row gets the colour of the selection. */
+   highlight), only a selected row gets the colour of the selection. The colours which one of them sets are not for the views
+   drawn after it: each starts with those from before, as on the screen. */
 static void _cr_snapshot_draw(NSView *root, NSView *view, BOOL selected) {
     if (view.isHidden) return;
     NSRect rect = [root convertRect:view.bounds fromView:view];
     if ([view isKindOfClass:[NSTextField class]]) {
         NSTextField *field = (NSTextField *)view;
+        [NSGraphicsContext saveGraphicsState];
         if (field.drawsBackground && field.backgroundColor) {
             [field.backgroundColor setFill];
             NSRectFill(rect);
         }
         _cr_draw_field_text(field, rect, selected);
+        [NSGraphicsContext restoreGraphicsState];
         return;
     }
     if ([view isKindOfClass:[NSImageView class]]) {
@@ -113,8 +113,10 @@ static void _cr_snapshot_draw(NSView *root, NSView *view, BOOL selected) {
     }
     if ([view isKindOfClass:[NSTableRowView class]]) {
         if (((NSTableRowView *)view).selected) {
+            [NSGraphicsContext saveGraphicsState];
             [[NSColor selectedContentBackgroundColor] setFill];
             NSRectFill(rect);
+            [NSGraphicsContext restoreGraphicsState];
         }
     } else if (_cr_view_draws(view) && ![view isKindOfClass:[NSControl class]] && view.isFlipped == root.isFlipped) {
         [NSGraphicsContext saveGraphicsState];

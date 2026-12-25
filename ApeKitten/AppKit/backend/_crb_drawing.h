@@ -16,11 +16,15 @@
 /* The CRContextText* flags of the graphics state of the context (0: text is smoothed as the system says) */
 extern int _crb_context_text_flags(CGContextRef _Nullable c);
 
-/* Fill (by the nonzero winding or the even-odd rule) or stroke the current path, which is then consumed, with a colour of
-   its own (red, green, blue, alpha): the fill and stroke colours and the global alpha of the graphics state have no part
-   in it. As with the CG* functions, nothing happens for a NULL context (or picture). */
+/* Makes a picture which repeats in both directions the fill or the stroke colour of the graphics state, in place of the one of
+   CGContextSetRGBFillColor or CGContextSetRGBStrokeColor, which takes its place again. The state keeps the picture; NULL is a
+   colour with which nothing is painted. `place` as for _crb_paint_path_pattern. */
+extern void _crb_set_pattern(CGContextRef _Nullable c, BOOL stroke, CGImageRef _Nullable tile, CGAffineTransform place);
+
+/* Fill (by the nonzero winding rule) or stroke the current path, which is then consumed, with a colour of its own (red,
+   green, blue, alpha): the fill and stroke colours of the graphics state have no part in it and stay. As with the CG*
+   functions, nothing happens for a NULL context (or picture). */
 extern void _crb_fill_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
-extern void _crb_eofill_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 extern void _crb_stroke_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 /* The same with a picture which repeats in both directions, with an opacity which is multiplied with the context's alpha.
    `place` leads from the pixels of the picture, the first row at y = 0, to the space of _crb_get_ctm: the pattern lies

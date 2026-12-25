@@ -71,6 +71,11 @@ void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFl
     _cr_gfx_set_color(c, 1, rgba);
 }
 
+void _crb_set_pattern(CGContextRef c, BOOL stroke, CGImageRef tile, CGAffineTransform place) {
+    const double m[6] = { place.a, place.b, place.c, place.d, place.tx, place.ty };
+    _cr_gfx_set_pattern(c, stroke, tile, m);
+}
+
 void CGContextSetAlpha(CGContextRef c, CGFloat alpha) { _cr_gfx_set_alpha(c, alpha); }
 CGFloat _crb_context_alpha(CGContextRef c) { return _cr_gfx_alpha(c); }
 
@@ -148,9 +153,8 @@ void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode) {
     _cr_gfx_draw_path(c, fill, mode == kCGPathEOFill || mode == kCGPathEOFillStroke, stroke);
 }
 
-void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 0, 0, rgba); }
-void _crb_eofill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 1, 0, rgba); }
-void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 0, 1, rgba); }
+void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 0, rgba); }
+void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 1, rgba); }
 
 void _crb_paint_path_pattern(CGContextRef c, BOOL stroke, BOOL evenOdd, CGImageRef tile, CGAffineTransform place,
                              CGFloat alpha) {

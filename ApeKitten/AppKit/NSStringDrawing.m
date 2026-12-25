@@ -34,17 +34,10 @@ static void _cr_text_color(NSDictionary *attrs, CGFloat rgba[4]) {
 
 /* --- The colours after the text --- */
 
-static void _cr_leave_colors(CGContextRef cg, NSColor *fill, NSColor *stroke) {
-    [stroke setStroke];
-    CGContextSetRGBStrokeColor(cg, stroke.redComponent, stroke.greenComponent, stroke.blueComponent, stroke.alphaComponent);
-    [fill setFill];
-    CGContextSetRGBFillColor(cg, fill.redComponent, fill.greenComponent, fill.blueComponent, fill.alphaComponent);
-}
-
 /* As in AppKit, the text leaves its colour in the graphics context, for filling and for stroking: black when it has no
    colour attribute (whatever it is drawn with here). The rest of the graphics state is as before the text. A text which is
    empty or only line breaks changes nothing. */
-static void _cr_leave_plain_color(CGContextRef cg, NSString *text, NSDictionary *attrs) {
+static void _cr_leave_plain_color(NSString *text, NSDictionary *attrs) {
     NSUInteger length = text.length, i = 0;
     for (; i < length; i++) {
         unichar c = [text characterAtIndex:i];
@@ -52,12 +45,12 @@ static void _cr_leave_plain_color(CGContextRef cg, NSString *text, NSDictionary 
     }
     if (i == length) return;
     NSColor *color = [attrs objectForKey:NSForegroundColorAttributeName] ?: [NSColor blackColor];
-    _cr_leave_colors(cg, color, color);
+    [color set];
 }
 
 /* The same for text of several runs: the colour of the last one of which something shows within the height. A run without a
    colour attribute makes only the fill colour black when one with a colour was drawn before it. */
-static void _cr_leave_layout_colors(CGContextRef cg, NSAttributedString *text, _CRTextLayout *layout, CGFloat height) {
+static void _cr_leave_layout_colors(NSAttributedString *text, _CRTextLayout *layout, CGFloat height) {
     BOOL drawn = NO;
     NSColor *fill = nil, *stroke = nil;
     for (_CRTextLayoutLine *line in [layout.lines reverseObjectEnumerator]) {
@@ -71,7 +64,9 @@ static void _cr_leave_layout_colors(CGContextRef cg, NSAttributedString *text, _
         }
         if (stroke) break;
     }
-    if (drawn) _cr_leave_colors(cg, fill ?: [NSColor blackColor], stroke ?: [NSColor blackColor]);
+    if (!drawn) return;
+    [fill ?: [NSColor blackColor] setFill];
+    [stroke ?: [NSColor blackColor] setStroke];
 }
 
 /* --- One font and colour: the text as a whole, by the backend --- */
@@ -103,7 +98,7 @@ static void _cr_plain_draw_at_point(NSString *self, NSPoint point, NSDictionary 
     _crb_text_draw(layout, cg, rgba);
     CGContextRestoreGState(cg);
     _crb_text_release(layout);
-    _cr_leave_plain_color(cg, self, attrs);
+    _cr_leave_plain_color(self, attrs);
 }
 
 static void _cr_layout_draw_in_rect(NSAttributedString *self, NSRect rect);
@@ -147,7 +142,7 @@ static void _cr_plain_draw_in_rect(NSString *self, NSRect rect, NSDictionary *at
     _crb_text_draw(layout, cg, rgba);
     CGContextRestoreGState(cg);
     _crb_text_release(layout);
-    if (!NSIsEmptyRect(rect)) _cr_leave_plain_color(cg, self, attrs);
+    if (!NSIsEmptyRect(rect)) _cr_leave_plain_color(self, attrs);
 }
 
 /* --- Several runs, or the attributes which the backend does not draw: _CRTextLayout --- */
@@ -200,7 +195,7 @@ static void _cr_layout_draw_at_point(NSAttributedString *self, NSPoint point) {
     }
     [layout drawAtPoint:NSZeroPoint inContext:cg];
     CGContextRestoreGState(cg);
-    _cr_leave_layout_colors(cg, self, layout, INFINITY);
+    _cr_leave_layout_colors(self, layout, INFINITY);
 }
 
 static void _cr_layout_draw_in_rect(NSAttributedString *self, NSRect rect) {
@@ -225,7 +220,7 @@ static void _cr_layout_draw_in_rect(NSAttributedString *self, NSRect rect) {
     CGContextRestoreGState(cg);
     /* AppKit clips a line which is cut off without an ellipsis, and takes back its colours with the clip */
     BOOL cut = _cr_rect_mode(self) == NSLineBreakByClipping && layout.size.width > rect.size.width;
-    if (!cut && !NSIsEmptyRect(rect)) _cr_leave_layout_colors(cg, self, layout, rect.size.height);
+    if (!cut && !NSIsEmptyRect(rect)) _cr_leave_layout_colors(self, layout, rect.size.height);
 }
 
 @implementation NSString (NSStringDrawing)
