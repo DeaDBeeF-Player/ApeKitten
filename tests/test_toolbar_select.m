@@ -350,6 +350,65 @@ static void test_an_item_under_the_pointer_or_pressed_has_a_lighter_background(v
     [f.window close];
 }
 
+/* The contrast of two colours as WCAG defines it: 1 (the same) to 21 (black and white) */
+static double luminance_of(unsigned colour) {
+    const double weight[3] = { 0.0722, 0.7152, 0.2126 }; /* blue, green, red */
+    double sum = 0;
+    for (int i = 0; i < 3; i++) {
+        double c = ((colour >> (8 * i)) & 255) / 255.0;
+        sum += weight[i] * (c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
+    }
+    return sum;
+}
+
+static double contrast(unsigned a, unsigned b) {
+    double la = luminance_of(a), lb = luminance_of(b);
+    return (MAX(la, lb) + 0.05) / (MIN(la, lb) + 0.05);
+}
+
+/* Waits until the library has taken over the colours of the light or the dark theme */
+static BOOL theme_becomes(BOOL dark) {
+    gint64 end = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+    while ((luminance_of(rgb_of([NSColor labelColor])) > 0.5) != dark && g_get_monotonic_time() < end) pump(10);
+    pump(700); /* (it reads them a second time 500 ms later) */
+    return (luminance_of(rgb_of([NSColor labelColor])) > 0.5) == dark;
+}
+
+/* The theme changes to its dark variant while the window is open. A theme's accent colour is for a background: on the
+   dark window the picture and the label have a lighter shade which can be read. The black shadow which the theme gives
+   the text and the picture of a button in a frame is not there. */
+static void test_in_a_dark_theme_the_items_can_be_read_and_have_no_shadow(void) {
+    render_prepare_colours();
+    TSFixture f = fixture(@"first");
+    set_active(f, YES);
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    BOOL dark = theme_becomes(YES);
+    set_active(f, YES);
+    maybe_dump(f, "selected-dark");
+    unsigned ink = rgb_of([NSColor labelColor]), window = rgb_of([NSColor windowBackgroundColor]);
+    unsigned accent = mix(rgb_of([NSColor controlAccentColor]), 0xffffff, 0.6);
+    CRRender sel = render_gtk_widget(f.item[0]);
+    CRRender idle = render_gtk_widget(f.item[1]);
+    int px, py, qx, qy;
+    picture_middle(f.item[0], &px, &py);
+    picture_middle(f.item[1], &qx, &qy);
+    unsigned selectedPicture = render_pixel(sel, px, py), picture = render_pixel(idle, qx, qy);
+    int label = count_near(sel, accent, 40, py + 11);
+    /* rendered over white, the text and the pictures are light: only a shadow is dark */
+    int shadow = count_near(sel, 0x000000, 250, 0) + count_near(idle, 0x000000, 250, 0);
+    render_free(sel);
+    render_free(idle);
+    [f.window close];
+    NSApp.appearance = nil;
+    ASSERT_TRUE(theme_becomes(NO));
+    ASSERT_TRUE(dark);
+    ASSERT_TRUE(near_colour(selectedPicture, accent, 6));
+    ASSERT_TRUE(near_colour(picture, ink, 6));
+    ASSERT_TRUE(label > 10);
+    ASSERT_TRUE(contrast(accent, mix(window, ink, 0.11)) > 4.0);
+    ASSERT_EQ(shadow, 0);
+}
+
 void run_toolbar_select_tests(void) {
     RUN_TEST(test_the_items_are_buttons_of_the_toolbar);
     RUN_TEST(test_selected_item_has_a_background_and_accent_picture_and_label);
@@ -358,4 +417,5 @@ void run_toolbar_select_tests(void) {
     RUN_TEST(test_a_click_selects_the_item_and_deselects_the_other);
     RUN_TEST(test_a_window_which_is_not_active_has_no_accent);
     RUN_TEST(test_an_item_under_the_pointer_or_pressed_has_a_lighter_background);
+    RUN_TEST(test_in_a_dark_theme_the_items_can_be_read_and_have_no_shadow);
 }

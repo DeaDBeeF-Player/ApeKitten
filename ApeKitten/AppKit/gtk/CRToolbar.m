@@ -6,6 +6,7 @@
 /* The looks of the toolbar's widgets on GTK (the classes are styled in CRApp.m) */
 
 #import "_cr_internal_gtk.h"
+#import "../backend/_crb_theme.h"
 #import "../backend/_crb_toolbar.h"
 
 static void _cr_release_object(void *p) { if (p) (void)CFBridgingRelease(p); }
@@ -62,27 +63,43 @@ void _crb_toolbar_button_selects(CRViewPeer peer, NSToolbar *toolbar, NSString *
 /* The template picture of an item is drawn in the accent colour while the item is selected and its window is the
    active one; in a window which is not, at half strength (as AppKit does); a picture which is not a template keeps
    its colours. The colour is part of the picture's pixels, so the picture is made again when its colour changes (the
-   item's selection or its window's backdrop state, which the CSS follows for the label and the background). */
-typedef enum { CRToolbarPictureNormal = 0, CRToolbarPictureAccent, CRToolbarPictureDimmed } CRToolbarPictureTint;
+   item's selection, its window's backdrop state or the theme, which the CSS follows for the label and the
+   background). */
+
+/* The accent colour for a picture and a text. Themes make it for a background with white text on it, so on a dark
+   window it is too dark: there it is a lighter shade, the same as the label's in CRApp.m. */
+static NSColor *_cr_toolbar_accent_colour(void) {
+    const CRTheme *theme = _crb_theme();
+    if (!theme->dark) return [NSColor controlAccentColor];
+    const double white = 0.6;
+    CRThemeRGB c = theme->accentBackground;
+    return [NSColor colorWithRed:c.r + (1.0 - c.r) * white
+                           green:c.g + (1.0 - c.g) * white
+                            blue:c.b + (1.0 - c.b) * white
+                           alpha:1.0];
+}
 
 static void _cr_toolbar_item_refresh_picture(GtkWidget *w) {
     NSImage *image = (__bridge NSImage *)g_object_get_data(G_OBJECT(w), "cr-icon-image");
     if (!image || !image.isTemplate) return;
     BOOL selected = g_object_get_data(G_OBJECT(w), "cr-selected") != NULL;
     BOOL inactive = (gtk_widget_get_state_flags(w) & GTK_STATE_FLAG_BACKDROP) != 0;
-    CRToolbarPictureTint tint = inactive ? CRToolbarPictureDimmed : selected ? CRToolbarPictureAccent : CRToolbarPictureNormal;
-    if ((int)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-icon-tint")) == (int)tint + 1) return;
+    NSColor *colour = inactive ? [[NSColor labelColor] colorWithAlphaComponent:0.5]
+                      : selected ? _cr_toolbar_accent_colour()
+                                 : [NSColor labelColor];
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [colour getRed:&r green:&g blue:&b alpha:&a];
+    char tint[64];
+    snprintf(tint, sizeof tint, "%.3f %.3f %.3f %.3f", r, g, b, a);
+    if (g_strcmp0(g_object_get_data(G_OBJECT(w), "cr-icon-tint"), tint) == 0) return;
     GtkWidget *box = GTK_IS_BUTTON(w) ? _cr_gtk_get_child(w) : NULL;
     GtkWidget *oldIcon = box ? _cr_gtk_first_child(box) : NULL;
     if (!oldIcon) return;
-    NSColor *colour = tint == CRToolbarPictureAccent ? [NSColor controlAccentColor]
-                      : tint == CRToolbarPictureDimmed ? [[NSColor labelColor] colorWithAlphaComponent:0.5]
-                                                       : nil;
     GtkWidget *newIcon = _cr_trimmed_image_widget_for_nsimage(image, 0, colour, NO);
     if (!newIcon) return;
     _cr_gtk_box_remove(box, oldIcon);
     _cr_gtk_box_prepend(box, newIcon);
-    g_object_set_data(G_OBJECT(w), "cr-icon-tint", GINT_TO_POINTER((int)tint + 1));
+    g_object_set_data_full(G_OBJECT(w), "cr-icon-tint", g_strdup(tint), g_free);
 }
 
 static void _cr_toolbar_item_state_flags_cb(GtkWidget *w, GtkStateFlags previous, gpointer user_data) {

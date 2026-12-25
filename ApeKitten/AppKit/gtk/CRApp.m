@@ -111,6 +111,10 @@ static void _cr_install_default_style(void) {
         "box.cr-progress > spinner { min-height: 0; }\n"
         "box.cr-progress > spinner:not(:checked) { opacity: 1; }\n"
         ".cr-toolbar-item { font-size: 11px; min-height: 0; }\n" /* (AppKit's toolbar label: 11 pt) */
+        /* (a dark theme engraves the text and the picture of a button in its frame with a black shadow; these are drawn
+           without that frame) */
+        ".cr-toolbar-item.cr-with-icon, button.cr-circular, button.cr-picture-mark"
+        " { text-shadow: none; -gtk-icon-shadow: none; }\n"
         "notebook > stack { padding-top: 4px; padding-bottom: 4px; }\n"
         "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0;"
         " transition: none; }\n" /* (a cell takes the colours of its row at once: the text colour does not fade) */
@@ -157,6 +161,9 @@ static void _cr_install_default_style(void) {
         " { background: alpha(@theme_text_color, 0.11); }\n"
         ".cr-toolbar-item.cr-with-icon label { color: @theme_text_color; }\n"
         ".cr-toolbar-item.cr-selected.cr-with-icon:not(:backdrop) label { color: @theme_selected_bg_color; }\n"
+        /* (a theme makes that colour for a background: on a dark window a lighter shade, see _cr_toolbar_accent_colour) */
+        "window.cr-dark .cr-toolbar-item.cr-selected.cr-with-icon:not(:backdrop) label"
+        " { color: mix(@theme_selected_bg_color, #ffffff, 0.6); }\n"
         ".cr-toolbar-item.cr-with-icon:backdrop label { opacity: 0.5; }\n"
         ".cr-about-title { font-size: 16px; font-weight: bold; }\n"
         ".cr-about-version { font-size: 11px; opacity: 0.85; }\n"
