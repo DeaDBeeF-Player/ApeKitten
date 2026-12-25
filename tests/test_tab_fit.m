@@ -101,6 +101,82 @@ static void test_headerless_table_in_bordered_scroll_starts_at_the_corner(void) 
     }
 }
 
+/* A page with a tab view has its places when it is laid out in no window, and a label has its size */
+static void test_tab_view_is_laid_out_outside_a_window(void) {
+    ASSERT_TRUE([NSTextField labelWithString:@"+12.00 dB"].intrinsicContentSize.width > 30);
+    NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 520, 520)];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSZeroRect];
+    tabs.translatesAutoresizingMaskIntoConstraints = NO;
+    [page addSubview:tabs];
+    for (int i = 0; i < 2; i++) {
+        NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:i ? @"b" : @"a"];
+        item.label = i ? @"Second" : @"First";
+        item.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 520, 520)];
+        [tabs addTabViewItem:item];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [tabs.topAnchor constraintEqualToAnchor:page.topAnchor constant:20],
+        [tabs.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:20],
+        [tabs.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-20],
+        [tabs.bottomAnchor constraintEqualToAnchor:page.bottomAnchor constant:-20],
+    ]];
+    [page layoutSubtreeIfNeeded];
+    NSRect first = tabs.contentRect;
+    page.frameSize = NSMakeSize(600, 400);
+    [page layoutSubtreeIfNeeded];
+    NSRect second = tabs.contentRect;
+    NSWindow *window = new_window(600, 400);
+    window.releasedWhenClosed = NO;
+    window.contentView = page;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    NSRect shown = tabs.contentRect;
+    ASSERT_DOUBLE_EQ(second.size.width, shown.size.width, 1.0);
+    ASSERT_DOUBLE_EQ(second.size.height, shown.size.height, 1.0);
+    ASSERT_DOUBLE_EQ(first.size.width, shown.size.width - 80, 1.0);
+    ASSERT_DOUBLE_EQ(first.size.height, shown.size.height + 120, 1.0);
+    ASSERT_TRUE(shown.size.height < 345);
+    [window close];
+}
+
+/* A window with a tab view gets as large as the page needs, not larger: the least size of the tab view is one of its
+   frame, the constraints are about its alignment rect */
+static void test_tab_view_is_no_larger_than_its_page_needs(void) {
+    NSView *inner = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSView *needs = [[NSView alloc] initWithFrame:NSZeroRect];
+    needs.translatesAutoresizingMaskIntoConstraints = NO;
+    [inner addSubview:needs];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSZeroRect];
+    tabs.translatesAutoresizingMaskIntoConstraints = NO;
+    NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:@"a"];
+    item.label = @"First";
+    item.view = inner;
+    [tabs addTabViewItem:item];
+    NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    [page addSubview:tabs];
+    [NSLayoutConstraint activateConstraints:@[
+        [needs.widthAnchor constraintEqualToConstant:300],
+        [needs.heightAnchor constraintEqualToConstant:200],
+        [needs.topAnchor constraintEqualToAnchor:inner.topAnchor],
+        [needs.leadingAnchor constraintEqualToAnchor:inner.leadingAnchor],
+        [inner.trailingAnchor constraintGreaterThanOrEqualToAnchor:needs.trailingAnchor],
+        [inner.bottomAnchor constraintGreaterThanOrEqualToAnchor:needs.bottomAnchor],
+        [tabs.topAnchor constraintEqualToAnchor:page.topAnchor constant:20],
+        [tabs.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:20],
+        [tabs.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-20],
+        [tabs.bottomAnchor constraintEqualToAnchor:page.bottomAnchor constant:-20],
+    ]];
+    NSWindow *window = new_window(200, 100);
+    window.releasedWhenClosed = NO;
+    window.contentView = page;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    pump();
+    ASSERT_DOUBLE_EQ(tabs.contentRect.size.width, 300, 1.0);
+    ASSERT_DOUBLE_EQ(tabs.contentRect.size.height, 200, 1.0);
+    [window close];
+}
+
 static void test_headerless_table_without_border_keeps_the_inset(void) {
     TFRows *rows = [[TFRows alloc] init];
     NSWindow *window = new_window(703, 349);
@@ -342,6 +418,8 @@ void run_tabsfit_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_headerless_table_in_bordered_scroll_starts_at_the_corner);
     RUN_TEST(test_headerless_table_without_border_keeps_the_inset);
+    RUN_TEST(test_tab_view_is_laid_out_outside_a_window);
+    RUN_TEST(test_tab_view_is_no_larger_than_its_page_needs);
     RUN_TEST(test_all_tabs_of_a_455_wide_tab_view_are_in_reach);
     RUN_TEST(test_a_page_makes_the_window_larger_when_it_is_shown);
     RUN_TEST(test_a_page_with_wrapping_text_keeps_the_window);

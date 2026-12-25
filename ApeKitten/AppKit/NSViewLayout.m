@@ -421,14 +421,10 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     /* The solver works with alignment rects, the widget measures its frame */
     NSEdgeInsets insets = v.alignmentRectInsets;
     int insetW = (int)(insets.left + insets.right), insetH = (int)(insets.top + insets.bottom);
-    if (hasW) {
-        minW = minW > insetW ? minW - insetW : 0;
-        natW = natW > insetW ? natW - insetW : 0;
-    }
-    if (hasH) {
-        minH = minH > insetH ? minH - insetH : 0;
-        natH = natH > insetH ? natH - insetH : 0;
-    }
+    minW = minW > insetW ? minW - insetW : 0;
+    natW = natW > insetW ? natW - insetW : 0;
+    minH = minH > insetH ? minH - insetH : 0;
+    natH = natH > insetH ? natH - insetH : 0;
 
     if ([v->_superview isKindOfClass:[NSStackView class]]) {
         if (_cr_has_no_intrinsic_width(v)) {

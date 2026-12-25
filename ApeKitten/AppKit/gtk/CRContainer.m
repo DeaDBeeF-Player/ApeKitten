@@ -252,11 +252,55 @@ void _crb_tab_view_set_style(CRViewPeer peer, NSInteger position, NSInteger bord
     gtk_notebook_set_show_border(notebook, border != NSTabViewBorderTypeNone);
 }
 
+/* Where the page starts, from the corner of the view, outside the border of the notebook */
+static BOOL _cr_tab_view_page_origin(GtkWidget *page, GtkWidget *notebook, double *x, double *y) {
+#if CR_GTK == 3
+    /* the allocations are relative to the same window: no need to be realized for this */
+    GtkAllocation pa, na;
+    gtk_widget_get_allocation(page, &pa);
+    gtk_widget_get_allocation(notebook, &na);
+    *x = pa.x - na.x;
+    *y = pa.y - na.y;
+    return YES;
+#else
+    return _crb_view_translate_point(page, notebook, 0, 0, x, y);
+#endif
+}
+
+/* The insets of the page of a notebook which is in no window (GTK gives it no place): those in another one like it */
+static void _cr_tab_view_insets_outside_a_window(GtkNotebook *notebook, CGFloat content[4]) {
+    const int side = 400;
+    GtkWidget *other = g_object_ref_sink(gtk_notebook_new());
+    GtkWidget *page = gtk_label_new(NULL), *label = gtk_label_new("Tab");
+    gtk_notebook_set_tab_pos(GTK_NOTEBOOK(other), gtk_notebook_get_tab_pos(notebook));
+    gtk_notebook_set_show_tabs(GTK_NOTEBOOK(other), gtk_notebook_get_show_tabs(notebook));
+    gtk_notebook_set_show_border(GTK_NOTEBOOK(other), gtk_notebook_get_show_border(notebook));
+    gtk_notebook_append_page(GTK_NOTEBOOK(other), page, label);
+    _cr_gtk_show_new(page);
+    _cr_gtk_show_new(label);
+    _cr_gtk_show_new(other);
+    _cr_gtk_measure(other, GTK_ORIENTATION_HORIZONTAL, -1, NULL, NULL); /* (GTK wants it before it gives a place) */
+    _cr_gtk_measure(other, GTK_ORIENTATION_VERTICAL, side, NULL, NULL);
+    _cr_gtk_allocate_child(other, 0, 0, side, side);
+    double x = 0, y = 0;
+    if (_cr_tab_view_page_origin(page, other, &x, &y)) {
+        content[0] = y;
+        content[1] = x;
+        content[2] = side - (y + _cr_gtk_height(page));
+        content[3] = side - (x + _cr_gtk_width(page));
+    }
+    g_object_unref(other);
+}
+
 /* Where the page is in the notebook, as the notebook has put it (top, left, bottom, right); the insets which the
    page has when it has no place yet are zero. */
 void _crb_tab_view_insets(CRViewPeer peer, CGFloat content[4], CGFloat alignment[4]) {
     GtkNotebook *notebook = GTK_NOTEBOOK(peer);
     GtkWidget *widget = GTK_WIDGET(peer);
+    if (!_cr_gtk_toplevel(widget)) {
+        _cr_tab_view_insets_outside_a_window(notebook, content);
+        return;
+    }
     GtkWidget *page = gtk_notebook_get_nth_page(notebook, gtk_notebook_get_current_page(notebook));
     /* the size the tab view has as its view knows it (GTK 4 has more than one idea of a widget's size) */
     int width = _cr_gtk_width(widget), height = _cr_gtk_height(widget);
@@ -267,17 +311,7 @@ void _crb_tab_view_insets(CRViewPeer peer, CGFloat content[4], CGFloat alignment
     }
     double x, y;
     if (!page || width <= 1 || height <= 1) return;
-#if CR_GTK == 3
-    /* the allocations are relative to the same window: no need to be realized for this */
-    GtkAllocation pa, na;
-    gtk_widget_get_allocation(page, &pa);
-    gtk_widget_get_allocation(widget, &na);
-    x = pa.x - na.x;
-    y = pa.y - na.y;
-#else
-    /* (from the corner of the view, outside the border of the notebook) */
-    if (!_crb_view_translate_point(page, widget, 0, 0, &x, &y)) return;
-#endif
+    if (!_cr_tab_view_page_origin(page, widget, &x, &y)) return;
     /* and the page, as it was given its size */
     int pageWidth = _cr_gtk_width(page), pageHeight = _cr_gtk_height(page);
     if (_cr_view_widget_is_view(page) && ((_CRAutoLayoutGtkWidget *)page)->objc_container) {

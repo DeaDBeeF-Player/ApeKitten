@@ -25,7 +25,9 @@ BOOL _crb_view_is_scrolled_content(CRViewPeer peer) {
     return parent && GTK_IS_VIEWPORT(parent);
 }
 
+/* (a view which is in no other view yet has its size too: GTK 3 measures only what is shown) */
 void _crb_view_measure(CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural) {
+    _cr_gtk_show_new((GtkWidget *)peer);
     _cr_gtk_measure((GtkWidget *)peer, vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, forSize,
                     minimum, natural);
     if (!vertical) _cr_button_measured((GtkWidget *)peer, minimum, natural);
