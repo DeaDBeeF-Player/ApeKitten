@@ -285,10 +285,14 @@ typedef struct {
 }
 
 /* Background and border of a box which is not a separator. Primary and Secondary are a faint panel (the text colour
-   at a few percent over what is behind) with a hairline border, OldStyle only the border, Custom what the program set. */
+   at a few percent over what is behind) with a hairline border, OldStyle only the border, Custom what the program set.
+   The colours which a subclass finds after super are those of AppKit: of the title if one shows, else of the border of an
+   OldStyle box, or what a Custom box was given last (the fill, then the border); a Primary or Secondary panel leaves none. */
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     if (_boxType == NSBoxSeparator) return;
+    BOOL panel = _boxType == NSBoxPrimary || _boxType == NSBoxSecondary;
+    if (panel) [NSGraphicsContext saveGraphicsState];
     NSRect b = self.borderRect;
     NSColor *fill = nil, *border = nil;
     CGFloat width = 1.0, radius = 0.0;
@@ -313,8 +317,8 @@ typedef struct {
         radius = _cornerRadius;
         break;
     }
+    [fill set];
     if (fill && fill.alphaComponent > 0.0) {
-        [fill setFill];
         [[NSBezierPath bezierPathWithRoundedRect:b xRadius:radius yRadius:radius] fill];
     }
     if (border && width > 0.0) {
@@ -337,15 +341,13 @@ typedef struct {
             p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
         }
         p.lineWidth = width;
-        [border setStroke];
+        [border set];
         [p stroke];
     }
+    if (panel) [NSGraphicsContext restoreGraphicsState];
     if ([self _showsTitle] && _title.length > 0) {
         NSRect t = self.titleRect;
-        /* (as in AppKit, the colour of the title does not stay for a subclass which draws after its super) */
-        [NSGraphicsContext saveGraphicsState];
         [_title drawAtPoint:NSMakePoint(t.origin.x + 2.0, t.origin.y) withAttributes:[self _titleAttributes]];
-        [NSGraphicsContext restoreGraphicsState];
     }
 }
 

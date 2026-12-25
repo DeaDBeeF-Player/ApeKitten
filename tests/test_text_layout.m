@@ -1218,6 +1218,58 @@ static void test_pictures_and_shapes_leave_the_colours(void) {
     ASSERT_LEAVES("a layer", AfterGreen, AfterBlue, _CRViewPaintLayerTree(noView, layer, current_cg(), 100, 60));
 }
 
+/* A colour, which may be see-through, as it is on the white canvas */
+static unsigned on_white(NSColor *color) {
+    double alpha = color.alphaComponent;
+    double parts[3] = { color.redComponent, color.greenComponent, color.blueComponent };
+    unsigned seen = 0;
+    for (int k = 0; k < 3; k++) seen = seen << 8 | (unsigned)lround((parts[k] * alpha + 1 - alpha) * 255);
+    return seen;
+}
+
+/* What a subclass of a box finds which draws after [super drawRect:]. (A box whose class does not draw itself draws nothing
+   there on macOS, so this was measured with a subclass.) */
+static void test_a_box_leaves_the_colours_which_appkit_leaves(void) {
+    render_prepare_colours();
+    NSColor *red = after_colour(AfterRed), *magenta = after_colour(AfterMagenta), *clear = [NSColor clearColor];
+    unsigned title = on_white([NSColor labelColor]);
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    NSBoxType panels[] = { NSBoxPrimary, NSBoxSecondary };
+    for (int i = 0; i < 2; i++) {
+        box.boxType = panels[i];
+        box.title = @"Title";
+        box.titlePosition = NSAtTop;
+        ASSERT_LEAVES("a panel with a title", title, title, [box drawRect:box.bounds]);
+        box.title = @"";
+        ASSERT_LEAVES("a panel with an empty title", AfterGreen, AfterBlue, [box drawRect:box.bounds]);
+        box.title = @"Title";
+        box.titlePosition = NSNoTitle;
+        ASSERT_LEAVES("a panel without a title", AfterGreen, AfterBlue, [box drawRect:box.bounds]);
+    }
+    box.boxType = NSBoxOldStyle;
+    box.borderColor = magenta; /* (AppKit has the last colour of its groove here, white) */
+    ASSERT_LEAVES("old style without a title", AfterMagenta, AfterMagenta, [box drawRect:box.bounds]);
+    box.titlePosition = NSAtTop;
+    ASSERT_LEAVES("old style with a title", title, title, [box drawRect:box.bounds]);
+
+    box.boxType = NSBoxCustom; /* it never shows its title */
+    box.borderWidth = 2;
+    box.fillColor = red;
+    for (int radius = 0; radius < 10; radius += 5) {
+        box.cornerRadius = radius;
+        ASSERT_LEAVES("custom", AfterMagenta, AfterMagenta, [box drawRect:box.bounds]);
+    }
+    box.fillColor = clear;
+    ASSERT_LEAVES("custom, clear fill", AfterMagenta, AfterMagenta, [box drawRect:box.bounds]);
+    box.borderWidth = 0;
+    ASSERT_LEAVES("custom, clear fill, no border", 0xffffff, 0xffffff, [box drawRect:box.bounds]);
+    box.fillColor = red;
+    ASSERT_LEAVES("custom, no border", AfterRed, AfterRed, [box drawRect:box.bounds]);
+    box.borderWidth = 2;
+    box.borderColor = clear;
+    ASSERT_LEAVES("custom, clear border", 0xffffff, 0xffffff, [box drawRect:box.bounds]);
+}
+
 /* A drawing starts with black, not with a colour which was used before, and brings back the colours from before it */
 static void test_drawing_starts_with_black(void) {
     Canvas c = canvas_make();
@@ -1518,6 +1570,7 @@ void run_textlayout_tests(void) {
     RUN_TEST(test_a_pattern_is_the_colour_of_both);
     RUN_TEST(test_pictures_and_shapes_leave_the_colours);
     RUN_TEST(test_drawing_starts_with_black);
+    RUN_TEST(test_a_box_leaves_the_colours_which_appkit_leaves);
     RUN_TEST(test_layer_text_wraps_and_cuts_the_last_line);
     RUN_TEST(test_layer_text_paragraphs);
     RUN_TEST(test_layer_text_alignment_of_clipped_lines);
