@@ -133,21 +133,30 @@ static NSMenuItem *_cr_find_key_item(NSMenu *menu, CRKey key, NSEventModifierFla
     return nil;
 }
 
-/* The key types a symbol or a digit, not a letter: with Shift held it is another character than without */
+/* The key types a symbol, a digit or a letter without case (Thai, Georgian, ª): with Shift held it is another character
+   than without, which tells already that Shift is held */
 static BOOL _cr_key_is_symbol(CRKey key) {
     uint32_t c = CRKeyUnicode(key);
     if (c <= ' ' || c > 0xffff || (key & CRKeyAlternate)) return NO;
-    return ![[NSCharacterSet letterCharacterSet] characterIsMember:(unichar)c];
+    unichar unit = (unichar)c;
+    NSString *s = [NSString stringWithCharacters:&unit length:1];
+    return [s.lowercaseString isEqualToString:s.uppercaseString];
 }
 
-/* The item for the key which the layout typed. "?" needs Shift on most layouts, and as in AppKit the item has it with
-   or without Shift in its mask; one which names Shift goes first. */
-static NSMenuItem *_cr_find_typed_key_item(NSMenu *menu, CRKey key, NSEventModifierFlags flags) {
+/* The item for the key which the layout typed. "?" needs Shift on most layouts; the item has it with or without Shift
+   in its mask, or it has the key without Shift ("/") and Shift in the mask. When the menu has more than one of them, the
+   order is that of AppKit for Command: "?" with Shift, "/" with Shift, "?". (With Control or Option, AppKit does not
+   run "?" with Shift at all; here it does, since Control is what Command is on a Mac.)
+   keycode: of the hardware, 0 if not known. */
+static NSMenuItem *_cr_find_typed_key_item(NSMenu *menu, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSMenuItem *item = _cr_find_key_item(menu, key, flags);
-    if (!item && (flags & NSEventModifierFlagShift) && _cr_key_is_symbol(key)) {
-        item = _cr_find_key_item(menu, key, flags & ~NSEventModifierFlagShift);
+    if (item || !(flags & NSEventModifierFlagShift) || !_cr_key_is_symbol(key)) return item;
+    CRKey plain = keycode ? _crb_key_without_shift(key, keycode) : key;
+    /* (Shift alone with "/" is the one combination which AppKit leaves out) */
+    if (plain != key && _cr_key_is_symbol(plain) && !(plain == '/' && flags == NSEventModifierFlagShift)) {
+        item = _cr_find_key_item(menu, plain, flags);
     }
-    return item;
+    return item ?: _cr_find_key_item(menu, key, flags & ~NSEventModifierFlagShift);
 }
 
 /* As in AppKit, a modal session leaves only the items which act on the modal window: those whose target (or, without
@@ -186,22 +195,16 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, unsigned keycode, NSEve
     /* (the key by its place is the one without Shift: a comma there with Shift held is not the comma alone) */
     NSMenuItem *item = nil;
     if (key == typed) {
-        item = _cr_find_typed_key_item(main, key, want);
+        item = _cr_find_typed_key_item(main, key, keycode, want);
     } else {
         /* A layout of another script: an item with its letter (ф) comes first. As in AppKit not with Command, which
            makes such a layout type the Latin letters. */
-        if (!(want & NSEventModifierFlagCommand)) item = _cr_find_typed_key_item(main, typed, want);
+        if (!(want & NSEventModifierFlagCommand)) item = _cr_find_typed_key_item(main, typed, keycode, want);
         if (!item) item = _cr_find_key_item(main, key, want);
     }
     /* A Mac menu's Delete item has the Delete key (Backspace) for its key equivalent; on a keyboard with a Delete key
        of its own, that one deletes too, unless an item has it */
     if (!item && key == CRKeyDelete) item = _cr_find_key_item(main, CRKeyBackspace, want);
-    /* As in AppKit "/" with Control and Shift is the key which types "?" then, when no item has the "?" */
-    NSEventModifierFlags others = want & ~NSEventModifierFlagShift;
-    if (!item && keycode && others && others != want && _cr_key_is_symbol(typed)) {
-        CRKey plain = _crb_key_without_shift(typed, keycode);
-        if (plain != typed && _cr_key_is_symbol(plain)) item = _cr_find_key_item(main, plain, want);
-    }
     if (!item) return NO;
     if (!_cr_item_works_in_modal_session(item)) return NO;
     _CRMenuItemValidate(item, nil);
@@ -353,7 +356,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
        view) or an open popup has the key, and not the keys which buttons and focus navigation use. */
     if (!modifierOnly && key != CRKeyEscape && key != CRKeyReturn && key != CRKeyKeypadEnter &&
         key != CRKeyTab && key != CRKeyBackTab && key != ' ') {
-        if (!_crb_focus_is_typing(focus) && _CRPerformMenuKeyEquivalent(key, flags)) return YES;
+        if (!_crb_focus_is_typing(focus) && _cr_perform_menu_key(key, key, keycode, flags)) return YES;
     }
     NSString *equivalent = nil;
     if (key == CRKeyEscape) equivalent = @"\033";

@@ -607,7 +607,8 @@ static void test_shifted_symbols_run_with_and_without_shift_in_the_mask(void) {
 }
 
 /* The item may name the key without Shift and Shift in its mask, as measured with key events of the system: "/" with
-   Control and Shift is the key which types "?". An item with the "?" goes first, and only one item runs. */
+   Control and Shift is the key which types "?". It goes before an item with the "?" alone, wherever it is, and only one
+   item runs. */
 static void test_shifted_symbols_run_the_item_with_the_plain_key_and_shift(void) {
     shortcuts_begin();
     set_shortcuts(@"/", CTRL | SHIFT, nil, 0);
@@ -620,14 +621,66 @@ static void test_shifted_symbols_run_the_item_with_the_plain_key_and_shift(void)
     ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 0);
     set_shortcuts(@"/", CTRL | SHIFT, @"?", CTRL);
     ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "first");
+    set_shortcuts(@"?", CTRL, @"/", CTRL | SHIFT);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
     ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "second");
     set_shortcuts(@"/", CTRL | SHIFT, @"?", CTRL | SHIFT);
     ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
     ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "second");
-    /* without Control, Alt or Super the character is typed */
-    set_shortcuts(@"/", SHIFT, nil, 0);
+    /* Shift alone too, except with "/" */
+    set_shortcuts(@"1", SHIFT, @"/", SHIFT);
+    ASSERT_EQ(PRESS('1', GDK_KEY_exclam, 10, SHIFT), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "first");
+    ASSERT_EQ(PRESS('1', GDK_KEY_1, 10, 0), 0);
     ASSERT_EQ(PRESS_SLASH(SHIFT), 0);
     shortcuts_end();
+}
+
+#ifdef _WIN32
+/* The Spanish key right of the 0: º, with Shift ª */
+static int ordinal_layout(UINT virtualKey, UINT scanCode, const BYTE *state, WCHAR *text, int size) {
+    (void)scanCode;
+    if (virtualKey != VK_OEM_5 || size < 1 || (state[VK_CONTROL] & 0x80)) return 0;
+    text[0] = (state[VK_SHIFT] & 0x80) ? 0xAA : 0xBA;
+    return 1;
+}
+#endif
+
+/* A letter without case, which is typed with Shift, is like a symbol: the item has it with or without Shift in its mask
+   (asked with key events which have the characters ª, ฤ, ჭ and أ) */
+static void test_shifted_letters_without_case_run_with_and_without_shift_in_the_mask(void) {
+    shortcuts_begin();
+    int plain[2], shift[2], symbol;
+#ifdef _WIN32
+    _CRWin32LayoutTranslate layout = _cr_win32_layout_translate;
+    _cr_win32_layout_translate = ordinal_layout;
+#endif
+#define PRESS_ORDINAL(flags) PRESS(VK_OEM_5, ((flags) & SHIFT) ? GDK_KEY_ordfeminine : GDK_KEY_masculine, 49, flags)
+    set_shortcuts(@"ª", CTRL, nil, 0);
+    plain[0] = PRESS_ORDINAL(CTRL | SHIFT);
+    plain[1] = PRESS_ORDINAL(CTRL);
+    set_shortcuts(@"ª", CTRL | SHIFT, nil, 0);
+    shift[0] = PRESS_ORDINAL(CTRL | SHIFT);
+    shift[1] = PRESS_ORDINAL(CTRL);
+    set_shortcuts(@"ª", 0, nil, 0);
+    symbol = PRESS_ORDINAL(SHIFT);
+#ifdef _WIN32
+    _cr_win32_layout_translate = layout;
+#else
+    /* the Thai layout, Shift+A */
+    set_shortcuts(@"ฤ", CTRL, nil, 0);
+    int thai = PRESS('A', GDK_KEY_Thai_ru, 38, CTRL | SHIFT);
+#endif
+    shortcuts_end();
+    ASSERT_EQ(plain[0], 1);
+    ASSERT_EQ(plain[1], 0);
+    ASSERT_EQ(shift[0], 1);
+    ASSERT_EQ(shift[1], 0);
+    ASSERT_EQ(symbol, 1);
+#ifndef _WIN32
+    ASSERT_EQ(thai, 1);
+#endif
 }
 
 /* A text field keeps the "?" which is typed into it */
@@ -809,6 +862,7 @@ void run_key_events_tests(void) {
     RUN_TEST(test_enter_character_constants);
     RUN_TEST(test_shifted_symbols_run_with_and_without_shift_in_the_mask);
     RUN_TEST(test_shifted_symbols_run_the_item_with_the_plain_key_and_shift);
+    RUN_TEST(test_shifted_letters_without_case_run_with_and_without_shift_in_the_mask);
     RUN_TEST(test_shifted_symbol_stays_with_a_text_field);
     RUN_TEST(test_shift_tab_runs_its_item);
     RUN_TEST(test_letters_of_other_scripts_run_their_items);
