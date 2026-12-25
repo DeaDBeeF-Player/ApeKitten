@@ -98,6 +98,8 @@ typedef NS_ENUM(int, CRTableDrop) {
     BOOL _dropValidated;
     NSInteger _hlRow;                        /* the row showing the drop feedback, and which one */
     CRTableDrop _hlKind;
+    BOOL _dropLook;                          /* the mark of a drop shows: the rows look as -_setDropLook:row: says */
+    NSInteger _dropLookRow;                  /* the row the drop is on, -1 for a place between rows */
 
     /* editing */
 }
@@ -203,6 +205,11 @@ typedef NS_ENUM(int, CRTableDrop) {
 - (void)_updateEmphasis;
 - (BOOL)_isEmphasized;
 - (void)_refreshSelectionOfRows;
+/* Whether a row looks selected now, and as in the active table: the selection, but for an open context menu and a drop */
+- (BOOL)_rowShowsSelected:(NSInteger)row;
+- (BOOL)_rowShowsEmphasized:(NSInteger)row;
+/* The mark of a drop shows (on this row, -1: elsewhere), or is gone */
+- (void)_setDropLook:(BOOL)shown row:(NSInteger)row;
 /* How much of the top of what shows is under the header (0: none, or the table is not in a scroll view) */
 - (CGFloat)_headerCover;
 - (NSSize)_idealSize;

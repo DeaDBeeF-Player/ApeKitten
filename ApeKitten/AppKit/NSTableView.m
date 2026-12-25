@@ -1116,17 +1116,12 @@ static NSMutableIndexSet *mapped_rows(NSIndexSet *rows, NSInteger (^map)(NSInteg
         [path stroke];
         return;
     }
+    if (_hlKind == CRTableDropOnRow) return; /* the row is drawn as a selected one is (see -_setDropLook:row:) */
     if (_hlRow < 0 || _hlRow >= _rowCount) return;
     NSRect row = [self _frameOfRow:_hlRow];
-    if (_hlKind == CRTableDropAboveRow || _hlKind == CRTableDropBelowRow) {
-        CGFloat at = _hlKind == CRTableDropAboveRow ? row.origin.y : NSMaxY(row);
-        at = MAX(1.0, MIN(at, self.bounds.size.height - 1.0));
-        NSRectFill(NSMakeRect(0, at - 1.0, row.size.width, 2.0));
-        return;
-    }
-    NSBezierPath *path = [NSBezierPath bezierPathWithRect:NSInsetRect(row, 1, 1)];
-    path.lineWidth = 2.0;
-    [path stroke];
+    CGFloat at = _hlKind == CRTableDropAboveRow ? row.origin.y : NSMaxY(row);
+    at = MAX(1.0, MIN(at, self.bounds.size.height - 1.0));
+    NSRectFill(NSMakeRect(0, at - 1.0, row.size.width, 2.0));
 }
 
 /* --- Drag and drop (the protocols' methods; the machinery is in _CRTableRows.m) --- */

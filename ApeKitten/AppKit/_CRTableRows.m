@@ -405,8 +405,8 @@ static NSString *_cr_cell_value_string(id val) {
     rowView->_row = row;
     CGFloat y = [self _rowsTop] + [self _modelOffsetOfRow:row];
     rowView.frame = NSMakeRect(0, y, self.frame.size.width, [self _modelHeightOfRow:row]);
-    rowView.selected = [self _modelRowSelected:row] && ![self _contextMenuHidesSelectionOfRow:row];
-    rowView.emphasized = _emphasizedNow;
+    rowView.selected = [self _rowShowsSelected:row];
+    rowView.emphasized = [self _rowShowsEmphasized:row];
     if (attach) [self addSubview:rowView];
     NSUInteger columns = MAX(_columns.count, (NSUInteger)1);
     for (NSUInteger i = 0; i < columns; i++) {
@@ -495,7 +495,7 @@ static NSString *_cr_cell_value_string(id val) {
     for (_CRLiveRow *live in _live) {
         NSTableRowView *view = live->view;
         view.frame = NSMakeRect(0, top + [self _modelOffsetOfRow:live->row], width, [self _modelHeightOfRow:live->row]);
-        view.selected = [self _modelRowSelected:live->row] && ![self _contextMenuHidesSelectionOfRow:live->row];
+        view.selected = [self _rowShowsSelected:live->row];
         for (NSUInteger i = 0; i < view->_cells.count; i++) {
             view->_cells[i].frame = [self _cellFrameForColumn:view->_cellColumns[i].unsignedIntegerValue row:live->row];
         }
@@ -677,7 +677,7 @@ static NSString *_cr_cell_value_string(id val) {
 - (void)_applySelectionFontToRow:(_CRLiveRow *)live {
     if (![self _isSourceList] || [self _modelRowIsGroup:live->row]) return;
     /* (the bold text goes with the fill: an outline in place of the fill has the normal text) */
-    BOOL selected = [self _modelRowSelected:live->row] && ![self _contextMenuHidesSelectionOfRow:live->row];
+    BOOL selected = [self _rowShowsSelected:live->row];
     for (NSView *cell in live->view->_cells) {
         NSTextField *field = [self _textFieldOfCell:cell];
         if (!field) continue;
@@ -690,10 +690,31 @@ static NSString *_cr_cell_value_string(id val) {
 
 - (void)_refreshSelectionOfRows {
     for (_CRLiveRow *live in _live) {
-        live->view.selected = [self _modelRowSelected:live->row] && ![self _contextMenuHidesSelectionOfRow:live->row];
+        live->view.selected = [self _rowShowsSelected:live->row];
+        live->view.emphasized = [self _rowShowsEmphasized:live->row];
         [self _applySelectionFontToRow:live];
     }
     [self setNeedsDisplay:YES];
+}
+
+/* As measured on macOS: the row a drop is on looks like a selected row of the active table, also in a window which is not
+   active. As long as the table shows where a drop goes, on a row or between two, its selected rows look like those of a
+   table which is not active. The selection itself does not change. */
+- (BOOL)_rowShowsSelected:(NSInteger)row {
+    if (_dropLook && row == _dropLookRow) return YES;
+    return [self _modelRowSelected:row] && ![self _contextMenuHidesSelectionOfRow:row];
+}
+
+- (BOOL)_rowShowsEmphasized:(NSInteger)row {
+    return _dropLook ? row == _dropLookRow : _emphasizedNow;
+}
+
+- (void)_setDropLook:(BOOL)shown row:(NSInteger)row {
+    if (!shown) row = -1;
+    if (shown == _dropLook && (!shown || row == _dropLookRow)) return;
+    _dropLook = shown;
+    _dropLookRow = row;
+    [self _refreshSelectionOfRows];
 }
 
 /* What a click on a row selects, with shift (from the anchor) and the toggle modifier (Command, see toggleSelectionModifierMask) as AppKit does it */
@@ -730,7 +751,7 @@ static NSString *_cr_cell_value_string(id val) {
     BOOL now = [self _isEmphasized];
     if (now == _emphasizedNow) return;
     _emphasizedNow = now;
-    for (_CRLiveRow *live in _live) live->view.emphasized = now;
+    for (_CRLiveRow *live in _live) live->view.emphasized = [self _rowShowsEmphasized:live->row];
     [self setNeedsDisplay:YES];
 }
 
@@ -844,8 +865,7 @@ static NSString *_cr_cell_value_string(id val) {
     NSRectFill(dirtyRect);
     if (!_loaded) return;
 
-    BOOL emphasized = [self _isEmphasized];
-    if (emphasized != _emphasizedNow) [self _updateEmphasis]; /* (the rows show what the table shows) */
+    if ([self _isEmphasized] != _emphasizedNow) [self _updateEmphasis]; /* (the rows show what the table shows) */
     BOOL sourceList = [self _isSourceList];
     CGFloat top = [self _rowsTop];
     NSInteger count = [self _modelRowCount];
@@ -860,13 +880,15 @@ static NSString *_cr_cell_value_string(id val) {
     for (; row < count && y < NSMaxY(dirtyRect); row++) {
         CGFloat height = [self _modelHeightOfRow:row];
         NSRect rowRect = NSMakeRect(0, y, width, height);
-        BOOL selected = [self _modelRowSelected:row] && ![self _contextMenuHidesSelectionOfRow:row];
+        BOOL selected = [self _rowShowsSelected:row], emphasized = [self _rowShowsEmphasized:row];
         if (selected) {
             [(emphasized ? [NSColor selectedContentBackgroundColor] : [NSColor unemphasizedSelectedContentBackgroundColor]) setFill];
             /* A run of adjacent selected rows is one block: only its outer corners are round, and the rows are
-               told apart by a thin line (a single row stays a pill) */
-            BOOL joinsAbove = row > 0 && [self _modelRowSelected:row - 1];
-            BOOL joinsBelow = row + 1 < count && [self _modelRowSelected:row + 1];
+               told apart by a thin line (a single row stays a pill). The row a drop is on has another colour than the
+               selected ones and stays on its own. */
+            BOOL alone = _dropLook && row == _dropLookRow;
+            BOOL joinsAbove = row > 0 && !alone && [self _modelRowSelected:row - 1] && !(_dropLook && row - 1 == _dropLookRow);
+            BOOL joinsBelow = row + 1 < count && !alone && [self _modelRowSelected:row + 1] && !(_dropLook && row + 1 == _dropLookRow);
             /* (while the menu of a selected row is open, the block is drawn smaller, inside of the ring) */
             BOOL ringed = [self _contextMenuRingsRow:row];
             CGFloat gap = ringed ? CR_TABLE_CONTEXT_RING_INSET : 0.0;
@@ -1389,7 +1411,7 @@ static NSString *_cr_cell_value_string(id val) {
    Destination: the table is a drop site for the types it registered (registerForDraggedTypes:); the drop target comes
    from the pointer: the middle of a row is "on" it, the edges are "above" it (the lower edge: above the next row), the
    space after the last row is above the row after it. The data source validates (it may retarget with
-   -setDropRow:dropOperation:), the answer other than None shows the feedback (a mark on the row), and a drop calls
+   -setDropRow:dropOperation:), the answer other than None shows the feedback (a line, or the row filled), and a drop calls
    -acceptDrop:. */
 
 - (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal {
@@ -1497,6 +1519,7 @@ static NSString *_cr_cell_value_string(id val) {
         _hlRow = row;
         _hlKind = kind;
     }
+    [self _setDropLook:_hlKind != CRTableDropNone row:_hlKind == CRTableDropOnRow ? _hlRow : -1];
     if (had || _hlKind != CRTableDropNone) [self setNeedsDisplay:YES];
 }
 

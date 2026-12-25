@@ -792,8 +792,8 @@ static void test_outline_drop_line_has_a_ring_at_its_start(void) {
     [ov draggingExited:info_at(ov, NSMakePoint(5, 5))];
 }
 
-/* The drop mark of a plain table shows on every backend, over its rows and cells: a 2 pt line between two rows, and a
-   2 pt frame around the row a drop is on */
+/* The drop mark of a plain table shows on every backend, over its rows and cells: a 2 pt line between two rows, and the
+   row a drop is on is filled with the colour of the selection */
 static void test_table_drop_mark_is_drawn(void) {
     render_prepare_colours();
     DndTableDS *ds = [DndTableDS new];
@@ -819,10 +819,154 @@ static void test_table_drop_mark_is_drawn(void) {
     wait_for_drop_line(t, midX, (int)row1.origin.y, accent, &on);
     ASSERT_TRUE(drop_line_row(on, midX, (int)row1.origin.y, (int)row1.origin.y + 2, accent) >= 0);          /* top edge */
     ASSERT_TRUE(drop_line_row(on, midX, (int)NSMaxY(row1) - 3, (int)NSMaxY(row1) - 1, accent) >= 0); /* bottom edge */
-    ASSERT_TRUE(render_colour_distance(render_pixel(on, midX, (int)NSMidY(row1)), accent) >= 60);    /* not filled */
+    ASSERT_TRUE(render_colour_distance(render_pixel(on, midX, (int)NSMidY(row1)), accent) < 30);     /* and between */
+    ASSERT_TRUE(render_colour_distance(render_pixel(on, midX, (int)NSMidY([t rectOfRow:2])), accent) >= 60);
     render_free(on);
     [t draggingExited:info_at(t, NSMakePoint(5, 5))];
     [window close];
+}
+
+/* A table (or an outline) of views: each cell has a check box and a text field, which may be edited, only selected, or
+   neither */
+typedef NS_ENUM(int, DndFieldKind) { DndFieldSelectable, DndFieldEditable, DndFieldStatic };
+
+static NSTableCellView *make_view_cell(NSString *text, DndFieldKind kind) {
+    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 180, 24)];
+    NSButton *check = [NSButton checkboxWithTitle:@"" target:nil action:NULL];
+    check.frame = NSMakeRect(2, 2, 20, 20);
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(26, 2, 150, 20)];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.editable = kind == DndFieldEditable;
+    field.selectable = kind == DndFieldSelectable;
+    field.stringValue = text;
+    [cell addSubview:check];
+    [cell addSubview:field];
+    cell.textField = field;
+    return cell;
+}
+
+@interface DndViewDS : DndTableDS <NSTableViewDelegate>
+@property (nonatomic, assign) DndFieldKind kind;
+@end
+@implementation DndViewDS
+- (NSView *)tableView:(NSTableView *)tv viewForTableColumn:(NSTableColumn *)c row:(NSInteger)row {
+    (void)tv; (void)c;
+    return make_view_cell(self.rows[(NSUInteger)row], _kind);
+}
+@end
+
+@interface DndViewOutlineDS : DndOutlineDS <NSOutlineViewDelegate>
+@end
+@implementation DndViewOutlineDS
+- (NSView *)outlineView:(NSOutlineView *)ov viewForTableColumn:(NSTableColumn *)c item:(id)item {
+    (void)ov; (void)c;
+    return make_view_cell([(DndNode *)item name], DndFieldSelectable);
+}
+@end
+
+static NSTableView *make_view_table(DndViewDS *ds, NSRect frame) {
+    NSTableView *t = make_table(ds, frame);
+    t.rowHeight = 24;
+    t.delegate = ds;
+    return t;
+}
+
+/* "s" selected, "e" emphasized, "t" the cell has the style of an emphasized background, "." not */
+static NSString *row_look(NSTableView *t, NSInteger row) {
+    NSTableRowView *view = [t rowViewAtRow:row makeIfNecessary:YES];
+    NSTableCellView *cell = [view viewAtColumn:0];
+    return [NSString stringWithFormat:@"%s%s%s", view.selected ? "s" : ".", view.emphasized ? "e" : ".",
+                                      cell.backgroundStyle == NSBackgroundStyleEmphasized ? "t" : "."];
+}
+
+static BOOL row_view_selected(NSTableView *t, NSInteger row) {
+    NSTableRowView *view = [t rowViewAtRow:row makeIfNecessary:YES];
+    return view.selected;
+}
+
+/* As measured on macOS: the row a drop is on looks like a selected row of the active table, whether the window is
+   active or not, and while the table shows where a drop would go its selected rows look like those of an inactive
+   table. The selection itself does not change. */
+static void test_drop_on_a_row_looks_like_the_selection(void) {
+    render_prepare_colours();
+    for (int kind = 0; kind < 4; kind++) { /* a table or an outline, plain or a source list */
+        BOOL outline = kind & 1, sourceList = kind & 2;
+        DndViewDS *ds = [DndViewDS new];
+        DndViewOutlineDS *ods = [DndViewOutlineDS new];
+        NSTableView *t;
+        if (outline) {
+            t = make_outline(ods, NSMakeRect(0, 0, 200, 220));
+            t.rowHeight = 24;
+            t.delegate = (id)ods;
+        } else {
+            t = make_view_table(ds, NSMakeRect(0, 0, 200, 220));
+        }
+        if (sourceList) t.style = NSTableViewStyleSourceList;
+        [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+        NSWindow *window CLOSED_AT_END = show_in_window(@[ t ], 220);
+        [window makeFirstResponder:t];
+        render_make_key(window);
+        [t selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+        pump(40);
+        ASSERT_STR_EQ([row_look(t, 2) UTF8String], "set");
+        ASSERT_TRUE(!row_view_selected(t, 0));
+
+        [t draggingEntered:info_at(t, table_point(t, 0, 0.5))];
+        ASSERT_TRUE(row_has(t, 0, "cr-drop-on"));
+        ASSERT_STR_EQ([row_look(t, 0) UTF8String], "set");
+        ASSERT_STR_EQ([row_look(t, 2) UTF8String], "s..");
+        ASSERT_EQ(t.selectedRow, 2);
+        ASSERT_TRUE(![t isRowSelected:0]);
+        NSTextField *field = [(NSTableCellView *)[t viewAtColumn:0 row:0 makeIfNecessary:YES] textField];
+        ASSERT_EQ((int)field.font.isBold, (int)sourceList); /* (as the selected row of a source list) */
+
+        /* the picture: the fill, with the shape of the selection, and light text on it */
+        unsigned accent = drop_accent_rgb();
+        NSRect row = [t rectOfRow:0];
+        CRRender r;
+        wait_for_drop_line(t, (int)NSMaxX(row) - 14, (int)NSMidY(row), accent, &r);
+        ASSERT_TRUE(render_colour_distance(render_pixel(r, (int)NSMaxX(row) - 14, (int)NSMidY(row)), accent) < 30);
+        ASSERT_TRUE((render_colour_distance(render_pixel(r, 2, (int)NSMidY(row)), accent) < 30) == !sourceList);
+        ASSERT_TRUE(render_colour_distance(render_pixel(r, (int)NSMaxX(row) - 14, (int)NSMidY([t rectOfRow:2])), accent) >= 60);
+        NSRect text = render_rect_of(t, field, NSInsetRect(field.bounds, 2, 3));
+        text.size.width = 40;
+        ASSERT_TRUE(render_ink(r, text) > 5);
+        ASSERT_TRUE(render_luminance(render_strongest_ink(r, text)) > render_luminance(accent) + 0.2);
+        render_free(r);
+
+        /* on the selected row itself, then between two rows */
+        [t draggingUpdated:info_at(t, table_point(t, 2, 0.5))];
+        ASSERT_STR_EQ([row_look(t, 0) UTF8String], "...");
+        ASSERT_STR_EQ([row_look(t, 2) UTF8String], "set");
+        ASSERT_TRUE(!field.font.isBold);
+        [t draggingUpdated:info_at(t, table_point(t, 2, 0.05))];
+        ASSERT_STR_EQ([row_look(t, 0) UTF8String], "...");
+        ASSERT_STR_EQ([row_look(t, 2) UTF8String], "s..");
+
+        /* a refused place and the end of the drag: as before */
+        ds.answer = ods.answer = NSDragOperationNone;
+        [t draggingUpdated:info_at(t, table_point(t, 0, 0.5))];
+        ASSERT_TRUE(!row_view_selected(t, 0));
+        ds.answer = ods.answer = NSDragOperationMove;
+        [t draggingUpdated:info_at(t, table_point(t, 0, 0.5))];
+        ASSERT_STR_EQ([row_look(t, 0) UTF8String], "set");
+        [t draggingExited:info_at(t, NSMakePoint(5, 5))];
+        ASSERT_TRUE(!row_view_selected(t, 0));
+        ASSERT_STR_EQ([row_look(t, 2) UTF8String], "set");
+
+        /* in a window which is not active */
+#ifndef _WIN32
+        if (!_cr_gtk_test_window_focus_change([window _gtkWindowWidget], FALSE)) continue; /* (not on GTK 4) */
+        pump(10);
+        ASSERT_STR_EQ([row_look(t, 2) UTF8String], "s..");
+        [t draggingEntered:info_at(t, table_point(t, 0, 0.5))];
+        ASSERT_STR_EQ([row_look(t, 0) UTF8String], "set");
+        ASSERT_STR_EQ([row_look(t, 2) UTF8String], "s..");
+        [t draggingExited:info_at(t, NSMakePoint(5, 5))];
+        ASSERT_STR_EQ([row_look(t, 2) UTF8String], "s..");
+#endif
+    }
 }
 
 static void test_outline_retarget_accept_and_writers(void) {
@@ -1242,6 +1386,7 @@ void run_table_dnd_tests(void) {
     RUN_TEST(test_outline_drop_target_from_pointer_position);
     RUN_TEST(test_outline_drop_line_has_a_ring_at_its_start);
     RUN_TEST(test_table_drop_mark_is_drawn);
+    RUN_TEST(test_drop_on_a_row_looks_like_the_selection);
     RUN_TEST(test_outline_retarget_accept_and_writers);
     RUN_TEST(test_outline_and_table_drop_each_other);
     RUN_TEST(test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard);

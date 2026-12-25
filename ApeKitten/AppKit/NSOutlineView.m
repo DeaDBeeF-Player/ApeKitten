@@ -377,10 +377,6 @@ static NSBezierPath *_CROutlineArrowShape(BOOL sourceList, BOOL expanded) {
     return NSMakeRect(x, floor(spacing / 2.0), MAX(width, 0.0), MAX(node->height - spacing, 0.0));
 }
 
-- (NSRect)_frameOfRowNode:(const CROutlineNode *)node {
-    return NSMakeRect(0, [self _rowsTop] + [_model offsetOfNode:node], self.frame.size.width, node->height);
-}
-
 - (NSView *)_textCellForItem:(id)item column:(NSTableColumn *)column {
     id<NSOutlineViewDataSource> ds = _outlineDataSource;
     id value = [ds respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)]
@@ -858,7 +854,7 @@ static int _cr_compare_rows(const void *a, const void *b) {
     id<NSOutlineViewDataSource> ds = _outlineDataSource;
     _dropShown = NO;
     if (![ds respondsToSelector:@selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)]) {
-        [self setNeedsDisplay:YES];
+        [self _dropMarkChanged];
         return NSDragOperationNone;
     }
     NSPoint point = [self convertPoint:info.draggingLocation fromView:nil];
@@ -867,12 +863,19 @@ static int _cr_compare_rows(const void *a, const void *b) {
     [self _proposeForPoint:point];
     NSDragOperation operation = [ds outlineView:self validateDrop:info proposedItem:_dropItem proposedChildIndex:_dropChildIndex];
     _dropShown = operation != NSDragOperationNone;
-    [self setNeedsDisplay:YES];
+    [self _dropMarkChanged];
     return operation;
 }
 
 - (void)_dropClear {
     _dropShown = NO;
+    [self _dropMarkChanged];
+}
+
+/* The rows look as the mark asks for (an item which a drop is on is filled as a selected one) */
+- (void)_dropMarkChanged {
+    CROutlineNode *on = _dropItem && _dropChildIndex == NSOutlineViewDropOnItemIndex ? [_model nodeForItem:_dropItem] : nil;
+    [self _setDropLook:[self _dropMarkDescription] != nil row:on ? [_model rowOfNode:on] : -1];
     [self setNeedsDisplay:YES];
 }
 
@@ -911,7 +914,7 @@ static int _cr_compare_rows(const void *a, const void *b) {
     [self _dropClear];
 }
 
-/* What the drop mark shows, for the tests: "on N" (a frame around row N), "above N" (a line over row N), "below N" (a
+/* What the drop mark shows, for the tests: "on N" (row N is filled), "above N" (a line over row N), "below N" (a
    line under the last row N), "all" (a frame around the outline); nil when there is none */
 - (NSString *)_dropMarkDescription {
     if (!_dropShown || self.draggingDestinationFeedbackStyle == NSTableViewDraggingDestinationFeedbackStyleNone) return nil;
@@ -930,7 +933,7 @@ static int _cr_compare_rows(const void *a, const void *b) {
     return [NSString stringWithFormat:@"above %ld", (long)next];
 }
 
-/* The mark of the drop target: a frame around the item, a line between rows, a frame around the outline */
+/* The mark of a drop which is not on an item: a line between rows, a frame around the outline */
 - (void)_drawDropMark {
     if (!_dropShown || self.draggingDestinationFeedbackStyle == NSTableViewDraggingDestinationFeedbackStyleNone) return;
     CGFloat vertical = [self _rowsTop];
@@ -946,12 +949,7 @@ static int _cr_compare_rows(const void *a, const void *b) {
             [frame stroke];
             return;
         }
-        if ([_model rowOfNode:parent] < 0) return;
-        NSRect rect = NSInsetRect([self _frameOfRowNode:parent], 1, 1);
-        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:4 yRadius:4];
-        frame.lineWidth = 2.0;
-        [frame stroke];
-        return;
+        return; /* the row of the item is drawn as a selected one is (see -_setDropLook:row:) */
     }
     CGFloat y;
     if (_dropChildIndex < parent->childCount) {
