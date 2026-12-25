@@ -177,13 +177,7 @@ static void _cr_install_default_style(void) {
     g_object_unref(provider);
 }
 
-/* A program installed in a prefix of its own (<prefix>/bin, <prefix>/share/icons) is not in the icon theme's search path
-   unless the prefix is in XDG_DATA_DIRS: its icon (About panel, window icons) was a placeholder. */
-static void _cr_add_program_icon_path(void) {
-    char *exe = g_file_read_link("/proc/self/exe", NULL);
-    if (!exe) return;
-    char *bin = g_path_get_dirname(exe);
-    char *icons = g_build_filename(bin, "..", "share", "icons", NULL);
+static void _cr_add_icon_path(char *icons) { /* frees it */
     if (g_file_test(icons, G_FILE_TEST_IS_DIR)) {
 #if CR_GTK == 3
         gtk_icon_theme_append_search_path(gtk_icon_theme_get_default(), icons);
@@ -192,6 +186,18 @@ static void _cr_add_program_icon_path(void) {
 #endif
     }
     g_free(icons);
+}
+
+/* The icon of the program (About panel, window icons) is that of the icon theme with its name. A program installed in a
+   prefix of its own (<prefix>/bin, <prefix>/share/icons) is not in the theme's search path unless the prefix is in
+   XDG_DATA_DIRS, and one which is only unpacked somewhere never is: that has its icons in the folder "icons" beside it
+   (icons/hicolor/<size>/apps/<name>.png). */
+static void _cr_add_program_icon_paths(void) {
+    char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (!exe) return;
+    char *bin = g_path_get_dirname(exe);
+    _cr_add_icon_path(g_build_filename(bin, "..", "share", "icons", NULL));
+    _cr_add_icon_path(g_build_filename(bin, "icons", NULL));
     g_free(bin);
     g_free(exe);
 }
@@ -239,7 +245,7 @@ BOOL _crb_app_init(void) {
         g_gtkInitialized = _cr_gtk_init(&gtkArgc, &gtkArgvPtr) ? YES : NO;
         if (g_gtkInitialized) {
             _cr_install_default_style();
-            _cr_add_program_icon_path();
+            _cr_add_program_icon_paths();
             /* every window takes the icon with the program's name from the icon theme, if there is one */
             if (g_get_prgname()) gtk_window_set_default_icon_name(g_get_prgname());
         }

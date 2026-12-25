@@ -206,6 +206,7 @@ extern void run_popover_fit_tests(void);
 #if CR_GTK == 3
 extern int run_styling_scenario(const char *name);
 #endif
+extern int run_program_icon_scenario(void);
 extern void run_hidpi_tests(void);
 extern int run_hidpi_scenario(void);
 extern int run_sigterm_scenario(const char *name);
@@ -409,6 +410,12 @@ int main(int argc, const char *argv[]) {
     if (argc > 1 && strcmp(argv[1], "--hidpi-scenario") == 0) {
         @autoreleasepool {
             return run_hidpi_scenario();
+        }
+    }
+    /* tests/test_styling.m: a copy of this program which looks for its icon */
+    if (argc > 1 && strcmp(argv[1], "--program-icon-scenario") == 0) {
+        @autoreleasepool {
+            return run_program_icon_scenario();
         }
     }
 #if CR_GTK == 3

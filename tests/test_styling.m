@@ -818,7 +818,68 @@ static void test_desktop_accent_colour_is_the_accent_colour(void) {
 }
 #endif
 
+/* --- the icon of the program --- */
+
+/* In a process of its own: whether the icon theme has an icon with the name of the program */
+int run_program_icon_scenario(void) {
+    alarm(30);
+    [NSApplication sharedApplication];
+#if CR_GTK == 3
+    GtkIconTheme *theme = gtk_icon_theme_get_default();
+#else
+    GtkIconTheme *theme = gtk_icon_theme_get_for_display(gdk_display_get_default());
+#endif
+    printf("%s: %s\n", g_get_prgname(), gtk_icon_theme_has_icon(theme, g_get_prgname()) ? "icon" : "no icon");
+    return 0;
+}
+
+/* Starts a copy of this program as <a new folder>/<program>, with an icon of its name in <the folder>/<icons> (NULL:
+   without one), and returns what the scenario printed */
+static NSString *run_program_with_icons(NSString *program, NSString *icons) {
+    gchar *root = g_dir_make_tmp("apekitten-icon-XXXXXX", NULL);
+    if (!root) return @"";
+    NSString *path = [@(root) stringByAppendingPathComponent:program];
+    NSString *folder = [path stringByDeletingLastPathComponent];
+    g_mkdir_with_parents(folder.UTF8String, 0700);
+    if (icons) {
+        NSString *apps = [[@(root) stringByAppendingPathComponent:icons] stringByAppendingPathComponent:@"hicolor/48x48/apps"];
+        g_mkdir_with_parents(apps.UTF8String, 0700);
+        NSString *file = [apps stringByAppendingPathComponent:[path.lastPathComponent stringByAppendingString:@".png"]];
+        cairo_surface_t *picture = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 48, 48);
+        cairo_surface_write_to_png(picture, file.UTF8String);
+        cairo_surface_destroy(picture);
+    }
+    NSString *result = @"";
+    GError *error = NULL;
+    GFile *from = g_file_new_for_path("/proc/self/exe"), *to = g_file_new_for_path(path.UTF8String);
+    char *argv[] = { (char *)path.UTF8String, "--program-icon-scenario", NULL };
+    gchar *out = NULL;
+    gint status = 0;
+    if (!g_file_copy(from, to, G_FILE_COPY_NONE, NULL, NULL, NULL, &error) || g_chmod(path.UTF8String, 0700) != 0 ||
+        !g_spawn_sync(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, &out, NULL, &status, &error)) {
+        fprintf(stderr, "  cannot start the copy: %s\n", error ? error->message : "?");
+        g_clear_error(&error);
+    } else if (out) {
+        result = @(out);
+    }
+    g_object_unref(from);
+    g_object_unref(to);
+    g_free(out);
+    char *cleanup[] = { "rm", "-rf", "--", root, NULL }; /* (the folder made above) */
+    g_spawn_sync(NULL, cleanup, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, NULL, NULL);
+    g_free(root);
+    return result;
+}
+
+/* The icon is found in the prefix of an installed program and beside a program which is only unpacked somewhere */
+static void test_the_icon_of_the_program_is_found_where_the_program_is(void) {
+    ASSERT_STR_EQ(run_program_with_icons(@"bin/cr-icon-test", nil).UTF8String, "cr-icon-test: no icon\n");
+    ASSERT_STR_EQ(run_program_with_icons(@"bin/cr-icon-test", @"share/icons").UTF8String, "cr-icon-test: icon\n");
+    ASSERT_STR_EQ(run_program_with_icons(@"cr-icon-test", @"icons").UTF8String, "cr-icon-test: icon\n");
+}
+
 void run_styling_tests(void) {
+    RUN_TEST(test_the_icon_of_the_program_is_found_where_the_program_is);
 #if CR_GTK == 3
     RUN_TEST(test_desktop_dark_preference_switches_the_appearance);
     RUN_TEST(test_desktop_accent_colour_is_the_accent_colour);
