@@ -973,6 +973,7 @@ static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CR
     NSImage *image;
     CGFloat wanted; /* 0: as wide as it needs */
     HWND tooltip;
+    BOOL tooltipDark; /* it has the dark look */
 }
 @end
 
@@ -988,6 +989,10 @@ static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CR
 
 - (void)dealloc {
     if (tooltip) DestroyWindow(tooltip);
+}
+
+- (void)themeChanged {
+    _cr_win32_give_dark_look(tooltip, &tooltipDark);
 }
 
 - (void)setOn:(BOOL)value {
@@ -1234,6 +1239,8 @@ void _crb_segment_set_tooltip(CRViewPeer peer, NSInteger segment, NSString *tool
     s->tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP, 0, 0, 0, 0, NULL,
                                  NULL, GetModuleHandleW(NULL), NULL);
     if (!s->tooltip) return;
+    s->tooltipDark = NO;
+    _cr_win32_give_dark_look(s->tooltip, &s->tooltipDark);
     WCHAR *text = _cr_win32_wstring(toolTip);
     TTTOOLINFOW tool = { 0 };
     tool.cbSize = TTTOOLINFOW_V2_SIZE;

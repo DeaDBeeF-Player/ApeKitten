@@ -17,8 +17,22 @@
 #import "../_CRControls.h"
 #include <commctrl.h>
 
+/* The native controls which are painted here in the dark theme (CRDarkControls.m) */
+typedef enum {
+    _CRNativeOther,
+    _CRNativeButton, /* push buttons, check boxes, radio buttons */
+    _CRNativeCombo,
+    _CRNativeTabs,
+    _CRNativeSlider,
+    _CRNativeProgress
+} _CRNativeKind;
+
 @interface _CRWin32Control : _CRWin32View {
 @public
+    _CRNativeKind nativeKind;
+    BOOL dark;   /* it has the look of the dark theme now */
+    int darkHot; /* dark: the pointer is over it (over a tab: the number of the tab, from 1) */
+    BOOL keepsOldBackground; /* a trackbar, which asks for its background once: it is to ask again when there is a new one */
     BOOL enabled;
     BOOL inert; /* the native control is not shown: the peer paints what there is itself, takes no focus */
     BOOL ownerDrawn;
@@ -54,6 +68,8 @@
 - (void)focusedByProgram;
 /* The font of the peer changed: the native control has it already */
 - (void)fontChanged;
+/* The colours of the theme changed (`dark` is set already) */
+- (void)themeChanged;
 /* The whole window of the native control painted with CoreGraphics over what is behind it and put into `dc` at x, y
    (`paint` draws in points of the control; the whole window when painting a non-client area) */
 - (void)paintWindowRectInto:(HDC)dc at:(int)destX y:(int)destY width:(int)pw height:(int)ph disabled:(BOOL)disabled
@@ -78,6 +94,17 @@ BOOL _cr_win32_edit_text_color(_CRWin32Control *peer, CGFloat rgba[4]);
 BOOL _cr_win32_is_text_view(_CRWin32View *peer);
 BOOL _cr_win32_text_view_validate(_CRWin32View *peer, SEL action);
 void _cr_win32_text_view_perform(_CRWin32View *peer, SEL action);
+
+/* --- CRDarkControls.m --- */
+
+/* The native control gets the look of the theme there is now: when it comes into a window, and when the theme changes */
+void _cr_win32_native_update_look(_CRWin32Control *peer);
+/* A message of the native control. YES: handled, with *result. */
+BOOL _cr_win32_dark_message(_CRWin32Control *peer, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
+/* The native control, or the part of it with this window, has handled the message */
+void _cr_win32_dark_after(_CRWin32Control *peer, HWND part, UINT message);
+/* Paints the non-client area of a text field with a bezel */
+void _cr_win32_dark_field_frame(_CRWin32Control *peer, BOOL focused);
 
 /* --- CRNative.m --- */
 

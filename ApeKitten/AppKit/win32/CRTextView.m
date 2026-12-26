@@ -37,6 +37,16 @@
 #define CR_NO_SCROLL NSNotFound
 #define CR_UNDO_STEPS 100
 
+@interface _CRWin32TextColour : NSObject {
+@public
+    CHARRANGE range;
+    NSColor *color;
+}
+@end
+
+@implementation _CRWin32TextColour
+@end
+
 @interface _CRWin32Text : _CRWin32Control {
 @public
     NSString *text; /* what the view holds, nil: the user has changed it and it is not read back yet */
@@ -48,6 +58,7 @@
     CGFloat insetWidth, insetHeight;
     NSInteger pendingScroll; /* for when there is a size: CR_NO_SCROLL, -1 the end, or an offset */
     int sizedWidth, sizedHeight;
+    NSMutableArray *ownColours; /* the parts which were appended with a colour of their own: _CRWin32TextColour */
 }
 - (NSString *)string;
 - (void)apply;
@@ -264,6 +275,7 @@ static void _cr_find_show(_CRWin32Text *target) {
     SendMessageW(hwnd, EM_LINESCROLL, 0, -(LPARAM)SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0));
     programmatic--;
     free(wide);
+    ownColours = nil;
     text = [string copy];
     crlf = [string rangeOfString:@"\r\n"].location != (NSUInteger)NSNotFound;
     pendingScroll = CR_NO_SCROLL;
@@ -301,6 +313,7 @@ static void _cr_find_show(_CRWin32Text *target) {
     WCHAR *wide = [self wideForControl:string];
     SendMessageW(hwnd, EM_REPLACESEL, FALSE, (LPARAM)wide);
     free(wide);
+    if (color) [self remember:color from:length to:[self length]];
     if (!atEnd) SendMessageW(hwnd, EM_EXSETSEL, 0, (LPARAM)&selection);
     int now = (int)SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
     if (now != first) SendMessageW(hwnd, EM_LINESCROLL, 0, first - now);
@@ -311,6 +324,43 @@ static void _cr_find_show(_CRWin32Text *target) {
     programmatic--;
     text = [before stringByAppendingString:string];
     if ([string rangeOfString:@"\r\n"].location != (NSUInteger)NSNotFound) crlf = YES;
+}
+
+/* Lines which are appended in one colour are one part */
+- (void)remember:(NSColor *)color from:(LONG)from to:(LONG)to {
+    _CRWin32TextColour *last = ownColours.lastObject;
+    if (last && last->color == color && last->range.cpMax == from) {
+        last->range.cpMax = to;
+        return;
+    }
+    _CRWin32TextColour *part = [[_CRWin32TextColour alloc] init];
+    part->range = (CHARRANGE){ from, to };
+    part->color = color;
+    if (!ownColours) ownColours = [NSMutableArray array];
+    [ownColours addObject:part];
+}
+
+/* The control has the colours as numbers: it is told them again when the theme, and with it the colours of the system
+   (NSColor.textColor), have changed */
+- (void)themeChanged {
+    [self apply];
+    CHARRANGE selection;
+    SendMessageW(hwnd, EM_EXGETSEL, 0, (LPARAM)&selection);
+    int first = (int)SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+    [self formatAll:CFM_COLOR];
+    programmatic++;
+    for (_CRWin32TextColour *part in ownColours) {
+        CHARFORMATW format = [self formatForFont:nil color:part->color];
+        format.dwMask = CFM_COLOR;
+        SendMessageW(hwnd, EM_EXSETSEL, 0, (LPARAM)&part->range);
+        SendMessageW(hwnd, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&format);
+    }
+    if (ownColours) {
+        SendMessageW(hwnd, EM_EXSETSEL, 0, (LPARAM)&selection);
+        int now = (int)SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+        if (now != first) SendMessageW(hwnd, EM_LINESCROLL, 0, first - now);
+    }
+    programmatic--;
 }
 
 /* All the text takes one of the two, keeping the other */
@@ -466,7 +516,10 @@ static void _cr_find_show(_CRWin32Text *target) {
 }
 
 - (void)command:(unsigned)code {
-    if (code == EN_CHANGE && !programmatic) text = nil;
+    if (code == EN_CHANGE && !programmatic) {
+        text = nil;
+        ownColours = nil; /* (where they are now is not known) */
+    }
 }
 
 - (void)paste {
@@ -660,6 +713,7 @@ void _crb_text_view_set_text_color(CRViewPeer peer, NSColor *color) {
     _CRWin32Text *t = _cr_text(peer);
     if (!t) return;
     t->textColor = color;
+    t->ownColours = nil;
     [t formatAll:CFM_COLOR];
 }
 

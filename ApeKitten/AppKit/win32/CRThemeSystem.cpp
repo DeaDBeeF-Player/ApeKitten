@@ -49,9 +49,12 @@ int apps_use_dark(void) {
 
 } // namespace
 
+int (*_cr_system_high_contrast)(void) = high_contrast;
+
 extern "C" void _cr_system_theme(_CRSystemTheme *theme, int appearance) {
     memset(theme, 0, sizeof(*theme));
-    int contrast = high_contrast();
+    int contrast = _cr_system_high_contrast();
+    theme->contrast = contrast;
     /* a high contrast scheme is what the user chose to see: its colours stand, whatever a program asks for */
     theme->dark = !contrast && (appearance >= 0 ? appearance == 1 : apps_use_dark());
     if (theme->dark) {

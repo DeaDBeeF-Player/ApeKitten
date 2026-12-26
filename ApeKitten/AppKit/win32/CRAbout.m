@@ -264,6 +264,24 @@ static LRESULT CALLBACK _cr_about_proc(HWND hwnd, UINT message, WPARAM wparam, L
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
+/* The title bar, the background and the background of the credits; their text has its colour from the layout */
+static void _cr_about_apply_theme(void) {
+    WINBOOL dark = _crb_theme()->dark;
+    DwmSetWindowAttribute(g_about.window, CR_ABOUT_DARK_MODE, &dark, sizeof(dark));
+    if (g_about.background) DeleteObject(g_about.background);
+    g_about.background = CreateSolidBrush(_cr_about_color(_crb_theme()->windowBackground));
+    if (g_about.credits) {
+        SendMessageW(g_about.credits, EM_SETBKGNDCOLOR, 0, (LPARAM)_cr_about_color(_crb_theme()->viewBackground));
+    }
+}
+
+void _cr_win32_about_theme_changed(void) {
+    if (!g_about.window) return;
+    _cr_about_apply_theme();
+    if (g_about.credits) _cr_about_set_credits(GetDpiForWindow(g_about.window));
+    RedrawWindow(g_about.window, NULL, NULL, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
 /* The program's file name without its extension */
 static NSString *_cr_about_program_name(void) {
     WCHAR path[MAX_PATH];
@@ -317,9 +335,7 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     g_about.window = CreateWindowExW(0, CR_ABOUT_WINDOW_CLASS, L"", WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
                                      at.left, at.top, 0, 0, owner, NULL, GetModuleHandleW(NULL), NULL);
     if (!g_about.window) return;
-    WINBOOL dark = _crb_theme()->dark;
-    DwmSetWindowAttribute(g_about.window, CR_ABOUT_DARK_MODE, &dark, sizeof(dark));
-    g_about.background = CreateSolidBrush(_cr_about_color(_crb_theme()->windowBackground));
+    _cr_about_apply_theme();
 
     id icon = options[@"ApplicationIcon"];
     g_icon = [icon isKindOfClass:[NSImage class]] ? icon : nil;

@@ -90,9 +90,14 @@ static LRESULT CALLBACK _cr_native_proc(HWND hwnd, UINT message, WPARAM wparam, 
     (void)id;
     (void)data;
     @autoreleasepool {
-        return _cr_native_proc_impl(hwnd, message, wparam, lparam);
+        LRESULT result = _cr_native_proc_impl(hwnd, message, wparam, lparam);
+        _cr_win32_dark_after(_cr_peer_of(hwnd), hwnd, message);
+        return result;
     }
 }
+
+static HBRUSH _cr_field_colours(HDC dc);
+static void _cr_own_text_colour(HDC dc, HWND hwnd);
 
 static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     _CRWin32Control *peer = _cr_peer_of(hwnd); /* (a strong reference while the message is handled) */
@@ -111,6 +116,14 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
         }
     }
     if ([peer nativeMessage:message wparam:wparam lparam:lparam result:&result]) return result;
+    if (hwnd == peer->hwnd && _cr_win32_dark_message(peer, message, wparam, lparam, &result)) return result;
+    /* a combo box answers for its edit and its list, not always by asking its own parent */
+    if (peer->dark && peer->nativeKind == _CRNativeCombo &&
+        (message == WM_CTLCOLOREDIT || message == WM_CTLCOLORSTATIC || message == WM_CTLCOLORLISTBOX)) {
+        result = (LRESULT)_cr_field_colours((HDC)wparam);
+        if (message != WM_CTLCOLORLISTBOX) _cr_own_text_colour((HDC)wparam, (HWND)lparam);
+        return result;
+    }
     switch (message) {
         case WM_SETFOCUS: {
             result = DefSubclassProc(hwnd, message, wparam, lparam);
@@ -160,8 +173,24 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
 
 /* --- Life --- */
 
+static _CRNativeKind _cr_native_kind(const WCHAR *windowClass) {
+    static const struct {
+        const WCHAR *windowClass;
+        _CRNativeKind kind;
+    } kinds[] = { { L"BUTTON", _CRNativeButton },
+                  { L"COMBOBOX", _CRNativeCombo },
+                  { WC_TABCONTROLW, _CRNativeTabs },
+                  { TRACKBAR_CLASSW, _CRNativeSlider },
+                  { PROGRESS_CLASSW, _CRNativeProgress } };
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+        if (_wcsicmp(windowClass, kinds[i].windowClass) == 0) return kinds[i].kind;
+    }
+    return _CRNativeOther;
+}
+
 void _cr_win32_native_create(_CRWin32Control *peer, const WCHAR *windowClass, DWORD style, DWORD exStyle) {
     CR_ACTCTX_SCOPE;
+    peer->nativeKind = _cr_native_kind(windowClass);
     peer->hwnd = CreateWindowExW(exStyle, windowClass, L"", style | WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 10, 10,
                                  _cr_parking(), NULL, GetModuleHandleW(NULL), NULL);
     if (!peer->hwnd) return;
@@ -295,6 +324,10 @@ static void _cr_refresh_background(_CRWin32Window *w, _CRWin32Control *peer) {
     DeleteDC(source);
     DeleteDC(copy);
     ReleaseDC(NULL, screen);
+    if (peer->keepsOldBackground) {
+        peer->keepsOldBackground = NO;
+        SendMessageW(peer->hwnd, WM_THEMECHANGED, 0, 0);
+    }
     /* (with its frame: that of a search field shows what is behind it at the corners) */
     RedrawWindow(peer->hwnd, NULL, NULL, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE);
 }
@@ -304,6 +337,17 @@ void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v) {
         _cr_refresh_background(w, (_CRWin32Control *)v);
     }
     for (_CRWin32View *child in v->children) _cr_win32_native_refresh(w, child);
+}
+
+void _cr_win32_native_theme_changed(_CRWin32View *v) {
+    if (v->hwnd && [v isKindOfClass:[_CRWin32Control class]]) {
+        _CRWin32Control *peer = (_CRWin32Control *)v;
+        BOOL was = peer->dark;
+        _cr_win32_native_update_look(peer);
+        if (peer->dark == was) [peer themeChanged];
+        _cr_win32_native_redraw(peer); /* (the accent may have changed, and nothing behind it) */
+    }
+    for (_CRWin32View *child in v->children) _cr_win32_native_theme_changed(child);
 }
 
 /* --- A picture of the native controls ---
@@ -583,6 +627,7 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
     return frame;
 }
 - (void)fontChanged {}
+- (void)themeChanged {}
 - (int)clipTolerance {
     return 0;
 }
@@ -624,6 +669,7 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
     if (!w || !w->hwnd) return;
     if (GetParent(hwnd) != w->hwnd) SetParent(hwnd, w->hwnd);
     _cr_win32_native_apply_font(self, scale);
+    _cr_win32_native_update_look(self);
     RECT frame = { (LONG)(px * scale + 0.5), (LONG)(py * scale + 0.5), (LONG)((px + width) * scale + 0.5),
                    (LONG)((py + height) * scale + 0.5) };
     RECT part;

@@ -54,7 +54,7 @@ CXXFLAGS := -std=c++14 -fno-exceptions -fno-rtti -fno-threadsafe-statics -DUNICO
 # 4217: clang refers to the class of constant strings as if it came from a DLL; lld resolves it in the program
 LDFLAGS := -g -L$(SYSROOT)/lib -Wl,-Xlink=-ignore:4217
 LIBS := -ldispatch -lBlocksRuntime -lz -lwinhttp -lshell32 -lole32 -luuid -lgdiplus -lgdi32 -ldwmapi -ladvapi32 \
-	-lcomctl32 -lcomdlg32 -lshcore -luser32 -lpthread
+	-lcomctl32 -luxtheme -lcomdlg32 -lshcore -luser32 -lpthread
 
 VPATH := runtime ApeKitten/Foundation ApeKitten/Foundation/win32 ApeKitten/PDF ApeKitten/CoreGraphics \
 	ApeKitten/QuartzCore ApeKitten/Metal ApeKitten/MediaPlayer ApeKitten/CoreImage ApeKitten/UniformTypeIdentifiers \
@@ -76,7 +76,7 @@ CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS) $(LOCA
 
 # The Win32 backend of AppKit
 BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
-	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRTextField.o CRAlert.o CRMenu.o CRStatus.o \
+	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRDarkControls.o CRTextField.o CRAlert.o CRMenu.o CRStatus.o \
 	CRContainer.o CRPopover.o CRTabView.o CRTextView.o CRPanels.o CREyedropper.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o \
 	CRPasteboard.o CRClipboardSystem.o CRDrag.o CRDragOLE.o CRActCtx.o CRShellOpenSystem.o CRAccessibleName.o \
 	CRCxxRuntime.o

@@ -13,7 +13,12 @@
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "test_harness.h"
+#import "win32/window_picture.h"
+#include <richedit.h>
 #include <stdlib.h>
+
+/* (a COM header brought along defines it as struct) */
+#undef interface
 
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 
@@ -127,10 +132,314 @@ static void test_corners_of_a_search_field_follow_the_setting(void) {
     end_settings();
 }
 
+/* --- The native controls --- */
+
+#define THEMES 32
+static struct {
+    HWND hwnd;
+    WCHAR name[40]; /* "": the usual one */
+} g_given[THEMES];
+static int g_given_count;
+
+static long record_theme(HWND hwnd, const WCHAR *name) {
+    int i = 0;
+    while (i < g_given_count && g_given[i].hwnd != hwnd) i++;
+    if (i == THEMES) return 0;
+    if (i == g_given_count) g_given_count++;
+    g_given[i].hwnd = hwnd;
+    wcsncpy(g_given[i].name, name ? name : L"", 39);
+    return 0;
+}
+
+/* The look a window was given last, NULL: none */
+static const char *given_look(HWND hwnd) {
+    static char name[40];
+    for (int i = 0; i < g_given_count; i++) {
+        if (g_given[i].hwnd != hwnd) continue;
+        WideCharToMultiByte(CP_UTF8, 0, g_given[i].name, -1, name, sizeof(name), NULL, NULL);
+        return name;
+    }
+    return NULL;
+}
+
+static HWND list_of(NSView *combo) {
+    COMBOBOXINFO info = { .cbSize = sizeof(info) };
+    return GetComboBoxInfo(native_of(combo), &info) ? info.hwndList : NULL;
+}
+
+typedef struct {
+    double light; /* the part of the pixels which are light */
+    uint64_t hash;
+} Look;
+
+static Look look_of(NSView *view) {
+    HWND hwnd = native_of(view);
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    int width = r.right - r.left, height = r.bottom - r.top, light = 0;
+    int closed = (int)(view.frame.size.height * view.window.backingScaleFactor) + 8;
+    if ([view isKindOfClass:[NSTabView class]] == NO && height > closed) height = closed; /* (not the list of a combo box) */
+    Look look = { 0, 1469598103934665603ull };
+    HDC dc = GetWindowDC(hwnd);
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            COLORREF c = GetPixel(dc, x, y);
+            light += (GetRValue(c) * 3 + GetGValue(c) * 6 + GetBValue(c)) / 10 > 160;
+            look.hash = (look.hash ^ c) * 1099511628211ull;
+        }
+    }
+    ReleaseDC(hwnd, dc);
+    look.light = (double)light / (width * height);
+    return look;
+}
+
+@interface CRDarkScene : NSObject {
+@public
+    NSWindow *window;
+    NSButton *push, *check, *radio;
+    NSPopUpButton *popup;
+    NSComboBox *combo;
+    NSSlider *slider;
+    NSProgressIndicator *progress;
+    NSTabView *tabs;
+    NSTextField *field;
+    int actions;
+}
+@end
+
+@implementation CRDarkScene
+
+- (void)act:(id)sender {
+    (void)sender;
+    actions++;
+}
+
+- (void)place:(NSView *)view y:(int)y width:(int)width height:(int)height {
+    view.frame = NSMakeRect(20, y, width, height);
+    [window.contentView addSubview:view];
+}
+
+- (instancetype)init {
+    self = [super init];
+    window = new_window(330, 330);
+    push = [NSButton buttonWithTitle:@"Apply" target:self action:@selector(act:)];
+    [self place:push y:290 width:90 height:24];
+    check = [NSButton checkboxWithTitle:@"Repeat the whole list" target:self action:@selector(act:)];
+    [self place:check y:265 width:200 height:20];
+    radio = [NSButton radioButtonWithTitle:@"In this order" target:self action:@selector(act:)];
+    [self place:radio y:240 width:200 height:20];
+    popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [popup addItemsWithTitles:@[ @"First & last", @"Second" ]];
+    [self place:popup y:210 width:160 height:24];
+    combo = [[NSComboBox alloc] initWithFrame:NSZeroRect];
+    [combo addItemsWithObjectValues:@[ @"44100", @"48000" ]];
+    combo.stringValue = @"44100";
+    [self place:combo y:180 width:160 height:24];
+    slider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    slider.minValue = 0;
+    slider.maxValue = 100;
+    slider.doubleValue = 40;
+    [self place:slider y:150 width:160 height:20];
+    progress = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    progress.indeterminate = NO;
+    progress.doubleValue = 30;
+    [self place:progress y:125 width:160 height:20];
+    field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    field.stringValue = @"Text";
+    [self place:field y:90 width:160 height:24];
+    tabs = [[NSTabView alloc] initWithFrame:NSZeroRect];
+    for (NSString *label in @[ @"Sound", @"Network" ]) {
+        NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:label];
+        item.label = label;
+        [tabs addTabViewItem:item];
+    }
+    [self place:tabs y:5 width:280 height:80];
+    return self;
+}
+
+- (NSArray<NSView *> *)controls {
+    return @[ push, check, radio, popup, combo, slider, progress, field, tabs ];
+}
+
+- (void)picture:(NSString *)name {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (folder) write_picture(window, [NSString stringWithFormat:@"%s/%@.png", folder, name].UTF8String);
+}
+
+@end
+
+static void check_controls(void) {
+    CRDarkScene *scene = [[CRDarkScene alloc] init];
+    [scene->window orderFront:nil];
+    _CRPlatformPumpMainLoop(200);
+    [scene picture:@"controls-light"];
+    NSArray<NSView *> *controls = [scene controls];
+    uint64_t before[16];
+    for (NSUInteger i = 0; i < controls.count; i++) before[i] = look_of(controls[i]).hash;
+    ASSERT_EQ(g_given_count, 0); /* (the light look is the system's) */
+
+    user_chooses(scene->window, YES);
+    _CRPlatformPumpMainLoop(200);
+    [scene picture:@"controls-dark"];
+    int wrong = 0;
+    for (NSView *view in controls) {
+        double light = look_of(view).light;
+        /* the texts and marks are light, and nothing else; but these have to be there */
+        BOOL text = view == scene->push || view == scene->check || view == scene->radio || view == scene->popup;
+        if (light < 0.25 && (!text || light > 0.005)) continue;
+        fprintf(stderr, "  %s: %.3f of it is light\n", NSStringFromClass([view class]).UTF8String, light);
+        wrong++;
+    }
+    ASSERT_EQ(wrong, 0);
+    ASSERT_STR_EQ(given_look(list_of(scene->popup)), "DarkMode_Explorer");
+    ASSERT_STR_EQ(given_look(list_of(scene->combo)), "DarkMode_Explorer");
+
+    user_chooses(scene->window, NO);
+    _CRPlatformPumpMainLoop(200);
+    [scene picture:@"controls-light-again"];
+    for (NSUInteger i = 0; i < controls.count; i++) {
+        if (look_of(controls[i]).hash == before[i]) continue;
+        fprintf(stderr, "  %s is not as it was\n", NSStringFromClass([controls[i] class]).UTF8String);
+        wrong++;
+    }
+    ASSERT_EQ(wrong, 0);
+    ASSERT_STR_EQ(given_look(list_of(scene->popup)), "");
+    [scene->window orderOut:nil];
+}
+
+static void test_native_controls_follow_the_setting(void) {
+    ASSERT_TRUE(begin_settings(NO));
+    long (*system)(HWND, const WCHAR *) = _cr_win32_set_window_theme;
+    _cr_win32_set_window_theme = record_theme;
+    g_given_count = 0;
+    check_controls();
+    _cr_win32_set_window_theme = system;
+    end_settings();
+}
+
+/* A click works as in the light theme, and shows */
+static void check_clicks(void) {
+    CRDarkScene *scene = [[CRDarkScene alloc] init];
+    [scene->window orderFront:nil];
+    _CRPlatformPumpMainLoop(200);
+    HWND box = native_of(scene->check);
+    uint64_t off = look_of(scene->check).hash;
+    for (int i = 0; i < 2; i++) {
+        PostMessageW(box, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 8));
+        PostMessageW(box, WM_LBUTTONUP, 0, MAKELPARAM(5, 8));
+        _CRPlatformPumpMainLoop(100);
+        ASSERT_EQ(scene->check.state, i ? NSControlStateValueOff : NSControlStateValueOn);
+        ASSERT_EQ(scene->actions, i + 1);
+        SetFocus(NULL);
+        PostMessageW(box, WM_MOUSELEAVE, 0, 0);
+        _CRPlatformPumpMainLoop(100);
+        ASSERT_TRUE((look_of(scene->check).hash == off) == (i == 1));
+    }
+    uint64_t low = look_of(scene->slider).hash, first = look_of(scene->popup).hash;
+    scene->slider.doubleValue = 90;
+    [scene->popup selectItemAtIndex:1];
+    scene->push.enabled = NO;
+    scene->check.allowsMixedState = YES;
+    scene->check.state = NSControlStateValueMixed;
+    scene->radio.state = NSControlStateValueOn;
+    _CRPlatformPumpMainLoop(100);
+    ASSERT_TRUE(look_of(scene->slider).hash != low);
+    ASSERT_TRUE(look_of(scene->popup).hash != first);
+    [scene picture:@"controls-dark-states"];
+    [scene->window orderOut:nil];
+}
+
+static void test_dark_controls_show_what_happens(void) {
+    ASSERT_TRUE(begin_settings(YES));
+    check_clicks();
+    end_settings();
+}
+
+/* --- A high contrast scheme goes first --- */
+
+static int contrast_is_on(void) {
+    return 1;
+}
+
+static void check_contrast(void) {
+    CRDarkScene *scene = [[CRDarkScene alloc] init];
+    [scene->window orderFront:nil];
+    _CRPlatformPumpMainLoop(100);
+    ASSERT_TRUE(_crb_theme()->dark); /* (the colours of the scheme are) */
+    ASSERT_TRUE(!_cr_win32_dark_controls());
+    ASSERT_EQ(g_given_count, 0);
+    for (NSView *view in [scene controls]) ASSERT_TRUE(!((_CRWin32Control *)_cr_win32_view([view _peer]))->dark);
+    [scene->window orderOut:nil];
+}
+
+static void test_high_contrast_keeps_the_controls_of_the_system(void) {
+    ASSERT_TRUE(begin_settings(YES));
+    int (*system)(void) = _cr_system_high_contrast;
+    long (*themes)(HWND, const WCHAR *) = _cr_win32_set_window_theme;
+    int index = COLOR_BTNFACE;
+    COLORREF face = GetSysColor(index), black = 0;
+    _cr_win32_set_window_theme = record_theme;
+    _cr_system_high_contrast = contrast_is_on;
+    SetSysColors(1, &index, &black);
+    _CRWin32ThemeChanged();
+    g_given_count = 0; /* (windows of the tests before get the usual look back) */
+    check_contrast();
+    SetSysColors(1, &index, &face);
+    _cr_system_high_contrast = system;
+    _cr_win32_set_window_theme = themes;
+    end_settings();
+}
+
+/* --- Text views --- */
+
+static COLORREF colour_at(HWND edit, LONG at) {
+    CHARRANGE range = { at, at + 1 };
+    CHARFORMATW format = { .cbSize = sizeof(format) };
+    SendMessageW(edit, EM_EXSETSEL, 0, (LPARAM)&range);
+    SendMessageW(edit, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&format);
+    return format.crTextColor;
+}
+
+static void check_text_view(void) {
+    NSWindow *window = new_window(300, 100);
+    NSScrollView *scroll = [NSTextView scrollableTextView];
+    scroll.frame = NSMakeRect(0, 0, 300, 100);
+    NSTextView *text = scroll.documentView;
+    text.textColor = NSColor.textColor;
+    text.backgroundColor = NSColor.textBackgroundColor;
+    [window.contentView addSubview:scroll];
+    [window orderFront:nil];
+    text.string = @"abcd";
+    NSDictionary *red = @{ NSForegroundColorAttributeName : [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1] };
+    NSDictionary *usual = @{ NSForegroundColorAttributeName : NSColor.controlTextColor };
+    [text.textStorage appendAttributedString:[[NSAttributedString alloc] initWithString:@"efgh" attributes:red]];
+    [text.textStorage appendAttributedString:[[NSAttributedString alloc] initWithString:@"ijkl" attributes:usual]];
+    _CRPlatformPumpMainLoop(100);
+    HWND edit = native_of(text);
+    ASSERT_TRUE(near_colour(colour_at(edit, 1), _crb_theme()->viewForeground));
+    user_chooses(window, YES);
+    ASSERT_TRUE(_crb_theme()->dark);
+    ASSERT_TRUE(near_colour(colour_at(edit, 1), _crb_theme()->viewForeground));
+    ASSERT_EQ(colour_at(edit, 5), RGB(255, 0, 0));
+    ASSERT_TRUE(GetRValue(colour_at(edit, 9)) > 200);
+    ASSERT_STR_EQ(text.string.UTF8String, "abcdefghijkl");
+    [window orderOut:nil];
+}
+
+static void test_text_views_follow_the_setting(void) {
+    ASSERT_TRUE(begin_settings(NO));
+    check_text_view();
+    end_settings();
+}
+
 void run_win32_dark_tests(void) {
     printf("Win32 dark mode tests\n");
     RUN_TEST(test_title_bar_follows_the_setting_at_once);
     RUN_TEST(test_corners_of_a_search_field_follow_the_setting);
+    RUN_TEST(test_native_controls_follow_the_setting);
+    RUN_TEST(test_dark_controls_show_what_happens);
+    RUN_TEST(test_high_contrast_keeps_the_controls_of_the_system);
+    RUN_TEST(test_text_views_follow_the_setting);
 }
 
 #endif /* _WIN32 */

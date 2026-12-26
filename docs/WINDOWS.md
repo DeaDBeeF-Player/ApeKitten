@@ -194,8 +194,14 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - Behind a native control its parent's back buffer is used as the background brush; the control is repainted when
   what is behind it changes. What a view paints over a native control is hidden by the control.
 - Native controls draw their own text (with GDI). A check box title which does not fit breaks into lines
-  (`BS_MULTILINE`) where the frame holds them, else it ends with an ellipsis. They do not follow the dark appearance
-  fully. A label's text is GDI+, as all other drawn text.
+  (`BS_MULTILINE`) where the frame holds them, else it ends with an ellipsis. A label's text is GDI+, as all other
+  drawn text.
+- The system's controls have no documented dark look. In the dark theme push buttons, check boxes, radio buttons, combo
+  boxes, tabs, trackbars and progress bars are painted here from the state they tell (`CRDarkControls.m`); their
+  behaviour stays the control's own. Lists of combo boxes and tool tips get the look `DarkMode_Explorer` from
+  `SetWindowTheme` (a documented function, but a name which Microsoft does not document; without it they stay light).
+  In the light theme nothing of this is done, and none with a high contrast scheme, whose colours the controls know
+  (`_cr_win32_dark_controls`). Menus, alerts, and the color, file and find dialogs stay light.
 - The color well opens the system's color dialog, without alpha. An entry's undo and redo are those of every backend
   (the window's undo manager, `NSTextField.m`); the `EDIT`'s own undo is not used. Owner drawn buttons with a frame,
   segments and the color well are lit under the pointer, as the system's buttons are.
@@ -270,7 +276,7 @@ Classes of GDI+ and the COM file dialog are used from C++ files which offer a C 
 without exceptions, RTTI and thread safe statics; no C++ library is linked. A build which collects `*.{c,m}` has to add
 these `*.cpp` files (`CRGraphics`, `CRTextGDIPlus`, `CRThemeSystem`, `CRShellDialogs`, `CRShellTrash`,
 `CRShellTrashSystem`, `CRDragOLE`) and link `gdiplus`, `gdi32`,
-`dwmapi`, `advapi32`, `ole32`, `uuid`, `user32`, `comctl32`, `comdlg32` and `shcore`. The one function of a C++
+`dwmapi`, `advapi32`, `ole32`, `uuid`, `user32`, `comctl32`, `uxtheme`, `comdlg32` and `shcore`. The one function of a C++
 runtime which these files can need is `__cxa_pure_virtual` (the vtable of an abstract COM interface refers to it when
 its constructor is not inlined, as at `-O0`): `CRCxxRuntime.c` has it, so any optimization level links.
 

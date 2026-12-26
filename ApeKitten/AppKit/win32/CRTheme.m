@@ -15,6 +15,7 @@
 static pthread_mutex_t g_themeLock = PTHREAD_MUTEX_INITIALIZER;
 static BOOL g_themeLoaded = NO;
 static CRTheme g_theme;
+static BOOL g_darkControls = NO;
 static NSString *g_themeFontFamily = nil;
 static int g_appearanceOverride = -1; /* NSApp.appearance: -1 the system's, 0 light, 1 dark */
 
@@ -34,6 +35,7 @@ static void _cr_load_theme_locked(void) {
     g_theme.accentBackground = _cr_rgb(t.accent_bg);
     g_theme.accentForeground = _cr_rgb(t.accent_fg);
     g_theme.dark = t.dark != 0;
+    g_darkControls = t.dark && !t.contrast;
     g_themeFontFamily = [NSString stringWithUTF8String:t.font_family];
     g_themeLoaded = YES;
 }
@@ -43,6 +45,11 @@ const CRTheme *_crb_theme(void) {
     _cr_load_theme_locked();
     pthread_mutex_unlock(&g_themeLock);
     return &g_theme;
+}
+
+int _cr_win32_dark_controls(void) {
+    (void)_crb_theme(); /* (loads it) */
+    return g_darkControls;
 }
 
 NSString *_crb_system_font_family(void) {

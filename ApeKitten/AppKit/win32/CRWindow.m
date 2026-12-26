@@ -352,8 +352,11 @@ void _cr_win32_windows_theme_changed(void) {
         BOOL was = w->titleDark;
         _cr_window_dark_title(w);
         if (w->titleDark != was) _cr_window_redraw_title(w);
+        _cr_win32_give_dark_look(w->tipControl, &w->tipDark);
+        if (w->root) _cr_win32_native_theme_changed(w->root);
         InvalidateRect(w->hwnd, NULL, FALSE);
     }
+    _cr_win32_about_theme_changed();
 }
 
 /* The user drags an edge or a corner: the delegate may choose another size, which the window grows or shrinks to at the

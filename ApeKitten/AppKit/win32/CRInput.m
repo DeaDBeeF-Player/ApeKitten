@@ -197,6 +197,8 @@ void _cr_win32_native_tip_changed(_CRWin32View *v) {
     if (!v->hwnd || !v->toolTip.length) return;
     v->tipControl = _cr_tip_control_new(NULL); /* (the control moves between windows) */
     if (!v->tipControl) return;
+    v->tipDark = NO;
+    _cr_win32_give_dark_look(v->tipControl, &v->tipDark);
     WCHAR *text = _cr_win32_wstring(v->toolTip);
     TTTOOLINFOW tool = { 0 };
     tool.cbSize = TTTOOLINFOW_V2_SIZE;
@@ -231,6 +233,8 @@ static void _cr_update_tip(_CRWin32Window *w, _CRWin32View *peer) {
         if (!text || !w->hwnd) return;
         w->tipControl = _cr_tip_control_new(w->hwnd); /* (destroyed with the window) */
         if (!w->tipControl) return;
+        w->tipDark = NO;
+        _cr_win32_give_dark_look(w->tipControl, &w->tipDark);
         TTTOOLINFOW tool = { 0 };
         tool.cbSize = TTTOOLINFOW_V2_SIZE;
         tool.uFlags = TTF_SUBCLASS;

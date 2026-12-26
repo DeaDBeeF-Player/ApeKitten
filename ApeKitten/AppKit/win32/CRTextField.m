@@ -443,8 +443,9 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     return p.x - outer.left >= (outer.right - outer.left) - (int)(CR_SEARCH_RIGHT * [self searchScale]);
 }
 
+/* (the frame of the system does not show the focus, those which are painted here do) */
 - (void)redrawFrame {
-    if (search && !plain) RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE);
+    if ((search || dark) && !plain) RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE);
 }
 
 - (BOOL)nativeKey:(WPARAM)key {
@@ -558,6 +559,10 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
             r->top += slack / 2;
             r->bottom = r->top + line;
         }
+        return YES;
+    }
+    if (message == WM_NCPAINT && dark) {
+        _cr_win32_dark_field_frame(self, GetFocus() == hwnd);
         return YES;
     }
     if (message == WM_NCPAINT) {

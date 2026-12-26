@@ -73,6 +73,7 @@ typedef struct {
     NSString *toolTip;    /* _crb_view_set_tooltip, nil: none */
     HWND hwnd;            /* the native control, NULL for a view without a window */
     HWND tipControl;      /* the tool tip of the native control, NULL: none (a view without a window has the window's) */
+    BOOL tipDark;         /* it has the dark look */
 }
 /* --- Hooks for peers of controls --- */
 
@@ -153,6 +154,7 @@ typedef struct {
     /* the tool tip of the views without a window of their own: one tool whose rectangle is that of the peer under the
        pointer which has a tool tip (or one around it), with its text */
     HWND tipControl;  /* NULL: not made yet */
+    BOOL tipDark;     /* it has the dark look */
     NSString *tipText; /* nil: none shows */
     RECT tipRect;      /* in pixels of the client area */
     /* full screen */
@@ -212,6 +214,16 @@ void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v);
 /* Paints the native controls of the peer and of what is in it into the context, whose origin is at the top left of the
    peer, y pointing down, without what is behind them */
 void _cr_win32_native_paint_picture(_CRWin32View *v, CGContextRef context);
+/* The theme changed: the native controls of the peer and of what is in it get its look */
+void _cr_win32_native_theme_changed(_CRWin32View *v);
+
+/* --- CRDarkControls.m --- */
+
+/* SetWindowTheme with the name of a look, NULL for the usual one; the tests put their own in its place */
+extern long (*_cr_win32_set_window_theme)(HWND hwnd, const WCHAR *name);
+/* Gives a window which the system paints (a tool tip) the dark look or takes it back, as the theme is now; `given` is
+   whether it has it */
+void _cr_win32_give_dark_look(HWND hwnd, BOOL *given);
 
 /* The program (or Tab) gave the peer the focus: a text field selects its text then */
 void _cr_win32_focused_by_program(_CRWin32View *v);
@@ -343,6 +355,8 @@ void _cr_win32_theme_changed_soon(void);
 /* The window class of the About panel and the identifiers of its controls, by which the tests find them */
 #define CR_ABOUT_WINDOW_CLASS L"ApeKittenAbout"
 enum { CRAboutIconID = 1, CRAboutNameID, CRAboutVersionID, CRAboutCreditsID, CRAboutCopyrightID };
+/* The panel, if it is open, takes the colours of the theme there is now */
+void _cr_win32_about_theme_changed(void);
 
 /* --- CRAlert.m --- */
 
