@@ -250,13 +250,18 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     [menu itemWithTitle:@"Disabled submenu"].enabled = NO;
     [menu addItem:[NSMenuItem separatorItem]];
 
+    /* (menus of their own: the long title makes its menu as wide as the screen) */
+    NSMenu *titles = [self addSubmenu:@"Titles" to:menu];
+    [self add:@"Příliš žluťoučký kůň, Ærøskøbing, señor, Straße" to:titles path:@"Rows > Titles"];
+    [self add:@"Українська, Ελληνικά, Հայերեն" to:titles path:@"Rows > Titles"];
+    [self add:@"日本語, 简体中文, 한국어" to:titles path:@"Rows > Titles"];
+    [self add:@"עברית, العربية" to:titles path:@"Rows > Titles"];
+    [self add:@"Cut & paste, snake_case, <b>not bold</b>" to:titles path:@"Rows > Titles"];
+    NSMenu *longTitle = [self addSubmenu:@"Long title" to:menu];
     [self add:@"A very long title, which goes on and on, so that it shows how wide a menu may become and what happens to "
-              @"a text which does not fit on the screen, whatever its size is, in one line" to:menu path:path];
-    [self add:@"Příliš žluťoučký kůň, Ærøskøbing, señor, Straße" to:menu path:path];
-    [self add:@"Українська, Ελληνικά, Հայերեն" to:menu path:path];
-    [self add:@"日本語, 简体中文, 한국어" to:menu path:path];
-    [self add:@"עברית, العربية" to:menu path:path];
-    [self add:@"Cut & paste, snake_case, <b>not bold</b>" to:menu path:path];
+              @"a text which does not fit on the screen, whatever its size is, in one line" to:longTitle
+         path:@"Rows > Long title"];
+    [self add:@"Short title" to:longTitle path:@"Rows > Long title"];
     [menu addItem:[NSMenuItem separatorItem]];
 
     self.hiddenItem = [self add:@"Hidden row" to:menu path:path];
