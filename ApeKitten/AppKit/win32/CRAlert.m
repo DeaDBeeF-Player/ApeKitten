@@ -97,7 +97,8 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
     config.pszVerificationText = suppression;
     config.cButtons = (UINT)count;
     config.pButtons = buttons;
-    config.nDefaultButton = CR_FIRST_BUTTON_ID;
+    /* (a task dialog always has a default button) */
+    config.nDefaultButton = CR_FIRST_BUTTON_ID + (spec.defaultButton == NSNotFound ? 0 : (int)spec.defaultButton);
     config.pfCallback = _cr_alert_callback;
 
     ReleaseCapture(); /* an alert shown from a mouseDown: */

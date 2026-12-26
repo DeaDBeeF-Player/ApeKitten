@@ -77,6 +77,26 @@
     return _buttons.count > 1 ? NSModalResponseAbort : NSAlertFirstButtonReturn;
 }
 
+/* As measured on macOS: the button with Return is the default one and comes first, the one with Escape last, the others
+   between them in the order they were added. Without a button with Return there is no default one. */
+- (void)_placeButtonsOfSpec:(_CRAlertSpec *)spec {
+    NSUInteger defaultButton = _buttons.count ? NSNotFound : 0;
+    NSUInteger escape = NSNotFound;
+    for (NSUInteger i = 0; i < _buttons.count; i++) {
+        NSString *key = _buttons[i].keyEquivalent;
+        if (defaultButton == NSNotFound && [key isEqualToString:@"\r"]) defaultButton = i;
+        if (escape == NSNotFound && [key isEqualToString:@"\033"]) escape = i;
+    }
+    NSMutableArray<NSNumber *> *places = [NSMutableArray array];
+    if (defaultButton != NSNotFound) [places addObject:@(defaultButton)];
+    for (NSUInteger i = 0; i < spec.buttons.count; i++) {
+        if (i != defaultButton && i != escape) [places addObject:@(i)];
+    }
+    if (escape != NSNotFound) [places addObject:@(escape)];
+    spec.defaultButton = defaultButton;
+    spec.places = places;
+}
+
 - (_CRAlertSpec *)_spec {
     _CRAlertSpec *spec = [[_CRAlertSpec alloc] init];
     spec.message = self.messageText ?: @"";
@@ -85,6 +105,7 @@
     NSMutableArray<NSString *> *titles = [NSMutableArray array];
     for (NSButton *button in _buttons) [titles addObject:button.title];
     spec.buttons = titles.count ? titles : @[ _CRLocalized(@"OK") ];
+    [self _placeButtonsOfSpec:spec];
     spec.suppressionButton = self.showsSuppressionButton ? self.suppressionButton : nil;
     spec.escapeResponse = [self _escapeResponse];
     spec.notShownResponse = [self _notShownResponse];

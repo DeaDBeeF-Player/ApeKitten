@@ -125,13 +125,14 @@ static void _cr_alert_build_content(_CRAlertSpec *spec, GtkWidget *dialog, GCall
         }
     }
 
-    /* One button fills the width. Two share it, with the first (default) one at the right. More are stacked. */
+    /* One button fills the width. Two share it, the first of the places is at the right. More are stacked. */
     NSUInteger count = spec.buttons.count;
     GtkWidget *btnBox = gtk_box_new(count > 2 ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_set_homogeneous(GTK_BOX(btnBox), TRUE);
 
-    GtkWidget *defaultBtn = NULL;
-    for (NSUInteger i = 0; i < count; i++) {
+    GtkWidget *defaultBtn = NULL, *firstBtn = NULL;
+    for (NSNumber *place in spec.places) {
+        NSUInteger i = place.unsignedIntegerValue;
         GtkWidget *btn = gtk_button_new_with_label([spec.buttons[i] UTF8String]);
         _cr_gtk_add_class(btn, "cr-alert-button");
         gtk_widget_set_hexpand(btn, TRUE);
@@ -140,21 +141,24 @@ static void _cr_alert_build_content(_CRAlertSpec *spec, GtkWidget *dialog, GCall
         g_signal_connect(btn, "clicked", clicked, data);
         if (count == 2) _cr_gtk_box_prepend(btnBox, btn);
         else _cr_gtk_box_append(btnBox, btn);
-        if (i == 0) defaultBtn = btn;
+        if (i == spec.defaultButton) defaultBtn = btn;
+        if (i == 0) firstBtn = btn;
     }
-    _cr_gtk_add_class(defaultBtn, "suggested-action");
+    if (defaultBtn) _cr_gtk_add_class(defaultBtn, "suggested-action");
 
     _cr_gtk_box_append(vbox, btnBox);
     if (box) _cr_gtk_box_append(box, vbox);
     else _cr_gtk_set_child(dialog, vbox);
 
-    /* Return presses the default button, so it has the focus, not the checkbox or another button */
-    _cr_gtk_window_set_default(dialog, defaultBtn);
+    /* Return presses the default button, so it has the focus, not the checkbox or another button. Without a default
+       button the first one has it. */
+    if (defaultBtn) _cr_gtk_window_set_default(dialog, defaultBtn);
+    GtkWidget *focus = defaultBtn ? defaultBtn : firstBtn;
 #if CR_GTK == 3
     /* GTK 3 builds the chain of focus children (where Tab goes on from) only with gtk_widget_grab_focus */
-    gtk_widget_grab_focus(defaultBtn);
+    gtk_widget_grab_focus(focus);
 #else
-    gtk_window_set_focus(GTK_WINDOW(dialog), defaultBtn);
+    gtk_window_set_focus(GTK_WINDOW(dialog), focus);
 #endif
 }
 

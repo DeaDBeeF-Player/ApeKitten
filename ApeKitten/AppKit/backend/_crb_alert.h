@@ -16,12 +16,16 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/* What an alert shows. Button i answers NSAlertFirstButtonReturn + i, the first one is the default. */
+/* What an alert shows. Button i answers NSAlertFirstButtonReturn + i. */
 @interface _CRAlertSpec : NSObject
 @property (nonatomic, copy) NSString *message;
 @property (nonatomic, copy, nullable) NSString *informative;
 @property (nonatomic, assign) BOOL critical; /* only a critical alert has a warning icon */
 @property (nonatomic, copy) NSArray<NSString *> *buttons; /* at least one */
+/* The button which is highlighted and which Return presses; NSNotFound: none, Return is for the one with the focus */
+@property (nonatomic, assign) NSUInteger defaultButton;
+/* The indexes of the buttons from the right to the left, or from the top down when they are stacked */
+@property (nonatomic, copy) NSArray<NSNumber *> *places;
 @property (nonatomic, strong, nullable) NSButton *suppressionButton; /* a checkbox to show, keeps its state */
 /* 0: Escape does nothing. The dialog has no close button; a close which comes all the same (the window manager, Alt+F4)
    is the same as Escape. */

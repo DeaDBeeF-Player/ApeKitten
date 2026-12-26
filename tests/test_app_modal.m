@@ -504,6 +504,89 @@ static void test_alert_buttons_and_their_escape(void) {
     pump();
 }
 
+#ifndef _WIN32
+/* The buttons of an alert, from the right to the left, or from the top down when they are stacked */
+static void collect_alert_buttons(GtkWidget *w, GtkWidget *dialog, NSMutableArray<NSArray<NSNumber *> *> *found) {
+    if (g_object_get_data(G_OBJECT(w), "apekitten-response-id")) {
+        double x = 0, y = 0;
+#if CR_GTK == 4
+        graphene_rect_t bounds;
+        if (gtk_widget_compute_bounds(w, dialog, &bounds)) {
+            x = bounds.origin.x;
+            y = bounds.origin.y;
+        }
+#else
+        int wx = 0, wy = 0;
+        gtk_widget_translate_coordinates(w, dialog, 0, 0, &wx, &wy);
+        x = wx;
+        y = wy;
+#endif
+        NSInteger index = (NSInteger)(intptr_t)g_object_get_data(G_OBJECT(w), "apekitten-response-id") - NSAlertFirstButtonReturn;
+        [found addObject:@[ @(y), @(-x), @(index) ]];
+        return;
+    }
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) collect_alert_buttons(c, dialog, found);
+}
+
+/* As measured on macOS: the button with Return is at the right (at the top when there are more than two) and is the
+   highlighted one, the button with Escape is at the left (at the bottom), whatever the order they were added in. An alert
+   whose first button has Escape highlights none, so that nobody takes "Cancel" for the answer which goes on. */
+static void test_places_of_the_buttons_of_an_alert(void) {
+    [NSApplication sharedApplication];
+    NSString *enter = @"\r", *escape = @"\033", *none = @"";
+    const struct { __unsafe_unretained NSArray<NSString *> *keys; const char *places; int highlighted; } cases[] = {
+        { @[ enter ], "0", 0 },
+        { @[ escape ], "0", -1 },
+        { @[ enter, none ], "01", 0 },
+        { @[ enter, escape ], "01", 0 },
+        { @[ escape, none ], "10", -1 },
+        { @[ escape, enter ], "10", 1 },
+        { @[ none, none ], "01", -1 },
+        { @[ none, enter ], "10", 1 },
+        { @[ enter, none, none ], "012", 0 },
+        { @[ enter, escape, none ], "021", 0 },
+        { @[ escape, none, none ], "120", -1 },
+        { @[ escape, enter, none ], "120", 1 },
+        { @[ none, enter, none ], "102", 1 },
+        { @[ enter, escape, none, none ], "0231", 0 },
+    };
+    NSWindow *parent = show_window(300, 220);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        for (int sheet = 0; sheet < 2; sheet++) {
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.messageText = @"Places";
+            for (NSString *key in cases[i].keys) [alert addButtonWithTitle:@"A button"].keyEquivalent = key;
+            NSMutableString *places = [NSMutableString string];
+            __block int highlighted = -1;
+            BOOL stayed = NO;
+            NSModalResponse code = answer_of_alert(alert, sheet ? parent : nil, YES, &stayed, ^{
+                GtkWidget *dialog = open_alert();
+                NSMutableArray<NSArray<NSNumber *> *> *found = [NSMutableArray array];
+                collect_alert_buttons(dialog, dialog, found);
+                [found sortUsingComparator:^NSComparisonResult(NSArray<NSNumber *> *a, NSArray<NSNumber *> *b) {
+                    NSComparisonResult r = [a[0] compare:b[0]];
+                    return r ? r : [a[1] compare:b[1]];
+                }];
+                for (NSArray<NSNumber *> *button in found) [places appendFormat:@"%@", button[2]];
+                GtkWidget *defaultButton = gtk_window_get_default_widget(GTK_WINDOW(dialog));
+                if (defaultButton && _cr_gtk_has_class(defaultButton, "suggested-action")) {
+                    highlighted = (int)((intptr_t)g_object_get_data(G_OBJECT(defaultButton), "apekitten-response-id") -
+                                        NSAlertFirstButtonReturn);
+                }
+                /* the button which has the focus takes Return and Space: the default one, or else the first */
+                gtk_widget_activate(gtk_window_get_focus(GTK_WINDOW(dialog)));
+            });
+            ASSERT_STR_EQ(places.UTF8String, cases[i].places);
+            ASSERT_EQ(highlighted, cases[i].highlighted);
+            ASSERT_TRUE(!stayed);
+            ASSERT_EQ(code, NSAlertFirstButtonReturn + MAX(cases[i].highlighted, 0));
+        }
+    }
+    [parent close];
+    pump();
+}
+#endif
+
 /* --- The window list --- */
 
 static BOOL listed(NSWindow *window) {
@@ -3145,4 +3228,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_window_which_is_not_closable);
     RUN_TEST(test_closing_an_alert_is_escape);
     RUN_TEST(test_alert_buttons_and_their_escape);
+#ifndef _WIN32
+    RUN_TEST(test_places_of_the_buttons_of_an_alert);
+#endif
 }
