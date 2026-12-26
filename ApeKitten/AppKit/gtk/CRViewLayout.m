@@ -158,8 +158,12 @@ void _cr_al_measure_impl(GtkWidget *widget, GtkOrientation orientation, int for_
     if (!self->objc_container) return;
     NSView *view = (__bridge NSView *)self->objc_container;
     /* GTK's notebook has room for the largest of its pages; in AppKit only the page which is shown counts, the others
-       are in no view */
-    if (!view.superview && gtk_widget_get_ancestor(widget, GTK_TYPE_NOTEBOOK)) return;
+       are in no view. (Only a page: a view inside of one may have no superview either, like the holder of a table with a
+       header, NSScrollView.m, which would get no more than what shows of it, and could not scroll.) */
+    if (!view.superview) {
+        GtkWidget *notebook = gtk_widget_get_ancestor(widget, GTK_TYPE_NOTEBOOK);
+        if (notebook && gtk_notebook_page_num(GTK_NOTEBOOK(notebook), widget) >= 0) return;
+    }
     _CRViewLayoutMeasure(view, widget, orientation == GTK_ORIENTATION_VERTICAL, for_size, minimum, natural);
 }
 

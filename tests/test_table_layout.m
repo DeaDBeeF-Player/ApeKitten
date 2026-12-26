@@ -1343,7 +1343,103 @@ static void test_a_table_hears_of_its_frame(void) {
     }
 }
 
+/* A table is as tall as its rows, and at least as what shows below its header, wherever its scroll view is; its
+   autoresizing mask changes nothing in that */
+static void check_table_scrolls(NSTableView *table, LayoutOwner *owner) {
+    NSScrollView *scroll = table.enclosingScrollView;
+    CGFloat header = table.headerView ? table.headerView.frame.size.height : 0;
+    NSInteger last = owner->rows - 1;
+    CGFloat rowsEnd = NSMaxY([table rectOfRow:last]), room = scroll.contentSize.height - header;
+    ASSERT_TRUE(room > 20);
+    ASSERT_DOUBLE_EQ(table.frame.size.height, rowsEnd > room ? rowsEnd : room, 1.1);
+    [table scrollRowToVisible:last];
+    pump();
+    ASSERT_TRUE(NSMaxY(scroll.contentView.documentVisibleRect) >= rowsEnd - 1.1);
+    ASSERT_TRUE(NSMinY(scroll.contentView.documentVisibleRect) <= NSMinY([table rectOfRow:last]));
+    [table scrollRowToVisible:0];
+    pump();
+    ASSERT_TRUE(NSMinY(scroll.contentView.documentVisibleRect) <= 0);
+}
+
+static void check_table_scrolls_in_a_page(BOOL tabs, BOOL header, NSUInteger mask, BOOL views) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 17;
+    if (views) {
+        owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+            return [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+        };
+    }
+    NSTableView *table = table_of(owner, @[ @100, @120 ]);
+    table.style = NSTableViewStyleFullWidth;
+    table.autoresizingMask = mask;
+    if (!header) table.headerView = nil;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.hasVerticalScroller = YES;
+    scroll.documentView = table;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 380, 180)];
+    [page addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:page.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
+    ]];
+    NSWindow *window = new_window(400, 240);
+    NSTabView *tabView = nil;
+    if (tabs) {
+        tabView = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 400, 240)];
+        for (int i = 0; i < 2; i++) {
+            NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:@(i)];
+            item.label = i ? @"Other" : @"Table";
+            item.view = i ? [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 380, 180)] : page;
+            [tabView addTabViewItem:item];
+        }
+    }
+    window.contentView = tabView ?: page;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    check_table_scrolls(table, owner);
+    [window setContentSize:NSMakeSize(400, 700)];
+    pump();
+    check_table_scrolls(table, owner);
+    [window setContentSize:NSMakeSize(400, 200)];
+    pump();
+    check_table_scrolls(table, owner);
+    if (tabView) {
+        /* (rows which come while another page shows) */
+        [tabView selectTabViewItemAtIndex:1];
+        pump();
+        owner->rows = 25;
+        [table reloadData];
+        [tabView selectTabViewItemAtIndex:0];
+        pump();
+        check_table_scrolls(table, owner);
+    }
+    [window close];
+}
+
+static void test_a_table_with_a_header_scrolls_in_a_tab_view(void) {
+    check_table_scrolls_in_a_page(YES, YES, 0, NO);
+    check_table_scrolls_in_a_page(YES, YES, NSViewWidthSizable | NSViewHeightSizable, NO);
+    check_table_scrolls_in_a_page(YES, YES, NSViewWidthSizable | NSViewHeightSizable, YES);
+}
+
+static void test_a_table_without_a_header_scrolls_in_a_tab_view(void) {
+    check_table_scrolls_in_a_page(YES, NO, 0, NO);
+    check_table_scrolls_in_a_page(YES, NO, NSViewWidthSizable | NSViewHeightSizable, YES);
+}
+
+static void test_the_autoresizing_mask_of_a_table_does_not_change_its_height(void) {
+    check_table_scrolls_in_a_page(NO, YES, NSViewWidthSizable | NSViewHeightSizable, NO);
+    check_table_scrolls_in_a_page(NO, NO, NSViewWidthSizable | NSViewHeightSizable, NO);
+    check_table_scrolls_in_a_page(NO, YES, NSViewWidthSizable | NSViewHeightSizable, YES);
+}
+
 void run_table_layout_tests(void) {
+    RUN_TEST(test_a_table_with_a_header_scrolls_in_a_tab_view);
+    RUN_TEST(test_a_table_without_a_header_scrolls_in_a_tab_view);
+    RUN_TEST(test_the_autoresizing_mask_of_a_table_does_not_change_its_height);
     RUN_TEST(test_a_table_hears_of_its_frame);
     RUN_TEST(test_rows_of_a_table_with_a_header);
     RUN_TEST(test_rows_of_a_table_without_a_header);
