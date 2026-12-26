@@ -62,8 +62,11 @@
     NSString *_lastText;    /* the text before the user's latest change (textShouldBeginEditing: may take it back) */
     BOOL _sessionOpen;      /* the field is edited (it got the focus and nothing ended the edit yet) */
     BOOL _endChecked;       /* the delegate agreed to the end of this edit (it is not asked again) */
-    BOOL _valueSent;        /* a cell of a table without views gave its value to the data source in this edit */
-    id _cellObject;        /* the value which a cell with a formatter stands for (-_setCellObjectValue:) */
+    BOOL _valueSent;        /* a cell of a table without views gave what was edited to the table (until the next change) */
+    id _cellObject;        /* the value which a field with a formatter stands for (-_setCellObjectValue:) */
+    BOOL _editsObject;     /* the text is the editing string for _cellObject, or what the user made of it */
+    NSString *_givenText;   /* the text the program set, when the toolkit's control made another one of it... */
+    NSString *_givenShown;  /* ...which is this one: as long as the control has it the text is _givenText */
     NSInteger _pendingMovement; /* what moves the user on when the edit ends (NSTextMovement), 0: nothing in particular */
     /* The user's changes of the text are undone with the undo manager of the field (its window's), as the field
        editor's are in AppKit (NSTextField.m, "Undo") */
@@ -116,8 +119,8 @@
 - (BOOL)_delegateDoesCommand:(SEL)command;
 /* A field editor object holding the text of the field, which the delegate is given with its commands and questions */
 - (NSTextView *)_fieldEditorForDelegate;
-/* The text of a field with a formatter which is a cell: what it shows (the formatter's string for the value) and what
-   it starts an edit with (its editing string) */
+/* The value of a field with a formatter: what it shows (the formatter's string for the value) and what it starts an edit
+   with (its editing string). The value which an edit ends with is made by the formatter from the text. */
 - (void)_setCellObjectValue:(id)value;
 /* The next change of the text is an undo step of its own, not a part of the typing before it */
 - (void)_endTypingStep;

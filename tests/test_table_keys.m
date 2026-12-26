@@ -1390,6 +1390,193 @@ static void test_the_delegate_sets_the_formatter_of_a_cell_before_it_is_shown(vo
     [k.window close];
 }
 
+/* Shows the first line of a value, and no more than 50 characters of it; an edit gets the whole value */
+@interface KeysShortener : KeysFormatter
+@end
+@implementation KeysShortener
+- (NSString *)stringForObjectValue:(id)value {
+    if (![value isKindOfClass:[NSString class]]) return @"";
+    NSUInteger end = MIN([value length], (NSUInteger)50);
+    for (NSUInteger i = 0; i < end; i++) {
+        unichar c = [value characterAtIndex:i];
+        if (c == '\n' || c == '\r') end = i;
+    }
+    return end == [value length] ? value : [[value substringToIndex:end] stringByAppendingString:@" (...)"];
+}
+@end
+
+/* The values which a field shows shortened, or which the text control of a toolkit may change: with line breaks, long ones
+   (the text of a GTK entry has at most 65535 bytes; a Windows edit control under Wine takes minutes for so long a line) */
+static NSString *long_value(NSUInteger length) {
+    NSMutableString *value = [NSMutableString string];
+    while (value.length < length) [value appendString:@"abcdefghi "];
+    return value;
+}
+
+static NSArray<NSString *> *awkward_values(void) {
+    return @[
+        @"one\ntwo", @"\nfirst line empty", @"one\r\ntwo\r\n", @"tab\tand\rreturn", @"  spaces  \n\n", long_value(5500),
+#ifndef _WIN32
+        long_value(70000),
+#endif
+    ];
+}
+
+/* Types at the end of the text, in the toolkit's control */
+static void type_at_the_end(NSTextField *field, const char *text) {
+#ifdef _WIN32
+    HWND edit = GetFocus();
+    LRESULT length = SendMessageW(edit, WM_GETTEXTLENGTH, 0, 0);
+    SendMessageW(edit, EM_SETSEL, (WPARAM)length, (LPARAM)length);
+    for (; *text; text++) SendMessageW(edit, WM_CHAR, (WPARAM)*text, 1);
+#else
+    _cr_gtk_test_type_text([field _gtkWidget], text);
+#endif
+    pump();
+}
+
+static void press_return(NSTextField *field) {
+#ifdef _WIN32
+    if (![field _endEditingByReturn]) return;
+    [field _sendFieldAction];
+    [field _returnPressed];
+#else
+    _cr_gtk_test_activate([field _gtkWidget]);
+#endif
+    pump();
+}
+
+typedef NS_ENUM(int, KeysEnd) { KeysEndReturn, KeysEndTab, KeysEndFocus, KeysEndCount };
+
+static void end_edit(Keys k, NSTextField *field, KeysEnd end) {
+    if (end == KeysEndReturn) press_return(field);
+    else if (end == KeysEndTab) [field _tableCellKey:1];
+    else [k.window makeFirstResponder:k.table];
+    pump();
+}
+
+/* Measured on macOS: the edit starts with the editing string, and what the formatter makes of the text at the end is set
+   only when it is not the value the cell had. An edit without typing never sets one. */
+static void check_unchanged_edits(BOOL formats) {
+    Keys k = keys_fixture(NO, YES);
+    KeysListener *l = listen(k, NO);
+    l.formatter = [KeysShortener new];
+    l.formats = formats;
+    for (NSString *value in awkward_values()) {
+        k.ds.cells[0][1] = value;
+        [k.table reloadData];
+        pump();
+        for (KeysEnd end = 0; end < KeysEndCount; end++) {
+            select_row(k, 0);
+            [k.table editColumn:1 row:0 withEvent:nil select:YES];
+            pump();
+            ASSERT_TRUE(editing(k, 1, 0));
+            ASSERT_TRUE([field_at(k, 1, 0).stringValue isEqualToString:value]);
+            end_edit(k, field_at(k, 1, 0), end);
+            ASSERT_TRUE([k.ds.cells[0][1] isEqualToString:value]);
+            ASSERT_EQ(k.ds.sets, 0);
+            NSString *shown = formats ? [l.formatter stringForObjectValue:value] : value;
+            ASSERT_TRUE([field_at(k, 1, 0).stringValue isEqualToString:shown]);
+        }
+    }
+    k.table.delegate = nil;
+    [k.window close];
+}
+
+static void test_an_edit_without_typing_keeps_a_value_which_is_shown_shortened(void) { check_unchanged_edits(YES); }
+static void test_an_edit_without_typing_keeps_a_value_with_line_breaks(void) { check_unchanged_edits(NO); }
+
+/* What is typed is added to the whole value, once */
+static void test_typing_into_a_value_which_is_shown_shortened_keeps_the_rest(void) {
+    Keys k = keys_fixture(NO, YES);
+    KeysListener *l = listen(k, NO);
+    l.formatter = [KeysShortener new];
+    l.formats = YES;
+    int sets = 0;
+    for (NSString *value in awkward_values()) {
+        if (value.length > 60000) continue; /* (more than a GTK entry can hold) */
+        for (KeysEnd end = 0; end < KeysEndCount; end++) {
+            k.ds.cells[0][1] = value;
+            [k.table reloadData];
+            pump();
+            select_row(k, 0);
+            [k.table editColumn:1 row:0 withEvent:nil select:YES];
+            pump();
+            ASSERT_TRUE(editing(k, 1, 0));
+            type_at_the_end(field_at(k, 1, 0), "x");
+            end_edit(k, field_at(k, 1, 0), end);
+            ASSERT_EQ(k.ds.sets, ++sets);
+            NSString *expected = [value stringByAppendingString:@"x"];
+            ASSERT_TRUE([k.ds.cells[0][1] isEqualToString:expected]);
+            ASSERT_TRUE([field_at(k, 1, 0).stringValue isEqualToString:[l.formatter stringForObjectValue:expected]]);
+        }
+    }
+    k.table.delegate = nil;
+    [k.window close];
+}
+
+/* A field which is not a cell of a table without views: the value goes to its cell (objectValue), the text is the
+   formatter's again when the edit ends, and the action finds both. After Return the edit goes on, with the whole value. */
+static void check_formatted_field(NSWindow *window, NSTextField *field, NSView *other, BOOL cell) {
+    KeysShortener *formatter = [KeysShortener new];
+    field.formatter = formatter;
+    for (NSString *value in awkward_values()) {
+        if (value.length > 60000) continue;
+        for (int typed = 0; typed < 2; typed++) {
+            NSString *expected = typed ? [value stringByAppendingString:@"x"] : value;
+            for (int byReturn = 0; byReturn < 2; byReturn++) {
+                [window makeFirstResponder:other];
+                [field.cell setObjectValue:value];
+                ASSERT_TRUE([field.stringValue isEqualToString:[formatter stringForObjectValue:value]]);
+                [window makeFirstResponder:field];
+                pump();
+                ASSERT_TRUE([field.stringValue isEqualToString:value]);
+                if (typed) type_at_the_end(field, "x");
+                if (byReturn) {
+                    press_return(field);
+                    ASSERT_TRUE([[field.cell objectValue] isEqual:expected]);
+                    if (!cell) {
+                        ASSERT_TRUE(window.firstResponder == field);
+                        ASSERT_TRUE([field.stringValue isEqualToString:expected]);
+                    }
+                }
+                [window makeFirstResponder:other];
+                pump();
+                ASSERT_TRUE([[field.cell objectValue] isEqual:expected]);
+                ASSERT_TRUE([field.stringValue isEqualToString:[formatter stringForObjectValue:expected]]);
+            }
+        }
+    }
+    /* a text which the program sets is the value from then on */
+    field.stringValue = @"plain";
+    ASSERT_STR_EQ([[field.cell objectValue] UTF8String], "plain");
+    [window makeFirstResponder:field];
+    pump();
+    ASSERT_STR_EQ([field.stringValue UTF8String], "plain");
+    [window makeFirstResponder:other];
+    pump();
+    ASSERT_STR_EQ([field.stringValue UTF8String], "plain");
+}
+
+static void test_an_edit_of_a_field_with_a_formatter_keeps_its_value(void) {
+    Keys k = keys_fixture(NO, YES);
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 8, 200, 24)];
+    [k.window.contentView addSubview:field];
+    pump();
+    check_formatted_field(k.window, field, k.table, NO);
+    [k.window close];
+}
+
+static void test_an_edit_of_a_field_in_a_table_with_views_keeps_its_value(void) {
+    Keys k = keys_fixture(NO, YES);
+    KeysListener *l = listen(k, YES);
+    select_row(k, 0);
+    check_formatted_field(k.window, field_at(k, 1, 0), k.table, YES);
+    ASSERT_TRUE([l.log containsObject:@"action b0"]);
+    k.table.delegate = nil;
+    [k.window close];
+}
+
 /* The shortcut of the menu's Select All (Control+A, chosen by the program) selects all rows of the table with the focus;
    while a cell is edited it selects the text of the cell, and the rows stay as they are */
 static void test_select_all_of_the_menu_selects_the_rows_or_the_text_of_the_edited_cell(void) {
@@ -1431,6 +1618,11 @@ void run_table_keys_tests(void) {
     RUN_TEST(test_a_cell_with_views_sends_its_action_when_the_edit_ends_also_if_not_changed);
     RUN_TEST(test_the_delegate_can_keep_an_edit_which_changed_the_text_going);
     RUN_TEST(test_the_delegate_sets_the_formatter_of_a_cell_before_it_is_shown);
+    RUN_TEST(test_an_edit_without_typing_keeps_a_value_which_is_shown_shortened);
+    RUN_TEST(test_an_edit_without_typing_keeps_a_value_with_line_breaks);
+    RUN_TEST(test_typing_into_a_value_which_is_shown_shortened_keeps_the_rest);
+    RUN_TEST(test_an_edit_of_a_field_with_a_formatter_keeps_its_value);
+    RUN_TEST(test_an_edit_of_a_field_in_a_table_with_views_keeps_its_value);
     RUN_TEST(test_option_click_expands_and_collapses_a_whole_subtree);
     RUN_TEST(test_divider_next_to_a_table_can_be_dragged);
     RUN_TEST(test_divider_with_populated_panes_is_grabbed_across_its_whole_margin);

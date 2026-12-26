@@ -231,22 +231,43 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     if (!self.window) [self becomeFirstResponder];
 }
 
-/* An edit starts with the focus. A cell with a formatter starts with the formatter's editing string for its value. */
+/* An edit starts with the focus. A field with a formatter starts with the formatter's editing string for its value. */
 - (void)_beginSession {
     if (_sessionOpen || _isLabel || !_editable) return; /* (a field which cannot be edited has no edit to end) */
     _sessionOpen = YES;
     _endChecked = NO;
     _valueSent = NO;
     _pendingMovement = 0;
+    if (!_textEditingBegun) [self _showEditingString];
+}
+
+- (void)_showEditingString {
     NSFormatter *formatter = self.formatter;
-    if (formatter && !_isLabel && !_textEditingBegun && [self _cellTable] && _cellObject) {
-        NSString *editing = [formatter editingStringForObjectValue:_cellObject];
-        if (editing && ![editing isEqualToString:[self stringValue]]) {
-            [self setStringValue:editing];
-            [self _selectAllIfFocused];
-        }
-        _focusText = [self stringValue];
+    if (!formatter || !_cellObject || _isLabel) return;
+    NSString *editing = [formatter editingStringForObjectValue:_cellObject];
+    if (editing && ![editing isEqualToString:[self stringValue]]) {
+        [self _setText:editing];
+        [self _selectAllIfFocused];
     }
+    _focusText = [self stringValue];
+    _editsObject = YES;
+}
+
+/* The cell of a table without views: the table takes the value from it (-[NSTableView _cellFieldEdited:]) */
+- (BOOL)_givesValueToTable {
+    return sel_isEqual(self.action, @selector(_cellFieldEdited:)) && [self _cellTable] != nil;
+}
+
+/* The end of an edit of any other field with a formatter. Measured on macOS: the value is what the formatter makes of the
+   text, and the text is the formatter's string for the value again before anyone is told of the end. What the formatter
+   refuses is not taken. */
+- (void)_takeEditedObject {
+    NSFormatter *formatter = self.formatter;
+    if (!_editsObject || !_cellObject || !formatter || [self _givesValueToTable]) return;
+    id parsed = nil;
+    NSString *error = nil;
+    BOOL valid = [formatter getObjectValue:&parsed forString:[self stringValue] errorDescription:&error];
+    [self _setCellObjectValue:valid ? parsed : _cellObject];
 }
 
 - (void)_selectAllIfFocused {
@@ -261,10 +282,12 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 
 - (void)_setCellObjectValue:(id)value {
     _cellObject = value;
+    _editsObject = NO;
     NSFormatter *formatter = self.formatter;
     if (!formatter) return;
     NSString *shown = [formatter stringForObjectValue:value];
-    if (shown && ![shown isEqualToString:[self stringValue]]) [self setStringValue:shown];
+    if (shown && ![shown isEqualToString:[self stringValue]]) [self _setText:shown];
+    if (_sessionOpen) [self _showEditingString]; /* (set by the program during an edit, which goes on with it) */
 }
 
 - (void)_setPendingMovement:(NSInteger)movement {
@@ -416,13 +439,14 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     _sessionOpen = NO;
     _endChecked = NO;
     _pendingMovement = 0;
+    [self _takeEditedObject];
     _focusText = [self stringValue];
     [self _forgetTyping]; /* as AppKit's field editor: what was typed is not undone after the edit */
     [self _postTextNotification:NSControlTextDidEndEditingNotification
                        userInfo:@{ NSTextMovementUserInfoKey : @(movement) }
                delegateSelector:@selector(controlTextDidEndEditing:)];
     /* a cell with a formatter shows what the formatter makes of its value again (the table has the new value) */
-    if (_cellObject && self.formatter && [self _cellTable]) [self _setCellObjectValue:_cellObject];
+    if (_cellObject && self.formatter && [self _givesValueToTable]) [self _setCellObjectValue:_cellObject];
 }
 
 - (BOOL)_endEditingByReturn {
@@ -457,7 +481,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     NSTextView *editor = [self _fieldEditorForDelegate];
     id object = [self stringValue];
     NSFormatter *formatter = self.formatter;
-    if (formatter && [self _cellTable]) {
+    if (formatter && ([self _cellTable] || _cellObject)) {
         id parsed = nil;
         NSString *error = nil;
         if (![formatter getObjectValue:&parsed forString:[self stringValue] errorDescription:&error]) return NO;
@@ -478,6 +502,8 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     NSTableView *table = [self _cellTable];
     /* the table has the focus again (as AppKit's does after Return ends the edit of a cell) */
     if (table && self.window.firstResponder == self) [self.window makeFirstResponder:table];
+    /* any other field is edited on: with the whole value again, after the action found the formatter's string */
+    if (!table && _sessionOpen) [self _showEditingString];
 }
 
 /* the field editor the delegate is given: one for all fields, holding the text of the field (AppKit's is the window's,
@@ -512,17 +538,18 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     _sessionOpen = NO;
     _endChecked = NO;
     _pendingMovement = 0;
+    [self _takeEditedObject];
     _focusText = [self stringValue];
     [self _forgetTyping];
 }
 
 - (void)_revertEditing {
-    if (_textEditingBegun && _focusText) [self setStringValue:_focusText];
+    if (_textEditingBegun && _focusText) [self _setText:_focusText];
     _textEditingBegun = NO; /* AppKit tells of no end of an edit which was cancelled */
     _sessionOpen = NO;
     _endChecked = NO;
     _pendingMovement = 0;
-    if (_cellObject && self.formatter && [self _cellTable]) [self _setCellObjectValue:_cellObject];
+    if (_cellObject && self.formatter) [self _setCellObjectValue:_cellObject];
 }
 
 - (void)dealloc {
@@ -536,7 +563,23 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (NSString *)stringValue {
     if (_drawn) return _drawnText.string ?: @"";
     if (!_peer) return @"";
-    return _crb_field_text(_peer, _isLabel);
+    NSString *text = _crb_field_text(_peer, _isLabel);
+    return _givenText && [text isEqualToString:_givenShown] ? _givenText : text;
+}
+
+/* Gives the toolkit's control a text. The control may make another one of it (one for a single line may drop line breaks,
+   GTK's holds 65535 bytes): as long as it has that one the text of the field is still the one which was set, so that an
+   edit in which nothing was typed changes nothing. YES: the control had another text. */
+- (BOOL)_putText:(NSString *)text {
+    BOOL wasSetting = _settingText;
+    _settingText = YES;
+    BOOL changed = _crb_field_set_text(_peer, NO, text);
+    _settingText = wasSetting;
+    NSString *shown = _crb_field_text(_peer, NO);
+    BOOL other = ![shown isEqualToString:text];
+    _givenText = other ? [text copy] : nil;
+    _givenShown = other ? shown : nil;
+    return changed;
 }
 
 /* The field draws its text in one font and colour: an attributed string gives it those of its beginning. A label
@@ -810,17 +853,23 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     CGContextRestoreGState(cg);
 }
 
+/* A text which the program sets is the value from then on (during an edit: when that ends) */
 - (void)setStringValue:(NSString *)stringValue {
+    if (!_sessionOpen) {
+        _cellObject = nil;
+        _editsObject = NO;
+    }
+    [self _setText:stringValue];
+}
+
+- (void)_setText:(NSString *)stringValue {
     NSString *text = stringValue ?: @"";
     if (!_peer) return;
     if (_drawn) [self _endDrawn];
     if (_isLabel) {
         _crb_field_set_text(_peer, YES, text);
     } else {
-        BOOL wasSetting = _settingText;
-        _settingText = YES;
-        BOOL changed = _crb_field_set_text(_peer, NO, text);
-        _settingText = wasSetting;
+        BOOL changed = [self _putText:text];
         if (changed) [self _forgetTyping]; /* (the program's text ends what the user could undo) */
         _focusText = [NSString stringWithUTF8String:[text UTF8String]]; /* what Escape puts back (no focus event may
                                                                           have come) */
@@ -867,13 +916,11 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (BOOL)_textChangedByUser {
     if (_settingText || _isLabel) return YES;
     _endChecked = NO; /* the text is another: the delegate has to agree to the end of the edit again */
+    _valueSent = NO;
     if (!_textEditingBegun) {
         if (![self _mayBeginEditing]) {
             NSString *before = _lastText ?: _focusText ?: @"";
-            BOOL wasSetting = _settingText;
-            _settingText = YES;
-            if (![[self stringValue] isEqualToString:before]) _crb_field_set_text(_peer, NO, before);
-            _settingText = wasSetting;
+            if (![[self stringValue] isEqualToString:before]) [self _putText:before];
             return NO;
         }
         [self _beginTextEditing];
@@ -962,10 +1009,7 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
     _typingPass = NO;
     NSUInteger prefix, suffix;
     _cr_text_difference(now, text, &prefix, &suffix);
-    BOOL wasSetting = _settingText;
-    _settingText = YES;
-    _crb_field_set_text(_peer, NO, text);
-    _settingText = wasSetting;
+    [self _putText:text];
     _crb_field_set_selection(_peer, NSMakeRange(prefix, text.length - prefix - suffix));
     /* (a search field has heard of the change from its peer already, and searches) */
     _applyingUndo = YES;
@@ -1194,6 +1238,7 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
     if (![self _endEditingByReturn]) return;
     if (_searchPending) [self _sendSearchAction];
     [self _sendSearchAction];
+    if (_sessionOpen) [self _showEditingString];
 }
 
 /* Escape clears the text (measured on macOS): the edit begins if it did not yet, the action goes out, the change is told

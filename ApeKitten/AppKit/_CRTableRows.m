@@ -326,6 +326,10 @@ static NSString *_cr_cell_value_string(id val) {
         row >= [source numberOfRowsInTableView:self]) {
         return;
     }
+    /* The end of the edit and then its action both come here, also when nothing was typed. Only the first time the field
+       still has the text of the edit: then it shows what its formatter makes of the value, which may be less. */
+    if (field->_valueSent) return;
+    field->_valueSent = YES;
     /* the value the text stands for: a formatter makes it from the text (it may refuse) */
     id newValue = [field stringValue];
     NSFormatter *formatter = field.formatter;
@@ -341,8 +345,6 @@ static NSString *_cr_cell_value_string(id val) {
     BOOL same = formatter ? (oldValue == newValue || [oldValue isEqual:newValue])
                           : [[field stringValue] isEqualToString:_cr_cell_value_string(oldValue)];
     if (hasValue && same) return;
-    if (field->_valueSent) return; /* (the end of the edit and then its action both come here) */
-    field->_valueSent = YES;
     [source tableView:self setObjectValue:newValue forTableColumn:column row:row];
     if (formatter && hasValue) [field _setCellObjectValue:[source tableView:self objectValueForTableColumn:column row:row]];
 }
