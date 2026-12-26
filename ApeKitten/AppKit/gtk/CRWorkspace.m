@@ -121,9 +121,11 @@ NSInteger _crb_workspace_trash_item(NSString *path, NSString **newPath) {
 }
 
 /* "Show in File Manager": the freedesktop way is org.freedesktop.FileManager1.ShowItems(as uris, s startup_id) on the
-   session bus, which shows all the items selected in their folders. Without a session bus, without a file manager which
-   offers the service, or when the call fails, the folder is opened with the default handler (the parent folder of the
-   first item, the item itself when it is a folder; never the file, that would start the program which plays it). */
+   session bus, which shows the items selected in their folders. How many windows that opens is up to the file manager:
+   Nautilus and Nemo open one for each item, also for several items of the same folder (AppKit opens one for each
+   folder, with all its items selected). Without a session bus, without a file manager which offers the service, or when
+   the call fails, the folder is opened with the default handler (the parent folder of the first item, the item itself
+   when it is a folder; never the file, that would start the program which plays it). */
 static void _cr_workspace_call_done(GObject *conn, GAsyncResult *r, gpointer data) {
     /* the reply block, retained for this callback */
     void (^reply)(BOOL) = (__bridge_transfer void (^)(BOOL))data;
