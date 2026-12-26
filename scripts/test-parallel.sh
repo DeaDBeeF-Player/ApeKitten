@@ -18,7 +18,8 @@ if [ "${1:-}" = --worker ]; then
     # inside xvfb-run: takes suites until there are none
     dir=$2 program=$3
     while read -r suite; do
-        mkdir "$dir/$suite.taken" 2>/dev/null || continue
+        # (not mkdir: the one of the Rust coreutils can succeed for two processes at once, and the suite ran twice)
+        (set -C; : >"$dir/$suite.taken") 2>/dev/null || continue
         start=$(date +%s%N)
         "$program" --suite="$suite" >"$dir/$suite.log" 2>&1 </dev/null
         status=$?
