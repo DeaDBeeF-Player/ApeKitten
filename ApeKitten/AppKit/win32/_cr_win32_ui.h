@@ -130,6 +130,7 @@ typedef struct {
     _CRWin32View *toolbar; /* above the content, nil: none */
     id menuBar;            /* what the native menu bar was built from (CRMenu.m), nil: none */
     _CRWin32View *focus; /* the peer with the keyboard focus, nil: none */
+    BOOL focusMoved;     /* the keyboard has moved the focus in it: views which paint themselves show the focus from then on */
     CGImageRef back;     /* what was painted last, in pixels */
     BOOL active, destroying;
     BOOL titleDark;      /* the look its title bar was given */

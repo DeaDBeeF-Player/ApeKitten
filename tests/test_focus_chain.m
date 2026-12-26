@@ -473,6 +473,12 @@ static void test_a_list_without_a_selection_is_marked(void) {
     CRRender without = render_view(table);
     NSRect row = [table rectOfRow:0];
 
+    /* the program gives it the focus, as a window which opens does: no key was used, no mark */
+    [window makeFirstResponder:table];
+    ASSERT_TRUE(window.firstResponder == table);
+    ASSERT_TRUE(NSIsEmptyRect(mark_of(table, without)));
+    [window makeFirstResponder:field];
+
     press(window, FC_Tab, NO);
     ASSERT_TRUE(window.firstResponder == table);
     NSRect mark = mark_of(table, without);

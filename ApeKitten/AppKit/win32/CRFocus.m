@@ -47,16 +47,18 @@ _CRWin32View *_cr_win32_group_focus_target(NSArray<_CRWin32Control *> *group) {
 
 void _cr_win32_show_focus_mark(_CRWin32View *v) {
     /* (the system shows the mark only once the keyboard is used in a window) */
-    _CRWin32Window *w = v->hwnd ? nil : _cr_win32_view_window(v); /* (a view which paints itself is in the window's picture) */
-    HWND hwnd = w ? w->hwnd : v->hwnd;
-    if (hwnd) SendMessageW(hwnd, WM_UPDATEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
+    if (v->hwnd) SendMessageW(v->hwnd, WM_UPDATEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
+    _CRWin32Window *w = _cr_win32_view_window(v);
+    if (w) w->focusMoved = YES;
 }
 
-/* A dotted frame, as the lists of the system have it (DrawFocusRect, which only paints on the screen) */
+/* A dotted frame, as the lists of the system have it (DrawFocusRect, which only paints on the screen). The state of the
+   window (WM_QUERYUISTATE) does not tell whether to paint it: a new window which is no dialog shows the focus from the
+   start. */
 void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
     _CRWin32View *v = _cr_win32_view(peer);
     _CRWin32Window *w = v ? _cr_win32_view_window(v) : nil;
-    if (!c || !w || !w->hwnd || (SendMessageW(w->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) return;
+    if (!c || !w || !w->focusMoved) return;
     CRThemeRGB text = _crb_theme()->viewForeground;
     int x = (int)rect.origin.x, y = (int)rect.origin.y, right = (int)NSMaxX(rect) - 1, bottom = (int)NSMaxY(rect) - 1;
     CGContextSaveGState(c);
