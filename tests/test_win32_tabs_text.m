@@ -359,6 +359,81 @@ static void test_text_scrolls_as_a_log(void) {
     [window close];
 }
 
+/* How many pixels are left to scroll, up to a line; asks the control itself, not the view */
+static int hidden_below(NSTextView *view) {
+    HWND hwnd = hwnd_of(view);
+    POINTL before = { 0, 0 }, now = { 0, 0 };
+    SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&before, 0);
+    SendMessageW(hwnd, EM_LINESCROLL, 0, 1);
+    SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&now, 0);
+    if (now.y != before.y) SendMessageW(hwnd, EM_LINESCROLL, 0, -1);
+    return (int)(before.y - now.y);
+}
+
+/* As a log window does: it goes on to the end after new lines when the end showed before them. The most pixels which
+   were hidden after a line. */
+static int follow_as_a_log(NSScrollView *scroll, NSFont *font) {
+    NSTextView *view = scroll.documentView;
+    NSDictionary *attributes = @{ NSFontAttributeName : font };
+    int hidden = 0;
+    for (int i = 0; i < 6; i++) {
+        BOOL follow = at_end(scroll);
+        NSString *line = i == 3 ? @"two\nlines\n" : [NSString stringWithFormat:@"new line %d\n", i];
+        [view.textStorage appendAttributedString:attributed(line, attributes)];
+        if (follow) [view scrollRangeToVisible:NSMakeRange(view.string.length, 0)];
+        pump();
+        int now = hidden_below(view);
+        if (now > hidden) hidden = now;
+    }
+    return hidden;
+}
+
+/* A control which stops before the end when it is told to go there */
+static LRESULT CALLBACK stops_short(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR idOfSubclass,
+                                    DWORD_PTR data) {
+    (void)idOfSubclass;
+    LRESULT result = DefSubclassProc(hwnd, message, wparam, lparam);
+    if (message == WM_VSCROLL && LOWORD(wparam) == SB_BOTTOM) DefSubclassProc(hwnd, EM_LINESCROLL, 0, -(LPARAM)data);
+    return result;
+}
+
+static void test_a_log_follows_its_end_at_any_size(void) {
+    const CGFloat heights[] = { 200, 207, 213.4, 150.7 };
+    const CGFloat sizes[] = { 12, 13, 15.5 };
+    for (int short_by = 0; short_by < 3; short_by++) {
+        for (size_t h = 0; h < sizeof(heights) / sizeof(*heights); h++) {
+            for (size_t s = 0; s < sizeof(sizes) / sizeof(*sizes); s++) {
+                NSFont *font = [NSFont monospacedSystemFontOfSize:sizes[s] weight:NSFontWeightRegular];
+                NSWindow *window = new_window(400, 260);
+                NSScrollView *scroll = [NSTextView scrollableTextView];
+                scroll.frame = NSMakeRect(0, 0, 400, heights[h]);
+                NSTextView *view = scroll.documentView;
+                view.editable = NO;
+                [window.contentView addSubview:scroll];
+                [window makeKeyAndOrderFront:nil];
+                pump();
+                if (short_by) SetWindowSubclass(hwnd_of(view), stops_short, 77, (DWORD_PTR)short_by);
+                for (int i = 0; i < 40; i++) {
+                    [view.textStorage appendAttributedString:attributed([NSString stringWithFormat:@"line %d\n", i],
+                                                                        @{ NSFontAttributeName : font })];
+                }
+                [view scrollRangeToVisible:NSMakeRange(view.string.length, 0)];
+                pump();
+                int first = hidden_below(view), hidden = follow_as_a_log(scroll, font);
+                if (first > 1 || hidden > 1) {
+                    fprintf(stderr, "  height %g, font %g, stops %d lines short: hidden %d, later %d\n",
+                            (double)heights[h], (double)sizes[s], short_by, first, hidden);
+                }
+                if (short_by) RemoveWindowSubclass(hwnd_of(view), stops_short, 77);
+                [window close];
+                pump();
+                ASSERT_TRUE(first <= 1);
+                ASSERT_TRUE(hidden <= 1);
+            }
+        }
+    }
+}
+
 @interface NSTextView (CRTestValidation)
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
 @end
@@ -649,6 +724,7 @@ void run_win32_tabs_text_tests(void) {
     RUN_TEST(test_text_strings_and_attributes);
     RUN_TEST(test_text_selection_indexes);
     RUN_TEST(test_text_scrolls_as_a_log);
+    RUN_TEST(test_a_log_follows_its_end_at_any_size);
     RUN_TEST(test_text_typing_and_menu);
     RUN_TEST(test_plain_key_items_stay_out_of_text_inputs);
     RUN_TEST(test_text_undo_and_redo_keys);

@@ -329,8 +329,14 @@ static void _cr_find_show(_CRWin32Text *target) {
     return p;
 }
 
-/* The height of the last line in pixels, near enough */
+/* The height of the last line in pixels: that of the line before it as the control has it, else what the font has */
 - (double)lineHeight {
+    int last = (int)SendMessageW(hwnd, EM_GETLINECOUNT, 0, 0) - 1;
+    if (last > 0) {
+        LONG pitch = [self positionOf:(LONG)SendMessageW(hwnd, EM_LINEINDEX, (WPARAM)last, 0)].y -
+                      [self positionOf:(LONG)SendMessageW(hwnd, EM_LINEINDEX, (WPARAM)(last - 1), 0)].y;
+        if (pitch > 0) return pitch;
+    }
     double line, ascent;
     fontSize = textFont ? textFont.pointSize : 12;
     _cr_win32_font_metrics(self, &line, &ascent);
@@ -353,6 +359,21 @@ static void _cr_find_show(_CRWin32Text *target) {
     return hwnd && width > 0 && height > 0 && GetClientRect(hwnd, &client) && client.right > 20 && client.bottom > 10;
 }
 
+/* The control may stop before the end (it can keep a whole line at the top, or not know the height of new text yet): goes
+   on until all of the last line shows */
+- (void)scrollRestOfEnd {
+    RECT client;
+    GetClientRect(hwnd, &client);
+    double line = [self lineHeight], below = 0;
+    for (int i = 0; i < 3; i++) {
+        double rest = [self positionOf:[self length]].y + line - client.bottom;
+        /* there (a last line in another font may be a little lower than the one before it), or it does not go further */
+        if (rest <= line / 4 || (i && rest >= below)) return;
+        below = rest;
+        SendMessageW(hwnd, EM_LINESCROLL, 0, (LPARAM)ceil(rest / line));
+    }
+}
+
 - (void)scrollTo:(NSInteger)offset {
     if (![self hasRoom]) {
         pendingScroll = offset;
@@ -361,6 +382,7 @@ static void _cr_find_show(_CRWin32Text *target) {
     pendingScroll = CR_NO_SCROLL;
     if (offset < 0) {
         SendMessageW(hwnd, WM_VSCROLL, SB_BOTTOM, 0);
+        [self scrollRestOfEnd];
         return;
     }
     LONG cp = _cr_cp_of([self string], (NSUInteger)offset);
