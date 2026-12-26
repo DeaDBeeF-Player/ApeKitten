@@ -122,7 +122,7 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
     return _cr_range_over(text->_units[at].range, text->_units[at + length - 1].range);
 }
 
-/* --- The commands --- */
+/* --- The rows of the menus --- */
 
 @interface _CRMenuSearchRow : NSObject {
 @public
@@ -130,6 +130,7 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
     NSString *_title;
     NSArray<NSString *> *_path; /* with the menu of the bar */
     BOOL _enabled;
+    BOOL _opensSubmenu;
     _CRFoldedText *_foldedTitle;
     NSArray<_CRFoldedText *> *_foldedPath;
     /* how to get to the item, to see later whether it is still there */
@@ -141,7 +142,7 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
 
 @implementation _CRMenuSearchRow
 
-/* Whether the user could still choose the item in its menu */
+/* Whether the user could still get to the item in its menu, and it is of the kind it was: a command or a submenu */
 - (BOOL)_isReachable {
     if (_rootIsMainMenu && NSApp.mainMenu != _root) return NO;
     NSMenu *menu = _root;
@@ -149,7 +150,7 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
         if (owner.isHidden || !owner.isEnabled || !owner.submenu || [menu indexOfItem:owner] < 0) return NO;
         menu = owner.submenu;
     }
-    return !_item.isHidden && !_item.submenu && [menu indexOfItem:_item] >= 0;
+    return !_item.isHidden && (_item.submenu != nil) == _opensSubmenu && [menu indexOfItem:_item] >= 0;
 }
 
 @end
@@ -174,6 +175,7 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
 - (NSMenuItem *)item { return _row->_item; }
 - (NSString *)title { return _row->_title; }
 - (BOOL)isEnabled { return _row->_enabled; }
+- (BOOL)opensSubmenu { return _row->_opensSubmenu; }
 
 - (NSArray<NSString *> *)path {
     NSArray<NSString *> *whole = _row->_path;
@@ -219,30 +221,33 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
     [visited addObject:menu];
     _CRMenuEnumerate(menu, ^(NSMenuItem *item, BOOL startsGroup) {
         (void)startsGroup;
-        if (item.submenu) {
-            NSString *title = _CRMenuSubmenuTitle(menu, item);
-            [self _addMenu:item.submenu
-                    owners:[owners arrayByAddingObject:item]
-                      path:[path arrayByAddingObject:title]
-                    folded:[foldedPath arrayByAddingObject:_cr_fold(title)]
-                   enabled:enabled && item.isEnabled
-                   visited:visited];
-            return;
-        }
-        _CRMenuItemValidate(item, nil);
+        NSMenu *submenu = item.submenu;
+        if (!submenu) _CRMenuItemValidate(item, nil);
         if (item.isHidden) return;
-        _CRMenuSearchRow *row = [[_CRMenuSearchRow alloc] init];
-        row->_item = item;
-        row->_title = [item.title copy];
-        row->_foldedTitle = _cr_fold(row->_title);
-        if (row->_foldedTitle->_count == 0) return;
-        row->_path = path;
-        row->_foldedPath = foldedPath;
-        row->_enabled = enabled && item.isEnabled;
-        row->_root = self->_root;
-        row->_rootIsMainMenu = self->_rootIsMainMenu;
-        row->_owners = owners;
-        [self->_rows addObject:row];
+        NSString *title = submenu ? _CRMenuSubmenuTitle(menu, item) : [item.title copy];
+        _CRFoldedText *foldedTitle = _cr_fold(title);
+        BOOL inBar = owners.count == 0;
+        if (foldedTitle->_count > 0 && !(submenu && inBar)) {
+            _CRMenuSearchRow *row = [[_CRMenuSearchRow alloc] init];
+            row->_item = item;
+            row->_title = title;
+            row->_foldedTitle = foldedTitle;
+            row->_path = path;
+            row->_foldedPath = foldedPath;
+            row->_enabled = enabled && item.isEnabled;
+            row->_opensSubmenu = submenu != nil;
+            row->_root = self->_root;
+            row->_rootIsMainMenu = self->_rootIsMainMenu;
+            row->_owners = owners;
+            [self->_rows addObject:row];
+        }
+        if (!submenu) return;
+        [self _addMenu:submenu
+                owners:[owners arrayByAddingObject:item]
+                  path:[path arrayByAddingObject:title]
+                folded:[foldedPath arrayByAddingObject:foldedTitle]
+               enabled:enabled && item.isEnabled
+               visited:visited];
     });
 }
 
@@ -263,24 +268,21 @@ static void _cr_add_range(NSMutableArray<NSValue *> *ranges, NSRange range) {
     [ranges insertObject:[NSValue valueWithRange:range] atIndex:at];
 }
 
-/* The place of a row in the order (0 to 3, see resultsForText:), or -1: not found. words: the ranges of the words in the
-   units of the text. */
-static int _cr_match(_CRMenuSearchRow *row, _CRFoldedText *text, NSArray<NSValue *> *words,
-                     NSMutableArray<NSValue *> *ranges) {
+/* Whether a row matches (see resultsForText:), and what of its title. words: the ranges of the words in the units of the
+   text. */
+static BOOL _cr_match(_CRMenuSearchRow *row, _CRFoldedText *text, NSArray<NSValue *> *words,
+                      NSMutableArray<NSValue *> *ranges) {
     _CRFoldedText *title = row->_foldedTitle;
     if (_cr_folded_match_at(title, 0, text->_units, text->_count)) {
         _cr_add_range(ranges, _cr_folded_range(title, 0, text->_count));
-        return 0;
+        return YES;
     }
-    BOOL allBeginWords = YES;
     for (NSValue *value in words) {
         const _CRFoldedUnit *word = text->_units + value.rangeValue.location;
         NSUInteger length = value.rangeValue.length;
+        /* (the start of a word is marked rather than the middle of one before it) */
         NSUInteger at = _cr_folded_find(title, word, length, YES);
-        if (at == (NSUInteger)NSNotFound) {
-            allBeginWords = NO;
-            at = _cr_folded_find(title, word, length, NO);
-        }
+        if (at == (NSUInteger)NSNotFound) at = _cr_folded_find(title, word, length, NO);
         if (at != (NSUInteger)NSNotFound) {
             _cr_add_range(ranges, _cr_folded_range(title, at, length));
             continue;
@@ -290,10 +292,9 @@ static int _cr_match(_CRMenuSearchRow *row, _CRFoldedText *text, NSArray<NSValue
             inPath = _cr_folded_find(part, word, length, NO) != (NSUInteger)NSNotFound;
             if (inPath) break;
         }
-        if (!inPath) return -1;
+        if (!inPath) return NO;
     }
-    if (ranges.count == 0) return 3;
-    return allBeginWords ? 1 : 2;
+    return ranges.count > 0;
 }
 
 - (NSArray<_CRMenuSearchResult *> *)resultsForText:(NSString *)string {
@@ -306,28 +307,32 @@ static int _cr_match(_CRMenuSearchRow *row, _CRFoldedText *text, NSArray<NSValue
         [words addObject:[NSValue valueWithRange:NSMakeRange(start, i - start)]];
         start = i + 1;
     }
-    NSMutableArray<_CRMenuSearchResult *> *found[4];
-    for (int i = 0; i < 4; i++) found[i] = [NSMutableArray array];
+    NSMutableArray<_CRMenuSearchResult *> *found = [NSMutableArray array];
     for (_CRMenuSearchRow *row in _rows) {
         NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
-        int place = _cr_match(row, text, words, ranges);
-        if (place >= 0) [found[place] addObject:[[_CRMenuSearchResult alloc] _initWithRow:row ranges:ranges]];
+        if (!_cr_match(row, text, words, ranges)) continue;
+        [found addObject:[[_CRMenuSearchResult alloc] _initWithRow:row ranges:ranges]];
     }
-    for (int i = 1; i < 4; i++) [found[0] addObjectsFromArray:found[i]];
-    return found[0];
+    return found;
 }
 
 @end
 
 BOOL _CRMenuSearchPerform(_CRMenuSearchResult *result) {
     _CRMenuSearchRow *row = result->_row;
-    if (![row _isReachable]) return NO;
+    if (row->_opensSubmenu || ![row _isReachable]) return NO;
     NSMenuItem *item = row->_item;
     _CRMenuItemValidate(item, nil);
     /* (the validation is the program's code, which may change the menu) */
     if (!item.isEnabled || ![row _isReachable]) return NO;
     _CRMenuItemPerform(item, nil);
     return YES;
+}
+
+NSMenu *_CRMenuSearchSubmenu(_CRMenuSearchResult *result) {
+    _CRMenuSearchRow *row = result->_row;
+    if (!row->_opensSubmenu || !row->_item.isEnabled || ![row _isReachable]) return nil;
+    return row->_item.submenu;
 }
 
 NSString *_CRMenuSearchPlaceholder(void) {
