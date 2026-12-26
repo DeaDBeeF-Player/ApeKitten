@@ -288,7 +288,7 @@ static void _cr_find_show(_CRWin32Text *target) {
     CHARRANGE selection;
     SendMessageW(hwnd, EM_EXGETSEL, 0, (LPARAM)&selection);
     BOOL atEnd = selection.cpMin >= length && selection.cpMax >= length;
-    int first = (int)SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+    LONG top = [self positionOf:0].y;
     BOOL shown = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
 
     NSFont *typeface = attributes[NSFontAttributeName];
@@ -315,8 +315,8 @@ static void _cr_find_show(_CRWin32Text *target) {
     free(wide);
     if (color) [self remember:color from:length to:[self length]];
     if (!atEnd) SendMessageW(hwnd, EM_EXSETSEL, 0, (LPARAM)&selection);
-    int now = (int)SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
-    if (now != first) SendMessageW(hwnd, EM_LINESCROLL, 0, first - now);
+    /* to the pixel: the first line which shows may be cut */
+    [self scrollBy:[self positionOf:0].y - top];
     if (shown) {
         SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(hwnd, NULL, TRUE);
@@ -409,19 +409,40 @@ static void _cr_find_show(_CRWin32Text *target) {
     return hwnd && width > 0 && height > 0 && GetClientRect(hwnd, &client) && client.right > 20 && client.bottom > 10;
 }
 
+/* Scrolls by so many pixels, down when positive. EM_LINESCROLL has whole lines only, and the control may refuse a line of
+   which only a part is left to scroll. The position in pixels is set instead; where the text went is asked of the
+   control. */
+- (void)scrollBy:(double)distance {
+    for (int i = 0; i < 3 && fabs(distance) >= 1; i++) {
+        LONG before = [self positionOf:0].y;
+        POINT at = { 0, 0 };
+        SendMessageW(hwnd, EM_GETSCROLLPOS, 0, (LPARAM)&at);
+        /* positions have 16 bits: those of a taller text may be scaled down to them */
+        double scaled = before < -0xffff && at.y > 0 ? at.y / -(double)before : 1;
+        at.y += (LONG)lround(distance * scaled);
+        if (at.y < 0) at.y = 0;
+        SendMessageW(hwnd, EM_SETSCROLLPOS, 0, (LPARAM)&at);
+        LONG moved = before - [self positionOf:0].y;
+        if (!moved) {
+            double lines = distance / [self lineHeight];
+            if (fabs(lines) < 0.25) return;
+            SendMessageW(hwnd, EM_LINESCROLL, 0, (LPARAM)(lines > 0 ? ceil(lines) : floor(lines)));
+            moved = before - [self positionOf:0].y;
+            if (!moved) return;
+        }
+        distance -= moved;
+    }
+}
+
 /* The control may stop before the end (it can keep a whole line at the top, or not know the height of new text yet): goes
    on until all of the last line shows */
 - (void)scrollRestOfEnd {
     RECT client;
     GetClientRect(hwnd, &client);
-    double line = [self lineHeight], below = 0;
-    for (int i = 0; i < 3; i++) {
-        double rest = [self positionOf:[self length]].y + line - client.bottom;
-        /* there (a last line in another font may be a little lower than the one before it), or it does not go further */
-        if (rest <= line / 4 || (i && rest >= below)) return;
-        below = rest;
-        SendMessageW(hwnd, EM_LINESCROLL, 0, (LPARAM)ceil(rest / line));
-    }
+    double line = [self lineHeight];
+    double rest = [self positionOf:[self length]].y + line - client.bottom;
+    /* (a last line in another font may be a little lower than the one before it) */
+    if (rest > line / 4) [self scrollBy:rest];
 }
 
 - (void)scrollTo:(NSInteger)offset {
@@ -441,11 +462,10 @@ static void _cr_find_show(_CRWin32Text *target) {
     double line = [self lineHeight];
     LONG at = [self positionOf:cp].y;
     if (at >= 0 && at + line <= client.bottom) return;
-    int target = (int)SendMessageW(hwnd, EM_EXLINEFROMCHAR, 0, cp);
-    int first = (int)SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
-    /* from below, the line becomes the last one which shows */
-    if (at > 0) target -= (int)(client.bottom / line) - 1;
-    SendMessageW(hwnd, EM_LINESCROLL, 0, target - first);
+    RECT frame;
+    SendMessageW(hwnd, EM_GETRECT, 0, (LPARAM)&frame);
+    /* from below, the line becomes the last one which shows, else the first one */
+    [self scrollBy:at > 0 ? at + line - frame.bottom : at - frame.top];
 }
 
 - (void)layoutText {

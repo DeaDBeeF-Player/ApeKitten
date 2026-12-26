@@ -584,6 +584,82 @@ static void test_text_scrolls_as_a_log(void) {
     [window close];
 }
 
+/* A message of a log: the program goes on to the end when the end showed before it. Did it? */
+static BOOL log_message(NSScrollView *scroll) {
+    NSTextView *view = scroll.documentView;
+    BOOL follow = at_end(scroll);
+    NSString *message = @"a message which is so long that it is wrapped, and which takes two lines of the log window\n";
+    [view.textStorage appendAttributedString:attributed(message, nil)];
+    if (follow) [view scrollRangeToVisible:NSMakeRange(view.string.length, 0)];
+    return follow;
+}
+
+/* Messages which come one after another, some before the toolkit has laid out the one before */
+static void test_text_log_follows_messages_in_a_row(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = new_window(480, 270);
+    NSScrollView *scroll = [NSTextView scrollableTextView];
+    scroll.frame = NSMakeRect(0, 0, 480, 232);
+    NSTextView *view = scroll.documentView;
+    view.editable = NO;
+    [window.contentView addSubview:scroll];
+    for (int i = 0; i < 60; i++) {
+        [view.textStorage appendAttributedString:attributed([NSString stringWithFormat:@"line %d\n", i], nil)];
+    }
+    [view scrollRangeToVisible:NSMakeRange(view.string.length, 0)];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    settle(^{ return at_end(scroll); });
+    ASSERT_TRUE(at_end(scroll));
+    /* how long the loop runs between two messages, in milliseconds */
+    const int gaps[] = { 0, 1, 3, 5, 8, 12 };
+    int missed = 0;
+    for (size_t g = 0; g < sizeof(gaps) / sizeof(*gaps); g++) {
+        for (int i = 0; i < 3; i++) {
+            if (!log_message(scroll)) missed++;
+#ifdef _WIN32
+            if (gaps[g]) _CRPlatformPumpMainLoop((unsigned int)gaps[g]);
+#else
+            for (int ms = 0; ms < gaps[g]; ms++) {
+                while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+                g_usleep(1000);
+            }
+#endif
+        }
+        pump();
+    }
+    ASSERT_EQ(missed, 0);
+    ASSERT_TRUE(at_end(scroll));
+#ifndef _WIN32
+    /* the widget is there too */
+    GtkAdjustment *adj = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE([view _gtkWidget]));
+    ASSERT_DOUBLE_EQ(gtk_adjustment_get_value(adj) + gtk_adjustment_get_page_size(adj), gtk_adjustment_get_upper(adj), 1);
+
+    /* the user scrolls up while the view still goes to the end */
+    ASSERT_TRUE(log_message(scroll));
+    for (int i = 0; i < 100 && gtk_adjustment_get_value(adj) + gtk_adjustment_get_page_size(adj) <
+         gtk_adjustment_get_upper(adj); i++) {
+        g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+    while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+    g_usleep(20000);
+    while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+    gtk_adjustment_set_value(adj, 100);
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 100, 1);
+    ASSERT_TRUE(!log_message(scroll));
+    pump();
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 100, 1);
+#endif
+    /* away from the end it stays where it is */
+    [view scrollRangeToVisible:NSMakeRange(0, 0)];
+    ASSERT_TRUE(!log_message(scroll));
+    ASSERT_TRUE(!log_message(scroll));
+    pump();
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 0, 1);
+    [window close];
+}
+
 @interface NSTextView (TTValidation)
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
 @end
@@ -781,6 +857,7 @@ void run_tabs_text_tests(void) {
     RUN_TEST(test_text_font_and_colour_of_the_view);
     RUN_TEST(test_text_selection_indexes);
     RUN_TEST(test_text_scrolls_as_a_log);
+    RUN_TEST(test_text_log_follows_messages_in_a_row);
     RUN_TEST(test_text_menu_actions);
     RUN_TEST(test_text_undo);
     RUN_TEST(test_text_find);

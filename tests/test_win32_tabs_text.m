@@ -363,10 +363,12 @@ static void test_text_scrolls_as_a_log(void) {
 static int hidden_below(NSTextView *view) {
     HWND hwnd = hwnd_of(view);
     POINTL before = { 0, 0 }, now = { 0, 0 };
+    POINT place = { 0, 0 };
+    SendMessageW(hwnd, EM_GETSCROLLPOS, 0, (LPARAM)&place);
     SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&before, 0);
     SendMessageW(hwnd, EM_LINESCROLL, 0, 1);
     SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&now, 0);
-    if (now.y != before.y) SendMessageW(hwnd, EM_LINESCROLL, 0, -1);
+    SendMessageW(hwnd, EM_SETSCROLLPOS, 0, (LPARAM)&place);
     return (int)(before.y - now.y);
 }
 
@@ -420,18 +422,124 @@ static void test_a_log_follows_its_end_at_any_size(void) {
                 [view scrollRangeToVisible:NSMakeRange(view.string.length, 0)];
                 pump();
                 int first = hidden_below(view), hidden = follow_as_a_log(scroll, font);
-                if (first > 1 || hidden > 1) {
+                int point = (int)ceil(GetDpiForWindow(hwnd_of(view)) / 96.0);
+                if (first > point || hidden > point) {
                     fprintf(stderr, "  height %g, font %g, stops %d lines short: hidden %d, later %d\n",
                             (double)heights[h], (double)sizes[s], short_by, first, hidden);
                 }
                 if (short_by) RemoveWindowSubclass(hwnd_of(view), stops_short, 77);
                 [window close];
                 pump();
-                ASSERT_TRUE(first <= 1);
-                ASSERT_TRUE(hidden <= 1);
+                ASSERT_TRUE(first <= point);
+                ASSERT_TRUE(hidden <= point);
             }
         }
     }
+}
+
+/* Where the text has gone, in pixels: 0 at the top */
+static LONG scrolled_by(HWND hwnd) {
+    POINTL start = { 0, 0 };
+    SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&start, 0);
+    return -start.y;
+}
+
+static LONG line_top(HWND hwnd, int line) {
+    POINTL p = { 0, 0 };
+    SendMessageW(hwnd, EM_POSFROMCHAR, (WPARAM)&p, SendMessageW(hwnd, EM_LINEINDEX, (WPARAM)line, 0));
+    return p.y;
+}
+
+/* A control which scrolls down by whole lines only, so that a line always begins at its top, and refuses the last line
+   when only a part of it is left to scroll */
+static LRESULT CALLBACK keeps_whole_lines(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR idOfSubclass,
+                                          DWORD_PTR data) {
+    (void)idOfSubclass;
+    (void)data;
+    LRESULT result = DefSubclassProc(hwnd, message, wparam, lparam);
+    if ((message == WM_VSCROLL && LOWORD(wparam) == SB_BOTTOM) || (message == EM_LINESCROLL && lparam > 0)) {
+        LONG pitch = line_top(hwnd, 1) - line_top(hwnd, 0), cut = scrolled_by(hwnd) % pitch;
+        POINT at = { 0, 0 };
+        DefSubclassProc(hwnd, EM_GETSCROLLPOS, 0, (LPARAM)&at);
+        at.y -= cut;
+        DefSubclassProc(hwnd, EM_SETSCROLLPOS, 0, (LPARAM)&at);
+    }
+    return result;
+}
+
+static void test_a_log_follows_its_end_past_a_part_of_a_line(void) {
+    for (int extra = 0; extra < 16; extra += 3) {
+        NSFont *font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+        NSDictionary *attributes = @{ NSFontAttributeName : font };
+        NSWindow *window = new_window(480, 270);
+        NSScrollView *scroll = [NSTextView scrollableTextView];
+        scroll.frame = NSMakeRect(0, 0, 480, 224 + extra);
+        NSTextView *view = scroll.documentView;
+        view.editable = NO;
+        [window.contentView addSubview:scroll];
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        HWND hwnd = hwnd_of(view);
+        for (int i = 0; i < 60; i++) {
+            [view.textStorage appendAttributedString:attributed([NSString stringWithFormat:@"line %d\n", i], attributes)];
+        }
+        [view scrollRangeToVisible:NSMakeRange(view.string.length, 0)];
+        pump();
+        BOOL atStart = at_end(scroll);
+        SetWindowSubclass(hwnd, keeps_whole_lines, 78, 0);
+        int missed = 0;
+        LONG hidden = 0, pitch = line_top(hwnd, 1) - line_top(hwnd, 0);
+        for (int i = 0; i < 4; i++) {
+            BOOL follow = at_end(scroll);
+            if (!follow) missed++;
+            [view.textStorage appendAttributedString:attributed(@"a message which is so long that it is wrapped, and which "
+                                                                @"takes two lines of the log window\n", attributes)];
+            if (follow) [view scrollRangeToVisible:NSMakeRange(view.string.length, 0)];
+            pump();
+            RECT client;
+            GetClientRect(hwnd, &client);
+            LONG below = line_top(hwnd, (int)SendMessageW(hwnd, EM_GETLINECOUNT, 0, 0) - 1) + pitch - client.bottom;
+            if (below > hidden) hidden = below;
+        }
+        if (missed || hidden > pitch / 4) {
+            fprintf(stderr, "  height %d: did not follow %d times, %ld pixels hidden\n", 224 + extra, missed, hidden);
+        }
+        RemoveWindowSubclass(hwnd, keeps_whole_lines, 78);
+        [window close];
+        pump();
+        ASSERT_TRUE(atStart);
+        ASSERT_EQ(missed, 0);
+        ASSERT_TRUE(hidden <= pitch / 4);
+    }
+}
+
+/* Text at the end does not move what the user looks at, also when the first line is cut */
+static void test_text_append_keeps_the_place_to_the_pixel(void) {
+    NSFont *font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+    NSDictionary *attributes = @{ NSFontAttributeName : font };
+    NSWindow *window = new_window(480, 270);
+    NSScrollView *scroll = [NSTextView scrollableTextView];
+    scroll.frame = NSMakeRect(0, 0, 480, 225);
+    NSTextView *view = scroll.documentView;
+    view.editable = NO;
+    [window.contentView addSubview:scroll];
+    [window makeKeyAndOrderFront:nil];
+    for (int i = 0; i < 60; i++) {
+        [view.textStorage appendAttributedString:attributed([NSString stringWithFormat:@"line %d\n", i], attributes)];
+    }
+    pump();
+    HWND hwnd = hwnd_of(view);
+    for (int cut = 0; cut < 16; cut += 5) {
+        POINT at = { 0, 20 * (line_top(hwnd, 1) - line_top(hwnd, 0)) + cut };
+        SendMessageW(hwnd, EM_SETSCROLLPOS, 0, (LPARAM)&at);
+        LONG before = scrolled_by(hwnd);
+        ASSERT_EQ(before, at.y);
+        [view.textStorage appendAttributedString:attributed(@"more\nand more\n", attributes)];
+        ASSERT_EQ(scrolled_by(hwnd), before);
+        pump();
+        ASSERT_EQ(scrolled_by(hwnd), before);
+    }
+    [window close];
 }
 
 @interface NSTextView (CRTestValidation)
@@ -725,6 +833,8 @@ void run_win32_tabs_text_tests(void) {
     RUN_TEST(test_text_selection_indexes);
     RUN_TEST(test_text_scrolls_as_a_log);
     RUN_TEST(test_a_log_follows_its_end_at_any_size);
+    RUN_TEST(test_a_log_follows_its_end_past_a_part_of_a_line);
+    RUN_TEST(test_text_append_keeps_the_place_to_the_pixel);
     RUN_TEST(test_text_typing_and_menu);
     RUN_TEST(test_plain_key_items_stay_out_of_text_inputs);
     RUN_TEST(test_text_undo_and_redo_keys);

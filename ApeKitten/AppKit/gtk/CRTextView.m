@@ -557,22 +557,6 @@ void _crb_text_view_set_selection(CRViewPeer peer, NSRange range) {
     gtk_text_buffer_select_range(buf, &a, &b);
 }
 
-/* The view is what a scroll view scrolls: its part which shows, and the height of all the text */
-BOOL _crb_text_view_visible_rect(CRViewPeer peer, NSRect *visible, CGFloat *contentHeight) {
-    GtkWidget *w = peer;
-    GtkWidget *parent = gtk_widget_get_parent(w);
-    /* a text view is scrollable: the scrolled window takes it as it is, without a viewport */
-    if (!parent || !GTK_IS_SCROLLED_WINDOW(parent)) return NO;
-    GtkAdjustment *vertical = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(w));
-    if (!vertical || !gtk_widget_get_mapped(w)) return NO;
-    double page = gtk_adjustment_get_page_size(vertical), upper = gtk_adjustment_get_upper(vertical);
-    if (page <= 1) return NO;
-    int width = _cr_gtk_width(w);
-    *visible = NSMakeRect(0, gtk_adjustment_get_value(vertical), width, page);
-    *contentHeight = upper > page ? upper : page;
-    return YES;
-}
-
 void _crb_text_view_set_editable(CRViewPeer peer, BOOL editable) {
     GtkTextView *tv = GTK_TEXT_VIEW(peer);
     gtk_text_view_set_editable(tv, editable ? TRUE : FALSE);
@@ -632,6 +616,32 @@ static void _cr_text_follow_end(GtkWidget *w) {
     tail->value = -1;
     g_object_set_data_full(G_OBJECT(w), "cr-text-tail", tail, g_free);
     gtk_widget_add_tick_callback(w, _cr_text_tail_tick, tail, NULL);
+}
+
+/* Is the view on its way to the end, and did nobody take it somewhere else? */
+static BOOL _cr_text_goes_to_end(GtkWidget *w, GtkAdjustment *adj) {
+    CRTextTail *tail = g_object_get_data(G_OBJECT(w), "cr-text-tail");
+    return tail && tail->frames < 300 && (tail->value < 0 || gtk_adjustment_get_value(adj) == tail->value);
+}
+
+/* The view is what a scroll view scrolls: its part which shows, and the height of all the text. As in AppKit, where a
+   scroll is made at once, a view which was told to show the end is there, also while GTK still lays out the last lines:
+   a program which follows the end asks for it before it adds the next text. */
+BOOL _crb_text_view_visible_rect(CRViewPeer peer, NSRect *visible, CGFloat *contentHeight) {
+    GtkWidget *w = peer;
+    GtkWidget *parent = gtk_widget_get_parent(w);
+    /* a text view is scrollable: the scrolled window takes it as it is, without a viewport */
+    if (!parent || !GTK_IS_SCROLLED_WINDOW(parent)) return NO;
+    GtkAdjustment *vertical = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(w));
+    if (!vertical || !gtk_widget_get_mapped(w)) return NO;
+    double page = gtk_adjustment_get_page_size(vertical), upper = gtk_adjustment_get_upper(vertical);
+    if (page <= 1) return NO;
+    int width = _cr_gtk_width(w);
+    double height = upper > page ? upper : page;
+    double y = _cr_text_goes_to_end(w, vertical) ? height - page : gtk_adjustment_get_value(vertical);
+    *visible = NSMakeRect(0, y, width, page);
+    *contentHeight = height;
+    return YES;
 }
 
 void _crb_text_view_scroll_to(CRViewPeer peer, NSInteger offset) {
