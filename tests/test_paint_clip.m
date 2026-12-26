@@ -754,6 +754,166 @@ static void test_paint_view_moved_with_others_tied_to_it_is_laid_out(void) {
     [f->window close];
 }
 
+/* --- A split view --- */
+
+@interface CRDrawnSplit : NSSplitView {
+@public
+    NSRect painted; /* all paints together: a scroll bar which fades has the part under it painted too */
+}
+@end
+@implementation CRDrawnSplit
+- (void)drawRect:(NSRect)dirtyRect {
+    painted = NSUnionRect(painted, dirtyRect);
+    [super drawRect:dirtyRect];
+}
+@end
+
+@interface NSSplitView (CRCollapsingForTests)
+- (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed;
+@end
+
+@interface CRSplitFixture : NSObject {
+@public
+    NSWindow *window;
+    CRDrawnSplit *split;
+    CRDirtyView *other, *document; /* the first pane, and what the second one scrolls */
+}
+@end
+@implementation CRSplitFixture
+@end
+
+static CRSplitFixture *split_fixture(BOOL vertical) {
+    [NSApplication sharedApplication];
+    CRSplitFixture *f = [[CRSplitFixture alloc] init];
+    f->split = [[CRDrawnSplit alloc] initWithFrame:NSMakeRect(0, 0, 500, 400)];
+    f->split.vertical = vertical;
+    f->other = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, vertical ? 150 : 500, vertical ? 400 : 150)];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, vertical ? 341 : 500, vertical ? 400 : 241)];
+    scroll.hasVerticalScroller = YES;
+    f->document = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 200, 10000)];
+    f->document->flippedView = YES;
+    f->document->fixedSize = NSMakeSize(200, 10000);
+    scroll.documentView = f->document;
+    [f->split addArrangedSubview:f->other];
+    [f->split addArrangedSubview:scroll];
+    f->window = window_with(f->split, NSMakeSize(500, 400));
+    [f->document scrollPoint:NSMakePoint(0, 1000)];
+    pump();
+    return f;
+}
+
+#if defined(CR_GTK) && CR_GTK == 3
+/* The part of the window which is painted */
+static gboolean add_damage(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    GdkRectangle clip, *damage = data;
+    if (!gdk_cairo_get_clip_rectangle(cr, &clip)) return FALSE;
+    if (damage->width > 0) gdk_rectangle_union(damage, &clip, damage);
+    else *damage = clip;
+    return FALSE;
+}
+#endif
+
+/* What scrolls in one pane is no reason to paint the other one */
+static void check_scroll_in_a_pane_leaves_the_other_one(BOOL vertical) {
+#ifdef _WIN32
+    SKIP_TEST("the window is painted whole");
+#else
+    CRSplitFixture *f = split_fixture(vertical);
+#if CR_GTK == 3
+    GdkRectangle damage = { 0, 0, 0, 0 };
+    GtkWidget *top = gtk_widget_get_toplevel((GtkWidget *)[f->split _peer]);
+    gulong handler = g_signal_connect(top, "draw", G_CALLBACK(add_damage), &damage);
+#endif
+    f->other->draws = f->document->draws = 0;
+    for (int step = 1; step <= 3; step++) {
+        [f->document scrollPoint:NSMakePoint(0, 1000 + 40 * step)];
+        pump();
+    }
+#if CR_GTK == 3
+    g_signal_handler_disconnect(top, handler);
+    fprintf(stderr, "    painted of the window: %d x %d at %d, %d\n", damage.width, damage.height, damage.x, damage.y);
+#endif
+    ASSERT_TRUE(f->document->draws >= 1);
+    ASSERT_EQ(f->other->draws, 0);
+#if CR_GTK == 3
+    ASSERT_TRUE(damage.width > 0);
+    ASSERT_TRUE(vertical ? damage.width < 350 : damage.height < 250);
+#endif
+    [f->window close];
+#endif
+}
+
+static void test_paint_scroll_in_a_pane_leaves_the_pane_beside_it(void) {
+    check_scroll_in_a_pane_leaves_the_other_one(YES);
+}
+
+static void test_paint_scroll_in_a_pane_leaves_the_pane_above_it(void) {
+    check_scroll_in_a_pane_leaves_the_other_one(NO);
+}
+
+/* The split view is painted again, all of it, when its dividers or panes change */
+static void check_split_view_paints_what_changes(BOOL vertical) {
+    CRSplitFixture *f = split_fixture(vertical);
+    CRDrawnSplit *split = f->split;
+    NSView *wide = [[NSView alloc] init];
+    wide.translatesAutoresizingMaskIntoConstraints = NO;
+    [f->other addSubview:wide];
+    NSLayoutConstraint *least = vertical ? [wide.widthAnchor constraintEqualToConstant:20]
+                                         : [wide.heightAnchor constraintEqualToConstant:20];
+    least.active = YES;
+    [wide.leadingAnchor constraintEqualToAnchor:f->other.leadingAnchor].active = YES;
+    [wide.topAnchor constraintEqualToAnchor:f->other.topAnchor].active = YES;
+    [f->other.trailingAnchor constraintGreaterThanOrEqualToAnchor:wide.trailingAnchor].active = YES;
+    [f->other.bottomAnchor constraintGreaterThanOrEqualToAnchor:wide.bottomAnchor].active = YES;
+    pump();
+    for (int step = 0; step < 10; step++) {
+        split->painted = NSZeroRect;
+        if (step == 0) [split setPosition:180 ofDividerAtIndex:0];
+        if (step == 1) {
+            for (int part = 0; part < 3; part++) {
+                CGFloat along = 184 - (part ? 40 : 0);
+                NSEvent *event = [[NSEvent alloc] init];
+                event.type = part == 0 ? NSEventTypeLeftMouseDown : part == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp;
+                event.window = f->window;
+                event.clickCount = 1;
+                event.locationInWindow = [split convertPoint:vertical ? NSMakePoint(along, 20) : NSMakePoint(20, along) toView:nil];
+                if (part == 0) [split mouseDown:event];
+                else if (part == 1) [split mouseDragged:event];
+                else [split mouseUp:event];
+            }
+        }
+        /* (what is in a pane moves the divider: only the layout knows it) */
+        if (step == 2) least.constant = 220;
+        if (step == 3) f->other.hidden = YES;
+        if (step == 4) f->other.hidden = NO;
+        if (step == 5) [split _setSubview:f->other collapsed:YES];
+        if (step == 6) [split _setSubview:f->other collapsed:NO];
+        if (step == 7) [f->window setContentSize:NSMakeSize(560, 400)];
+        if (step == 8) [f->window setContentSize:NSMakeSize(560, 460)];
+        if (step == 9) split.dividerStyle = NSSplitViewDividerStyleThin;
+        pump();
+        NSRect frame = f->other.frame;
+        CGFloat size = vertical ? frame.size.width : frame.size.height;
+        if (step == 0) ASSERT_DOUBLE_EQ(size, 180, 1.0);
+        if (step == 1) ASSERT_DOUBLE_EQ(size, 140, 1.0);
+        if (step == 2) ASSERT_DOUBLE_EQ(size, 220, 1.0);
+        BOOL whole = NSContainsRect(NSInsetRect(split->painted, -1, -1), split.bounds);
+        if (!whole) {
+            fprintf(stderr, "    step %d: painted %g x %g\n", step, split->painted.size.width, split->painted.size.height);
+        }
+        ASSERT_TRUE(whole);
+    }
+    [f->window close];
+}
+
+static void test_paint_split_view_paints_what_changes_with_panes_side_by_side(void) {
+    check_split_view_paints_what_changes(YES);
+}
+
+static void test_paint_split_view_paints_what_changes_with_stacked_panes(void) {
+    check_split_view_paints_what_changes(NO);
+}
+
 /* --- Autoreleased objects --- */
 
 static void test_paint_autoreleased_objects_go_with_the_paint(void) {
@@ -862,6 +1022,10 @@ void run_paint_clip_tests(void) {
     RUN_TEST(test_paint_covers_what_sticks_out_of_a_resized_view);
     RUN_TEST(test_paint_covers_the_shadow_of_a_layer);
     RUN_TEST(test_paint_view_moved_with_others_tied_to_it_is_laid_out);
+    RUN_TEST(test_paint_scroll_in_a_pane_leaves_the_pane_beside_it);
+    RUN_TEST(test_paint_scroll_in_a_pane_leaves_the_pane_above_it);
+    RUN_TEST(test_paint_split_view_paints_what_changes_with_panes_side_by_side);
+    RUN_TEST(test_paint_split_view_paints_what_changes_with_stacked_panes);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_paint);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_idle_block);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_timer);

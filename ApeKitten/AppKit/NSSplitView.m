@@ -49,6 +49,7 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
        places which have no pane at the moment. A place without one has the default. */
     NSMutableArray<NSNumber *> *_holdingPriorities;
     NSMutableArray<NSNumber *> *_dividerStarts; /* start of each visible divider along the axis, from the last layout */
+    NSArray<NSNumber *> *_laidOutDividers;      /* the size of the view and its dividers when a layout last had it painted */
     NSInteger _dragDivider;                     /* the index of the pane before it, -1 when none is being dragged */
     CGFloat _dragGrabOffset;
     _CRSplitPane *_dragCollapsedPane;           /* the pane that this drag collapsed: dragging back expands it */
@@ -529,7 +530,15 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
         }
         pos = end;
     }
-    _crb_view_invalidate(_peer);
+
+    /* The dividers are all that the split view draws. A layout which leaves them where they are paints nothing: GTK 3
+       lays out the window with every step of a scroll. (A pane which changes is painted by itself.) */
+    NSMutableArray<NSNumber *> *dividers = [@[ @(W), @(H), @((double)t) ] mutableCopy];
+    [dividers addObjectsFromArray:_dividerStarts];
+    if (![dividers isEqualToArray:_laidOutDividers]) {
+        _laidOutDividers = dividers;
+        _crb_view_invalidate(_peer);
+    }
 
     /* Tell the delegate when the pane sizes changed, as AppKit does after resizing subviews */
     NSMutableArray<NSNumber *> *sizes = [NSMutableArray array];
