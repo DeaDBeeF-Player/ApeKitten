@@ -328,6 +328,65 @@ static void test_the_control_with_the_focus_is_marked(void) {
     [window close];
 }
 
+#if !defined(_WIN32) && CR_GTK == 3
+/* Another theme: the library looks at it 120 ms after it changed, and once more after 500 ms */
+static void theme_changed(void) {
+    g_object_notify(G_OBJECT(gtk_settings_get_default()), "gtk-theme-name");
+    for (int i = 0; i < 16; i++) pump();
+}
+
+/* A theme can draw the knob of a slider without a border (Yaru does, with a shadow for its edge). The track is as thick as
+   the knob leaves it: it must not vanish, since GTK draws neither its filled part nor the focus on a track of nothing. */
+static void test_a_slider_whose_knob_has_no_border_is_marked(void) {
+    render_prepare_colours();
+    GtkCssProvider *theme = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(theme, "scale:not(.marks-after):not(.marks-before) slider { border: none; }", -1, NULL);
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(theme),
+                                              GTK_STYLE_PROVIDER_PRIORITY_SETTINGS + 1);
+    theme_changed();
+    static const NSUInteger sizes[] = { NSControlSizeRegular, NSControlSizeSmall, NSControlSizeMini };
+    NSWindow *window = new_window();
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:field];
+    for (int i = 0; i < 6; i++) {
+        NSSlider *slider = [NSSlider sliderWithValue:50 minValue:0 maxValue:100 target:nil action:NULL];
+        slider.controlSize = sizes[i % 3];
+        slider.vertical = i >= 3;
+        [views addObject:slider];
+    }
+    stack(window, views);
+    for (NSUInteger i = 4; i < views.count; i++) views[i].frame = NSMakeRect(20 + 40 * (CGFloat)i, 20, 20, 200);
+    render_make_key(window);
+    [window makeFirstResponder:field];
+    pump();
+    CRRender without = picture_of(window);
+    int wrong = 0;
+    for (NSUInteger i = 1; i < views.count; i++) {
+        [window makeFirstResponder:views[i]];
+        press(window, GDK_KEY_Shift_L, NO); /* (GTK shows the focus once a key is used in the window) */
+        CRRender with = picture_of(window);
+        NSRect rect = render_rect_of(window.contentView, views[i], views[i].bounds);
+        int changed = 0, filled = 0;
+        for (int y = (int)NSMinY(rect); y < (int)NSMaxY(rect); y++) {
+            for (int x = (int)NSMinX(rect); x < (int)NSMaxX(rect); x++) {
+                unsigned p = render_pixel(without, x, y);
+                if (p != render_pixel(with, x, y)) changed++;
+                if ((int)(p & 0xff) - (int)(p >> 16) > 60) filled++; /* (Adwaita's blue) */
+            }
+        }
+        render_free(with);
+        printf("    slider %d: %d pixels changed, %d filled\n", (int)i, changed, filled);
+        if (changed < 100 || filled < 100) wrong++;
+    }
+    render_free(without);
+    [window close];
+    gtk_style_context_remove_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(theme));
+    g_object_unref(theme);
+    theme_changed();
+    ASSERT_EQ(wrong, 0);
+}
+#endif
+
 /* A group in which none is on yet, and a control without a selected segment, are reached at their first part */
 static void test_tab_reaches_groups_without_a_choice(void) {
     NSWindow *window = new_window();
@@ -722,6 +781,9 @@ void run_focus_chain_tests(void) {
     RUN_TEST(test_tab_reaches_every_enabled_control);
     RUN_TEST(test_tab_goes_through_a_row_from_left_to_right);
     RUN_TEST(test_the_control_with_the_focus_is_marked);
+#if !defined(_WIN32) && CR_GTK == 3
+    RUN_TEST(test_a_slider_whose_knob_has_no_border_is_marked);
+#endif
     RUN_TEST(test_tab_reaches_groups_without_a_choice);
     RUN_TEST(test_space_presses_what_has_the_focus);
     RUN_TEST(test_arrow_keys_change_what_has_the_focus);

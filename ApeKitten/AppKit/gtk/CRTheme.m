@@ -256,6 +256,50 @@ static void _cr_install_desktop_accent(const char *name) {
     }
     gtk_css_provider_load_from_data(provider, css, -1, NULL);
 }
+
+/* The width of the border which the theme gives the knob of a slider */
+static int _cr_theme_knob_border(void) {
+    static const char *const names[] = { "scale", "contents", "trough", "slider" };
+    GtkWidgetPath *path = gtk_widget_path_new();
+    for (int i = 0; i < 4; i++) {
+        gint at = gtk_widget_path_append_type(path, i == 0 ? GTK_TYPE_SCALE : G_TYPE_NONE);
+        gtk_widget_path_iter_set_object_name(path, at, names[i]);
+        if (i == 0) gtk_widget_path_iter_add_class(path, at, "horizontal");
+    }
+    GtkStyleContext *style = gtk_style_context_new();
+    gtk_style_context_set_path(style, path);
+    GtkBorder border;
+    gtk_style_context_get_border(style, GTK_STATE_FLAG_NORMAL, &border);
+    g_object_unref(style);
+    gtk_widget_path_unref(path);
+    return border.top;
+}
+
+/* The rules for sliders (_cr_install_default_style) count on a border of 1 around the knob, as in Adwaita: with it the knob
+   is 2 points larger than what it takes from the track, and those are the thickness of the track. In a theme without that
+   border (Yaru) nothing was left, and on a track of no thickness GTK draws neither its filled part nor the focus. The knob
+   itself is made larger or smaller by the difference. */
+static void _cr_fit_slider_knob(void) {
+    static GtkCssProvider *provider = NULL;
+    static int fitted = 1;
+    if (getenv("APEKITTEN_NO_STYLE")) return;
+    int border = MAX(0, MIN(_cr_theme_knob_border(), 4));
+    if (border == fitted) return;
+    fitted = border;
+    if (!provider) {
+        provider = gtk_css_provider_new();
+        _cr_gtk_css_load(provider, ""); /* the error counter */
+        _cr_gtk_css_install_screen(provider, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    }
+    char css[256];
+    int size = 16 - 2 * border;
+    snprintf(css, sizeof css,
+             "scale slider { min-width: %1$dpx; min-height: %1$dpx; }\n"
+             "scale.cr-slider-14 slider { min-width: %2$dpx; min-height: %2$dpx; }\n"
+             "scale.cr-slider-12 slider { min-width: %3$dpx; min-height: %3$dpx; }\n",
+             size, size - 2, size - 4);
+    gtk_css_provider_load_from_data(provider, css, -1, NULL);
+}
 #endif
 
 void _crb_set_appearance(int dark) {
@@ -315,6 +359,7 @@ static void _cr_load_theme(void) {
 #if CR_GTK == 3
     const char *desktopAccent = _cr_desktop_accent_name();
     _cr_install_desktop_accent(desktopAccent);
+    _cr_fit_slider_knob();
 #endif
 
     static GtkWidget *probe;
