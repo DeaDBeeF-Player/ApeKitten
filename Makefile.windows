@@ -34,7 +34,8 @@ else
 WINE := wine
 endif
 endif
-TEST_TIMEOUT := $(if $(shell command -v timeout),timeout 600)
+# (stops a program which hangs: all tests take about 10 minutes)
+TEST_TIMEOUT := $(if $(shell command -v timeout),timeout 1200)
 
 BUILD_DIR := build/windows
 OPT ?= -O2
