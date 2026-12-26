@@ -124,6 +124,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSMutableArray<_CRSheetEntry *> *_sheets;
     __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
     BOOL _positionChosen;        /* -center or a saved frame placed the window: it is not placed when first shown */
+    BOOL _frameRestored;         /* its place is a saved one: the screen may have been another one then */
     BOOL _placementDone;         /* the window was shown once (its first place was chosen) */
     NSPoint _askedOrigin;        /* the bottom left the program gave with the size, for the first show */
     BOOL _miniaturized;          /* as the backend tells */
@@ -1494,6 +1495,8 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
     _crb_window_move_to(_peer, topLeft, w, h);
     _positionChosen = YES;
+    _frameRestored = YES;
+    if (_placementDone) [self _bringRestoredFrameOntoScreen]; /* (else when it is first shown, with its menu bar) */
     return YES;
 }
 
@@ -1576,6 +1579,29 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
     return NSMakePoint(outer.origin.x - offset.x, outer.origin.y);
 }
 
+/* A saved frame may not fit the screen as it is now (another resolution, another scale, one monitor less). As measured
+   on macOS: a window with a title bar which is first shown is moved inside the part of the screen which windows may use,
+   as little as needed; one which is shown already only comes down when its title bar is above that part, unless nothing
+   of it is on the screen. A window which is too high has its top there. The borders beside and below the frame do not
+   count: a window at the edge of the screen has them outside of it. */
+- (void)_bringRestoredFrameOntoScreen {
+    if (!_peer || _sheetParent || !(_styleMask & NSWindowStyleMaskTitled)) return;
+    NSRect frame = self.frame, area;
+    NSPoint offset = [self _placementOffset];
+    CGFloat height = frame.size.height + MAX(offset.y, 0.0); /* with the title bar, where it is known by now */
+    NSRect whole = NSMakeRect(frame.origin.x, NSMaxY(frame) + offset.y - height, frame.size.width, height);
+    if (!_cr_usable_area(whole, &area)) return;
+    NSPoint to = whole.origin;
+    if (!_placementDone || NSIntersectionRect(whole, area).size.width <= 0.0) {
+        to.x = MAX(MIN(to.x, NSMaxX(area) - whole.size.width), NSMinX(area));
+        to.y = MAX(to.y, NSMinY(area));
+    }
+    to.y = MIN(to.y, NSMaxY(area) - height);
+    if (fabs(to.x - whole.origin.x) < 0.5 && fabs(to.y - whole.origin.y) < 0.5) return; /* (not moved by a rounding) */
+    [self _moveFrameToOrigin:NSMakePoint(frame.origin.x + to.x - whole.origin.x, frame.origin.y + to.y - whole.origin.y)
+                      height:frame.size.height];
+}
+
 /* As in AppKit: the zero point leaves the window where it is; a window which would reach over the right or the lower edge
    of the screen starts at its left or upper edge again (all measured on macOS) */
 - (NSPoint)cascadeTopLeftFromPoint:(NSPoint)topLeftPoint {
@@ -1615,6 +1641,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
         [self _setFrameSize:limited.size];
         if (_positionChosen) [self _moveFrameToOrigin:limited.origin height:limited.size.height];
     }
+    if (_frameRestored) [self _bringRestoredFrameOntoScreen];
     BOOL place = !_sheetParent && !_positionChosen;
     int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
     BOOL centre = titled && self.crCentersWhenFirstShown;

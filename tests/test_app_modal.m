@@ -1410,6 +1410,155 @@ static void test_saved_frame_smaller_than_the_content(void) {
     ASSERT_DOUBLE_EQ(x, 120.0, 12.0);
 }
 
+/* The window with its title bar and its menu bar on the screen as the platform tells (Y up), without the borders beside
+   and below the content */
+static NSRect native_whole(NSWindow *window) {
+    NSPoint origin = native_origin(window);
+    NSSize size = window.frame.size;
+    CGFloat top = origin.y + size.height;
+#ifdef _WIN32
+    RECT outer;
+    GetWindowRect(_cr_win32_window_hwnd(window), &outer);
+    top = NSScreen.mainScreen.frame.size.height - outer.top / window.backingScaleFactor;
+#elif CR_GTK == 3
+    GdkRectangle outer;
+    gdk_window_get_frame_extents(gtk_widget_get_window(_cr_window_peer_widget([window _windowPeer])), &outer);
+    top = NSScreen.mainScreen.frame.size.height - outer.y;
+#endif
+    return NSMakeRect(origin.x, origin.y, size.width, top - origin.y);
+}
+
+/* Where a new resizable window opens with this saved frame (x and the top of the window with its borders, the size of
+   the frame); with shownFirst it gets the frame while it is shown */
+static NSRect restored_whole(CGFloat x, CGFloat top, CGFloat width, CGFloat height, BOOL shownFirst) {
+    NSString *name = @"ApeKittenTestRestored", *key = @"NSWindow Frame ApeKittenTestRestored";
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 220)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    if (shownFirst) {
+        [window makeKeyAndOrderFront:nil];
+        pump();
+    }
+    [[NSUserDefaults standardUserDefaults] setObject:@[ @(x), @(top), @(width), @(height) ] forKey:key];
+    if (shownFirst) {
+        [window setFrameUsingName:name];
+    } else {
+        window.frameAutosaveName = name;
+        [window makeKeyAndOrderFront:nil];
+    }
+    pump();
+    NSRect whole = native_whole(window);
+    window.frameAutosaveName = @"";
+    [window close];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
+    pump();
+    return whole;
+}
+
+/* How far below the upper edge of the screen the top of a window may be which was put there: Wine on a Mac moves a shown
+   one down by 2 pixels */
+#ifdef _WIN32
+#define CR_TOP_GAP 3.0
+#else
+#define CR_TOP_GAP 1.0
+#endif
+
+/* As measured on macOS: a window whose saved frame is not all on the screen (it was saved on a larger one, for example)
+   opens inside of it, moved as little as needed; the title bar and the menu bar count */
+static void test_saved_frame_beyond_the_screen_opens_inside(void) {
+    if (!screen_positions_known()) return;
+    close_shown_windows();
+    NSMenu *before = NSApp.mainMenu;
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Main"];
+    [menu addItemWithTitle:@"File" action:nil keyEquivalent:@""].submenu = [[NSMenu alloc] initWithTitle:@"File"];
+    NSRect area = NSScreen.screens[0].visibleFrame;
+    const CGFloat left = NSMinX(area), right = NSMaxX(area), top = NSMaxY(area), bottom = NSMinY(area);
+    const CGFloat w = 300, h = 220;
+    NSRect r[2][9];
+    for (int withMenu = 0; withMenu < 2; withMenu++) {
+        NSRect *at = r[withMenu];
+        NSApp.mainMenu = withMenu ? menu : nil;
+        at[0] = restored_whole(150, top + 100, w, h, NO);     /* the title bar above, the rest on the screen */
+        at[1] = restored_whole(150, top * 1.5, w, h, NO);     /* the top of a screen with more points */
+        at[2] = restored_whole(150, bottom + 100, w, h, NO);  /* the lower part below the screen */
+        at[3] = restored_whole(150, bottom - 500, w, h, NO);  /* all of it */
+        at[4] = restored_whole(left - 100, top - 60, w, h, NO);
+        at[5] = restored_whole(left - 2000, top - 60, w, h, NO);
+        at[6] = restored_whole(right - 100, top - 60, w, h, NO);
+        at[7] = restored_whole(right + 2000, top - 60, w, h, NO);
+        at[8] = restored_whole(left - 50, top + 100, NSWidth(area) + 200, NSHeight(area) + 200, NO); /* larger */
+    }
+    NSApp.mainMenu = before;
+    for (int withMenu = 0; withMenu < 2; withMenu++) {
+        const NSRect *at = r[withMenu];
+        for (int i = 0; i < 9; i++) {
+            ASSERT_TRUE(NSMaxY(at[i]) <= top + 1.0); /* the title bar can be reached */
+            ASSERT_TRUE(NSMinX(at[i]) >= left - 1.0 && NSMinX(at[i]) < right - 100.0);
+        }
+        ASSERT_DOUBLE_EQ(NSMaxY(at[0]), top, CR_TOP_GAP);
+        ASSERT_DOUBLE_EQ(NSMinX(at[0]), 150, 12.0);
+        ASSERT_DOUBLE_EQ(NSMaxY(at[1]), top, CR_TOP_GAP);
+        ASSERT_DOUBLE_EQ(NSMinY(at[2]), bottom, 40.0); /* (X11: the title bar is not known before) */
+        ASSERT_DOUBLE_EQ(NSMinY(at[3]), bottom, 40.0);
+        ASSERT_DOUBLE_EQ(NSMinX(at[4]), left, 1.0);
+        ASSERT_DOUBLE_EQ(NSMaxY(at[4]), top - 60, 1.0);
+        ASSERT_DOUBLE_EQ(NSMinX(at[5]), left, 1.0);
+        ASSERT_DOUBLE_EQ(NSMaxX(at[6]), right, 1.0);
+        ASSERT_DOUBLE_EQ(NSMaxX(at[7]), right, 1.0);
+        ASSERT_DOUBLE_EQ(NSMaxY(at[8]), top, CR_TOP_GAP);
+        ASSERT_DOUBLE_EQ(NSWidth(at[8]), NSWidth(area), 1.0);
+    }
+}
+
+/* One which fits opens exactly where it was; so does one which touches the edges with its borders outside */
+static void test_saved_frame_which_fits_is_not_moved(void) {
+    if (!screen_positions_known()) return;
+    close_shown_windows();
+    NSRect area = NSScreen.screens[0].visibleFrame;
+    CGFloat border = 0.0;
+#ifdef _WIN32
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 220)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    RECT outer;
+    GetWindowRect(_cr_win32_window_hwnd(window), &outer);
+    border = native_origin(window).x - outer.left / window.backingScaleFactor;
+    [window close];
+    pump();
+#endif
+    const NSPoint corners[] = { { 150, NSMaxY(area) - 70 },
+                                { NSMinX(area) - border, NSMaxY(area) - (CR_TOP_GAP - 1.0) },
+                                { NSMaxX(area) - 300 - border, NSMaxY(area) - 33 } };
+    for (size_t i = 0; i < sizeof(corners) / sizeof(corners[0]); i++) {
+        NSRect r = restored_whole(corners[i].x, corners[i].y, 300, 220, NO);
+        ASSERT_DOUBLE_EQ(NSMinX(r), corners[i].x + border, 0.5);
+        ASSERT_DOUBLE_EQ(NSMaxY(r), corners[i].y, 0.5);
+        ASSERT_DOUBLE_EQ(NSWidth(r), 300, 0.5);
+    }
+}
+
+/* As measured on macOS: a window which is shown keeps a saved place partly beside or below the screen, but comes down
+   when the title bar would be above it, and onto the screen when nothing of it would be there */
+static void test_saved_frame_taken_while_shown(void) {
+    if (!screen_positions_known()) return;
+    close_shown_windows();
+    NSRect area = NSScreen.screens[0].visibleFrame;
+    const CGFloat top = NSMaxY(area), bottom = NSMinY(area);
+    NSRect above = restored_whole(150, top + 100, 300, 220, YES);
+    NSRect below = restored_whole(150, bottom + 100, 300, 220, YES);
+    NSRect left = restored_whole(NSMinX(area) - 100, top - 60, 300, 220, YES);
+    NSRect gone = restored_whole(NSMinX(area) - 2000, top - 60, 300, 220, YES);
+    ASSERT_DOUBLE_EQ(NSMaxY(above), top, CR_TOP_GAP);
+    ASSERT_DOUBLE_EQ(NSMaxY(below), bottom + 100, 1.0);
+    ASSERT_DOUBLE_EQ(NSMinX(left), NSMinX(area) - 100, 12.0);
+    ASSERT_DOUBLE_EQ(NSMinX(gone), NSMinX(area), 1.0);
+}
+
 /* --- The size the user gives a window --- */
 
 /* As if the user dragged the edge of the window (the size is the client area's) */
@@ -3274,6 +3423,9 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_sheet_is_a_dialog_over_its_parent);
     RUN_TEST(test_window_frame_autosave);
     RUN_TEST(test_saved_frame_smaller_than_the_content);
+    RUN_TEST(test_saved_frame_beyond_the_screen_opens_inside);
+    RUN_TEST(test_saved_frame_which_fits_is_not_moved);
+    RUN_TEST(test_saved_frame_taken_while_shown);
     RUN_TEST(test_window_keeps_the_users_size);
 #ifndef _WIN32
     RUN_TEST(test_title_bar_of_the_toolkit_is_not_part_of_the_size);
