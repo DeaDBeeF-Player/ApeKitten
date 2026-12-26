@@ -22,7 +22,7 @@
 
 #define CR_MM_BAR_HEIGHT 32.0         /* measured (WinUI: 40) */
 #define CR_MM_BAR_MARGIN 4.0          /* measured, WinUI: free before the first item and after the last */
-#define CR_MM_BAR_ITEM_GAP 0.0        /* own: the items are directly beside each other (measured, WinUI: 8) */
+#define CR_MM_BAR_ITEM_GAP 8.0        /* measured, WinUI: free between two items (4 of each); it belongs to none of them */
 #define CR_MM_BAR_ITEM_PADDING 10.0   /* WinUI, measured: left and right of the title */
 #define CR_MM_BAR_ITEM_RADIUS 4.0     /* WinUI: of the highlight, which fills the whole item */
 #define CR_MM_BAR_FOCUS_OUTSET 1.0    /* measured: the focus frame is that much wider than the item on each side */
@@ -136,7 +136,7 @@ typedef struct {
     uint32_t disabled;           /* all of these in a disabled row */
     uint32_t highlight;          /* the row or bar item with the pointer, a row whose submenu is open */
     uint32_t pressed;            /* the same while the button is held */
-    uint32_t openBarItem;        /* a bar item whose menu is open */
+    uint32_t openBarItem;        /* a bar item whose menu is open, without the pointer on it */
     uint32_t separator;
     uint32_t border;
     uint32_t plainBorder;        /* of the plain style */
@@ -158,7 +158,7 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .disabled = 0x5C000000,       /* WinUI */
         .highlight = 0x09000000,      /* WinUI, measured */
         .pressed = 0x06000000,        /* WinUI */
-        .openBarItem = 0x09000000,    /* own: as strong as with the pointer (WinUI, measured: 0x06000000) */
+        .openBarItem = 0x06000000,    /* WinUI, measured */
         .separator = 0x0F000000,      /* WinUI, measured */
         .border = 0x0F000000,         /* WinUI, measured; it lies on the shadow, not on the background */
         .plainBorder = 0xFF8A8A8A,    /* own: more than 3:1 against a light and a dark window */
@@ -180,7 +180,7 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .disabled = 0x5DFFFFFF,       /* WinUI */
         .highlight = 0x0FFFFFFF,      /* WinUI, measured */
         .pressed = 0x0AFFFFFF,        /* WinUI */
-        .openBarItem = 0x0FFFFFFF,    /* own: as strong as with the pointer (WinUI, measured: 0x0AFFFFFF) */
+        .openBarItem = 0x0AFFFFFF,    /* WinUI, measured */
         .separator = 0x15FFFFFF,      /* WinUI, measured */
         .border = 0x33000000,         /* WinUI, measured */
         .plainBorder = 0xFF8A8A8A,    /* own */

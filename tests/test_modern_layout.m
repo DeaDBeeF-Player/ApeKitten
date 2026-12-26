@@ -401,11 +401,19 @@ static void test_items_of_the_bar(void) {
     ASSERT_EQ(bar.items.count, 3);
     ASSERT_DOUBLE_EQ(bar.size.height, 32, 0);
     ASSERT_DOUBLE_EQ(bar.size.width, 600, 0);
+    /* the picture: the window begins at 18, "File" is from 22 to 62, "Edit" from 71 to 114, "View" from 123 on: 4 are free
+       before the first item, 8 between two */
     double x = 4;
     for (_CRModernMenuBarItem *item in bar.items) {
         ASSERT_TRUE(NSEqualRects(item.frame, NSMakeRect(x, 0, text_width(item.title, 14) + 20, 32)));
-        x = NSMaxX(item.frame);
+        x = NSMaxX(item.frame) + 8;
     }
+    /* what is free belongs to no item */
+    double end = NSMaxX(bar.items[0].frame);
+    ASSERT_EQ([bar itemAtPoint:NSMakePoint(end - 0.5, 10)], 0);
+    ASSERT_EQ([bar itemAtPoint:NSMakePoint(end + 0.5, 10)], -1);
+    ASSERT_EQ([bar itemAtPoint:NSMakePoint(end + 7.5, 10)], -1);
+    ASSERT_EQ([bar itemAtPoint:NSMakePoint(end + 8, 10)], 1);
     ASSERT_STR_EQ(bar.items[1].title.UTF8String, "Edit");
     ASSERT_EQ([bar itemAtPoint:NSMakePoint(5, 0)], 0);
     ASSERT_EQ([bar itemAtPoint:NSMakePoint(3, 10)], -1);
@@ -911,6 +919,7 @@ static void test_pixels_of_the_bar(void) {
     int edit = (int)NSMinX(layout.items[1].frame), view = (int)NSMinX(layout.items[2].frame);
     for (int dark = 0; dark < 2; dark++) {
         uint32_t background = dark ? 0xFF2C2C2C : 0xFFF8F8F8, strong = dark ? 0xFF383838 : 0xFFEFEFEF;
+        uint32_t weak = dark ? 0xFF343434 : 0xFFF2F2F2;
         bar.dark = dark != 0;
         bar.highlightedItem = 1;
         bar.openItem = 2;
@@ -919,9 +928,19 @@ static void test_pixels_of_the_bar(void) {
         ASSERT_PIXEL(pixel(shot, 8, 4), background, 0);
         ASSERT_PIXEL(pixel(shot, edit + 5, 0), strong, 1); /* the whole height */
         ASSERT_PIXEL(pixel(shot, edit + 5, 31), strong, 1);
-        ASSERT_PIXEL(pixel(shot, view + 5, 16), strong, 1); /* as strong as with the pointer */
+        ASSERT_PIXEL(pixel(shot, edit - 4, 16), background, 0); /* between the items */
+        ASSERT_PIXEL(pixel(shot, view + 5, 16), weak, 0); /* open, and the pointer is somewhere else */
         ASSERT_TRUE(distance(pixel(shot, edit, 0), strong) > 3); /* a round corner */
         free(shot.pixels);
+        bar.highlightedItem = 2; /* the pointer comes to the open item, and the button is pressed there */
+        for (int pressed = 0; pressed < 2; pressed++) {
+            bar.pressed = pressed != 0;
+            shot = shot_of(bar, 1);
+            ASSERT_PIXEL(pixel(shot, view + 5, 16), strong, 0);
+            ASSERT_PIXEL(pixel(shot, edit + 5, 16), background, 0);
+            free(shot.pixels);
+        }
+        bar.pressed = NO;
         bar.highlightedItem = bar.openItem = -1;
     }
     bar.dark = NO;

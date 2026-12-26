@@ -73,7 +73,11 @@ NS_ASSUME_NONNULL_BEGIN
 /* NO: only the items are drawn, over what is there. YES at first. */
 @property (nonatomic, assign) BOOL drawsBackground;
 
-/* Items, -1 for none */
+/* Items, -1 for none. highlightedItem is the one with the pointer, openItem the one whose menu is open; both may be the same:
+     only highlighted              the highlight, or the weaker one while pressed
+     highlighted and open          the highlight, pressed or not
+     only open                     a weaker highlight: the pointer is in the menu, or somewhere else
+   A disabled item has none. focusedItem gets the focus frame, whatever the others are. */
 @property (nonatomic, assign) NSInteger highlightedItem;
 @property (nonatomic, assign) NSInteger openItem;
 @property (nonatomic, assign) NSInteger focusedItem;

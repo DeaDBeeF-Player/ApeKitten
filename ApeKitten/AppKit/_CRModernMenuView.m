@@ -762,8 +762,9 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     NSRect rect = _cr_mm_snap_rect(item.frame, scale);
     uint32_t highlight = 0;
     if (item.enabled) {
-        if (index == _openItem) highlight = colors->openBarItem;
-        else if (index == _highlightedItem) highlight = _pressed ? colors->pressed : colors->highlight;
+        BOOL open = index == _openItem;
+        if (index == _highlightedItem) highlight = _pressed && !open ? colors->pressed : colors->highlight;
+        else if (open) highlight = colors->openBarItem;
     }
     if (highlight) _cr_mm_fill(c, rect, CR_MM_BAR_ITEM_RADIUS, highlight);
     uint32_t text = item.enabled ? colors->text : colors->disabled;
