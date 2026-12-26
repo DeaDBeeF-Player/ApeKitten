@@ -79,16 +79,31 @@ BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFl
     return YES;
 }
 
+/* The menus which are being looked at, the inner one first */
+typedef struct _CRMenuChain {
+    __unsafe_unretained NSMenu *menu;
+    const struct _CRMenuChain *outer;
+} _CRMenuChain;
+
+static BOOL _cr_menu_chain_has(const _CRMenuChain *chain, NSMenu *menu) {
+    for (; chain; chain = chain->outer) {
+        if (chain->menu == menu) return YES;
+    }
+    return NO;
+}
+
 /* A macOS feature with no counterpart here, sent up the responder chain and not answered by the program, or a submenu
    that has only such items (Services is empty), is left out of the menus. The item stays in its NSMenu, so the indexes
    programs use to insert items do not change. */
-BOOL _CRMenuItemUnavailable(NSMenuItem *item) {
+static BOOL _cr_menu_item_unavailable(NSMenuItem *item, const _CRMenuChain *outer) {
     if (item.submenu) {
         if (item.submenu == NSApp.servicesMenu && item.submenu.numberOfItems == 0) return YES;
+        _CRMenuChain chain = { item.submenu, outer };
         BOOL anyItem = NO;
         for (NSMenuItem *sub in item.submenu.itemArray) {
             if (sub.isSeparatorItem || sub.isHidden) continue;
-            if (!_CRMenuItemUnavailable(sub)) return NO;
+            if (sub.submenu && _cr_menu_chain_has(&chain, sub.submenu)) continue; /* a menu in itself */
+            if (!_cr_menu_item_unavailable(sub, &chain)) return NO;
             anyItem = YES;
         }
         return anyItem;
@@ -107,6 +122,10 @@ BOOL _CRMenuItemUnavailable(NSMenuItem *item) {
         if (strcmp(name, macOnly[i]) == 0) return [NSApp targetForAction:item.action] == nil;
     }
     return NO;
+}
+
+BOOL _CRMenuItemUnavailable(NSMenuItem *item) {
+    return _cr_menu_item_unavailable(item, NULL);
 }
 
 /* AppKit asks the target of an item (or whoever answers its action) whether the item is available, and lets it
