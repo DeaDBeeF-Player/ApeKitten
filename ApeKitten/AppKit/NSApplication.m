@@ -161,6 +161,7 @@ void _CRApplicationLostKeyWindow(void) {
 @public
     NSWindow *window;
     NSInteger code; /* NSModalResponseContinue while it runs */
+    int dialogs;    /* the dialogs of the toolkit which were open when it began */
 }
 @end
 
@@ -172,6 +173,21 @@ static NSMutableArray<_CRModalSession *> *g_modalSessions; /* the innermost one 
 NSWindow *_CRModalWindow(void) {
     _CRModalSession *session = g_modalSessions.lastObject;
     return session ? session->window : nil;
+}
+
+static int g_modalDialogs; /* alerts and file panels which run with a loop of the toolkit */
+
+void _CRModalDialogBegins(void) {
+    g_modalDialogs++;
+}
+
+void _CRModalDialogEnded(void) {
+    g_modalDialogs--;
+}
+
+BOOL _CRModalDialogHasTheKeys(void) {
+    _CRModalSession *session = g_modalSessions.lastObject;
+    return g_modalDialogs > (session ? session->dialogs : 0);
 }
 
 @interface NSApplication (CRLaunchFilesOfBackend)
@@ -355,6 +371,7 @@ static NSAppearance *g_appAppearance = nil;
     _CRModalSession *session = [[_CRModalSession alloc] init];
     session->window = window;
     session->code = NSModalResponseContinue;
+    session->dialogs = g_modalDialogs;
     if (!g_modalSessions) g_modalSessions = [NSMutableArray array];
     [g_modalSessions addObject:session];
     if (!window.isVisible) [window center];

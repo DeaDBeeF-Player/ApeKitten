@@ -13,7 +13,9 @@
    is not */
 static NSModalResponse _cr_run_modal_panel(NSModalResponse (^run)(void)) {
     _CRTimersEnterModalMode();
+    _CRModalDialogBegins();
     NSModalResponse response = run();
+    _CRModalDialogEnded();
     _CRTimersLeaveModalMode();
     return response;
 }

@@ -118,7 +118,10 @@
                 self.messageText ? [self.messageText UTF8String] : "");
         return [self _notShownResponse];
     }
-    return _crb_alert_run([self _spec], [parent _windowPeer]);
+    _CRModalDialogBegins();
+    NSModalResponse response = _crb_alert_run([self _spec], [parent _windowPeer]);
+    _CRModalDialogEnded();
+    return response;
 }
 
 - (NSModalResponse)runModal {

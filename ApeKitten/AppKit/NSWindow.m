@@ -1635,7 +1635,15 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
     [self _orderFrontActivating:[self canBecomeKeyWindow]];
 }
 
+/* The user has to answer elsewhere first: an alert or a file panel is open, or another window has a modal session. A
+   window which opens by itself meanwhile is shown, but must not take the keys. */
+- (BOOL)_keysBelongToModal {
+    NSWindow *modal = _CRModalWindow();
+    return _CRModalDialogHasTheKeys() || (modal && _cr_window_is_blocked(self, modal));
+}
+
 - (void)_orderFrontActivating:(BOOL)activating {
+    if ([self _keysBelongToModal]) activating = NO;
     if (_peer) {
         _ordersFront = YES;
         /* The first main window shown carries the menu bar, until it is closed: then the next one shown takes it.

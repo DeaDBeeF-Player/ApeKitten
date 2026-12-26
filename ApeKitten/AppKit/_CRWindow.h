@@ -64,6 +64,12 @@ extern CGImageRef _CRApplicationIconCGImage(void);
 /* The window of the innermost modal session, nil without one */
 extern NSWindow *_CRModalWindow(void);
 
+/* An alert or a file panel runs in a dialog of the toolkit, which is no NSWindow: tells that it begins and has ended,
+   and asks whether one is open which began after the innermost modal session */
+extern void _CRModalDialogBegins(void);
+extern void _CRModalDialogEnded(void);
+extern BOOL _CRModalDialogHasTheKeys(void);
+
 /* A modal session which runs in AppKit's modal panel mode (-runModalForWindow:, -runModal of an alert or a file panel,
    not a sheet) begins or ends: timers of the default mode only wait for its end (Foundation, NSServices.m) */
 extern void _CRTimersEnterModalMode(void);

@@ -328,6 +328,70 @@ static void test_escape_in_an_alert(void) {
     pump();
 }
 
+/* Whether the window has taken the keys. GTK: whether it asks the window manager for them, there is none in the tests. */
+static BOOL took_the_keys(NSWindow *window) {
+#ifdef _WIN32
+    return GetActiveWindow() == _cr_win32_window_hwnd(window);
+#elif CR_GTK == 3
+    return gtk_window_get_focus_on_map(GTK_WINDOW(_cr_window_peer_widget([window _windowPeer])));
+#else
+    return window.isKeyWindow;
+#endif
+}
+
+/* A window which is made key while an alert or a modal session of another window runs (a log which opens by itself) is
+   shown, but the keys stay where the user has to answer. Without them it takes the keys. */
+static void test_window_shown_during_an_alert_leaves_it_the_keys(void) {
+#if !defined(_WIN32) && CR_GTK == 4
+    SKIP_TEST("GTK 4 does not tell whether a window asks for the keys, and there is no window manager");
+#endif
+    [NSApplication sharedApplication];
+    NSWindow *parent = show_window(300, 220);
+    NSWindow *log = new_window(200, 100);
+    __block BOOL shown = NO, key = YES, nestedKey = NO;
+    BOOL stayed = NO;
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"Question";
+    [alert addButtonWithTitle:@"OK"];
+    answer_of_alert(alert, nil, NO, &stayed, ^{
+        [log makeKeyAndOrderFront:nil];
+        pump();
+        shown = log.isVisible;
+        key = took_the_keys(log);
+    });
+    ASSERT_TRUE(shown);
+    ASSERT_TRUE(!key);
+    ASSERT_TRUE(stayed);
+    [log close];
+    pump();
+
+    /* a modal session of another window; its own window takes them */
+    NSWindow *window = new_window(240, 120);
+    shown = NO;
+    key = YES;
+    run_modal(window, ^{
+        nestedKey = took_the_keys(window);
+        [log makeKeyAndOrderFront:nil];
+        pump();
+        shown = log.isVisible;
+        key = took_the_keys(log);
+        [NSApp stopModal];
+    });
+    ASSERT_TRUE(nestedKey);
+    ASSERT_TRUE(shown);
+    ASSERT_TRUE(!key);
+    [log close];
+    [window close];
+    pump();
+
+    [log makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(took_the_keys(log));
+    [log close];
+    [parent close];
+    pump();
+}
+
 /* A close which comes from outside: the window manager, Alt+F4, the task bar */
 static void close_alert_from_outside(void) {
     void *alert = open_alert();
@@ -3225,6 +3289,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_main_queue_in_modal_sessions);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
     RUN_TEST(test_escape_in_an_alert);
+    RUN_TEST(test_window_shown_during_an_alert_leaves_it_the_keys);
     RUN_TEST(test_window_which_is_not_closable);
     RUN_TEST(test_closing_an_alert_is_escape);
     RUN_TEST(test_alert_buttons_and_their_escape);
