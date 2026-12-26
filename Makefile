@@ -213,6 +213,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSResponder.o \
 	$(BUILD_DIR)/_CREventDispatch.o \
 	$(BUILD_DIR)/_CRKeyEquivalents.o \
+	$(BUILD_DIR)/_CRModernMenuLayout.o \
+	$(BUILD_DIR)/_CRModernMenuView.o \
 	$(BUILD_DIR)/CREvents.o \
 	$(BUILD_DIR)/NSLayoutConstraint.o \
 	$(BUILD_DIR)/NSViewLayout.o \
@@ -322,6 +324,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_save_panel.o \
 	$(BUILD_DIR)/save_dialog_driver_gtk.o \
 	$(BUILD_DIR)/test_color_panel.o \
+	$(BUILD_DIR)/test_modern_layout.o \
 	$(BUILD_DIR)/test_selection_loop.o \
 	$(BUILD_DIR)/test_styling.o \
 	$(BUILD_DIR)/test_table_attributed.o \
@@ -834,6 +837,12 @@ $(BUILD_DIR)/_CREventDispatch.o: ApeKitten/AppKit/_CREventDispatch.m | $(BUILD_D
 $(BUILD_DIR)/_CRKeyEquivalents.o: ApeKitten/AppKit/_CRKeyEquivalents.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRModernMenuLayout.o: ApeKitten/AppKit/_CRModernMenuLayout.m ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRModernMenuView.o: ApeKitten/AppKit/_CRModernMenuView.m ApeKitten/AppKit/_CRModernMenuView.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 # The GTK side of it, the same file for both versions
 $(BUILD_DIR)/CREvents.o: ApeKitten/AppKit/gtk/CREvents.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
@@ -1096,6 +1105,9 @@ $(BUILD_DIR)/save_dialog_driver_gtk.o: tests/save_dialog_driver_gtk.m tests/save
 
 $(BUILD_DIR)/test_color_panel.o: tests/test_color_panel.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h ApeKitten/AppKit/_CRColorModel.h ApeKitten/AppKit/_CRColorPicker.h ApeKitten/AppKit/_CRColorPanel.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_modern_layout.o: tests/test_modern_layout.m tests/test_harness.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuView.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_selection_loop.o: tests/test_selection_loop.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@

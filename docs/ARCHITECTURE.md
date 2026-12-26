@@ -94,6 +94,11 @@ ApeKitten/
                           the colour panel: the window and the colour wells it works for (_CRColorPanel.h), what is in it,
                           made of views which draw themselves, its numbers (RGB, HSB, hex, the basic colours), and the
                           picture of the eyedropper (a copy of the screen with the lens); no toolkit header or type
+    _CRModernMenuLayout.m _CRModernMenuView.m
+                          the look of the menus which ApeKitten draws itself: where everything is in a menu and in a menu
+                          bar, scrolling, and the animation as functions of the time; the views which draw them from that,
+                          in two styles (with a shadow, or opaque for a system without transparent windows). All sizes and
+                          colours are in _CRModernMenuMetrics.h; no toolkit header or type
     _CRAboutCredits.m     the credits of the About panel, which the panels of the backends share, and the reader of
                           Credits.rtf; no toolkit header or type
     backend/              what shared code and a toolkit say to each other without toolkit types:

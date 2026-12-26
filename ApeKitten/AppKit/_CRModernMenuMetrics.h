@@ -1,0 +1,202 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _CRModernMenuMetrics.h: every size, colour and time of the menus which ApeKitten draws itself (_CRModernMenuLayout.m,
+ * _CRModernMenuView.m). No other file has a number of its own, so the style is changed here.
+ *
+ * Sizes are points. Where a value comes from:
+ *   WinUI     the source of WinUI (github.com/microsoft/microsoft-ui-xaml, commit 340ddcd, MIT license)
+ *   measured  the menus of Notepad 11.2609 on Windows 11 at 100 %, where a pixel is a point
+ *   own       ours, neither has it
+ */
+#ifndef APEKITTEN_CRMODERNMENUMETRICS_H
+#define APEKITTEN_CRMODERNMENUMETRICS_H
+
+#import <Foundation/Foundation.h>
+#include <stdint.h>
+
+/* --- The menu bar --- */
+
+#define CR_MM_BAR_HEIGHT 32.0         /* measured (WinUI: 40) */
+#define CR_MM_BAR_MARGIN 4.0          /* measured, WinUI: free before the first item and after the last */
+#define CR_MM_BAR_ITEM_GAP 0.0        /* own: the items are directly beside each other (measured, WinUI: 8) */
+#define CR_MM_BAR_ITEM_PADDING 10.0   /* WinUI, measured: left and right of the title */
+#define CR_MM_BAR_ITEM_RADIUS 4.0     /* WinUI: of the highlight, which fills the whole item */
+#define CR_MM_BAR_FOCUS_OUTSET 1.0    /* measured: the focus frame is that much wider than the item on each side */
+#define CR_MM_BAR_DOT_SIZE 2.0        /* own: the three dots of the item for what doesn't fit */
+#define CR_MM_BAR_DOT_DISTANCE 5.0    /* own: from dot to dot */
+
+/* --- The menu --- */
+
+#define CR_MM_MENU_RADIUS 8.0         /* WinUI */
+#define CR_MM_MENU_BORDER 1.0         /* WinUI */
+#define CR_MM_MENU_PADDING 2.0        /* WinUI: above the first row and below the last */
+#define CR_MM_MENU_MIN_HEIGHT 32.0    /* WinUI */
+#define CR_MM_MENU_MIN_WIDTH 231.0    /* measured, with the border: three menus of Notepad with short titles (WinUI: 96) */
+#define CR_MM_SUBMENU_OVERLAP 4.0     /* WinUI, measured: a submenu lies that far over the menu it belongs to */
+
+/* --- Rows --- */
+
+#define CR_MM_ROW_HEIGHT 32.0         /* measured: 28 of highlight and the margin */
+/* WinUI, measured: a command in a menu where any command has a shortcut, also if it has none itself. The text of the
+   shortcut makes it higher. A row with a submenu has CR_MM_ROW_HEIGHT there too. */
+#define CR_MM_ROW_HEIGHT_SHORTCUTS 33.0
+#define CR_MM_SEPARATOR_HEIGHT 1.0    /* WinUI: the line, from border to border */
+#define CR_MM_SEPARATOR_MARGIN 1.0    /* WinUI: above and below it */
+#define CR_MM_HIGHLIGHT_MARGIN_X 4.0  /* WinUI: free left and right of the highlight of a row */
+#define CR_MM_HIGHLIGHT_MARGIN_Y 2.0  /* WinUI: above and below */
+#define CR_MM_HIGHLIGHT_RADIUS 4.0    /* WinUI */
+#define CR_MM_ROW_PADDING_X 11.0      /* WinUI: in the highlight, left and right */
+#define CR_MM_ROW_PADDING_TOP 4.0     /* WinUI: in the highlight, for mouse and keyboard */
+#define CR_MM_ROW_PADDING_BOTTOM 5.0  /* WinUI */
+#define CR_MM_CHECK_SIZE 12.0         /* WinUI: the square of the check mark */
+#define CR_MM_CHECK_COLUMN 28.0       /* WinUI: the check mark and 16 free */
+#define CR_MM_ICON_SIZE 16.0          /* WinUI */
+#define CR_MM_ICON_COLUMN 28.0        /* WinUI: the icon and 12 free */
+#define CR_MM_ARROW_SIZE 12.0         /* WinUI: the square of the arrow of a submenu */
+#define CR_MM_ARROW_GAP 24.0          /* WinUI: at least that much between the title and the arrow */
+#define CR_MM_ARROW_DOWN 0.5          /* WinUI (a margin of -1 below it): lower than the middle of the text */
+#define CR_MM_SHORTCUT_GAP 24.0       /* WinUI: at least that much between the title and the column of the shortcuts */
+#define CR_MM_SHORTCUT_DOWN 4.0       /* WinUI: free above the text of a shortcut */
+/* WinUI, measured: 1 aligns the shortcuts at the right edge of their column, 0 at the left one. The source says right
+   (TextAlignment), and most pictures have it; the older version in the pictures falls back to left in some menus. */
+#define CR_MM_SHORTCUT_ALIGN_RIGHT 1
+#define CR_MM_PATH_GAP 12.0           /* own: between the title of a search result and its path */
+
+/* --- Text --- */
+
+#define CR_MM_TITLE_FONT_SIZE 14.0    /* WinUI: rows and bar */
+#define CR_MM_SHORTCUT_FONT_SIZE 12.0 /* WinUI: shortcuts, and the path of a search result */
+/* measured: how far the baseline is below the middle of the line, as a part of the font size. It's that of Segoe UI ((ascent -
+   descent) / 2); with the metrics of other fonts, their texts would not be in the middle of the highlight. */
+#define CR_MM_BASELINE_DOWN 0.414
+/* WinUI: the first of these which is installed, else the system font. ("Text" is the optical size for 14 points: programs
+   which can't choose it by the size see it as a family.) */
+#define CR_MM_FONT_FAMILIES @[ @"Segoe UI Variable Text", @"Segoe UI Variable" ]
+
+/* --- Check mark, mixed mark and arrow: paths in the square of their size, y down (measured from the glyphs) --- */
+
+#define CR_MM_GLYPH_LINE 1.0
+#define CR_MM_CHECK_POINTS { { 1.6, 7.1 }, { 4.5, 9.9 }, { 10.4, 3.9 } }
+#define CR_MM_MIXED_POINTS { { 2.0, 6.0 }, { 10.0, 6.0 } } /* own */
+#define CR_MM_ARROW_POINTS { { 4.7, 1.6 }, { 8.9, 6.0 }, { 4.7, 10.4 } }
+
+/* --- The focus frame, which appears when the keyboard is used --- */
+
+#define CR_MM_FOCUS_OUTER 2.0         /* measured: the strong line; its outer edge is that of the row */
+#define CR_MM_FOCUS_INNER 1.0         /* measured: the line of the other colour inside of it */
+#define CR_MM_FOCUS_RADIUS 4.0        /* measured: of the outer edge */
+
+/* --- Access keys --- */
+
+#define CR_MM_KEY_HEIGHT 24.0         /* measured: the label left of a row, in the middle of its height */
+#define CR_MM_KEY_PADDING 4.5         /* measured: left and right of the letter */
+#define CR_MM_KEY_OVERLAP 4.0         /* measured: the label ends that far inside of the menu */
+#define CR_MM_KEY_FONT_SIZE 12.0      /* measured */
+/* own: in the plain style nothing is outside of the menu, so the label is narrow and lies between border and text */
+#define CR_MM_KEY_PLAIN_WIDTH 14.0
+#define CR_MM_KEY_UNDERLINE 1.0       /* own: the line below the letter in the title of a bar item... */
+#define CR_MM_KEY_UNDERLINE_DOWN 1.0  /* own: ...and what is free between them */
+
+/* --- A menu which is higher than the room (WinUI: a scroll view whose bar is a thin line until it's used) --- */
+
+#define CR_MM_SCROLL_BAR_WIDTH 2.0    /* WinUI */
+#define CR_MM_SCROLL_BAR_MARGIN 2.0   /* WinUI: at the right edge */
+#define CR_MM_SCROLL_BAR_MIN 32.0     /* WinUI: the shortest */
+#define CR_MM_SCROLL_STEP_MIN 48.0    /* WinUI: a notch of the wheel goes that far, or... */
+#define CR_MM_SCROLL_STEP_PART 0.15   /* ...WinUI: this part of the visible height if that is more */
+
+/* --- The shadow (WinUI, DropShadowRecipe.h): black, from a height z --- */
+
+#define CR_MM_SHADOW_Z 32.0           /* a menu */
+#define CR_MM_SHADOW_Z_LEVEL 8.0      /* more for each level of submenus */
+#define CR_MM_SHADOW_E_TWO_LAYERS 16.0 /* above this e (half of z) there is the second layer */
+#define CR_MM_SHADOW_E_MAX 64.0
+#define CR_MM_SHADOW_DOWN 0.5         /* of e: how far the first layer lies lower; its blur reaches out by e */
+#define CR_MM_SHADOW_2_BLUR (1.0 / 3) /* of e: the second layer */
+#define CR_MM_SHADOW_2_DOWN 2.0
+/* The standard deviation of the blur is this part of how far it reaches (measured: about 0.35) */
+#define CR_MM_SHADOW_SIGMA (1.0 / 3)
+
+/* --- Animation (WinUI, MenuPopupThemeTransition), in milliseconds --- */
+
+#define CR_MM_OPEN_MS 250.0           /* the curve is cubic-bezier(0, 0, 0, 1), see _CRModernMenuOpeningProgress */
+#define CR_MM_CLOSE_MS 83.0           /* linear, only the opacity */
+#define CR_MM_OPEN_MISSING 0.5        /* the part of the height which is missing at the start */
+#define CR_MM_OPEN_MISSING_SUBMENU 0.67
+
+/* --- Colours: 0xAARRGGBB, not premultiplied --- */
+
+typedef struct {
+    uint32_t text;               /* also the check mark in a row with the pointer */
+    uint32_t secondary;          /* shortcut, arrow, path, check mark */
+    uint32_t disabled;           /* all of these in a disabled row */
+    uint32_t highlight;          /* the row or bar item with the pointer, a row whose submenu is open */
+    uint32_t pressed;            /* the same while the button is held */
+    uint32_t openBarItem;        /* a bar item whose menu is open */
+    uint32_t separator;
+    uint32_t border;
+    uint32_t plainBorder;        /* of the plain style */
+    uint32_t menuBackground;
+    uint32_t barBackground;
+    uint32_t focusOuter, focusInner;
+    uint32_t keyBackground, keyText; /* the label with an access key */
+    uint32_t scrollBar;
+    double iconDisabled;         /* the opacity of the icon of a disabled row */
+    double shadowOpacity;        /* one layer */
+    double shadowOpacityFirst;   /* the first of two */
+    double shadowOpacitySecond;
+} _CRModernMenuColors;
+
+static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
+    static const _CRModernMenuColors light = {
+        .text = 0xE4000000,           /* WinUI */
+        .secondary = 0x9E000000,      /* WinUI */
+        .disabled = 0x5C000000,       /* WinUI */
+        .highlight = 0x09000000,      /* WinUI, measured */
+        .pressed = 0x06000000,        /* WinUI */
+        .openBarItem = 0x09000000,    /* own: as strong as with the pointer (WinUI, measured: 0x06000000) */
+        .separator = 0x0F000000,      /* WinUI, measured */
+        .border = 0x0F000000,         /* WinUI, measured; it lies on the shadow, not on the background */
+        .plainBorder = 0xFF8A8A8A,    /* own: more than 3:1 against a light and a dark window */
+        .menuBackground = 0xFFF9F9F9, /* measured */
+        .barBackground = 0xFFF8F8F8,  /* measured */
+        .focusOuter = 0xE4000000,     /* WinUI, measured */
+        .focusInner = 0xB3FFFFFF,     /* WinUI, measured */
+        .keyBackground = 0xFF767676,  /* measured */
+        .keyText = 0xFFFFFFFF,        /* measured */
+        .scrollBar = 0x72000000,      /* WinUI */
+        .iconDisabled = 0.36,         /* WinUI: as the text */
+        .shadowOpacity = 0.14,        /* WinUI */
+        .shadowOpacityFirst = 0.19,   /* WinUI */
+        .shadowOpacitySecond = 0.15,  /* WinUI */
+    };
+    static const _CRModernMenuColors night = {
+        .text = 0xFFFFFFFF,           /* WinUI */
+        .secondary = 0xC5FFFFFF,      /* WinUI */
+        .disabled = 0x5DFFFFFF,       /* WinUI */
+        .highlight = 0x0FFFFFFF,      /* WinUI, measured */
+        .pressed = 0x0AFFFFFF,        /* WinUI */
+        .openBarItem = 0x0FFFFFFF,    /* own: as strong as with the pointer (WinUI, measured: 0x0AFFFFFF) */
+        .separator = 0x15FFFFFF,      /* WinUI, measured */
+        .border = 0x33000000,         /* WinUI, measured */
+        .plainBorder = 0xFF8A8A8A,    /* own */
+        .menuBackground = 0xFF2C2C2C, /* measured */
+        .barBackground = 0xFF2C2C2C,  /* measured */
+        .focusOuter = 0xFFFFFFFF,     /* WinUI, measured */
+        .focusInner = 0xB3000000,     /* WinUI, measured */
+        .keyBackground = 0xFF767676,  /* measured */
+        .keyText = 0xFFFFFFFF,        /* measured */
+        .scrollBar = 0x8BFFFFFF,      /* WinUI */
+        .iconDisabled = 0.36,         /* WinUI */
+        .shadowOpacity = 0.26,        /* WinUI */
+        .shadowOpacityFirst = 0.37,   /* WinUI */
+        .shadowOpacitySecond = 0.37,  /* WinUI */
+    };
+    return dark ? &night : &light;
+}
+
+#endif /* APEKITTEN_CRMODERNMENUMETRICS_H */

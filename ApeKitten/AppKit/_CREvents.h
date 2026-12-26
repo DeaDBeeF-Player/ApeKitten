@@ -135,6 +135,8 @@ extern BOOL _CRWindowSendMouseDown(NSWindow *window, unsigned button, int nPress
 /* The key of an item's key equivalent and the modifier keys to hold for it, as NSEvent.modifierFlags reports them
    (literally: Control is the Ctrl key, Command is the Super/Windows key). NO if it has none. */
 extern BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFlags);
+/* The same as a text to show beside the item ("Ctrl+Shift+N"), nil if it has none */
+extern NSString *_CRMenuItemShortcutText(NSMenuItem *item);
 /* A key press: performs the main menu item that has that key equivalent. NO if there is none or it is not available. */
 extern BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags);
 /* Sends an item's action; contextView is the view a context menu was opened on, or nil */

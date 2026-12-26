@@ -11,6 +11,7 @@
 #import "_CREvents.h"
 #import "_CRMenus.h"
 #import "_CRWindow.h"
+#import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 #import <string.h>
 
@@ -215,6 +216,49 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, unsigned keycode, NSEve
 
 BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
     return _cr_perform_menu_key(key, key, 0, flags);
+}
+
+NSString *_CRMenuItemShortcutText(NSMenuItem *item) {
+    CRKey key;
+    NSEventModifierFlags flags;
+    if (!_CRMenuItemKey(item, &key, &flags)) return nil;
+    NSString *name = nil;
+    switch (key) {
+        /* The names as they are printed on the keyboards of the language */
+        case CRKeyReturn: case CRKeyKeypadEnter: name = _CRLocalizedContext("key", @"Enter"); break;
+        case CRKeyEscape: name = _CRLocalizedContext("key", @"Esc"); break;
+        case CRKeyTab: name = _CRLocalizedContext("key", @"Tab"); break;
+        case CRKeyBackspace: name = _CRLocalizedContext("key", @"Backspace"); break;
+        case CRKeyDelete: name = _CRLocalizedContext("key", @"Del"); break;
+        case CRKeyInsert: name = @"Ins"; break;
+        case CRKeyUp: name = _CRLocalizedContext("key", @"Up"); break;
+        case CRKeyDown: name = _CRLocalizedContext("key", @"Down"); break;
+        case CRKeyLeft: name = _CRLocalizedContext("key", @"Left"); break;
+        case CRKeyRight: name = _CRLocalizedContext("key", @"Right"); break;
+        case CRKeyHome: name = _CRLocalizedContext("key", @"Home"); break;
+        case CRKeyEnd: name = _CRLocalizedContext("key", @"End"); break;
+        case CRKeyPageUp: name = _CRLocalizedContext("key", @"PgUp"); break;
+        case CRKeyPageDown: name = _CRLocalizedContext("key", @"PgDn"); break;
+        case ' ': name = _CRLocalizedContext("key", @"Space"); break;
+        default:
+            if (key >= CRKeyF1 && key <= CRKeyF35) {
+                name = [NSString stringWithFormat:@"F%d", (int)(key - CRKeyF1) + 1];
+            } else {
+                name = item.keyEquivalent.uppercaseString;
+            }
+    }
+#ifdef _WIN32
+    NSString *command = _CRLocalizedContext("key", @"Win");
+#else
+    NSString *command = @"Super"; /* as the desktops of Linux call it, in every language */
+#endif
+    NSMutableString *out = [NSMutableString string];
+    if (flags & NSEventModifierFlagCommand) [out appendFormat:@"%@+", command];
+    if (flags & NSEventModifierFlagControl) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Ctrl")];
+    if (flags & NSEventModifierFlagOption) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Alt")];
+    if (flags & NSEventModifierFlagShift) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Shift")];
+    [out appendString:name];
+    return out;
 }
 
 /* --- Keys of a window --- */

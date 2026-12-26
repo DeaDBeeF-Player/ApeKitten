@@ -11,7 +11,6 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
-#import "../../Foundation/_CRLocalization.h"
 #import "../_CRMenus.h"
 #import "../backend/_crb_menu.h"
 #include <stdlib.h>
@@ -80,43 +79,6 @@ static WCHAR *_cr_menu_text(NSString *title, NSString *accelerator) {
     return _cr_win32_wstring(text);
 }
 
-static NSString *_cr_menu_accelerator(NSMenuItem *item) {
-    CRKey key;
-    NSEventModifierFlags flags;
-    if (!_CRMenuItemKey(item, &key, &flags)) return nil;
-    NSString *name = nil;
-    switch (key) {
-        /* The names as they are printed on the keyboards of the language */
-        case CRKeyReturn: case CRKeyKeypadEnter: name = _CRLocalizedContext("key", @"Enter"); break;
-        case CRKeyEscape: name = _CRLocalizedContext("key", @"Esc"); break;
-        case CRKeyTab: name = _CRLocalizedContext("key", @"Tab"); break;
-        case CRKeyBackspace: name = _CRLocalizedContext("key", @"Backspace"); break;
-        case CRKeyDelete: name = _CRLocalizedContext("key", @"Del"); break;
-        case CRKeyUp: name = _CRLocalizedContext("key", @"Up"); break;
-        case CRKeyDown: name = _CRLocalizedContext("key", @"Down"); break;
-        case CRKeyLeft: name = _CRLocalizedContext("key", @"Left"); break;
-        case CRKeyRight: name = _CRLocalizedContext("key", @"Right"); break;
-        case CRKeyHome: name = _CRLocalizedContext("key", @"Home"); break;
-        case CRKeyEnd: name = _CRLocalizedContext("key", @"End"); break;
-        case CRKeyPageUp: name = _CRLocalizedContext("key", @"PgUp"); break;
-        case CRKeyPageDown: name = _CRLocalizedContext("key", @"PgDn"); break;
-        case ' ': name = _CRLocalizedContext("key", @"Space"); break;
-        default:
-            if (key >= CRKeyF1 && key <= CRKeyF35) {
-                name = [NSString stringWithFormat:@"F%d", (int)(key - CRKeyF1) + 1];
-            } else {
-                name = item.keyEquivalent.uppercaseString;
-            }
-    }
-    NSMutableString *out = [NSMutableString string];
-    if (flags & NSEventModifierFlagCommand) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Win")];
-    if (flags & NSEventModifierFlagControl) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Ctrl")];
-    if (flags & NSEventModifierFlagOption) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Alt")];
-    if (flags & NSEventModifierFlagShift) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Shift")];
-    [out appendString:name];
-    return out;
-}
-
 /* Lets go of the commands of a popup and of those under it */
 static void _cr_menu_forget(_CRWin32Menu *m, _CRWin32MenuPopup *popup) {
     for (NSNumber *command in popup->commands) [m->items removeObjectForKey:command];
@@ -149,7 +111,7 @@ static void _cr_menu_fill(_CRWin32Menu *m, _CRWin32MenuPopup *popup) {
         [popup->commands addObject:@(command)];
         UINT flags = MF_STRING | (item.isEnabled ? 0 : MF_GRAYED) |
                      (item.state != NSControlStateValueOff ? MF_CHECKED : 0);
-        WCHAR *text = _cr_menu_text(item.title, isBar ? nil : _cr_menu_accelerator(item));
+        WCHAR *text = _cr_menu_text(item.title, isBar ? nil : _CRMenuItemShortcutText(item));
         AppendMenuW(popup->handle, flags, command, text);
         free(text);
     });

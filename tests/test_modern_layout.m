@@ -1,0 +1,1080 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * How the menus which ApeKitten draws itself look: where the rows and the items of the bar are, scrolling, the curve of the
+ * animation, and single pixels of what the views draw into a bitmap, without a window. On all backends.
+ * The numbers are those measured in the menus of a Windows 11 program, or of WinUI (_CRModernMenuMetrics.h says which);
+ * they are written out here, not taken from that file.
+ * Suite "modern_layout" ("modernlayout" on GTK). With CR_TEST_SHOTS (a folder) pictures are written there.
+ */
+#import <Cocoa/Cocoa.h>
+#import "test_harness.h"
+#import "../ApeKitten/AppKit/_CRModernMenuLayout.h"
+#import "../ApeKitten/AppKit/_CRModernMenuView.h"
+#import "../ApeKitten/AppKit/_CRDrawing.h"
+#import "../ApeKitten/AppKit/_CREvents.h"
+#import "../ApeKitten/AppKit/backend/_crb_drawing.h"
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <zlib.h>
+
+static const _CRModernMenuOptions kShadow = { _CRModernMenuStyleShadow, 0, 0, 0 };
+static const _CRModernMenuOptions kPlain = { _CRModernMenuStylePlain, 0, 0, 0 };
+
+/* --- Menus to look at --- */
+
+static NSMenuItem *add(NSMenu *menu, NSString *title, NSString *key, NSUInteger modifiers) {
+    NSMenuItem *item = [menu addItemWithTitle:title action:NULL keyEquivalent:key];
+    item.keyEquivalentModifierMask = modifiers;
+    return item;
+}
+
+#define CTRL NSEventModifierFlagControl
+#define SHIFT NSEventModifierFlagShift
+#define ALT NSEventModifierFlagOption
+
+static NSMenuItem *add_submenu(NSMenu *menu, NSString *title, NSMenu *submenu) {
+    NSMenuItem *item = add(menu, title, @"", 0);
+    item.submenu = submenu;
+    return item;
+}
+
+static NSMenu *file_menu(void) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"File"];
+    add(menu, @"New tab", @"n", CTRL);
+    add(menu, @"New window", @"n", CTRL | SHIFT);
+    add(menu, @"New Markdown tab", @"", 0);
+    add(menu, @"Open", @"o", CTRL);
+    NSMenu *recent = [[NSMenu alloc] initWithTitle:@"Recent"];
+    add(recent, @"sample.txt", @"", 0);
+    add_submenu(menu, @"Recent", recent);
+    add(menu, @"Save", @"s", CTRL);
+    add(menu, @"Save as", @"s", CTRL | SHIFT);
+    add(menu, @"Save all", @"s", CTRL | ALT);
+    [menu addItem:[NSMenuItem separatorItem]];
+    add(menu, @"Page setup", @"", 0);
+    add(menu, @"Print", @"p", CTRL);
+    [menu addItem:[NSMenuItem separatorItem]];
+    add(menu, @"Close tab", @"w", CTRL);
+    add(menu, @"Close window", @"w", CTRL | SHIFT);
+    add(menu, @"Exit", @"", 0);
+    return menu;
+}
+
+static NSMenu *zoom_menu(void) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Zoom"];
+    add(menu, @"Zoom in", @"+", CTRL);
+    add(menu, @"Zoom out", @"-", CTRL);
+    add(menu, @"Restore default zoom", @"0", CTRL);
+    return menu;
+}
+
+static NSMenu *view_menu(void) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"View"];
+    add_submenu(menu, @"Zoom", zoom_menu());
+    add(menu, @"Status bar", @"", 0).state = NSControlStateValueOn;
+    add(menu, @"Word wrap", @"", 0).state = NSControlStateValueOn;
+    NSMenu *markdown = [[NSMenu alloc] initWithTitle:@"Markdown"];
+    add(markdown, @"Formatted", @"", 0);
+    add_submenu(menu, @"Markdown", markdown).enabled = NO;
+    return menu;
+}
+
+static NSMenu *main_menu(void) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Main"];
+    add_submenu(menu, @"File", file_menu());
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    add(edit, @"Undo", @"z", CTRL);
+    add_submenu(menu, @"Edit", edit);
+    add_submenu(menu, @"View", view_menu());
+    return menu;
+}
+
+static NSArray<_CRModernMenuRow *> *rows_of(NSMenu *menu) {
+    [NSApplication sharedApplication];
+    return [_CRModernMenuRow rowsOfMenu:menu contextView:nil askDelegate:YES];
+}
+
+static _CRModernMenuLayout *layout_of(NSMenu *menu, _CRModernMenuOptions options) {
+    return [[_CRModernMenuLayout alloc] initWithRows:rows_of(menu) options:options];
+}
+
+/* Rows of 32 points without anything special: count, and which of them are disabled (bits) */
+static _CRModernMenuLayout *simple_layout(int count, unsigned disabled, _CRModernMenuOptions options) {
+    [NSApplication sharedApplication];
+    NSMutableArray<_CRModernMenuRow *> *rows = [NSMutableArray array];
+    for (int i = 0; i < count; i++) {
+        [rows addObject:[_CRModernMenuRow rowWithTitle:[NSString stringWithFormat:@"Row %d", i] path:nil shortcut:nil
+                                               enabled:!(disabled >> i & 1)]];
+    }
+    return [[_CRModernMenuLayout alloc] initWithRows:rows options:options];
+}
+
+static double text_width(NSString *text, double size) {
+    return ceil(_CRModernMenuTextWidth(text, size) - 0.01);
+}
+
+/* --- Rows and columns --- */
+
+static void test_heights_of_the_file_menu(void) {
+    _CRModernMenuLayout *layout = layout_of(file_menu(), kShadow);
+    ASSERT_EQ(layout.rows.count, 15);
+    /* the picture: a border at 86, rows at these places, the lower border at 525 */
+    static const int top[15] = { 89, 122, 155, 188, 221, 253, 286, 319, 352, 355, 388, 421, 424, 457, 490 };
+    for (NSUInteger i = 0; i < 15; i++) {
+        ASSERT_DOUBLE_EQ(NSMinY(layout.rows[i].frame) + 86, top[i], 0);
+        ASSERT_DOUBLE_EQ(NSMaxY(layout.rows[i].frame) + 86, i < 14 ? top[i + 1] : 523, 0);
+        ASSERT_DOUBLE_EQ(NSMinX(layout.rows[i].frame), 1, 0);
+        ASSERT_DOUBLE_EQ(layout.rows[i].frame.size.width, layout.size.width - 2, 0);
+    }
+    ASSERT_DOUBLE_EQ(layout.size.height, 440, 0);
+    /* the highlight of the second row: from 124 to 152 */
+    NSRect highlight = [layout highlightOfRow:1];
+    ASSERT_DOUBLE_EQ(NSMinY(highlight) + 86, 124, 0);
+    ASSERT_DOUBLE_EQ(NSMaxY(highlight) + 86, 153, 0);
+    ASSERT_DOUBLE_EQ(NSMinX(highlight), 5, 0);
+    ASSERT_DOUBLE_EQ(NSMaxX(highlight), layout.size.width - 5, 0);
+}
+
+static void test_a_menu_without_shortcuts_has_lower_rows(void) {
+    _CRModernMenuLayout *layout = layout_of(view_menu(), kShadow);
+    for (_CRModernMenuRow *row in layout.rows) ASSERT_DOUBLE_EQ(row.frame.size.height, 32, 0);
+    ASSERT_DOUBLE_EQ(layout.size.height, 134, 0); /* the picture: 86 to 219 */
+    /* and is not lower than 32 */
+    ASSERT_DOUBLE_EQ(simple_layout(0, 0, kShadow).size.height, 32, 0);
+}
+
+static void test_columns(void) {
+    _CRModernMenuLayout *file = layout_of(file_menu(), kShadow);
+    ASSERT_DOUBLE_EQ(file.titleX, 16, 0); /* the picture: the menu at 22, the text at 38 */
+    ASSERT_DOUBLE_EQ(file.trailingX, file.size.width - 16, 0);
+    double shortcut = text_width(@"Ctrl+Shift+W", 12);
+    ASSERT_DOUBLE_EQ(file.shortcutWidth, shortcut, 0);
+    /* 24 between the longest title and the column of the shortcuts, also where the longest title has no shortcut */
+    double width = 16 + text_width(@"New Markdown tab", 14) + 24 + shortcut + 16;
+    ASSERT_DOUBLE_EQ(file.size.width, fmax(width, 231), 0);
+    ASSERT_DOUBLE_EQ([file titleEndOfRow:0], file.size.width - 16 - shortcut - 24, 0);
+    ASSERT_DOUBLE_EQ([file titleEndOfRow:4], file.size.width - 16 - 12 - 24, 0); /* the arrow of a submenu */
+
+    _CRModernMenuLayout *view = layout_of(view_menu(), kShadow);
+    ASSERT_DOUBLE_EQ(view.checkX, 16, 0);
+    ASSERT_DOUBLE_EQ(view.titleX, 16 + 28, 0); /* the picture: 123 and 167 */
+    ASSERT_DOUBLE_EQ(view.size.width, 231, 0);
+
+    NSMenu *icons = [[NSMenu alloc] initWithTitle:@""];
+    add(icons, @"Icon", @"", 0).image = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+    add(icons, @"None", @"", 0);
+    _CRModernMenuLayout *layout = layout_of(icons, kShadow);
+    ASSERT_DOUBLE_EQ(layout.iconX, 16, 0);
+    ASSERT_DOUBLE_EQ(layout.titleX, 16 + 28, 0);
+    [icons itemAtIndex:1].state = NSControlStateValueOn;
+    layout = layout_of(icons, kShadow);
+    ASSERT_DOUBLE_EQ(layout.checkX, 16, 0);
+    ASSERT_DOUBLE_EQ(layout.iconX, 16 + 28, 0);
+    ASSERT_DOUBLE_EQ(layout.titleX, 16 + 56, 0);
+}
+
+static void test_the_width_has_limits(void) {
+    _CRModernMenuOptions options = kShadow;
+    options.minimumWidth = 500;
+    ASSERT_DOUBLE_EQ(layout_of(view_menu(), options).size.width, 500, 0);
+    options = kShadow;
+    options.maximumWidth = 100;
+    _CRModernMenuLayout *narrow = layout_of(file_menu(), options);
+    ASSERT_DOUBLE_EQ(narrow.size.width, 100, 0);
+    ASSERT_DOUBLE_EQ(narrow.trailingX, 84, 0);
+    ASSERT_TRUE([narrow titleEndOfRow:0] >= narrow.titleX);
+}
+
+@interface CRModernLayoutTarget : NSObject <NSMenuDelegate>
+@property (nonatomic) int updates;
+@end
+@implementation CRModernLayoutTarget
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    self.updates++;
+    [menu itemAtIndex:0].title = @"Updated";
+}
+- (void)act:(id)sender { (void)sender; }
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    item.state = NSControlStateValueMixed;
+    return NO;
+}
+@end
+
+static void test_rows_follow_the_menu(void) {
+    CRModernLayoutTarget *target = [CRModernLayoutTarget new];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.delegate = target;
+    add(menu, @"", @"", 0);
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItem:[NSMenuItem separatorItem]]; /* two are one */
+    add(menu, @"Hidden", @"", 0).hidden = YES;
+    NSMenuItem *validated = add(menu, @"Two\nlines", @"", 0);
+    validated.target = target;
+    validated.action = @selector(act:);
+    NSMenuItem *open = add(menu, @"", @"", 0);
+    open.submenu = [[NSMenu alloc] initWithTitle:@"From the submenu"];
+    add(open.submenu, @"x", @"", 0);
+    [menu addItem:[NSMenuItem separatorItem]]; /* not at the end */
+
+    NSArray<_CRModernMenuRow *> *rows = rows_of(menu);
+    ASSERT_EQ(target.updates, 1);
+    ASSERT_EQ(rows.count, 4);
+    ASSERT_STR_EQ(rows[0].title.UTF8String, "Updated");
+    ASSERT_TRUE(rows[0].item == [menu itemAtIndex:0] && rows[0].enabled && rows[0].selectable);
+    ASSERT_EQ(rows[1].kind, _CRModernMenuRowSeparator);
+    ASSERT_TRUE(!rows[1].selectable);
+    ASSERT_STR_EQ(rows[2].title.UTF8String, "Two lines");
+    ASSERT_TRUE(!rows[2].enabled && !rows[2].selectable);
+    ASSERT_EQ(rows[2].state, NSControlStateValueMixed);
+    ASSERT_STR_EQ(rows[3].title.UTF8String, "From the submenu");
+    ASSERT_TRUE(rows[3].hasSubmenu);
+    [_CRModernMenuRow rowsOfMenu:menu contextView:nil askDelegate:NO];
+    ASSERT_EQ(target.updates, 1);
+}
+
+static void test_texts_of_shortcuts(void) {
+    [NSApplication sharedApplication];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+#define ASSERT_SHORTCUT(key, modifiers, text) \
+    ASSERT_STR_EQ(_CRMenuItemShortcutText(add(menu, @"", key, modifiers)).UTF8String, text)
+    ASSERT_SHORTCUT(@"n", CTRL, "Ctrl+N");
+    ASSERT_SHORTCUT(@"N", CTRL, "Ctrl+Shift+N");
+    ASSERT_SHORTCUT(@"s", CTRL | ALT, "Ctrl+Alt+S");
+    ASSERT_SHORTCUT(@"\r", ALT, "Alt+Enter");
+    ASSERT_SHORTCUT(@"0", CTRL, "Ctrl+0");
+    unichar keys[] = { NSF5FunctionKey, NSDeleteFunctionKey, NSInsertFunctionKey };
+    ASSERT_SHORTCUT([NSString stringWithCharacters:keys length:1], 0, "F5");
+    ASSERT_SHORTCUT([NSString stringWithCharacters:keys + 1 length:1], SHIFT, "Shift+Del");
+    ASSERT_SHORTCUT([NSString stringWithCharacters:keys + 2 length:1], 0, "Ins");
+#ifdef _WIN32
+    ASSERT_SHORTCUT(@"e", NSEventModifierFlagCommand, "Win+E");
+#else
+    ASSERT_SHORTCUT(@"e", NSEventModifierFlagCommand, "Super+E");
+#endif
+    ASSERT_TRUE(_CRMenuItemShortcutText(add(menu, @"", @"", CTRL)) == nil);
+}
+
+/* A search field above results, and a message */
+static void test_rows_which_are_not_from_the_menu(void) {
+    [NSApplication sharedApplication];
+    NSView *field = [[NSView alloc] initWithFrame:NSZeroRect];
+    NSMenuItem *item = add(file_menu(), @"Simple", @"", 0);
+    _CRModernMenuRow *result = [_CRModernMenuRow rowWithTitle:@"Simple Playlist" path:@"View \u203A Layouts" shortcut:@"Ctrl+1"
+                                                      enabled:YES];
+    result.item = item;
+    NSArray *rows = @[ [_CRModernMenuRow rowWithView:field height:40], [_CRModernMenuRow separatorRow], result,
+                       [_CRModernMenuRow rowWithTitle:@"No Results Found" path:nil shortcut:nil enabled:NO] ];
+    _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:rows options:kShadow];
+    ASSERT_DOUBLE_EQ(layout.rows[0].frame.size.height, 40, 0);
+    ASSERT_DOUBLE_EQ(NSMinY(layout.rows[2].frame), 3 + 40 + 3, 0);
+    ASSERT_DOUBLE_EQ(layout.size.height, 3 + 40 + 3 + 33 + 33 + 3, 0);
+    double width = 16 + text_width(@"Simple Playlist", 14) + 12 + text_width(@"View \u203A Layouts", 12) + 24 +
+                   text_width(@"Ctrl+1", 12) + 16;
+    ASSERT_DOUBLE_EQ(layout.size.width, fmax(width, 231), 0);
+    ASSERT_TRUE(layout.rows[2].item == item);
+    ASSERT_STR_EQ(layout.rows[2].title.UTF8String, "Simple Playlist");
+    ASSERT_EQ([layout rowAfter:-1 down:YES], 2);
+    ASSERT_EQ([layout rowAfter:2 down:YES], 2);
+
+    /* the view is in the menu, from border to border, and stays there when the results change */
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout level:0];
+    NSRect place = [field.superview convertRect:field.frame toView:view];
+    ASSERT_TRUE(NSEqualRects(place, NSMakeRect(16 + 1, 8 + 3, layout.size.width - 2, 40)));
+    NSView *around = field.superview;
+    view.menuLayout = [[_CRModernMenuLayout alloc] initWithRows:@[ [_CRModernMenuRow rowWithView:field height:36] ]
+                                                        options:kShadow];
+    ASSERT_TRUE(field.superview == around && around.superview == view);
+    ASSERT_DOUBLE_EQ(field.frame.size.height, 36, 0);
+    /* half open: its upper part is cut off, and it isn't taken out */
+    view.visibleHeight = view.menuLayout.size.height - 10;
+    ASSERT_DOUBLE_EQ(around.frame.size.height, 26, 0.01);
+    ASSERT_DOUBLE_EQ(field.frame.origin.y, -10, 0.01);
+    view.menuLayout = simple_layout(2, 0, kShadow);
+    ASSERT_TRUE(around.superview == nil);
+}
+
+/* --- Points and keys --- */
+
+static void test_row_at_a_point(void) {
+    _CRModernMenuLayout *layout = layout_of(file_menu(), kShadow);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(100, 3) scrollOffset:0], 0);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(1, 35.9) scrollOffset:0], 0); /* also beside the highlight */
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(100, 36) scrollOffset:0], 1);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(100, 267) scrollOffset:0], -1); /* a separator */
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(100, 269) scrollOffset:0], 9);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(100, 436) scrollOffset:0], 14);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(100, 437) scrollOffset:0], -1);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(100, 2) scrollOffset:0], -1);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(0, 20) scrollOffset:0], -1);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(layout.size.width - 1, 20) scrollOffset:0], -1);
+
+    /* a disabled row is a row; in the view the shadow is around the menu */
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:simple_layout(3, 2, kShadow) level:0];
+    ASSERT_EQ([view rowAtPoint:NSMakePoint(16 + 50, 8 + 3 + 32)], 1);
+    ASSERT_EQ([view rowAtPoint:NSMakePoint(16 + 50, 8 + 2)], -1);
+    ASSERT_EQ([view rowAtPoint:NSMakePoint(10, 8 + 20)], -1);
+}
+
+static void test_next_and_previous_row(void) {
+    /* separators are skipped, and it goes around the ends */
+    _CRModernMenuLayout *file = layout_of(file_menu(), kShadow);
+    ASSERT_EQ([file rowAfter:-1 down:YES], 0);
+    ASSERT_EQ([file rowAfter:-1 down:NO], 14);
+    ASSERT_EQ([file rowAfter:7 down:YES], 9);
+    ASSERT_EQ([file rowAfter:9 down:NO], 7);
+    ASSERT_EQ([file rowAfter:14 down:YES], 0);
+    ASSERT_EQ([file rowAfter:0 down:NO], 14);
+    /* WinUI (MenuFlyoutPresenter::CycleFocus) takes only what can have the focus: disabled rows are skipped */
+    _CRModernMenuLayout *some = simple_layout(5, 1 | 4 | 16, kShadow);
+    ASSERT_EQ([some rowAfter:-1 down:YES], 1);
+    ASSERT_EQ([some rowAfter:1 down:YES], 3);
+    ASSERT_EQ([some rowAfter:3 down:YES], 1);
+    ASSERT_EQ([some rowAfter:1 down:NO], 3);
+    ASSERT_EQ([some rowAfter:-1 down:NO], 3);
+    ASSERT_EQ([some rowAfter:2 down:YES], 3); /* from a row where the pointer was */
+    ASSERT_EQ([simple_layout(3, 7, kShadow) rowAfter:-1 down:YES], -1);
+    ASSERT_EQ([simple_layout(0, 0, kShadow) rowAfter:-1 down:YES], -1);
+}
+
+/* --- Scrolling --- */
+
+static void test_a_menu_higher_than_the_room_scrolls(void) {
+    _CRModernMenuOptions options = kShadow;
+    options.maximumHeight = 206; /* 200 of the 20 * 32 */
+    _CRModernMenuLayout *layout = simple_layout(20, 0, options);
+    ASSERT_DOUBLE_EQ(layout.size.height, 206, 0);
+    ASSERT_DOUBLE_EQ(layout.maximumScrollOffset, 440, 0);
+    ASSERT_TRUE(NSEqualRects(layout.visibleRowsRect, NSMakeRect(1, 3, layout.size.width - 2, 200)));
+    ASSERT_DOUBLE_EQ([layout clampedScrollOffset:-5], 0, 0);
+    ASSERT_DOUBLE_EQ([layout clampedScrollOffset:1000], 440, 0);
+    /* WinUI: a notch of the wheel is 48 points, or 15 % of the visible height */
+    ASSERT_DOUBLE_EQ([layout scrollOffset:0 byNotches:1], 48, 0);
+    ASSERT_DOUBLE_EQ([layout scrollOffset:100 byNotches:-0.5], 76, 0);
+    ASSERT_DOUBLE_EQ([layout scrollOffset:430 byNotches:1], 440, 0);
+    options.maximumHeight = 406;
+    ASSERT_DOUBLE_EQ([simple_layout(20, 0, options) scrollOffset:0 byNotches:1], 60, 0);
+
+    /* only as far as needed */
+    ASSERT_DOUBLE_EQ([layout scrollOffset:0 toShowRow:5], 0, 0);
+    ASSERT_DOUBLE_EQ([layout scrollOffset:0 toShowRow:6], 7 * 32 - 200, 0);
+    ASSERT_DOUBLE_EQ([layout scrollOffset:100 toShowRow:2], 64, 0);
+    ASSERT_DOUBLE_EQ([layout scrollOffset:100 toShowRow:19], 440, 0);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(50, 3) scrollOffset:64], 2);
+    ASSERT_EQ([layout rowAtPoint:NSMakePoint(50, 204) scrollOffset:64], -1);
+
+    /* the mark: 2 wide, 2 from the edge, at least 32 high, at both ends */
+    NSRect bar = [layout scrollBarAtOffset:0];
+    ASSERT_DOUBLE_EQ(NSMaxX(bar), layout.size.width - 3, 0);
+    ASSERT_DOUBLE_EQ(bar.size.width, 2, 0);
+    ASSERT_DOUBLE_EQ(bar.size.height, 200.0 * 200 / 640, 0.01);
+    ASSERT_DOUBLE_EQ(NSMinY(bar), 3, 0.01);
+    ASSERT_DOUBLE_EQ(NSMaxY([layout scrollBarAtOffset:440]), 203, 0.01);
+    ASSERT_DOUBLE_EQ([simple_layout(200, 0, options) scrollBarAtOffset:0].size.height, 32, 0);
+
+    /* with room for everything there is nothing to scroll */
+    options.maximumHeight = 5000;
+    layout = simple_layout(20, 0, options);
+    ASSERT_DOUBLE_EQ(layout.size.height, 646, 0);
+    ASSERT_DOUBLE_EQ(layout.maximumScrollOffset, 0, 0);
+    ASSERT_TRUE(NSIsEmptyRect([layout scrollBarAtOffset:0]));
+}
+
+static void test_the_first_row_shows_what_is_above_it(void) {
+    _CRModernMenuOptions options = kShadow;
+    options.maximumHeight = 106;
+    /* the first two and the last are disabled: the keyboard doesn't stop there */
+    _CRModernMenuLayout *layout = simple_layout(10, 3 | 512, options);
+    ASSERT_DOUBLE_EQ([layout scrollOffset:200 toShowRow:2], 0, 0);
+    ASSERT_DOUBLE_EQ([layout scrollOffset:0 toShowRow:8], 220, 0);
+}
+
+/* --- The bar --- */
+
+static void test_items_of_the_bar(void) {
+    [NSApplication sharedApplication];
+    _CRModernMenuBarLayout *bar = [[_CRModernMenuBarLayout alloc] initWithMenu:main_menu() width:600 askDelegate:YES];
+    ASSERT_EQ(bar.items.count, 3);
+    ASSERT_DOUBLE_EQ(bar.size.height, 32, 0);
+    ASSERT_DOUBLE_EQ(bar.size.width, 600, 0);
+    double x = 4;
+    for (_CRModernMenuBarItem *item in bar.items) {
+        ASSERT_TRUE(NSEqualRects(item.frame, NSMakeRect(x, 0, text_width(item.title, 14) + 20, 32)));
+        x = NSMaxX(item.frame);
+    }
+    ASSERT_STR_EQ(bar.items[1].title.UTF8String, "Edit");
+    ASSERT_EQ([bar itemAtPoint:NSMakePoint(5, 0)], 0);
+    ASSERT_EQ([bar itemAtPoint:NSMakePoint(3, 10)], -1);
+    ASSERT_EQ([bar itemAtPoint:NSMakePoint(NSMinX(bar.items[2].frame), 31)], 2);
+    ASSERT_EQ([bar itemAtPoint:NSMakePoint(x + 1, 10)], -1);
+    ASSERT_EQ([bar itemAfter:-1 right:YES], 0);
+    ASSERT_EQ([bar itemAfter:2 right:YES], 0);
+    ASSERT_EQ([bar itemAfter:0 right:NO], 2);
+    ASSERT_EQ([bar overflowRows].count, 0);
+}
+
+static void test_items_which_do_not_fit_are_in_a_menu(void) {
+    [NSApplication sharedApplication];
+    NSMenu *menu = main_menu();
+    _CRModernMenuBarLayout *all = [[_CRModernMenuBarLayout alloc] initWithMenu:menu width:0 askDelegate:YES];
+    double needed = all.size.width;
+    ASSERT_DOUBLE_EQ(needed, NSMaxX(all.items[2].frame) + 4, 0);
+    ASSERT_EQ([all layoutWithWidth:needed].items.count, 3);
+    _CRModernMenuBarLayout *bar = [all layoutWithWidth:needed - 1];
+    _CRModernMenuBarItem *more = bar.items.lastObject;
+    ASSERT_TRUE(more.item == nil && more.enabled);
+    ASSERT_TRUE(NSMaxX(more.frame) <= needed - 1 - 4);
+    NSArray<_CRModernMenuRow *> *rows = [bar overflowRows];
+    ASSERT_EQ(bar.items.count - 1 + rows.count, 3);
+    ASSERT_TRUE(rows.lastObject.item == [menu itemAtIndex:2] && rows.lastObject.hasSubmenu);
+    /* no room for anything: all of them are there */
+    bar = [all layoutWithWidth:10];
+    ASSERT_EQ(bar.items.count, 1);
+    ASSERT_EQ([bar overflowRows].count, 3);
+}
+
+/* --- The animation --- */
+
+static void test_the_curve(void) {
+    /* how far the content of a menu which is 440 high still has to go */
+    static const int table[][2] = { { 0, 220 }, { 10, 160 }, { 20, 133 }, { 40, 96 }, { 60, 71 }, { 80, 52 }, { 100, 38 },
+                                    { 150, 14 }, { 200, 3 }, { 250, 0 } };
+    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
+        ASSERT_DOUBLE_EQ(_CRModernMenuOpeningDistance(440, NO, table[i][0]), table[i][1], 0.55);
+        ASSERT_DOUBLE_EQ(_CRModernMenuOpeningHeight(440, NO, table[i][0]), 440 - table[i][1], 0.55);
+    }
+    ASSERT_DOUBLE_EQ(_CRModernMenuCurve(-1), 0, 0);
+    ASSERT_DOUBLE_EQ(_CRModernMenuCurve(2), 1, 0);
+    /* a submenu misses 0.67 at the start */
+    ASSERT_DOUBLE_EQ(_CRModernMenuOpeningHeight(100, YES, 0), 33, 0.01);
+    ASSERT_DOUBLE_EQ(_CRModernMenuOpeningHeight(100, YES, 400), 100, 0);
+    ASSERT_DOUBLE_EQ(_CRModernMenuClosingOpacity(0), 1, 0);
+    ASSERT_DOUBLE_EQ(_CRModernMenuClosingOpacity(41.5), 0.5, 0.001);
+    ASSERT_DOUBLE_EQ(_CRModernMenuClosingOpacity(83), 0, 0);
+    ASSERT_DOUBLE_EQ(_CRModernMenuClosingOpacity(500), 0, 0);
+}
+
+static void test_room_for_the_shadow(void) {
+    /* WinUI: e = 16 reaches out by 16, 8 lower */
+    NSEdgeInsets menu = _CRModernMenuInsets(_CRModernMenuStyleShadow, 0);
+    ASSERT_TRUE(menu.left == 16 && menu.right == 16 && menu.top == 8 && menu.bottom == 24);
+    NSEdgeInsets submenu = _CRModernMenuInsets(_CRModernMenuStyleShadow, 1);
+    ASSERT_TRUE(submenu.left == 20 && submenu.right == 20 && submenu.top == 10 && submenu.bottom == 30);
+    NSEdgeInsets plain = _CRModernMenuInsets(_CRModernMenuStylePlain, 1);
+    ASSERT_TRUE(plain.left == 0 && plain.right == 0 && plain.top == 0 && plain.bottom == 0);
+}
+
+/* --- Pixels --- */
+
+/* What a view draws, in pixels of 0xAARRGGBB with premultiplied alpha, the first row at the top */
+typedef struct {
+    int width, height;
+    double scale;
+    uint32_t *pixels;
+} Shot;
+
+@protocol CRDrawsInRect
+- (void)drawRect:(NSRect)rect;
+@end
+
+static void draw_into(Shot shot, NSView *view, NSPoint at, NSRect dirty) {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(shot.pixels, (size_t)shot.width, (size_t)shot.height, 8, (size_t)shot.width * 4, space,
+                                           (uint32_t)kCGBitmapByteOrder32Little | (uint32_t)kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    CGContextTranslateCTM(c, 0, shot.height);
+    CGContextScaleCTM(c, shot.scale, -shot.scale);
+    CGContextTranslateCTM(c, at.x, at.y);
+    _crb_set_flipped(c, YES);
+    _CRGraphicsContextPush(c, view.frame.size.height, YES);
+    [view drawRect:dirty];
+    _CRGraphicsContextPop();
+    CGContextRelease(c);
+}
+
+static Shot new_shot(double width, double height, double scale) {
+    Shot shot = { (int)ceil(width * scale), (int)ceil(height * scale), scale, NULL };
+    shot.pixels = calloc((size_t)shot.width * (size_t)shot.height, 4);
+    return shot;
+}
+
+static Shot shot_of(NSView *view, double scale) {
+    Shot shot = new_shot(view.frame.size.width, view.frame.size.height, scale);
+    draw_into(shot, view, NSZeroPoint, view.bounds);
+    return shot;
+}
+
+static uint32_t pixel(Shot shot, int x, int y) {
+    if (x < 0 || y < 0 || x >= shot.width || y >= shot.height) return 0;
+    return shot.pixels[(size_t)y * (size_t)shot.width + (size_t)x];
+}
+
+/* The pixel at a point of the menu in the view (from its top left corner; the pixel to the right of and below the point) */
+static uint32_t menu_pixel(Shot shot, _CRModernMenuView *view, double x, double y) {
+    return pixel(shot, (int)floor((view.menuRect.origin.x + x) * shot.scale + 1e-6),
+                 (int)floor((view.menuRect.origin.y + y) * shot.scale + 1e-6));
+}
+
+/* It on a window of this colour */
+static uint32_t over(uint32_t p, uint32_t background) {
+    uint32_t out = 0xFF000000u, rest = 255 - (p >> 24);
+    for (int shift = 0; shift < 24; shift += 8) {
+        uint32_t v = ((p >> shift) & 255) + (((background >> shift) & 255) * rest + 127) / 255;
+        out |= (v > 255 ? 255 : v) << shift;
+    }
+    return out;
+}
+
+static int distance(uint32_t a, uint32_t b) {
+    int most = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        int d = abs((int)((a >> shift) & 255) - (int)((b >> shift) & 255));
+        if (d > most) most = d;
+    }
+    return most;
+}
+
+#define ASSERT_PIXEL(actual, expected, tolerance) do { \
+    uint32_t _p = (actual); \
+    if (distance(_p, (expected)) > (tolerance)) { \
+        fprintf(stderr, "  FAIL %s:%d: %s is %08x, expected %08x\n", __FILE__, __LINE__, #actual, (unsigned)_p, \
+                (unsigned)(expected)); \
+        g_current_test_failed = 1; \
+        return; \
+    } \
+} while (0)
+
+/* The largest distance from the background in a part of the menu: how strong its text is */
+static int ink(Shot shot, _CRModernMenuView *view, NSRect part, uint32_t background) {
+    int most = 0;
+    for (double y = NSMinY(part); y < NSMaxY(part); y += 1 / shot.scale) {
+        for (double x = NSMinX(part); x < NSMaxX(part); x += 1 / shot.scale) {
+            int d = distance(menu_pixel(shot, view, x, y), background);
+            if (d > most) most = d;
+        }
+    }
+    return most;
+}
+
+static const struct {
+    uint32_t window, background, highlight, separator, below, ink, disabledInk;
+} kLook[2] = {
+    /* (the ink: how far the colour of the text is from the background) */
+    { 0xFFF9F9F9, 0xFFF9F9F9, 0xFFF0F0F0, 0xFFEAEAEA, 0xFFDBDBDB, 0xF9 * 0xE4 / 255, 0xF9 * 0x5C / 255 },
+    { 0xFF272727, 0xFF2C2C2C, 0xFF383838, 0xFF3D3D3D, 0xFF1E1E1E, 0xFF - 0x2C, (0xFF - 0x2C) * 0x5D / 255 },
+};
+
+static void check_look(BOOL dark, double scale) {
+    NSMenu *menu = file_menu();
+    [menu itemAtIndex:5].enabled = NO;
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(menu, kShadow) level:0];
+    view.dark = dark;
+    view.highlightedRow = 1;
+    Shot shot = shot_of(view, scale);
+    double w = view.menuLayout.size.width;
+    uint32_t window = kLook[dark].window, background = kLook[dark].background;
+
+    /* outside: nothing at the edge of the view, only shadow in the rounded corner, and below the menu as in the picture */
+    ASSERT_EQ(pixel(shot, 0, 0), 0);
+    ASSERT_EQ(pixel(shot, shot.width - 1, 0), 0);
+    ASSERT_TRUE((menu_pixel(shot, view, 0, 0) >> 24) < 0x40);
+    ASSERT_TRUE((menu_pixel(shot, view, w - 1, 439) >> 24) < 0x60);
+    ASSERT_PIXEL(over(menu_pixel(shot, view, w / 2, 440), window), kLook[dark].below, 5);
+    ASSERT_PIXEL(over(menu_pixel(shot, view, w / 2, 440 + 18), window), window, 2);
+    /* the shadow is the same all along the menu, though it's put together */
+    for (int y = 60; y < 380; y++) ASSERT_PIXEL(menu_pixel(shot, view, -2, y), menu_pixel(shot, view, -2, 60), 1);
+
+    /* the border is darker than the background, and one point wide */
+    uint32_t border = over(menu_pixel(shot, view, 0, 200), window);
+    ASSERT_TRUE((border & 255) < (background & 255) - 8);
+    ASSERT_PIXEL(menu_pixel(shot, view, 1, 200), background, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, w - 1 - 1 / scale, 200), background, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 1), background, 0);
+
+    /* the highlight: from 38 to 66, from 5 to 5 before the end, its corners round */
+    ASSERT_PIXEL(menu_pixel(shot, view, 8, 45), kLook[dark].highlight, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 5, 52), kLook[dark].highlight, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 4.99, 52), background, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, w - 5 - 1 / scale, 52), kLook[dark].highlight, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, w - 5, 52), background, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 38), kLook[dark].highlight, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 37.99), background, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 11, 66), kLook[dark].highlight, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 11, 67), background, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 5, 38), background, 3);
+
+    /* the separator, from border to border: line 353 of the picture whose menu begins at 86 */
+    ASSERT_PIXEL(menu_pixel(shot, view, 1, 267), kLook[dark].separator, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, w - 1 - 1 / scale, 267), kLook[dark].separator, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 266.99), background, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 268), background, 0);
+
+    /* the text of an enabled row ("Open") has its full strength somewhere, that of a disabled one ("Save") is weaker */
+    int enabled = ink(shot, view, NSMakeRect(16, 107, 30, 25), background);
+    int disabled = ink(shot, view, NSMakeRect(16, 172, 30, 25), background);
+    ASSERT_TRUE(enabled > (int)kLook[dark].ink * 3 / 4 && enabled <= (int)kLook[dark].ink + 4);
+    ASSERT_TRUE(disabled > (int)kLook[dark].disabledInk / 2 && disabled <= (int)kLook[dark].disabledInk + 4);
+    /* the arrow of "Recent" ends 15 before the border */
+    ASSERT_TRUE(ink(shot, view, NSMakeRect(w - 28, 140, 12, 20), background) > 60);
+    ASSERT_EQ(ink(shot, view, NSMakeRect(w - 16, 140, 14, 20), background), 0);
+    free(shot.pixels);
+}
+
+static void test_pixels_light(void) { check_look(NO, 1); }
+static void test_pixels_light_twice_as_large(void) { check_look(NO, 2); }
+static void test_pixels_dark(void) { check_look(YES, 1); }
+static void test_pixels_dark_twice_as_large(void) { check_look(YES, 2); }
+
+/* At a scale of 1.5 the lines are two whole pixels */
+static void test_lines_are_sharp_between_the_scales(void) {
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(file_menu(), kShadow) level:0];
+    view.highlightedRow = 1;
+    Shot shot = shot_of(view, 1.5);
+    int x = (int)((16 + 120) * 1.5), lines = 0;
+    for (int y = (int)((8 + 264) * 1.5); y < (int)((8 + 272) * 1.5); y++) {
+        uint32_t p = pixel(shot, x, y);
+        if (p == 0xFFF9F9F9) continue;
+        ASSERT_PIXEL(p, kLook[0].separator, 1);
+        lines++;
+    }
+    ASSERT_EQ(lines, 2);
+    /* the edges of the highlight: no pixel between its colour and the background */
+    x = (int)((16 + 11) * 1.5);
+    for (int y = (int)((8 + 36) * 1.5); y < (int)((8 + 69) * 1.5); y++) {
+        uint32_t p = pixel(shot, x, y);
+        ASSERT_TRUE(distance(p, 0xFFF9F9F9) == 0 || distance(p, 0xFFF0F0F0) <= 1);
+    }
+    free(shot.pixels);
+}
+
+static double luminance(uint32_t p) {
+    double sum = 0;
+    const double weight[3] = { 0.0722, 0.7152, 0.2126 };
+    for (int i = 0; i < 3; i++) {
+        double v = ((p >> (8 * i)) & 255) / 255.0;
+        sum += weight[i] * (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4));
+    }
+    return sum;
+}
+
+static double contrast(uint32_t a, uint32_t b) {
+    double x = luminance(a) + 0.05, y = luminance(b) + 0.05;
+    return x > y ? x / y : y / x;
+}
+
+/* The style for a system without transparent windows: nothing outside of the menu, nothing which shines through */
+static void test_the_plain_style_is_opaque(void) {
+    static const double scales[] = { 1, 1.5, 2 };
+    for (int dark = 0; dark < 2; dark++) {
+        for (size_t s = 0; s < 3; s++) {
+            _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(file_menu(), kPlain) level:1];
+            ASSERT_TRUE(NSEqualSizes(view.frame.size, view.menuLayout.size));
+            ASSERT_TRUE(NSEqualPoints(view.menuRect.origin, NSZeroPoint));
+            view.dark = dark != 0;
+            view.highlightedRow = 0;
+            view.focusedRow = 14;
+            view.accessKeys = @[ @"N", @"W" ];
+            for (int opening = 0; opening < 2; opening++) {
+                view.visibleHeight = opening ? 250 : 0;
+                Shot shot = shot_of(view, scales[s]);
+                int translucent = 0;
+                for (int i = 0; i < shot.width * shot.height; i++) translucent += (shot.pixels[i] >> 24) != 255;
+                ASSERT_EQ(translucent, 0);
+                /* square corners in the colour of the border, which shows against both kinds of windows */
+                uint32_t border = pixel(shot, shot.width / 2, 0);
+                ASSERT_TRUE(contrast(border, 0xFFF9F9F9) >= 3 && contrast(border, 0xFF272727) >= 3);
+                ASSERT_PIXEL(pixel(shot, 0, 0), border, 0);
+                ASSERT_PIXEL(pixel(shot, shot.width - 1, 0), border, 0);
+                ASSERT_PIXEL(pixel(shot, 0, shot.height - 1), border, 0);
+                ASSERT_PIXEL(pixel(shot, shot.width - 1, shot.height - 1), border, 0);
+                ASSERT_PIXEL(pixel(shot, 0, shot.height / 2), border, 0);
+                ASSERT_PIXEL(pixel(shot, 2, 2), kLook[dark].background, 0);
+                free(shot.pixels);
+            }
+        }
+    }
+}
+
+/* The view which writes down what it is told to draw again */
+@interface CRInvalidatedMenuView : _CRModernMenuView
+@property (nonatomic) BOOL all;
+@property (nonatomic, strong) NSMutableArray<NSValue *> *rects;
+@end
+@implementation CRInvalidatedMenuView
+- (void)setNeedsDisplay:(BOOL)flag { if (flag) self.all = YES; }
+- (void)setNeedsDisplayInRect:(NSRect)rect { [self.rects addObject:[NSValue valueWithRect:rect]]; }
+@end
+
+static void test_a_moving_highlight_draws_two_rows(void) {
+    static const double scales[] = { 1, 1.5, 2 };
+    for (size_t s = 0; s < 3; s++) {
+        CRInvalidatedMenuView *view = [[CRInvalidatedMenuView alloc] initWithMenuLayout:layout_of(file_menu(), kShadow) level:0];
+        view.highlightedRow = 0;
+        Shot shot = shot_of(view, scales[s]);
+        view.all = NO;
+        view.rects = [NSMutableArray array];
+        view.highlightedRow = 1;
+        ASSERT_TRUE(!view.all);
+        ASSERT_EQ(view.rects.count, 2);
+        for (NSValue *value in view.rects) {
+            ASSERT_TRUE(value.rectValue.size.height <= 33);
+            draw_into(shot, view, NSZeroPoint, value.rectValue);
+        }
+        Shot whole = shot_of(view, scales[s]);
+        int different = 0;
+        for (int i = 0; i < shot.width * shot.height; i++) different += distance(shot.pixels[i], whole.pixels[i]) > 0;
+        ASSERT_EQ(different, 0);
+        free(shot.pixels);
+        free(whole.pixels);
+        view.highlightedRow = 1;
+        ASSERT_EQ(view.rects.count, 2); /* nothing changed */
+    }
+}
+
+static void test_open_focused_and_disabled_rows(void) {
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(view_menu(), kShadow) level:0];
+    view.openRow = 0;
+    view.highlightedRow = 3; /* disabled: no highlight */
+    view.focusedRow = 1;
+    Shot shot = shot_of(view, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 6), 0xFFF0F0F0, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 10, 115), 0xFFF9F9F9, 0);
+    /* the frame of the second row, whose edge is that of the row (35 to 67): 2 dark, 1 light */
+    double w = view.menuLayout.size.width;
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 34), 0xFFF9F9F9, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 35), 0xFF1A1A1A, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 36), 0xFF1A1A1A, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 37), 0xFFFDFDFD, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 38), 0xFFF9F9F9, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 1, 50), 0xFF1A1A1A, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, w - 2, 50), 0xFF1A1A1A, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 66), 0xFF1A1A1A, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 67), 0xFFF9F9F9, 0);
+    /* the check mark, in the weaker colour, and stronger with the pointer */
+    int weak = ink(shot, view, NSMakeRect(16, 72, 12, 24), 0xFFF9F9F9);
+    ASSERT_TRUE(weak > 60 && weak < 0x9E);
+    free(shot.pixels);
+    view.highlightedRow = 2;
+    shot = shot_of(view, 1);
+    ASSERT_TRUE(ink(shot, view, NSMakeRect(16, 72, 12, 24), 0xFFF0F0F0) > weak);
+    free(shot.pixels);
+}
+
+static void test_access_keys_are_left_of_the_rows(void) {
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(file_menu(), kShadow) level:0];
+    view.accessKeys = @[ @"N", @"W", @"" ];
+    Shot shot = shot_of(view, 1);
+    /* the picture: the label of the second row ends 4 inside of the menu, and is 24 high */
+    ASSERT_PIXEL(menu_pixel(shot, view, 3, 45), 0xFF767676, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 4, 45), 0xFFF9F9F9, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 2, 63), 0xFF767676, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 2, 66), 0xFFF9F9F9, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 2, 80), 0xFFF9F9F9, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, -8, 42), 0xFF767676, 0);
+    free(shot.pixels);
+}
+
+/* Half open: the lower rows are at the top, the border and the shadow are those of a menu of this height */
+static void test_a_menu_which_opens(void) {
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(file_menu(), kShadow) level:0];
+    Shot open = shot_of(view, 1);
+    view.visibleHeight = 220;
+    Shot half = shot_of(view, 1);
+    double w = view.menuLayout.size.width;
+    int ink_of_row = 0, different = 0;
+    for (int y = 220 - 40; y < 220 - 9; y++) {
+        for (int x = 1; x < w - 1; x++) {
+            uint32_t now = menu_pixel(half, view, x, y), then = menu_pixel(open, view, x, y + 220);
+            different += distance(now, then) > 0;
+            ink_of_row += distance(now, 0xFFF9F9F9) > 60;
+        }
+    }
+    ASSERT_EQ(different, 0);
+    ASSERT_TRUE(ink_of_row > 10); /* "Exit" */
+    for (int y = -5; y < 24; y++) { /* the lower border and the shadow */
+        ASSERT_PIXEL(menu_pixel(half, view, w / 2, 220 + y), menu_pixel(open, view, w / 2, 440 + y), 1);
+    }
+    ASSERT_EQ(menu_pixel(half, view, w / 2, 220 + 25), 0);
+    ASSERT_EQ([view rowAtPoint:NSMakePoint(16 + 50, 8 + 210)], 14);
+
+    /* upwards: the lower edge stands still, the content comes from below */
+    view.opensUpwards = YES;
+    Shot up = shot_of(view, 1);
+    ASSERT_EQ(menu_pixel(up, view, w / 2, 220 - 20) >> 24, 0);
+    ASSERT_PIXEL(menu_pixel(up, view, w / 2, 439), menu_pixel(open, view, w / 2, 439), 1);
+    ASSERT_EQ([view rowAtPoint:NSMakePoint(16 + 50, 8 + 230)], 0);
+    different = 0;
+    for (int y = 10; y < 40; y++) {
+        for (int x = 1; x < w - 1; x++) {
+            different += distance(menu_pixel(up, view, x, 220 + y), menu_pixel(open, view, x, y)) > 0;
+        }
+    }
+    ASSERT_EQ(different, 0);
+    free(open.pixels);
+    free(half.pixels);
+    free(up.pixels);
+}
+
+static void test_a_scrolled_menu(void) {
+    _CRModernMenuOptions options = kShadow;
+    options.maximumHeight = 206;
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:simple_layout(20, 0, options) level:0];
+    view.scrollOffset = 5000;
+    ASSERT_DOUBLE_EQ(view.scrollOffset, 440, 0);
+    view.highlightedRow = 13; /* 24 of its 32 are above the edge */
+    Shot shot = shot_of(view, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 2), 0xFFF9F9F9, 0); /* nothing in the padding */
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 3), 0xFFF0F0F0, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 8), 0xFFF0F0F0, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 100, 9), 0xFFF9F9F9, 0);
+    ASSERT_EQ([view rowAtPoint:NSMakePoint(16 + 50, 8 + 202)], 19);
+    double w = view.menuLayout.size.width;
+    ASSERT_TRUE(distance(menu_pixel(shot, view, w - 4, 190), 0xFFF9F9F9) > 60); /* the mark is at the end */
+    ASSERT_PIXEL(menu_pixel(shot, view, w - 4, 100), 0xFFF9F9F9, 0);
+    free(shot.pixels);
+}
+
+/* The texts stand on the lines of the original with every font, and shortcuts of all lengths end at the same place */
+static void test_lines_and_ends_of_texts(void) {
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(file_menu(), kShadow) level:0];
+    double end = view.menuLayout.trailingX;
+    /* the picture: the last line of "Exit" in the row from 490 is 511, that of "Ctrl+Shift+W" in the row from 457 is 479 */
+    Shot shot = shot_of(view, 1);
+    ASSERT_TRUE(ink(shot, view, NSMakeRect(17, 425, 6, 1), 0xFFF9F9F9) > 100);
+    ASSERT_TRUE(ink(shot, view, NSMakeRect(17, 426, 6, 1), 0xFFF9F9F9) < 60);
+    ASSERT_TRUE(ink(shot, view, NSMakeRect(end - 12, 393, 12, 1), 0xFFF9F9F9) > 50);
+    ASSERT_TRUE(ink(shot, view, NSMakeRect(end - 12, 394, 12, 1), 0xFFF9F9F9) < 40);
+    free(shot.pixels);
+    for (int scale = 1; scale <= 2; scale++) {
+        shot = shot_of(view, scale);
+        double ends[2];
+        for (int i = 0; i < 2; i++) { /* "Ctrl+N", "Ctrl+Shift+N" */
+            NSRect row = view.menuLayout.rows[(NSUInteger)i].frame;
+            ends[i] = end + 2;
+            while (ends[i] > end - 6 &&
+                   ink(shot, view, NSMakeRect(ends[i] - 1.0 / scale, NSMinY(row) + 5, 1.0 / scale, 23), 0xFFF9F9F9) < 40) {
+                ends[i] -= 1.0 / scale;
+            }
+        }
+        ASSERT_DOUBLE_EQ(ends[0], ends[1], 1);
+        ASSERT_DOUBLE_EQ(ends[1], end, 2);
+        free(shot.pixels);
+    }
+}
+
+/* A title without room is cut, without dots, and doesn't run into the shortcut */
+static void test_long_titles_are_cut(void) {
+    [NSApplication sharedApplication];
+    _CRModernMenuOptions options = { _CRModernMenuStyleShadow, 100, 200, 0 };
+    NSArray *rows = @[ [_CRModernMenuRow rowWithTitle:@"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW" path:nil shortcut:@"F1" enabled:YES] ];
+    _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:rows options:options];
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout level:0];
+    Shot shot = shot_of(view, 1);
+    double end = [layout titleEndOfRow:0];
+    ASSERT_TRUE(ink(shot, view, NSMakeRect(end - 14, 5, 14, 29), 0xFFF9F9F9) > 100);
+    ASSERT_EQ(ink(shot, view, NSMakeRect(end, 5, 23, 29), 0xFFF9F9F9), 0);
+    ASSERT_TRUE(ink(shot, view, NSMakeRect(end + 24, 5, layout.shortcutWidth, 29), 0xFFF9F9F9) > 60);
+    free(shot.pixels);
+}
+
+static void test_template_icons_have_the_colour_of_the_text(void) {
+    [NSApplication sharedApplication];
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor redColor] set];
+        NSRectFill(rect);
+        return YES;
+    }];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    add(menu, @"", @"", 0).image = image;
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(menu, kShadow) level:0];
+    Shot shot = shot_of(view, 2);
+    ASSERT_PIXEL(menu_pixel(shot, view, 24, 18), 0xFFFF0000, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 15, 18), 0xFFF9F9F9, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, 33, 18), 0xFFF9F9F9, 0);
+    free(shot.pixels);
+    image.template = YES;
+    view.menuLayout = layout_of(menu, kShadow);
+    view.dark = YES;
+    shot = shot_of(view, 2);
+    ASSERT_PIXEL(menu_pixel(shot, view, 24, 18), 0xFFFFFFFF, 1);
+    free(shot.pixels);
+}
+
+static void test_pixels_of_the_bar(void) {
+    [NSApplication sharedApplication];
+    _CRModernMenuBarLayout *layout = [[_CRModernMenuBarLayout alloc] initWithMenu:main_menu() width:300 askDelegate:YES];
+    _CRModernMenuBarView *bar = [[_CRModernMenuBarView alloc] initWithBarLayout:layout];
+    int edit = (int)NSMinX(layout.items[1].frame), view = (int)NSMinX(layout.items[2].frame);
+    for (int dark = 0; dark < 2; dark++) {
+        uint32_t background = dark ? 0xFF2C2C2C : 0xFFF8F8F8, strong = dark ? 0xFF383838 : 0xFFEFEFEF;
+        bar.dark = dark != 0;
+        bar.highlightedItem = 1;
+        bar.openItem = 2;
+        Shot shot = shot_of(bar, 1);
+        ASSERT_PIXEL(pixel(shot, 1, 1), background, 0);
+        ASSERT_PIXEL(pixel(shot, 8, 4), background, 0);
+        ASSERT_PIXEL(pixel(shot, edit + 5, 0), strong, 1); /* the whole height */
+        ASSERT_PIXEL(pixel(shot, edit + 5, 31), strong, 1);
+        ASSERT_PIXEL(pixel(shot, view + 5, 16), strong, 1); /* as strong as with the pointer */
+        ASSERT_TRUE(distance(pixel(shot, edit, 0), strong) > 3); /* a round corner */
+        free(shot.pixels);
+        bar.highlightedItem = bar.openItem = -1;
+    }
+    bar.dark = NO;
+    Shot before = shot_of(bar, 1);
+    bar.accessKeys = @[ @"F", @"I", @"Q" ];
+    Shot after = shot_of(bar, 1);
+    int under_file = 0, under_edit = 0, under_view = 0;
+    for (int y = 0; y < 32; y++) {
+        for (int x = 0; x < 300; x++) {
+            if (distance(pixel(before, x, y), pixel(after, x, y)) == 0) continue;
+            if (x < edit) under_file++;
+            else if (x < view) under_edit++;
+            else under_view++;
+        }
+    }
+    ASSERT_TRUE(under_file >= 4 && under_edit >= 2 && under_edit < under_file && under_view == 0);
+    free(before.pixels);
+    free(after.pixels);
+    bar.accessKeys = nil;
+    bar.drawsBackground = NO;
+    bar.focusedItem = 0;
+    after = shot_of(bar, 1);
+    ASSERT_EQ(pixel(after, 200, 16), 0);
+    ASSERT_PIXEL(over(pixel(after, 3, 16), 0xFFF8F8F8), 0xFF1A1A1A, 1); /* the frame: 1 outside of the item */
+    ASSERT_PIXEL(over(pixel(after, 15, 0), 0xFFF8F8F8), 0xFF1A1A1A, 1);
+    ASSERT_EQ(pixel(after, 2, 16), 0);
+    free(after.pixels);
+}
+
+/* --- Pictures --- */
+
+static unsigned char *chunk(unsigned char *out, const char *type, const unsigned char *data, size_t length) {
+    for (int i = 0; i < 4; i++) *out++ = (unsigned char)(length >> (24 - 8 * i));
+    memcpy(out, type, 4);
+    if (length) memcpy(out + 4, data, length);
+    uLong crc = crc32(crc32(0, NULL, 0), out, (uInt)(length + 4));
+    out += 4 + length;
+    for (int i = 0; i < 4; i++) *out++ = (unsigned char)(crc >> (24 - 8 * i));
+    return out;
+}
+
+static void write_png(Shot shot, NSString *path) {
+    size_t row = (size_t)shot.width * 3 + 1, size = row * (size_t)shot.height;
+    unsigned char *raw = calloc(size, 1);
+    for (int y = 0; y < shot.height; y++) {
+        for (int x = 0; x < shot.width; x++) {
+            uint32_t p = pixel(shot, x, y);
+            unsigned char *out = raw + (size_t)y * row + 1 + x * 3;
+            out[0] = (unsigned char)(p >> 16);
+            out[1] = (unsigned char)(p >> 8);
+            out[2] = (unsigned char)p;
+        }
+    }
+    uLongf packed = compressBound((uLong)size);
+    unsigned char *data = malloc(packed), *png = malloc(packed + 100);
+    compress(data, &packed, raw, (uLong)size);
+    memcpy(png, "\x89PNG\r\n\x1a\n", 8);
+    unsigned char head[13] = { 0, 0, (unsigned char)(shot.width >> 8), (unsigned char)shot.width, 0, 0,
+                               (unsigned char)(shot.height >> 8), (unsigned char)shot.height, 8, 2, 0, 0, 0 };
+    unsigned char *end = chunk(png + 8, "IHDR", head, 13);
+    end = chunk(end, "IDAT", data, packed);
+    end = chunk(end, "IEND", NULL, 0);
+    FILE *file = fopen(path.UTF8String, "wb");
+    if (file) {
+        fwrite(png, 1, (size_t)(end - png), file);
+        fclose(file);
+    }
+    free(raw);
+    free(data);
+    free(png);
+}
+
+static void place_menu(Shot shot, _CRModernMenuView *view, double x, double y) {
+    draw_into(shot, view, NSMakePoint(x - view.insets.left, y - view.insets.top), view.bounds);
+}
+
+/* The menus as in the pictures of the original, below the bar of a window: the File menu with the pointer on the second row
+   (keys: with access keys and the focus frame), the View menu with a submenu */
+static void test_pictures(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) return;
+    [NSApplication sharedApplication];
+    static const char *const names[] = { "file", "view", "keys" };
+    for (int i = 0; i < 2 * 2 * 2 * 3; i++) {
+        BOOL dark = i & 1, plain = (i & 4) != 0;
+        double scale = i & 2 ? 2 : 1;
+        int what = i / 8;
+        _CRModernMenuOptions options = plain ? kPlain : kShadow;
+        double width = what == 1 ? 610 : 330, height = what == 1 ? 220 : 510;
+        Shot shot = new_shot(width, height, scale);
+        for (int k = 0; k < shot.width * shot.height; k++) shot.pixels[k] = kLook[dark].window;
+
+        const double left = 20;
+        _CRModernMenuBarLayout *items = [[_CRModernMenuBarLayout alloc] initWithMenu:main_menu() width:width - left askDelegate:YES];
+        _CRModernMenuBarView *bar = [[_CRModernMenuBarView alloc] initWithBarLayout:items];
+        bar.dark = dark;
+        int open = what == 1 ? 2 : 0;
+        bar.openItem = open;
+        if (what == 2) bar.accessKeys = @[ @"F", @"E", @"V" ];
+        draw_into(shot, bar, NSMakePoint(left, 0), bar.bounds);
+
+        double x = left + NSMinX(items.items[(NSUInteger)open].frame), y = 32;
+        _CRModernMenuView *menu = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(what == 1 ? view_menu() : file_menu(), options)
+                                                                          level:0];
+        menu.dark = dark;
+        if (what == 0) menu.highlightedRow = 1;
+        if (what == 1) menu.openRow = 0;
+        if (what == 2) {
+            menu.focusedRow = 0;
+            menu.accessKeys = @[ @"N", @"W", @"M", @"O", @"R", @"S", @"A", @"L", @"", @"U", @"P", @"", @"C", @"E", @"X" ];
+        }
+        place_menu(shot, menu, x, y);
+        if (what == 1) {
+            _CRModernMenuView *submenu = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(zoom_menu(), options) level:1];
+            submenu.dark = dark;
+            place_menu(shot, submenu, x + menu.menuLayout.size.width - 4, y + 3);
+        }
+        write_png(shot, [NSString stringWithFormat:@"%s/modern-%s-%s-%s-%dx.png", folder, names[what], plain ? "plain" : "shadow",
+                                                   dark ? "dark" : "light", (int)scale]);
+        free(shot.pixels);
+    }
+}
+
+void run_modern_layout_tests(void) {
+    RUN_TEST(test_heights_of_the_file_menu);
+    RUN_TEST(test_a_menu_without_shortcuts_has_lower_rows);
+    RUN_TEST(test_columns);
+    RUN_TEST(test_the_width_has_limits);
+    RUN_TEST(test_rows_follow_the_menu);
+    RUN_TEST(test_texts_of_shortcuts);
+    RUN_TEST(test_rows_which_are_not_from_the_menu);
+    RUN_TEST(test_row_at_a_point);
+    RUN_TEST(test_next_and_previous_row);
+    RUN_TEST(test_a_menu_higher_than_the_room_scrolls);
+    RUN_TEST(test_the_first_row_shows_what_is_above_it);
+    RUN_TEST(test_items_of_the_bar);
+    RUN_TEST(test_items_which_do_not_fit_are_in_a_menu);
+    RUN_TEST(test_the_curve);
+    RUN_TEST(test_room_for_the_shadow);
+    RUN_TEST(test_pixels_light);
+    RUN_TEST(test_pixels_light_twice_as_large);
+    RUN_TEST(test_pixels_dark);
+    RUN_TEST(test_pixels_dark_twice_as_large);
+    RUN_TEST(test_lines_are_sharp_between_the_scales);
+    RUN_TEST(test_the_plain_style_is_opaque);
+    RUN_TEST(test_a_moving_highlight_draws_two_rows);
+    RUN_TEST(test_open_focused_and_disabled_rows);
+    RUN_TEST(test_access_keys_are_left_of_the_rows);
+    RUN_TEST(test_a_menu_which_opens);
+    RUN_TEST(test_a_scrolled_menu);
+    RUN_TEST(test_lines_and_ends_of_texts);
+    RUN_TEST(test_long_titles_are_cut);
+    RUN_TEST(test_template_icons_have_the_colour_of_the_text);
+    RUN_TEST(test_pixels_of_the_bar);
+    RUN_TEST(test_pictures);
+}
