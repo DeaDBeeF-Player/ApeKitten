@@ -17,10 +17,7 @@
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 
 static void pump(int iterations) {
-    for (int i = 0; i < iterations; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(iterations, 1000);
 }
 
 /* a transport-like glyph: a template picture, drawn as a filled square (the shape does not matter here) */

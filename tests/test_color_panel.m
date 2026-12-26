@@ -143,10 +143,7 @@ static void pump(int ms) {
 #ifdef _WIN32
     cr_test_pump_until_quiet((unsigned)ms);
 #else
-    for (int i = 0; i < ms; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(ms, 1000);
 #endif
 }
 
@@ -1127,7 +1124,7 @@ static void portal_call(GDBusConnection *bus, const gchar *sender, const gchar *
     g_dbus_connection_register_object(bus, handle, info->interfaces[0], &vtable, NULL, NULL, NULL);
     g_dbus_node_info_unref(info);
     g_dbus_method_invocation_return_value(invocation, g_variant_new("(o)", handle));
-    if (g_service.ownPath) pump(50); /* the program has the answer before the signal */
+    if (g_service.ownPath) cr_test_pump_steps(50, 1000); /* the program has the answer before the signal */
     if (!g_service.silent) {
         GVariantBuilder results;
         g_variant_builder_init(&results, G_VARIANT_TYPE_VARDICT);
@@ -1174,7 +1171,7 @@ static void test_eyedropper_of_the_desktop_portal(void) {
     /* no portal at all: no button */
     _cr_gtk_eyedropper_reset();
     _CRColorPickerView *picker = open_panel(rgba(53, 132, 228, 0.5), YES);
-    pump(200);
+    cr_test_pump_steps(200, 1000); /* (the bus is a process of its own: the whole time, here and below) */
     ASSERT_TRUE(picker.eyedropper.hidden);
 
     static const GDBusInterfaceVTable vtable = { portal_call, portal_property, NULL, { 0 } };
@@ -1193,7 +1190,7 @@ static void test_eyedropper_of_the_desktop_portal(void) {
     g_service.version = 1;
     _cr_gtk_eyedropper_reset();
     picker = open_panel(rgba(53, 132, 228, 0.5), YES);
-    pump(200);
+    cr_test_pump_steps(200, 1000);
     ASSERT_TRUE(picker.eyedropper.hidden);
 
     /* the button comes when the answer is there */
@@ -1201,13 +1198,13 @@ static void test_eyedropper_of_the_desktop_portal(void) {
     _cr_gtk_eyedropper_reset();
     picker = open_panel(rgba(53, 132, 228, 0.5), YES);
     NSColorPanel *panel = [NSColorPanel sharedColorPanel];
-    pump(200);
+    cr_test_pump_steps(200, 1000);
     ASSERT_TRUE(!picker.eyedropper.hidden);
     for (int ownPath = 0; ownPath < 2; ownPath++) {
         g_service.ownPath = ownPath != 0;
         panel.color = rgba(53, 132, 228, 0.5);
         click(picker, picker.eyedropper, 0.5, 0.5);
-        pump(200);
+        cr_test_pump_steps(200, 1000);
         ASSERT_EQ(g_service.picks, ownPath + 1);
         ASSERT_COLOR(panel.color, 255, 51, 153, 0.5);
         ASSERT_EQ(g_target->count, ownPath + 1);
@@ -1217,18 +1214,18 @@ static void test_eyedropper_of_the_desktop_portal(void) {
     /* cancelled by the user */
     g_service.response = 1;
     click(picker, picker.eyedropper, 0.5, 0.5);
-    pump(200);
+    cr_test_pump_steps(200, 1000);
     ASSERT_EQ(g_service.picks, 3);
     ASSERT_EQ(g_target->count, 2);
 
     /* the panel is closed meanwhile: so is the request */
     g_service.silent = YES;
     click(picker, picker.eyedropper, 0.5, 0.5);
-    pump(100);
+    cr_test_pump_steps(100, 1000);
     ASSERT_EQ(g_service.picks, 4);
     ASSERT_EQ(g_service.closes, 0);
     [panel close];
-    pump(200);
+    cr_test_pump_steps(200, 1000);
     ASSERT_EQ(g_service.closes, 1);
     close_panel();
 

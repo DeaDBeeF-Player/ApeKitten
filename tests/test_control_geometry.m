@@ -19,12 +19,9 @@
 #import "render_view.h"
 #import "test_harness.h"
 
-/* Runs the main loop for a fixed time: the layout and the first frames of a new window */
+/* Runs the main loop until nothing is left to do, ms at most: the layout and the first frames of a new window */
 static void pump_idle(int ms) {
-    for (int i = 0; i < ms; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(ms, 1000);
 }
 
 static NSWindow *open_window(CGFloat width, CGFloat height) {

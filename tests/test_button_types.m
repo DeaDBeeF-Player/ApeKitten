@@ -25,10 +25,7 @@ static void pump(void) {
 #elif defined(__APPLE__)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
 #else
-    for (int i = 0; i < 60; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(60, 1000);
 #endif
 }
 
@@ -941,7 +938,11 @@ static void wait_for_appearance(NSString *name, BOOL dark) {
         CGFloat red, green, blue, alpha;
         [NSColor.labelColor getRed:&red green:&green blue:&blue alpha:&alpha];
         if ((red > 0.5) == dark) break;
+#if defined(_WIN32) || defined(__APPLE__)
         pump();
+#else
+        cr_test_pump_steps(60, 1000);
+#endif
     }
     pump();
 }

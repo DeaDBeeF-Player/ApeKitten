@@ -27,16 +27,13 @@
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 
-/* A pure flush of the redraw a call has queued (about 80 ms), before the picture of the table is read: no state
+/* A pure flush of the redraw a call has queued (at most about 80 ms), before the picture of the table is read: no state
    tells that the frame was drawn, so there is nothing to wait for */
 static void pump(void) {
 #ifdef _WIN32
     cr_test_pump_until_quiet(80);
 #else
-    for (int i = 0; i < 80; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(80, 1000);
 #endif
 }
 

@@ -26,10 +26,7 @@ static void pump(int iterations) {
 #ifdef _WIN32
     cr_test_pump_until_quiet(10 * (unsigned)iterations);
 #else
-    for (int i = 0; i < iterations; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(2000);
-    }
+    cr_test_pump_steps_until_quiet(iterations, 2000);
 #endif
 }
 

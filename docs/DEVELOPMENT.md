@@ -98,6 +98,10 @@ Test targets:
   `make test SUITE=a,b ONLY=x,y` does the same with the suites in parallel, which is much quicker for more than one suite.
 - A full parallel run ends with its slowest tests, and `build/gtk3/apekitten-tests.test-times` (`gtk4`) has the time of
   every test. `CR_TEST_TIMES=FILE` makes the test program itself add them to a file.
+- A test which runs the main loop of GTK for a while calls `cr_test_pump_steps_until_quiet()` (`tests/gtk_quiet_pump.h`):
+  it ends when nothing is left to do and no timer is due in the rest of the time. A check that nothing happens later
+  takes the whole time with `cr_test_pump_steps()`. A loop with a condition has its limit as a time, not as a number of
+  these waits, which may be short.
 
 - Where the tests write and find files: a test which needs a file or a folder of its own makes it under
   `cr_test_scratch_dir()` (`tests/test_harness.h`), never under a fixed path (`/tmp/x`, `build/x`) or the working

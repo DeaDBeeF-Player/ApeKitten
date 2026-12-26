@@ -25,16 +25,19 @@ static void pump(void) {
 #ifdef _WIN32
     _CRPlatformPumpMainLoop(50);
 #else
-    for (int i = 0; i < 80; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(80, 1000);
 #endif
 }
 
 /* A toolkit which lays out and scrolls in its own time (animated scrolling, layout on a frame): up to two seconds */
 static void settle(BOOL (^done)(void)) {
-    for (int i = 0; i < 40 && !done(); i++) pump();
+    for (int i = 0; i < 40 && !done(); i++) {
+#ifdef _WIN32
+        pump();
+#else
+        cr_test_pump_steps(80, 1000);
+#endif
+    }
 }
 
 static NSWindow *new_window(int width, int height) {

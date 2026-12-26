@@ -22,10 +22,7 @@ extern BOOL _CRAccentColorNamed(const char *name, double *r, double *g, double *
 extern BOOL _CRThemeIsDark(void);
 
 static void pump(int iterations) {
-    for (int i = 0; i < iterations; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(iterations, 1000);
 }
 
 /* Pumps until the condition holds, for at most two seconds (a new theme variant is loaded a moment after the setting) */
@@ -807,7 +804,7 @@ int run_styling_scenario(const char *name) {
     if (strcmp(name, "dark") == 0) {
         pump_until(^BOOL { return [NSApp.effectiveAppearance.name isEqualToString:NSAppearanceNameDarkAqua]; });
     } else {
-        pump(800);
+        cr_test_pump_steps(800, 1000);
     }
     CGFloat r, g, b, a;
     [NSColor.controlAccentColor getRed:&r green:&g blue:&b alpha:&a];

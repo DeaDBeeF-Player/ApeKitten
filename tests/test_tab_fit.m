@@ -29,10 +29,7 @@ static void pump(void) {
 #ifdef _WIN32
     _CRPlatformPumpMainLoop(50);
 #else
-    for (int i = 0; i < 80; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(80, 1000);
 #endif
 }
 

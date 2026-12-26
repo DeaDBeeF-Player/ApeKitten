@@ -27,19 +27,18 @@ static void pump(void) {
 #elif defined(__APPLE__)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
 #else
-    for (int i = 0; i < 80; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(80, 1000);
 #endif
 }
 
-/* The same for the whole time also on Windows: a step of a wait whose limit is the number of steps */
+/* The same for the whole time: a step of a wait whose limit is the number of steps */
 static void pump_for_a_while(void) {
 #ifdef _WIN32
     _CRPlatformPumpMainLoop(80);
-#else
+#elif defined(__APPLE__)
     pump();
+#else
+    cr_test_pump_steps(80, 1000);
 #endif
 }
 

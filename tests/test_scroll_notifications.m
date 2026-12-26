@@ -34,11 +34,16 @@ static void pump(unsigned int milliseconds) {
 #elif defined(__APPLE__)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:milliseconds / 1000.0]];
 #else
-    gint64 end = g_get_monotonic_time() + (gint64)milliseconds * 1000;
-    do {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    } while (g_get_monotonic_time() < end);
+    cr_test_pump_steps_until_quiet((int)milliseconds, 1000);
+#endif
+}
+
+/* The whole time, for a check that nothing (more) is told */
+static void pump_whole(unsigned int milliseconds) {
+#if defined(_WIN32) || defined(__APPLE__)
+    pump(milliseconds);
+#else
+    cr_test_pump_steps((int)milliseconds, 1000);
 #endif
 }
 
@@ -880,7 +885,7 @@ static void test_window_tells_of_its_size(void) {
     ASSERT_STR_EQ(TOLD, "delegate, observer");
     [d->log removeAllObjects];
     [window makeKeyAndOrderFront:nil];
-    pump(300);
+    pump_whole(300);
     ASSERT_STR_EQ(TOLD, "");
 
     [window setContentSize:NSMakeSize(420, 260)];
@@ -891,7 +896,7 @@ static void test_window_tells_of_its_size(void) {
     [d->log removeAllObjects];
     [window setContentSize:NSMakeSize(420, 260)];
     [window setFrameOrigin:NSMakePoint(120, 130)];
-    pump(300);
+    pump_whole(300);
     ASSERT_STR_EQ(TOLD, "");
 
     NSRect frame = window.frame;
@@ -1525,7 +1530,7 @@ static void test_user_scroll_posts_bounds_and_live_scroll_notifications(void) {
     int bounds = c->bounds;
     [f.document scrollPoint:NSMakePoint(0, 900)];
     ASSERT_EQ(c->bounds, bounds + 1);
-    pump(400);
+    pump_whole(400);
     ASSERT_EQ(c->willStart, 2);
     ASSERT_EQ(c->didEnd, 2);
     [f.window close];

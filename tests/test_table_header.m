@@ -20,17 +20,14 @@
 #include "win32/quiet_pump.h"
 #endif
 
-/* Runs the main loop for a fixed time, with nothing to wait for: a pure flush of the frames and repaints a call has
-   queued, for a picture to be read after it (the caller says why). A result the test asserts is waited for with
-   pump_until() / WAIT_FOR(). */
+/* Runs the main loop until there is nothing left to do, ms at most, with nothing to wait for: a pure flush of the frames
+   and repaints a call has queued, for a picture to be read after it (the caller says why). A result the test asserts is
+   waited for with pump_until() / WAIT_FOR(). */
 static void pump_idle(int ms) {
 #ifdef _WIN32
-    cr_test_pump_until_quiet((unsigned)ms); /* (until there is nothing left to do, ms at most) */
+    cr_test_pump_until_quiet((unsigned)ms);
 #else
-    for (int i = 0; i < ms; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(ms, 1000);
 #endif
 }
 

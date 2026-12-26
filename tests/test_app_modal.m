@@ -32,19 +32,16 @@ static void pump(void) {
 #ifdef _WIN32
     cr_test_pump_until_quiet(50);
 #else
-    for (int i = 0; i < 60; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(60, 1000);
 #endif
 }
 
-/* The same for the whole time also on Windows: a timer becomes overdue meanwhile, or the time is a limit */
+/* The same for the whole time: a timer becomes overdue meanwhile, or the time is a limit */
 static void pump_for_a_while(void) {
 #ifdef _WIN32
     _CRPlatformPumpMainLoop(50);
 #else
-    pump();
+    cr_test_pump_steps(60, 1000);
 #endif
 }
 

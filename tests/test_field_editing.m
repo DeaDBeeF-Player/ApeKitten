@@ -28,10 +28,7 @@
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 
 static void pump(int iterations) {
-    for (int i = 0; i < iterations; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(iterations, 1000);
 }
 
 @interface FEOwner : NSObject <NSTextFieldDelegate>
@@ -366,7 +363,7 @@ static void test_a_search_field_sends_the_search_when_its_edit_ends(void) {
     [f.window makeFirstResponder:f.a];
     pump(30);
     ASSERT_FE_LOG(f, "begin, should, end S 0, action S");
-    pump(300); /* (the delayed search of the toolkit finds nothing to send any more) */
+    cr_test_pump_steps(300, 1000); /* (the delayed search of the toolkit finds nothing to send any more) */
     ASSERT_FE_LOG(f, "begin, should, end S 0, action S");
     [f.window orderOut:nil];
 }
@@ -407,7 +404,7 @@ static void test_removing_a_field_which_is_edited_ends_its_edit(void) {
     focus(f, f.search);
     type((NSTextField *)f.search, "x");
     [f.search removeFromSuperview];
-    pump(300);
+    cr_test_pump_steps(300, 1000);
     ASSERT_FE_LOG(f, "begin, should, end S 0, action S");
     [f.window orderOut:nil];
 
@@ -455,7 +452,7 @@ static void test_escape_clears_a_search_field_and_sends_the_action_twice(void) {
     ASSERT_FE_LOG(f, "cmd cancelOperation:, begin, action S, change '', action S");
     ASSERT_STR_EQ([f.search.stringValue UTF8String], "");
     ASSERT_TRUE(f.window.firstResponder == f.search);
-    pump(300); /* (the delayed search of the toolkit sends nothing more) */
+    cr_test_pump_steps(300, 1000); /* (the delayed search of the toolkit sends nothing more) */
     ASSERT_FE_LOG(f, "cmd cancelOperation:, begin, action S, change '', action S");
 
     /* a text which was typed, in the same edit */
@@ -468,7 +465,7 @@ static void test_escape_clears_a_search_field_and_sends_the_action_twice(void) {
     /* the end comes with the focus, with no search left to send */
     [f.owner.log removeAllObjects];
     [f.window makeFirstResponder:f.a];
-    pump(300);
+    cr_test_pump_steps(300, 1000);
     ASSERT_FE_LOG(f, "should, end S 0");
     [f.window orderOut:nil];
 }
@@ -504,7 +501,7 @@ static void test_escape_in_an_empty_search_field_goes_on(void) {
     ASSERT_FE_LOG(f, "begin, action S, action S");
     [f.owner.log removeAllObjects];
     press_key(f, GDK_KEY_Escape, 9);
-    pump(400); /* (GTK 4 activates a button after a timeout) */
+    cr_test_pump_steps(400, 1000); /* (GTK 4 activates a button after a timeout) */
     ASSERT_FE_LOG(f, "action Cancel");
     [f.window orderOut:nil];
 }

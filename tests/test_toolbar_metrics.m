@@ -40,10 +40,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 static void pump(void) { _CRPlatformPumpMainLoop(30); }
 #else
 static void pump(void) {
-    for (int i = 0; i < 60; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(60, 1000);
 }
 #endif
 

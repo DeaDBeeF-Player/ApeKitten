@@ -24,10 +24,7 @@
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 
 static void pump(int iterations) {
-    for (int i = 0; i < iterations; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(1000);
-    }
+    cr_test_pump_steps_until_quiet(iterations, 1000);
 }
 
 /* the window controller of a Preferences window: cancel: closes */
@@ -206,7 +203,7 @@ static void test_the_button_with_escape_as_key_equivalent_is_pressed_first(void)
     pump(30);
     with_first_responder(f, 1);
     press_escape(f.window);
-    pump(400); /* GTK 4 activates a button after a timeout of 250 ms (GTK 3: performClick: is synchronous) */
+    cr_test_pump_steps(400, 1000); /* GTK 4 activates a button after a timeout of 250 ms (GTK 3: performClick: is synchronous) */
     ASSERT_EQ(t.actions, 1);
     ASSERT_EQ(c.cancels, 0);
     ASSERT_TRUE(f.window.visible);
@@ -327,7 +324,7 @@ static void cell_escape_case(int mode, BOOL viewBased) {
     pump(10);
     ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
     press_escape(f.window);
-    pump(400); /* (GTK 4 activates a button after a timeout of 250 ms) */
+    cr_test_pump_steps(400, 1000); /* (GTK 4 activates a button after a timeout of 250 ms) */
     ASSERT_TRUE(f.window.visible);
     if (mode) {
         ASSERT_EQ((int)commands.commands.count, 1);
@@ -341,7 +338,7 @@ static void cell_escape_case(int mode, BOOL viewBased) {
         ASSERT_TRUE(f.window.firstResponder == cell);
         ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
         press_escape(f.window);
-        pump(400);
+        cr_test_pump_steps(400, 1000);
         ASSERT_EQ(t.actions, 0);
         ASSERT_EQ((int)commands.commands.count, 2);
         ASSERT_EQ(f.table.editedRow, editedWhileEditing);
@@ -357,7 +354,7 @@ static void cell_escape_case(int mode, BOOL viewBased) {
         ASSERT_TRUE(f.window.firstResponder == cell);
         ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
         press_escape(f.window);
-        pump(400);
+        cr_test_pump_steps(400, 1000);
         ASSERT_EQ(t.actions, 2);
         ASSERT_EQ((int)commands.commands.count, mode ? 2 : 0);
         ASSERT_EQ(f.table.editedRow, editedWhileEditing);
@@ -372,7 +369,7 @@ static void cell_escape_case(int mode, BOOL viewBased) {
     ASSERT_TRUE(f.window.firstResponder == f.table);
     ASSERT_TRUE([cell.stringValue isEqualToString:@"row"]);
     press_escape(f.window);
-    pump(400);
+    cr_test_pump_steps(400, 1000);
     ASSERT_EQ(t.actions, 1);
     ASSERT_EQ((int)commands.commands.count, mode ? 1 : 0);
     [f.window orderOut:nil];
@@ -441,7 +438,7 @@ static void test_escape_in_a_field_is_offered_to_the_delegate_before_the_cancel_
         pump(30);
         with_first_responder(f, 2);
         press_escape(f.window);
-        pump(400);
+        cr_test_pump_steps(400, 1000);
         ASSERT_EQ((int)d.commands.count, 1);
         ASSERT_STR_EQ([d.commands[0] UTF8String], "cancelOperation:");
         ASSERT_EQ(t.actions, handles ? 0 : 1);

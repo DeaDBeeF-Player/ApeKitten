@@ -8,6 +8,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include "gtk_quiet_pump.h"
+#endif
 
 extern int g_tests_run;
 extern int g_tests_failed;
