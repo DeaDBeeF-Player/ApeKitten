@@ -100,8 +100,7 @@ static NSEvent *key_event(NSTableView *table, unichar key, NSEventModifierFlags 
     NSEvent *event = [[NSEvent alloc] init];
     event.type = NSEventTypeKeyDown;
     event.window = table.window;
-    char ascii[2] = { (char)key, 0 };
-    event.characters = [NSString stringWithUTF8String:ascii];
+    event.characters = [NSString stringWithCharacters:&key length:1];
     event.charactersIgnoringModifiers = event.characters;
     event.modifierFlags = flags;
     return event;
@@ -1177,19 +1176,27 @@ static void start_editing_row(Keys k, NSInteger row) {
     pump();
 }
 
-static void test_tab_on_a_table_with_a_selected_row_edits_its_first_editable_cell(void) {
+/* (on macOS it is Tab which does it; here Tab is left to the key view loop) */
+static void test_f2_on_a_table_with_a_selected_row_edits_its_first_editable_cell(void) {
     Keys k = keys_fixture(NO, YES);
-    /* with no selected row Tab is left to the key view loop */
     [k.window makeFirstResponder:k.table];
+    [k.table keyDown:key_event(k.table, NSF2FunctionKey, 0)];
+    pump();
+    ASSERT_EQ(k.table.editedRow, -1); /* no selected row */
+    select_row(k, 1);
+    NSEventModifierFlags modifiers[] = { NSEventModifierFlagShift, NSEventModifierFlagControl, NSEventModifierFlagOption,
+                                         NSEventModifierFlagCommand };
+    for (size_t i = 0; i < sizeof(modifiers) / sizeof(modifiers[0]); i++) {
+        [k.table keyDown:key_event(k.table, NSF2FunctionKey, modifiers[i])];
+        pump();
+        ASSERT_EQ(k.table.editedRow, -1);
+    }
+    [k.table keyDown:key_event(k.table, '\t', NSEventModifierFlagShift)];
     [k.table keyDown:key_event(k.table, '\t', 0)];
     pump();
     ASSERT_EQ(k.table.editedRow, -1);
-    select_row(k, 1);
-    [k.table keyDown:key_event(k.table, '\t', NSEventModifierFlagShift)];
-    pump();
-    ASSERT_EQ(k.table.editedRow, -1); /* Shift-Tab does not */
     ASSERT_TRUE(k.window.firstResponder == k.table);
-    [k.table keyDown:key_event(k.table, '\t', 0)];
+    [k.table keyDown:key_event(k.table, NSF2FunctionKey, 0)];
     pump();
     ASSERT_TRUE(editing(k, 1, 1)); /* column a cannot be edited: the first editable cell of the row */
     ASSERT_EQ(k.table.selectedRow, 1);
@@ -1197,7 +1204,7 @@ static void test_tab_on_a_table_with_a_selected_row_edits_its_first_editable_cel
 
     k = keys_fixture(NO, NO);
     select_row(k, 1);
-    [k.table keyDown:key_event(k.table, '\t', 0)];
+    [k.table keyDown:key_event(k.table, NSF2FunctionKey, 0)];
     pump();
     ASSERT_EQ(k.table.editedRow, -1); /* no cell can be edited */
     [k.window close];
@@ -1206,7 +1213,7 @@ static void test_tab_on_a_table_with_a_selected_row_edits_its_first_editable_cel
     k = keys_fixture(YES, YES);
     KeysListener *l = listen(k, YES);
     select_row(k, 2);
-    [k.table keyDown:key_event(k.table, '\t', 0)];
+    [k.table keyDown:key_event(k.table, NSF2FunctionKey, 0)];
     pump();
     ASSERT_TRUE(k.window.firstResponder == field_at(k, 0, 2));
     k.table.delegate = nil;
@@ -1613,7 +1620,7 @@ static void test_select_all_of_the_menu_selects_the_rows_or_the_text_of_the_edit
 
 void run_table_keys_tests(void) {
     RUN_TEST(test_select_all_of_the_menu_selects_the_rows_or_the_text_of_the_edited_cell);
-    RUN_TEST(test_tab_on_a_table_with_a_selected_row_edits_its_first_editable_cell);
+    RUN_TEST(test_f2_on_a_table_with_a_selected_row_edits_its_first_editable_cell);
     RUN_TEST(test_the_end_of_editing_tells_the_movement_which_ended_it);
     RUN_TEST(test_a_cell_with_views_sends_its_action_when_the_edit_ends_also_if_not_changed);
     RUN_TEST(test_the_delegate_can_keep_an_edit_which_changed_the_text_going);

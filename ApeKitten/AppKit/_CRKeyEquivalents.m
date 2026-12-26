@@ -239,6 +239,7 @@ NSButton *_CRFindKeyButton(NSView *root, NSString *key) {
 
 @interface NSTableView (CREscape)
 - (BOOL)_cellBased;
+- (NSInteger)_editableColumnOfSelectedRow;
 - (BOOL)_cellField:(NSTextField *)field key:(NSInteger)kind;
 @end
 
@@ -248,6 +249,12 @@ static BOOL _cr_is_cell_based_editor(NSView *view) {
     if (![view isKindOfClass:[NSTextField class]]) return NO;
     NSTableView *table = [(NSTextField *)view _cellTable];
     return table && [table _cellBased];
+}
+
+/* F2 is the table's which has the focus, if it can edit its selected row with it */
+static BOOL _cr_table_edits_with_key(NSWindow *window, CRKey key) {
+    if (key != CRKeyF1 + 1 || ![window.firstResponder isKindOfClass:[NSTableView class]]) return NO;
+    return [(NSTableView *)window.firstResponder _editableColumnOfSelectedRow] >= 0;
 }
 
 /* The first object which answers the action: the responder chain from the first responder (the views, their
@@ -357,7 +364,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
        change the control with the focus (a slider, a group of radio buttons). */
     if (!modifierOnly && key != CRKeyEscape && key != CRKeyReturn && key != CRKeyKeypadEnter &&
         key != CRKeyTab && key != CRKeyBackTab && key != ' ' &&
-        !(flags == 0 && _CRViewUsesArrowKey(_crb_focus_view(focus), key))) {
+        !(flags == 0 && (_CRViewUsesArrowKey(_crb_focus_view(focus), key) || _cr_table_edits_with_key(window, key)))) {
         if (!_crb_focus_is_typing(focus) && _cr_perform_menu_key(key, key, keycode, flags)) return YES;
     }
     NSString *equivalent = nil;

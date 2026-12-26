@@ -5,8 +5,9 @@
 
 /*
  * Editing the cells of a table with real key presses (GTK): the keys go through the window and the entry which has the
- * focus, as with a keyboard. What macOS does, measured with key events sent to NSApp:
- *  - Tab on a table with a selected row edits the first editable cell of the row;
+ * focus, as with a keyboard. F2 and Return on a table with a selected row edit the first editable cell of the row, and Tab
+ * goes to the next control, as Linux and Windows have it (on macOS Tab edits the cell). The rest is what macOS does,
+ * measured with key events sent to NSApp:
  *  - Tab and Shift-Tab in a cell end the edit and edit the next and the previous editable cell of the same row; at the
  *    end of the row they end the edit and the table has the focus (no wrap to the next row);
  *  - every end of an edit tells the delegate of the table (the table is the control of its cells) with the movement:
@@ -124,12 +125,78 @@ static void press_return(CKFixture f) {
 
 #define ASSERT_CK_LOG(f, expected) ASSERT_STR_EQ([[(f).rows.log componentsJoinedByString:@", "] UTF8String], expected)
 
-static void test_tab_on_the_table_edits_the_selected_row_and_tab_does_not_wrap(void) {
+@interface CKTarget : NSObject
+@property (nonatomic) int actions;
+@end
+@implementation CKTarget
+- (void)act:(id)sender { (void)sender; self.actions++; }
+@end
+
+#if CR_GTK == 3 /* (the test keys do not reach the focus chain of a GTK 4 window) */
+static void test_tab_on_the_table_goes_to_the_next_control(void) {
     CKFixture f = fixture();
-    /* Shift-Tab on the table does not start an edit; Tab does */
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 8, 120, 24)];
+    [f.window.contentView addSubview:field];
+    pump(30);
+    press(f, GDK_KEY_Tab, 0);
+    ASSERT_EQ(f.table.editedRow, -1);
+    ASSERT_TRUE(f.window.firstResponder == field);
     press(f, GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK);
     ASSERT_EQ(f.table.editedRow, -1);
-    press(f, GDK_KEY_Tab, 0);
+    ASSERT_TRUE(f.window.firstResponder == f.table);
+    [f.window orderOut:nil];
+}
+#endif
+
+/* Return edits the cell also in a window with a default button, as in a plain GtkTreeView */
+static void test_return_on_the_table_edits_and_does_not_press_the_default_button(void) {
+    CKFixture f = fixture();
+    CKTarget *target = [CKTarget new];
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:target action:@selector(act:)];
+    ok.keyEquivalent = @"\r";
+    ok.frame = NSMakeRect(200, 4, 80, 30);
+    [f.window.contentView addSubview:ok];
+    pump(30);
+    press(f, GDK_KEY_Return, 0);
+    ASSERT_EQ(target.actions, 0);
+    ASSERT_EQ(f.table.editedRow, 1);
+    ASSERT_EQ(f.table.editedColumn, 0);
+    [f.window orderOut:nil];
+}
+
+/* An item of the menu with a bare F2 leaves the key to a table which can edit its selected row */
+static void test_f2_edits_also_when_the_menu_has_the_key(void) {
+    CKFixture f = fixture();
+    CKTarget *target = [CKTarget new];
+    NSMenu *saved = NSApp.mainMenu, *main = [[NSMenu alloc] initWithTitle:@"main"];
+    NSMenuItem *top = [main addItemWithTitle:@"File" action:NULL keyEquivalent:@""];
+    top.submenu = [[NSMenu alloc] initWithTitle:@"File"];
+    unichar f2 = NSF2FunctionKey;
+    NSMenuItem *item = [top.submenu addItemWithTitle:@"Something"
+                                              action:@selector(act:)
+                                       keyEquivalent:[NSString stringWithCharacters:&f2 length:1]];
+    item.keyEquivalentModifierMask = 0;
+    item.target = target;
+    NSApp.mainMenu = main;
+    [f.table deselectAll:nil];
+    press(f, GDK_KEY_F2, 0);
+    int withoutRow = target.actions;
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    press(f, GDK_KEY_F2, 0);
+    NSApp.mainMenu = saved;
+    ASSERT_EQ(withoutRow, 1);
+    ASSERT_EQ(target.actions, 1);
+    ASSERT_EQ(f.table.editedRow, 1);
+    ASSERT_EQ(f.table.editedColumn, 0);
+    [f.window orderOut:nil];
+}
+
+static void test_f2_on_the_table_edits_the_selected_row_and_tab_does_not_wrap(void) {
+    CKFixture f = fixture();
+    /* (with a modifier it is another key) */
+    press(f, GDK_KEY_F2, GDK_SHIFT_MASK);
+    ASSERT_EQ(f.table.editedRow, -1);
+    press(f, GDK_KEY_F2, 0);
     ASSERT_EQ(f.table.editedRow, 1);
     ASSERT_EQ(f.table.editedColumn, 0);
     ASSERT_TRUE(editor(f) != nil);
@@ -204,7 +271,12 @@ static void test_the_delegate_keeps_a_changed_edit_going_with_tab_and_return(voi
 }
 
 void run_cell_keys_tests(void) {
-    RUN_TEST(test_tab_on_the_table_edits_the_selected_row_and_tab_does_not_wrap);
+#if CR_GTK == 3
+    RUN_TEST(test_tab_on_the_table_goes_to_the_next_control);
+#endif
+    RUN_TEST(test_return_on_the_table_edits_and_does_not_press_the_default_button);
+    RUN_TEST(test_f2_edits_also_when_the_menu_has_the_key);
+    RUN_TEST(test_f2_on_the_table_edits_the_selected_row_and_tab_does_not_wrap);
     RUN_TEST(test_return_and_escape_in_a_cell_with_the_keyboard);
     RUN_TEST(test_the_delegate_keeps_a_changed_edit_going_with_tab_and_return);
 }

@@ -226,6 +226,8 @@ typedef NS_ENUM(int, CRTableDrop) {
 - (void)_activateRow;
 - (void)_autoscrollForPoint:(NSPoint)point;
 - (NSInteger)_firstEditableColumnOfRow:(NSInteger)row;
+/* The column which F2 edits, -1: none */
+- (NSInteger)_editableColumnOfSelectedRow;
 - (NSTextField *)_textFieldOfCell:(NSView *)cell;
 - (BOOL)_beginEditingColumn:(NSInteger)column row:(NSInteger)row select:(BOOL)select;
 /* Whether a click on the (editable or selectable) field of a cell is the field's (it starts the edit, or places the

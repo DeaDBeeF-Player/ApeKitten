@@ -45,6 +45,7 @@
 enum {
     kTableKeyUp = 0xF700,
     kTableKeyDown = 0xF701,
+    kTableKeyF2 = 0xF705,
     kTableKeyHome = 0xF729,
     kTableKeyEnd = 0xF72B,
     kTablePageUp = 0xF72C,
@@ -1300,6 +1301,12 @@ static NSString *_cr_cell_value_string(id val) {
     return -1;
 }
 
+- (NSInteger)_editableColumnOfSelectedRow {
+    [self _flushReload];
+    NSInteger row = [self selectedRow];
+    return row < 0 ? -1 : [self _firstEditableColumnOfRow:row];
+}
+
 /* Starts editing the field of a cell: it gets the keyboard focus, with its text selected as asked */
 - (BOOL)_beginEditingColumn:(NSInteger)column row:(NSInteger)row select:(BOOL)select {
     NSView *cell = [self viewAtColumn:column row:row makeIfNecessary:NO];
@@ -1384,16 +1391,14 @@ static NSString *_cr_cell_value_string(id val) {
             else [self _activateRow];
             return;
         }
-        case '\t': {
-            /* as AppKit: Tab on a table with a selected row edits the row's first editable cell (Shift-Tab and a table
-               with no such row leave it to the key view loop) */
+        case kTableKeyF2: {
+            /* the key for it on Linux and Windows (in AppKit it is Tab, which goes to the next control here) */
             if (modifiers & (NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption |
                              NSEventModifierFlagCommand)) {
                 break;
             }
-            NSInteger row = [self selectedRow];
-            NSInteger column = row < 0 ? -1 : [self _firstEditableColumnOfRow:row];
-            if (column >= 0 && [self _beginEditingColumn:column row:row select:YES]) return;
+            NSInteger column = [self _editableColumnOfSelectedRow];
+            if (column >= 0 && [self _beginEditingColumn:column row:[self selectedRow] select:YES]) return;
             break;
         }
         default:

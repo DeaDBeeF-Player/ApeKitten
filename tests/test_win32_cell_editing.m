@@ -680,20 +680,44 @@ static void test_cell_edit_reload(void) {
     [f.window close];
 }
 
-/* Tab on a table with a selected row edits the first editable cell of the row; Shift-Tab does not (as macOS) */
-static void test_cell_edit_tab_on_the_table_starts_editing(void) {
+/* F2 on a table with a selected row edits the first editable cell of the row */
+static void test_cell_edit_f2_on_the_table_starts_editing(void) {
     for (int viewBased = 0; viewBased < 2; viewBased++) {
         Fixture f = make(viewBased);
         [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
         [f.window makeFirstResponder:f.table];
         pump();
-        hold_shift(YES);
-        key(f.hwnd, VK_TAB);
-        hold_shift(NO);
-        ASSERT_TRUE(!editor(f));
-        key(f.hwnd, VK_TAB);
+        key(f.hwnd, VK_F2);
         ASSERT_TRUE(editing(f, 0, 1));
         ASSERT_LOG(f, "");
+        [f.window close];
+    }
+}
+
+/* ... and Tab goes to the next control, Return presses the default button of the window */
+static void test_tab_and_return_on_the_table_are_those_of_the_window(void) {
+    for (int viewBased = 0; viewBased < 2; viewBased++) {
+        Fixture f = make(viewBased);
+        NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 170, 100, 22)];
+        NSButton *ok = [NSButton buttonWithTitle:@"OK" target:f.owner action:@selector(pressed:)];
+        ok.keyEquivalent = @"\r";
+        ok.frame = NSMakeRect(200, 170, 80, 24);
+        [f.window.contentView addSubview:field];
+        [f.window.contentView addSubview:ok];
+        [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+        [f.window makeFirstResponder:f.table];
+        pump();
+        key(f.hwnd, VK_RETURN);
+        ASSERT_LOG(f, "button");
+        ASSERT_TRUE(f.window.firstResponder == f.table);
+        key(f.hwnd, VK_TAB);
+        NSResponder *next = f.window.firstResponder;
+        ASSERT_TRUE(next == field || next == ok);
+        hold_shift(YES);
+        key(native_of((NSView *)next), VK_TAB);
+        hold_shift(NO);
+        ASSERT_TRUE(f.window.firstResponder == f.table);
+        ASSERT_LOG(f, "button");
         [f.window close];
     }
 }
@@ -1249,7 +1273,8 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_cell_edit_kept_in_another_window);
     RUN_TEST(test_cell_edit_set_object_value);
     RUN_TEST(test_cell_edit_reload);
-    RUN_TEST(test_cell_edit_tab_on_the_table_starts_editing);
+    RUN_TEST(test_cell_edit_f2_on_the_table_starts_editing);
+    RUN_TEST(test_tab_and_return_on_the_table_are_those_of_the_window);
     RUN_TEST(test_cell_edit_movement_of_the_end_of_editing);
     RUN_TEST(test_cell_edit_delegate_keeps_the_edit_going);
     RUN_TEST(test_field_focus_selects);
