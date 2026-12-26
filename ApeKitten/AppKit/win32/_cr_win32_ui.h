@@ -224,6 +224,9 @@ extern long (*_cr_win32_set_window_theme)(HWND hwnd, const WCHAR *name);
 /* Gives a window which the system paints (a tool tip) the dark look or takes it back, as the theme is now; `given` is
    whether it has it */
 void _cr_win32_give_dark_look(HWND hwnd, BOOL *given);
+/* Gives a scroll bar, or a window which has one, the look of the Explorer's as the theme is now; `given` is which it has,
+   0 at first */
+void _cr_win32_give_scroller_look(HWND hwnd, int *given);
 
 /* The program (or Tab) gave the peer the focus: a text field selects its text then */
 void _cr_win32_focused_by_program(_CRWin32View *v);

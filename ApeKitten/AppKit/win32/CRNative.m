@@ -13,6 +13,7 @@
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_drawing.h"
 #import "../backend/_crb_image.h"
+#include <richedit.h>
 
 #define CR_PEER_PROPERTY L"ApeKittenPeer"
 #define CR_SUBCLASS_ID 1
@@ -181,7 +182,9 @@ static _CRNativeKind _cr_native_kind(const WCHAR *windowClass) {
                   { L"COMBOBOX", _CRNativeCombo },
                   { WC_TABCONTROLW, _CRNativeTabs },
                   { TRACKBAR_CLASSW, _CRNativeSlider },
-                  { PROGRESS_CLASSW, _CRNativeProgress } };
+                  { PROGRESS_CLASSW, _CRNativeProgress },
+                  { L"SCROLLBAR", _CRNativeScroller },
+                  { MSFTEDIT_CLASS, _CRNativeScroller } };
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
         if (_wcsicmp(windowClass, kinds[i].windowClass) == 0) return kinds[i].kind;
     }

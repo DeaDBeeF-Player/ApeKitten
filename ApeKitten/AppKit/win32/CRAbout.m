@@ -37,6 +37,7 @@ static struct {
     HFONT nameFont, versionFont, copyrightFont;
     HBRUSH background;
     HICON image;
+    int scrollerLook; /* of the credits */
 } g_about;
 static NSAttributedString *g_credits;
 static NSImage *g_icon; /* the "ApplicationIcon" option; nil: the icon of the program's file */
@@ -271,6 +272,7 @@ static void _cr_about_apply_theme(void) {
     if (g_about.background) DeleteObject(g_about.background);
     g_about.background = CreateSolidBrush(_cr_about_color(_crb_theme()->windowBackground));
     if (g_about.credits) {
+        _cr_win32_give_scroller_look(g_about.credits, &g_about.scrollerLook);
         SendMessageW(g_about.credits, EM_SETBKGNDCOLOR, 0, (LPARAM)_cr_about_color(_crb_theme()->viewBackground));
     }
 }
@@ -355,6 +357,7 @@ void _crb_app_show_about_panel(NSDictionary *options) {
                                           WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                                           CRAboutCreditsID);
         SetWindowSubclass(g_about.credits, _cr_about_credits_proc, 1, 0);
+        _cr_win32_give_scroller_look(g_about.credits, &g_about.scrollerLook);
         SendMessageW(g_about.credits, EM_SETBKGNDCOLOR, 0, (LPARAM)_cr_about_color(_crb_theme()->viewBackground));
     }
     NSString *copyright = options[@"Copyright"];

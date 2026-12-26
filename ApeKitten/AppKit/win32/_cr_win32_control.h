@@ -24,7 +24,8 @@ typedef enum {
     _CRNativeCombo,
     _CRNativeTabs,
     _CRNativeSlider,
-    _CRNativeProgress
+    _CRNativeProgress,
+    _CRNativeScroller /* scroll bars, and text views, which have one */
 } _CRNativeKind;
 
 @interface _CRWin32Control : _CRWin32View {
@@ -32,6 +33,7 @@ typedef enum {
     _CRNativeKind nativeKind;
     BOOL dark;   /* it has the look of the dark theme now */
     int darkHot; /* dark: the pointer is over it (over a tab: the number of the tab, from 1) */
+    int scrollerLook;        /* _cr_win32_give_scroller_look */
     BOOL keepsOldBackground; /* a trackbar, which asks for its background once: it is to ask again when there is a new one */
     BOOL enabled;
     BOOL inert; /* the native control is not shown: the peer paints what there is itself, takes no focus */

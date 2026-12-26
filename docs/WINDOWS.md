@@ -237,6 +237,8 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - Cells with an editable text field are edited in place, and a source list has its look: both are in the shared code, as
   the rest of a table is.
 - A scroll view moves its content under a viewport and has the system's scroll bars, which take room of their own.
+  They, and those of text views, get the look `Explorer` from `SetWindowTheme`, in the dark theme `DarkMode_Explorer`
+  (`_cr_win32_give_scroller_look`); with a high contrast scheme they keep the usual one.
   The wheel scrolls three lines a notch. The vertical one begins below the header of a table; the header's strip is
   painted on over it.
 

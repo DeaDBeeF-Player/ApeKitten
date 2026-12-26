@@ -419,6 +419,8 @@ static void check_text_view(void) {
     ASSERT_TRUE(near_colour(colour_at(edit, 1), _crb_theme()->viewForeground));
     user_chooses(window, YES);
     ASSERT_TRUE(_crb_theme()->dark);
+    double light = look_of(text).light; /* (it paints itself: the text is there) */
+    ASSERT_TRUE(light > 0.001 && light < 0.3);
     ASSERT_TRUE(near_colour(colour_at(edit, 1), _crb_theme()->viewForeground));
     ASSERT_EQ(colour_at(edit, 5), RGB(255, 0, 0));
     ASSERT_TRUE(GetRValue(colour_at(edit, 9)) > 200);
@@ -432,6 +434,73 @@ static void test_text_views_follow_the_setting(void) {
     end_settings();
 }
 
+/* --- Scroll bars --- */
+
+static HWND g_bar;
+
+static WINBOOL CALLBACK find_bar(HWND hwnd, LPARAM unused) {
+    (void)unused;
+    WCHAR name[32];
+    GetClassNameW(hwnd, name, 32);
+    if (_wcsicmp(name, L"SCROLLBAR") == 0 && (GetWindowLongW(hwnd, GWL_STYLE) & SBS_VERT)) g_bar = hwnd;
+    return TRUE;
+}
+
+/* The looks of the scroll bar of a scroll view, of a text view and of the text in the About panel are all this one */
+static BOOL scrollers_have(NSTextView *text, const char *name) {
+    HWND credits = GetDlgItem(FindWindowW(CR_ABOUT_WINDOW_CLASS, NULL), CRAboutCreditsID);
+    HWND all[] = { g_bar, native_of(text), credits };
+    BOOL good = YES;
+    for (int i = 0; i < 3; i++) {
+        const char *look = given_look(all[i]);
+        if (all[i] && look && strcmp(look, name) == 0) continue;
+        fprintf(stderr, "  %d: '%s', not '%s'\n", i, look ? look : "(none given)", name);
+        good = NO;
+    }
+    return good;
+}
+
+static void check_scrollers(void) {
+    NSWindow *window = new_window(300, 200);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 100, 300, 100)];
+    scroll.hasVerticalScroller = YES;
+    scroll.documentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 1000)];
+    NSScrollView *texts = [NSTextView scrollableTextView];
+    texts.frame = NSMakeRect(0, 0, 300, 100);
+    [window.contentView addSubview:scroll];
+    [window.contentView addSubview:texts];
+    [window orderFront:nil];
+    NSAttributedString *credits = [[NSAttributedString alloc] initWithString:@"Somebody" attributes:@{}];
+    [NSApp orderFrontStandardAboutPanelWithOptions:@{ @"Credits" : credits }];
+    _CRPlatformPumpMainLoop(100);
+    g_bar = NULL;
+    EnumChildWindows(_cr_win32_window_hwnd(window), find_bar, 0);
+
+    ASSERT_TRUE(scrollers_have(texts.documentView, "Explorer"));
+    user_chooses(window, YES);
+    ASSERT_TRUE(scrollers_have(texts.documentView, "DarkMode_Explorer"));
+    user_chooses(window, NO);
+    ASSERT_TRUE(scrollers_have(texts.documentView, "Explorer"));
+    _cr_system_high_contrast = contrast_is_on;
+    _CRWin32ThemeChanged();
+    ASSERT_TRUE(scrollers_have(texts.documentView, ""));
+    [window orderOut:nil];
+}
+
+static void test_scroll_bars_have_the_look_of_the_explorer(void) {
+    ASSERT_TRUE(begin_settings(NO));
+    int (*contrast)(void) = _cr_system_high_contrast;
+    long (*themes)(HWND, const WCHAR *) = _cr_win32_set_window_theme;
+    _cr_win32_set_window_theme = record_theme;
+    g_given_count = 0;
+    check_scrollers();
+    HWND about = FindWindowW(CR_ABOUT_WINDOW_CLASS, NULL);
+    if (about) SendMessageW(about, WM_CLOSE, 0, 0);
+    _cr_system_high_contrast = contrast;
+    _cr_win32_set_window_theme = themes;
+    end_settings();
+}
+
 void run_win32_dark_tests(void) {
     printf("Win32 dark mode tests\n");
     RUN_TEST(test_title_bar_follows_the_setting_at_once);
@@ -440,6 +509,7 @@ void run_win32_dark_tests(void) {
     RUN_TEST(test_dark_controls_show_what_happens);
     RUN_TEST(test_high_contrast_keeps_the_controls_of_the_system);
     RUN_TEST(test_text_views_follow_the_setting);
+    RUN_TEST(test_scroll_bars_have_the_look_of_the_explorer);
 }
 
 #endif /* _WIN32 */

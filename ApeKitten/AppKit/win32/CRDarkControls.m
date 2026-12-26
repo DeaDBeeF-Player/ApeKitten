@@ -9,7 +9,8 @@
  * in the dark theme what such a control shows is painted here, from the state which it tells (BM_GETCHECK,
  * TBM_GETTHUMBRECT...), in the way of the owner drawn buttons. All else is the control's still: its style, its
  * keys, its notifications, what it tells a screen reader. In the light theme, and with a high contrast scheme (whose
- * colours the system's controls know), nothing here does anything.
+ * colours the system's controls know), nothing here does anything, but that scroll bars have the look of the Explorer in
+ * the light theme too.
  *
  * What only the system can paint (the list of a combo box with its scroll bar, tool tips) is given the dark look of the
  * Explorer with SetWindowTheme. The function is documented, the name of that look is not: where the system does not
@@ -45,6 +46,15 @@ void _cr_win32_give_dark_look(HWND hwnd, BOOL *given) {
     _cr_win32_set_window_theme(hwnd, wanted ? CR_DARK_LOOK : NULL);
 }
 
+/* 0: the usual look, for a high contrast scheme */
+void _cr_win32_give_scroller_look(HWND hwnd, int *given) {
+    static const WCHAR *const looks[] = { NULL, L"Explorer", CR_DARK_LOOK };
+    int wanted = _cr_win32_dark_controls() ? 2 : _cr_system_high_contrast() ? 0 : 1;
+    if (!hwnd || *given == wanted) return;
+    *given = wanted;
+    _cr_win32_set_window_theme(hwnd, looks[wanted]);
+}
+
 static BOOL is_combo(_CRWin32Control *peer) {
     return peer->nativeKind == _CRNativeCombo;
 }
@@ -52,6 +62,7 @@ static BOOL is_combo(_CRWin32Control *peer) {
 void _cr_win32_native_update_look(_CRWin32Control *peer) {
     if (!peer->hwnd) return;
     if (peer->tipControl) _cr_win32_give_dark_look(peer->tipControl, &peer->tipDark);
+    if (peer->nativeKind == _CRNativeScroller) _cr_win32_give_scroller_look(peer->hwnd, &peer->scrollerLook);
     BOOL dark = _cr_win32_dark_controls();
     if (peer->dark == dark) return;
     peer->dark = dark;
@@ -296,7 +307,7 @@ static CheckTitle check_title(_CRWin32Control *peer, HDC dc, int width, int heig
 /* --- A control --- */
 
 static BOOL paints_dark(_CRWin32Control *peer) {
-    return peer->dark && peer->nativeKind != _CRNativeOther && !peer->ownerDrawn;
+    return peer->dark && peer->nativeKind != _CRNativeOther && peer->nativeKind != _CRNativeScroller && !peer->ownerDrawn;
 }
 
 /* All of the control's window into `dc`, whose origin is that of the client area or (frame) that of the window */
