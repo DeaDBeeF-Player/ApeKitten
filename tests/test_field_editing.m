@@ -526,6 +526,274 @@ static void test_escape_in_a_search_field_and_the_answers_of_the_delegate(void) 
     [f.window orderOut:nil];
 }
 
+#if CR_GTK == 3
+/* --- Combo boxes: a field with a list. What they do is what was measured on macOS (the same on Windows:
+   test_win32_combo_box.m). --- */
+
+@interface FEComboOwner : FEOwner <NSComboBoxDelegate>
+@end
+@implementation FEComboOwner
+- (void)comboBoxSelectionDidChange:(NSNotification *)n {
+    [self.log addObject:[NSString stringWithFormat:@"selection %ld", (long)[n.object indexOfSelectedItem]]];
+}
+- (void)comboBoxWillPopUp:(NSNotification *)n { [self.log addObject:@"popup"]; }
+- (void)comboBoxWillDismiss:(NSNotification *)n { [self.log addObject:@"dismiss"]; }
+@end
+
+/* The fixture with a combo box, C, instead of the field A, in the same place */
+static FEFixture combo_fixture(NSComboBox *__strong *combo) {
+    FEFixture f = fixture();
+    FEComboOwner *owner = [FEComboOwner new];
+    owner.logsChanges = YES;
+    NSComboBox *c = (NSComboBox *)make_field(@"C", f.a.frame, owner, [NSComboBox class]);
+    [c addItemsWithObjectValues:@[ @"44100", @"48000", @"96000" ]];
+    c.stringValue = @"1";
+    [f.a removeFromSuperview];
+    [f.window.contentView addSubview:c];
+    [g_keep addObjectsFromArray:@[ owner, c ]];
+    f.a = c;
+    f.owner = owner;
+    pump(30);
+    [owner.log removeAllObjects];
+    *combo = c;
+    return f;
+}
+
+/* The list of a combo box while it shows, else NULL */
+static GtkWidget *combo_list(NSComboBox *combo) {
+    for (GList *l = gtk_menu_get_for_attach_widget([combo _gtkWidget]); l; l = l->next) {
+        if (gtk_widget_get_mapped(l->data)) return l->data;
+    }
+    return NULL;
+}
+
+static const char *highlighted_item(GtkWidget *list) {
+    GtkWidget *item = gtk_menu_shell_get_selected_item(GTK_MENU_SHELL(list));
+    return item ? gtk_menu_item_get_label(GTK_MENU_ITEM(item)) : "";
+}
+
+/* A press and a release of the first button on the arrow of a combo box, which has a window of its own */
+static void click_arrow(NSComboBox *combo) {
+    GtkWidget *entry = [combo _gtkWidget];
+    GdkRectangle area;
+    GtkAllocation a;
+    gtk_entry_get_icon_area(GTK_ENTRY(entry), GTK_ENTRY_ICON_SECONDARY, &area);
+    gtk_widget_get_allocation(entry, &a);
+    int x = a.x + area.x + area.width / 2, y = a.y + area.y + area.height / 2;
+    GdkWindow *arrow = NULL;
+    for (GList *l = gdk_window_peek_children(gtk_widget_get_window(entry)); l && !arrow; l = l->next) {
+        gpointer owner = NULL;
+        int left = 0, top = 0;
+        gdk_window_get_user_data(l->data, &owner);
+        gdk_window_get_position(l->data, &left, &top);
+        if (owner != entry || !gdk_window_is_visible(l->data)) continue;
+        if (x < left || x >= left + gdk_window_get_width(l->data) || y < top || y >= top + gdk_window_get_height(l->data)) continue;
+        arrow = l->data;
+        x -= left;
+        y -= top;
+    }
+    if (!arrow) return;
+    for (int up = 0; up < 2; up++) {
+        GdkEvent *event = gdk_event_new(up ? GDK_BUTTON_RELEASE : GDK_BUTTON_PRESS);
+        int rootX = 0, rootY = 0;
+        gdk_window_get_root_coords(arrow, x, y, &rootX, &rootY);
+        event->button.window = g_object_ref(arrow);
+        event->button.send_event = TRUE;
+        event->button.time = _cr_gtk_test_next_time();
+        event->button.x = x;
+        event->button.y = y;
+        event->button.x_root = rootX;
+        event->button.y_root = rootY;
+        event->button.state = up ? GDK_BUTTON1_MASK : 0;
+        event->button.button = 1;
+        gdk_event_set_device(event, _cr_gtk_test_pointer_device(entry));
+        gtk_main_do_event(event);
+        gdk_event_free(event);
+        pump(10);
+    }
+    pump(30);
+}
+
+static void test_combo_box_list_opens_with_the_keys_and_closes_without_a_change(void) {
+    NSComboBox *combo = nil;
+    FEFixture f = combo_fixture(&combo);
+    focus(f, combo);
+    guint keys[] = { GDK_KEY_Down, GDK_KEY_Up, GDK_KEY_KP_Down };
+    for (int i = 0; i < 3; i++) {
+        [f.owner.log removeAllObjects];
+        press_key(f, keys[i], 0);
+        ASSERT_TRUE(combo_list(combo) != NULL);
+        ASSERT_FE_LOG(f, "popup");
+        press_key(f, GDK_KEY_Down, 0); /* what is highlighted changes nothing yet */
+        ASSERT_STR_EQ([combo.stringValue UTF8String], "1");
+        press_key(f, GDK_KEY_Escape, 9);
+        ASSERT_TRUE(combo_list(combo) == NULL);
+        ASSERT_STR_EQ([combo.stringValue UTF8String], "1");
+        ASSERT_EQ(combo.indexOfSelectedItem, -1);
+        ASSERT_FE_LOG(f, "popup, dismiss");
+        ASSERT_TRUE(f.window.firstResponder == combo);
+    }
+    /* with other keys held it is not for the list */
+    _cr_gtk_test_window_key([f.window _gtkWindowWidget], GDK_KEY_Down, 0, GDK_SHIFT_MASK);
+    pump(20);
+    ASSERT_TRUE(combo_list(combo) == NULL);
+    [f.window orderOut:nil];
+}
+
+static void test_combo_box_list_opens_with_a_click_on_the_arrow(void) {
+    NSComboBox *combo = nil;
+    FEFixture f = combo_fixture(&combo);
+    ASSERT_TRUE(gtk_entry_get_icon_name(GTK_ENTRY([combo _gtkWidget]), GTK_ENTRY_ICON_SECONDARY) != NULL);
+    click_arrow(combo);
+    ASSERT_TRUE(combo_list(combo) != NULL);
+    ASSERT_TRUE(f.window.firstResponder == combo);
+    /* below the field, and at least as wide */
+    ASSERT_TRUE(gtk_widget_get_allocated_width(combo_list(combo)) >= 190);
+    press_key(f, GDK_KEY_Escape, 9);
+    ASSERT_TRUE(combo_list(combo) == NULL);
+    ASSERT_STR_EQ([combo.stringValue UTF8String], "1");
+    ASSERT_FE_LOG(f, "popup, dismiss");
+    /* a disabled one keeps it closed */
+    combo.enabled = NO;
+    pump(20);
+    click_arrow(combo);
+    ASSERT_TRUE(combo_list(combo) == NULL);
+    ASSERT_TRUE(!gtk_widget_is_sensitive([combo _gtkWidget]));
+    [f.window orderOut:nil];
+}
+
+static void test_combo_box_item_which_the_user_picks_sends_the_action(void) {
+    NSComboBox *combo = nil;
+    FEFixture f = combo_fixture(&combo);
+    focus(f, combo);
+    press_key(f, GDK_KEY_Down, 0);
+    press_key(f, GDK_KEY_Down, 0);
+    press_key(f, GDK_KEY_Down, 0);
+    press_key(f, GDK_KEY_Return, 36);
+    ASSERT_TRUE(combo_list(combo) == NULL);
+    ASSERT_STR_EQ([combo.stringValue UTF8String], "48000");
+    ASSERT_EQ(combo.indexOfSelectedItem, 1);
+    ASSERT_FE_LOG(f, "popup, dismiss, selection 1, action C");
+    /* the same one again: only the action. The list starts at it. */
+    [f.owner.log removeAllObjects];
+    press_key(f, GDK_KEY_Down, 0);
+    ASSERT_STR_EQ(highlighted_item(combo_list(combo)), "48000");
+    press_key(f, GDK_KEY_Return, 36);
+    ASSERT_FE_LOG(f, "popup, dismiss, action C");
+    [f.window orderOut:nil];
+}
+
+static void test_combo_box_set_by_the_program(void) {
+    NSComboBox *combo = nil;
+    FEFixture f = combo_fixture(&combo);
+    [combo selectItemAtIndex:1];
+    ASSERT_STR_EQ([combo.stringValue UTF8String], "48000");
+    ASSERT_FE_LOG(f, "selection 1");
+    [f.owner.log removeAllObjects];
+    [combo selectItemAtIndex:1];
+    combo.stringValue = @"96000";
+    ASSERT_EQ(combo.indexOfSelectedItem, 1);
+    ASSERT_FE_LOG(f, "");
+    /* the list starts at the text of the field */
+    focus(f, combo);
+    press_key(f, GDK_KEY_Down, 0);
+    ASSERT_TRUE(combo_list(combo) != NULL);
+    ASSERT_STR_EQ(highlighted_item(combo_list(combo)), "96000");
+    press_key(f, GDK_KEY_Escape, 9);
+    /* items which come and go */
+    [combo insertItemWithObjectValue:@"_8_000" atIndex:0];
+    [combo removeItemAtIndex:3];
+    combo.stringValue = @"_8_000";
+    press_key(f, GDK_KEY_Down, 0);
+    ASSERT_STR_EQ(highlighted_item(combo_list(combo)), "_8_000");
+    press_key(f, GDK_KEY_End, 0);
+    ASSERT_STR_EQ(highlighted_item(combo_list(combo)), "48000");
+    press_key(f, GDK_KEY_Escape, 9);
+    /* without items there is no list (the delegate may have filled it), and the field keeps the focus */
+    [combo removeAllItems];
+    [f.owner.log removeAllObjects];
+    press_key(f, GDK_KEY_Down, 0);
+    ASSERT_TRUE(combo_list(combo) == NULL);
+    ASSERT_TRUE(f.window.firstResponder == combo);
+    ASSERT_FE_LOG(f, "popup, dismiss");
+    [f.window orderOut:nil];
+}
+
+static void test_combo_box_list_shows_as_many_items_as_asked(void) {
+    NSComboBox *combo = nil;
+    FEFixture f = combo_fixture(&combo);
+    for (int i = 0; i < 17; i++) [combo addItemWithObjectValue:[NSString stringWithFormat:@"%d", i]];
+    combo.numberOfVisibleItems = 5;
+    focus(f, combo);
+    int heights[2] = { 0, 0 }, row = 0;
+    for (int all = 0; all < 2; all++) {
+        if (all) combo.numberOfVisibleItems = 20;
+        press_key(f, GDK_KEY_Down, 0);
+        GtkWidget *list = combo_list(combo);
+        ASSERT_TRUE(list != NULL);
+        heights[all] = gtk_widget_get_allocated_height(list);
+        press_key(f, GDK_KEY_End, 0);
+        ASSERT_STR_EQ(highlighted_item(list), "16");
+        row = gtk_widget_get_allocated_height(gtk_menu_shell_get_selected_item(GTK_MENU_SHELL(list)));
+        press_key(f, GDK_KEY_Escape, 9);
+    }
+    fprintf(stderr, "    a row is %d high, the list with 5 of 20 items %d, with all %d\n", row, heights[0], heights[1]);
+    ASSERT_TRUE(row > 10);
+    /* (the arrows of a list which scrolls take the room of two rows) */
+    ASSERT_TRUE(heights[0] >= 5 * row && heights[0] < 9 * row);
+    ASSERT_TRUE(heights[1] >= 20 * row);
+    [f.window orderOut:nil];
+}
+
+/* What a combo box has of a field stays: typing, Return, Tab, the size, the placeholder */
+static void test_combo_box_is_a_field(void) {
+    NSComboBox *combo = nil;
+    FEFixture f = combo_fixture(&combo);
+    ASSERT_DOUBLE_EQ(combo.intrinsicContentSize.height, f.b.intrinsicContentSize.height, 0.0);
+    ASSERT_DOUBLE_EQ(combo.frame.size.width, 200, 0.0);
+    combo.placeholderString = @"rate";
+    ASSERT_STR_EQ([combo.placeholderString UTF8String], "rate");
+    focus(f, combo);
+    type(combo, "2");
+    ASSERT_STR_EQ([combo.stringValue UTF8String], "12");
+    ASSERT_EQ(combo.indexOfSelectedItem, -1);
+    ASSERT_FE_LOG(f, "begin, change '12'");
+    [f.owner.log removeAllObjects];
+    press_return(combo);
+    ASSERT_FE_LOG(f, "should, end C 16, action C");
+    [f.owner.log removeAllObjects];
+    [f.b removeFromSuperview];
+    press_tab(f, NO, combo, f.search);
+    ASSERT_TRUE(f.window.firstResponder == f.search);
+    ASSERT_FE_LOG(f, "end C 17");
+    [f.window orderOut:nil];
+}
+
+/* A combo box which goes away with its list open */
+static void test_combo_box_goes_away_with_its_open_list(void) {
+    __weak NSComboBox *weak = nil;
+    NSWindow *window = nil;
+    @autoreleasepool {
+        NSComboBox *combo = nil;
+        FEFixture f = combo_fixture(&combo);
+        window = f.window;
+        weak = combo;
+        focus(f, combo);
+        press_key(f, GDK_KEY_Down, 0);
+        ASSERT_TRUE(combo_list(combo) != NULL);
+        [window makeFirstResponder:nil];
+        [combo removeFromSuperview];
+        [g_keep removeObject:combo];
+        combo = nil;
+        pump(20);
+    }
+    pump(20);
+    ASSERT_TRUE(weak == nil);
+    ASSERT_TRUE(gtk_grab_get_current() == NULL);
+    [window orderOut:nil];
+}
+#endif /* CR_GTK == 3 */
+
 void run_field_editing_tests(void) {
     RUN_TEST(test_a_focused_field_which_is_left_unchanged_ends_its_edit);
     RUN_TEST(test_a_changed_field_asks_the_delegate_and_ends_with_movement_0);
@@ -545,4 +813,13 @@ void run_field_editing_tests(void) {
     RUN_TEST(test_escape_in_a_search_field_can_be_undone);
     RUN_TEST(test_escape_in_an_empty_search_field_goes_on);
     RUN_TEST(test_escape_in_a_search_field_and_the_answers_of_the_delegate);
+#if CR_GTK == 3 /* (a combo box of GTK 4 has no list yet) */
+    RUN_TEST(test_combo_box_list_opens_with_the_keys_and_closes_without_a_change);
+    RUN_TEST(test_combo_box_list_opens_with_a_click_on_the_arrow);
+    RUN_TEST(test_combo_box_item_which_the_user_picks_sends_the_action);
+    RUN_TEST(test_combo_box_set_by_the_program);
+    RUN_TEST(test_combo_box_list_shows_as_many_items_as_asked);
+    RUN_TEST(test_combo_box_is_a_field);
+    RUN_TEST(test_combo_box_goes_away_with_its_open_list);
+#endif
 }

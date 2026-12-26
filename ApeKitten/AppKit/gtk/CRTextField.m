@@ -219,6 +219,158 @@ CRViewPeer _crb_label_create(void) {
     return lbl;
 }
 
+/* --- Combo boxes --- */
+
+#if CR_GTK == 3
+/* A field with an arrow (the icon of the entry), so all that a field does it does too. Its list is a GtkMenu, as that of a
+   popup button: GTK moves the highlight, scrolls it and closes it with Escape. */
+typedef struct {
+    GtkMenu parent;
+    int visibleItems; /* 0: all */
+    int marked;       /* the selected item, -1: none */
+} _CRComboList;
+typedef GtkMenuClass _CRComboListClass;
+
+G_DEFINE_TYPE(_CRComboList, _cr_combo_list, GTK_TYPE_MENU)
+
+static _CRComboList *_cr_combo_list_of(gpointer entry) {
+    return g_object_get_data(G_OBJECT(entry), "cr-combo-list");
+}
+
+/* A menu is as high as its items. With more of them than are to be seen at once it scrolls, and has arrows above and
+   below, which take the room of about two items (so a list which fits there shows all). */
+static void _cr_combo_list_height(GtkWidget *widget, gint width, gint *minimum, gint *natural) {
+    GTK_WIDGET_CLASS(_cr_combo_list_parent_class)->get_preferred_height_for_width(widget, width, minimum, natural);
+    int most = ((_CRComboList *)widget)->visibleItems, i = 0, hidden = 0;
+    if (most <= 0) return;
+    GList *items = gtk_container_get_children(GTK_CONTAINER(widget));
+    for (GList *l = items; l; l = l->next) {
+        int height = 0;
+        gtk_widget_get_preferred_height(l->data, NULL, &height);
+        if (i++ >= most + 2) hidden += height;
+    }
+    g_list_free(items);
+    *natural = MAX(*natural - hidden, 1);
+    *minimum = MIN(*minimum, *natural);
+}
+
+static void _cr_combo_list_class_init(_CRComboListClass *klass) {
+    GTK_WIDGET_CLASS(klass)->get_preferred_height_for_width = _cr_combo_list_height;
+}
+
+static void _cr_combo_list_init(_CRComboList *list) {
+    list->marked = -1;
+}
+
+/* The highlight starts at the item which the field shows, else at the selected one */
+static GtkWidget *_cr_combo_first_highlight(GtkWidget *entry, _CRComboList *list) {
+    const char *text = gtk_entry_get_text(GTK_ENTRY(entry));
+    GtkWidget *found = NULL;
+    GList *items = gtk_container_get_children(GTK_CONTAINER(list));
+    for (GList *l = items; l && !found; l = l->next) {
+        if (g_strcmp0(gtk_menu_item_get_label(l->data), text) == 0) found = l->data;
+    }
+    if (!found && list->marked >= 0) found = g_list_nth_data(items, (guint)list->marked);
+    g_list_free(items);
+    return found;
+}
+
+static void _cr_combo_open(GtkWidget *entry, gpointer comboBox) {
+    _CRComboList *list = _cr_combo_list_of(entry);
+    NSComboBox *combo = (__bridge NSComboBox *)comboBox;
+    if (gtk_widget_get_visible(GTK_WIDGET(list))) return;
+    [combo _peerWillPopUp]; /* (the delegate may fill the list now) */
+    gtk_widget_set_size_request(GTK_WIDGET(list), gtk_widget_get_allocated_width(entry), -1);
+    if (combo.numberOfItems > 0) {
+        gtk_menu_popup_at_widget(GTK_MENU(list), entry, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
+    }
+    if (!gtk_widget_get_visible(GTK_WIDGET(list))) { /* (no items, or another program holds the pointer) */
+        [combo _peerWillDismiss];
+        return;
+    }
+    GtkWidget *item = _cr_combo_first_highlight(entry, list);
+    if (item) gtk_menu_shell_select_item(GTK_MENU_SHELL(list), item);
+}
+
+static void _cr_combo_arrow_cb(GtkEntry *entry, GtkEntryIconPosition position, GdkEvent *event, gpointer comboBox) {
+    guint button = 0;
+    if (position != GTK_ENTRY_ICON_SECONDARY || !gdk_event_get_button(event, &button) || button != GDK_BUTTON_PRIMARY) return;
+    if (!gtk_widget_has_focus(GTK_WIDGET(entry))) gtk_widget_grab_focus(GTK_WIDGET(entry));
+    _cr_combo_open(GTK_WIDGET(entry), comboBox);
+}
+
+/* Down and Up open the list, as on macOS; also with Alt, as in GTK. (GTK would move the focus with them.) */
+static gboolean _cr_combo_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer comboBox) {
+    (void)keycode;
+    if (state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_META_MASK)) return FALSE;
+    if (keyval != GDK_KEY_Down && keyval != GDK_KEY_Up && keyval != GDK_KEY_KP_Down && keyval != GDK_KEY_KP_Up) return FALSE;
+    _cr_combo_open(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c)), comboBox);
+    return TRUE;
+}
+
+static void _cr_combo_closed_cb(GtkMenuShell *list, gpointer comboBox) {
+    (void)list;
+    [(__bridge NSComboBox *)comboBox _peerWillDismiss];
+}
+
+/* (the list has closed before) */
+static void _cr_combo_item_cb(GtkMenuItem *item, gpointer comboBox) {
+    int index = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "cr-index"));
+    NSComboBox *combo = (__bridge NSComboBox *)comboBox;
+    [combo _peerChoseItemAtIndex:index];
+}
+
+CRViewPeer _crb_combo_box_create(void *comboBox) {
+    GtkWidget *entry = _crb_field_create(comboBox);
+    gtk_entry_set_icon_from_icon_name(GTK_ENTRY(entry), GTK_ENTRY_ICON_SECONDARY, "pan-down-symbolic");
+    g_signal_connect(entry, "icon-press", G_CALLBACK(_cr_combo_arrow_cb), comboBox);
+    GtkEventController *keys = _cr_gtk_add_key(entry, GTK_PHASE_BUBBLE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_combo_key_cb), comboBox);
+    GtkWidget *list = g_object_new(_cr_combo_list_get_type(), NULL);
+    gtk_menu_set_reserve_toggle_size(GTK_MENU(list), FALSE);
+    gtk_menu_attach_to_widget(GTK_MENU(list), entry, NULL); /* (it goes with the entry) */
+    g_signal_connect(list, "deactivate", G_CALLBACK(_cr_combo_closed_cb), comboBox);
+    g_object_set_data(G_OBJECT(list), "cr-combo-box", comboBox);
+    g_object_set_data(G_OBJECT(entry), "cr-combo-list", list);
+    return entry;
+}
+
+void _crb_combo_box_set_items(CRViewPeer peer, NSArray<NSString *> *titles) {
+    _CRComboList *list = _cr_combo_list_of(peer);
+    if (!list) return;
+    GList *old = gtk_container_get_children(GTK_CONTAINER(list));
+    for (GList *l = old; l; l = l->next) gtk_widget_destroy(l->data);
+    g_list_free(old);
+    int index = 0;
+    for (NSString *title in titles) {
+        GtkWidget *item = gtk_menu_item_new_with_label([title UTF8String]);
+        g_object_set_data(G_OBJECT(item), "cr-index", GINT_TO_POINTER(index++));
+        g_signal_connect(item, "activate", G_CALLBACK(_cr_combo_item_cb), g_object_get_data(G_OBJECT(list), "cr-combo-box"));
+        gtk_widget_show(item);
+        gtk_menu_shell_append(GTK_MENU_SHELL(list), item);
+    }
+}
+
+void _crb_combo_box_select(CRViewPeer peer, NSInteger index) {
+    _CRComboList *list = _cr_combo_list_of(peer);
+    if (list) list->marked = (int)index;
+}
+
+void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count) {
+    _CRComboList *list = _cr_combo_list_of(peer);
+    if (!list) return;
+    list->visibleItems = (int)count;
+    gtk_widget_queue_resize(GTK_WIDGET(list));
+}
+
+/* The combo box goes away, its list may be open */
+static void _cr_combo_release(GtkWidget *entry, void *comboBox) {
+    _CRComboList *list = _cr_combo_list_of(entry);
+    if (!list) return;
+    g_signal_handlers_disconnect_by_data(list, comboBox);
+    if (gtk_widget_get_visible(GTK_WIDGET(list))) gtk_menu_popdown(GTK_MENU(list));
+}
+#else
 /* (no list yet: a combo box is a plain field) */
 CRViewPeer _crb_combo_box_create(void *comboBox) {
     return _crb_field_create(comboBox);
@@ -238,6 +390,12 @@ void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count) {
     (void)peer;
     (void)count;
 }
+
+static void _cr_combo_release(GtkWidget *entry, void *comboBox) {
+    (void)entry;
+    (void)comboBox;
+}
+#endif
 
 /* The focus of an entry (also a search entry, whose text is inside it on GTK 4) tells the field: -_peerFocused,
    -_peerUnfocused (ends editing, drops the selected text) */
@@ -552,8 +710,7 @@ BOOL _crb_view_keeps_return(CRViewPeer peer) {
 }
 
 void _crb_field_release(CRViewPeer peer, void *field) {
-    (void)peer;
-    (void)field;
+    _cr_combo_release(peer, field);
 }
 
 /* --- Edit actions: the Edit menu's cut:, copy:, paste:, selectAll:, delete:, undo:, redo: for the text widget of a
