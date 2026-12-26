@@ -60,6 +60,7 @@ void _CRWin32ThemeChanged(void) {
     pthread_mutex_unlock(&g_themeLock);
     _CRColorsRefresh();
     _CRRetintTemplateImages();
+    _cr_win32_windows_theme_changed();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"NSSystemColorsDidChangeNotification" object:nil];
 }
 
@@ -67,7 +68,6 @@ void _crb_set_appearance(int dark) {
     if (g_appearanceOverride == dark) return;
     g_appearanceOverride = dark;
     _CRWin32ThemeChanged();
-    _cr_win32_windows_theme_changed();
 }
 
 #endif /* _WIN32 */

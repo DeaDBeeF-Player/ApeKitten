@@ -129,6 +129,7 @@ typedef struct {
     _CRWin32View *focus; /* the peer with the keyboard focus, nil: none */
     CGImageRef back;     /* what was painted last, in pixels */
     BOOL active, destroying;
+    BOOL titleDark;      /* the look its title bar was given */
     BOOL outlivesOwner; /* its owner is that of _crb_window_set_owner */
     HICON iconBig, iconSmall;        /* the window's own icons (WM_SETICON), NULL: the system's */
     BOOL modalBlocked, sheetBlocked; /* why it is disabled */

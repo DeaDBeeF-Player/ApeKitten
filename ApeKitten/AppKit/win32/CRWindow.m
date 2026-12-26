@@ -329,18 +329,30 @@ void _crb_cursor_apply(const char *name) {
 
 /* --- Messages --- */
 
-static void _cr_window_dark_title(HWND hwnd) {
+static void _cr_window_dark_title(_CRWin32Window *w) {
     WINBOOL dark = _crb_theme()->dark;
-    DwmSetWindowAttribute(hwnd, CR_DWM_DARK_MODE, &dark, sizeof(dark));
+    w->titleDark = dark != 0;
+    DwmSetWindowAttribute(w->hwnd, CR_DWM_DARK_MODE, &dark, sizeof(dark));
 }
 
-/* After a change of the appearance the program asked for: the system tells the windows only of its own changes */
+/* Windows 10 draws the title bar in its new look only when the window is activated or not any more: it is told so, and
+   then what it is */
+static void _cr_window_redraw_title(_CRWin32Window *w) {
+    if (!IsWindowVisible(w->hwnd) || GetWindowLongPtrW(w->hwnd, GWL_STYLE) & WS_POPUP) return;
+    DefWindowProcW(w->hwnd, WM_NCACTIVATE, !w->active, 0);
+    DefWindowProcW(w->hwnd, WM_NCACTIVATE, w->active, 0);
+}
+
+/* Once the theme is loaded again. Not from the message which says that the system's settings have changed: the theme is
+   still the one before then (_cr_win32_theme_changed_soon). */
 void _cr_win32_windows_theme_changed(void) {
     for (NSWindow *window in _CRAllWindows()) {
-        HWND hwnd = _cr_win32_window_hwnd(window);
-        if (!hwnd) continue;
-        _cr_window_dark_title(hwnd);
-        InvalidateRect(hwnd, NULL, FALSE);
+        _CRWin32Window *w = _cr_win32_window_peer(window);
+        if (!w || !w->hwnd) continue;
+        BOOL was = w->titleDark;
+        _cr_window_dark_title(w);
+        if (w->titleDark != was) _cr_window_redraw_title(w);
+        InvalidateRect(w->hwnd, NULL, FALSE);
     }
 }
 
@@ -542,8 +554,6 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
         case WM_DWMCOLORIZATIONCOLORCHANGED:
             _cr_win32_text_smoothing_changed(); /* (font smoothing is one of the settings) */
             _cr_win32_theme_changed_soon();
-            _cr_window_dark_title(hwnd);
-            InvalidateRect(hwnd, NULL, FALSE);
             break;
         case WM_QUERYENDSESSION:
             return _cr_win32_session_may_end(hwnd, ((DWORD)lparam & ENDSESSION_CRITICAL) != 0);
@@ -603,7 +613,7 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     }
     w->root = (_CRWin32View *)CFBridgingRelease(_cr_win32_view_new());
     w->root->window = w;
-    _cr_window_dark_title(w->hwnd);
+    _cr_window_dark_title(w);
     _cr_win32_drag_register(w->hwnd);
     if (!popover) _crb_window_set_icon(peer, NULL); /* the program's own, until the application sets one */
     _crb_window_set_size(peer, (int)contentSize.width, (int)contentSize.height);

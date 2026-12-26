@@ -295,7 +295,8 @@ static void _cr_refresh_background(_CRWin32Window *w, _CRWin32Control *peer) {
     DeleteDC(source);
     DeleteDC(copy);
     ReleaseDC(NULL, screen);
-    InvalidateRect(peer->hwnd, NULL, TRUE);
+    /* (with its frame: that of a search field shows what is behind it at the corners) */
+    RedrawWindow(peer->hwnd, NULL, NULL, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE);
 }
 
 void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v) {
