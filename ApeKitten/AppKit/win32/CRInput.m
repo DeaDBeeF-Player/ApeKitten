@@ -428,7 +428,8 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
     CRKey key = _cr_win32_named_key(wparam, lparam);
     if (!key) {
         BOOL altGr = GetKeyState(VK_RMENU) < 0 && GetKeyState(VK_LCONTROL) < 0 && GetKeyState(VK_RCONTROL) >= 0;
-        if (altGr || !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) {
+        /* (with the Windows key a key types nothing, there may be no character to wait for) */
+        if (altGr || !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand))) {
             MSG msg;
             /* (a dead key or a key of an input method has no character yet: it is the control's) */
             if (!w->hwnd || !PeekMessageW(&msg, w->hwnd, WM_CHAR, WM_CHAR, PM_NOREMOVE) || msg.wParam < 0x20 ||

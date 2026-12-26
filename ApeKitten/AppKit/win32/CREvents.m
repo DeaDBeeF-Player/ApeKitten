@@ -92,6 +92,7 @@ uint32_t _cr_win32_key_char(WPARAM virtualKey, LPARAM lparam) {
     if (!GetKeyboardState(state)) return 0;
     state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_RCONTROL] = 0;
     state[VK_MENU] = state[VK_LMENU] = state[VK_RMENU] = 0;
+    state[VK_LWIN] = state[VK_RWIN] = 0;
     WCHAR text[4] = { 0 };
     UINT scan = HIWORD(lparam) & 0xff;
     int n;

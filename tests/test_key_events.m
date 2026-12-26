@@ -472,6 +472,59 @@ static void test_win32_monitor_sees_typed_characters(void) {
     pump();
 }
 
+/* A system which types nothing while the Windows key is held: no WM_CHAR comes and the layout gives no character */
+static _CRWin32LayoutTranslate g_layoutWithoutWindowsKey;
+
+static int no_text_with_windows_key(UINT virtualKey, UINT scanCode, const BYTE *state, WCHAR *text, int size) {
+    if ((state[VK_LWIN] & 0x80) || (state[VK_RWIN] & 0x80)) return 0;
+    return g_layoutWithoutWindowsKey(virtualKey, scanCode, state, text, size);
+}
+
+/* A local monitor sees a key with the Windows key while a text field has the focus (a field which records shortcuts),
+   whether the system types a character for it or not. It types nothing into the field. */
+static void test_win32_monitor_sees_keys_with_the_windows_key_in_a_field(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 120, 24)];
+    [window.contentView addSubview:field];
+    pump();
+    ASSERT_TRUE([window makeFirstResponder:field]);
+    pump();
+    HWND edit = FindWindowExW(_cr_win32_window_hwnd(window), NULL, L"Edit", NULL);
+    ASSERT_TRUE(edit != NULL);
+    __block NSMutableString *seen = [NSMutableString string];
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
+        [seen appendFormat:@"%@%lx ", e.charactersIgnoringModifiers,
+                           (unsigned long)((e.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) >> 16)];
+        return nil;
+    }];
+    g_layoutWithoutWindowsKey = _cr_win32_layout_translate;
+    for (int silent = 0; silent < 2; silent++) {
+        if (silent) _cr_win32_layout_translate = no_text_with_windows_key;
+        for (int control = 0; control < 2; control++) {
+            for (int right = 0; right < 2; right++) {
+                BYTE state[256] = { 0 };
+                state[right ? VK_RWIN : VK_LWIN] = 0x80;
+                if (control) state[VK_CONTROL] = 0x80;
+                SetKeyboardState(state);
+                PostMessageW(edit, WM_KEYDOWN, 'P', key_lparam('P', NO));
+                pump();
+                memset(state, 0, sizeof(state));
+                SetKeyboardState(state);
+            }
+        }
+    }
+    _cr_win32_layout_translate = g_layoutWithoutWindowsKey;
+    [NSEvent removeMonitor:monitor];
+    NSString *text = field.stringValue;
+    [window close];
+    pump();
+    ASSERT_STR_EQ(seen.UTF8String, "p10 p10 p14 p14 p10 p10 p14 p14 ");
+    ASSERT_STR_EQ(text.UTF8String, "");
+}
+
 #endif
 
 #ifndef _WIN32
@@ -954,6 +1007,7 @@ void run_key_events_tests(void) {
 #ifdef _WIN32
     RUN_TEST(test_win32_held_key_repeats);
     RUN_TEST(test_win32_monitor_sees_typed_characters);
+    RUN_TEST(test_win32_monitor_sees_keys_with_the_windows_key_in_a_field);
 #endif
 #ifndef _WIN32
     RUN_TEST(test_cyrillic_layout_control_key);
