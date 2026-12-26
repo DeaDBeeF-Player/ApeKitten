@@ -291,6 +291,23 @@ gboolean _cr_view_widget_is_view(GtkWidget *widget) {
     return widget && G_TYPE_CHECK_INSTANCE_TYPE(widget, _cr_auto_layout_gtk_widget_get_type());
 }
 
+/* As GtkTreeView marks the row of its cursor, with the outline which the theme gives such a list */
+void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
+    static GtkWidget *list = NULL; /* (never shown: it has the style) */
+    if (!c || !gtk_widget_has_visible_focus((GtkWidget *)peer)) return;
+    if (!list) {
+        list = gtk_tree_view_new();
+        g_object_ref_sink(list);
+    }
+    GtkStyleContext *style = gtk_widget_get_style_context(list);
+    gtk_style_context_save(style);
+    gtk_style_context_set_state(style, GTK_STATE_FLAG_FOCUSED);
+    cairo_save((cairo_t *)c);
+    gtk_render_focus(style, (cairo_t *)c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+    cairo_restore((cairo_t *)c);
+    gtk_style_context_restore(style);
+}
+
 void _cr_widget_paint_picture(GtkWidget *widget, cairo_t *cr) {
     /* the layout which is still to be done comes first: GTK draws nothing of a widget which waits for its place */
     GtkWidget *top = gtk_widget_get_toplevel(widget);

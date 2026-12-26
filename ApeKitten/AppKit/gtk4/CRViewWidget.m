@@ -9,6 +9,7 @@
  * GObject type and the entry points of GTK 4 for them. The GTK 3 counterpart is gtk3/CRViewWidget.m.
  */
 #include "../gtk/_cr_backend.h"
+#import "../backend/_crb_view.h"
 
 /* --- Custom GTK4 Widget for Auto Layout Container (Cassowary-driven) --- */
 
@@ -114,6 +115,11 @@ GtkWidget *_cr_view_widget_new(void *objc_view, gboolean has_draw, gboolean has_
 
 gboolean _cr_view_widget_is_view(GtkWidget *widget) {
     return widget && G_TYPE_CHECK_INSTANCE_TYPE(widget, _cr_auto_layout_gtk_widget_get_type());
+}
+
+/* (not painted on GTK 4 yet) */
+void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
+    (void)peer; (void)c; (void)rect;
 }
 
 void _cr_widget_paint_picture(GtkWidget *widget, cairo_t *cr) {

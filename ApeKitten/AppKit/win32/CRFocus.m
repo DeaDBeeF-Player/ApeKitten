@@ -12,6 +12,7 @@
 #ifdef _WIN32
 
 #import "_cr_win32_control.h"
+#import "../backend/_crb_theme.h"
 
 /* --- Tab --- */
 
@@ -46,7 +47,30 @@ _CRWin32View *_cr_win32_group_focus_target(NSArray<_CRWin32Control *> *group) {
 
 void _cr_win32_show_focus_mark(_CRWin32View *v) {
     /* (the system shows the mark only once the keyboard is used in a window) */
-    if (v->hwnd) SendMessageW(v->hwnd, WM_UPDATEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
+    _CRWin32Window *w = v->hwnd ? nil : _cr_win32_view_window(v); /* (a view which paints itself is in the window's picture) */
+    HWND hwnd = w ? w->hwnd : v->hwnd;
+    if (hwnd) SendMessageW(hwnd, WM_UPDATEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
+}
+
+/* A dotted frame, as the lists of the system have it (DrawFocusRect, which only paints on the screen) */
+void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    _CRWin32Window *w = v ? _cr_win32_view_window(v) : nil;
+    if (!c || !w || !w->hwnd || (SendMessageW(w->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) return;
+    CRThemeRGB text = _crb_theme()->viewForeground;
+    int x = (int)rect.origin.x, y = (int)rect.origin.y, right = (int)NSMaxX(rect) - 1, bottom = (int)NSMaxY(rect) - 1;
+    CGContextSaveGState(c);
+    CGContextSetRGBFillColor(c, text.r, text.g, text.b, 1);
+    /* every other point (GDI+ paints dashes of 1 point as a grey line) */
+    for (int i = x; i <= right; i++) {
+        if (!((i + y) & 1)) CGContextFillRect(c, CGRectMake(i, y, 1, 1));
+        if (!((i + bottom) & 1)) CGContextFillRect(c, CGRectMake(i, bottom, 1, 1));
+    }
+    for (int i = y + 1; i < bottom; i++) {
+        if (!((x + i) & 1)) CGContextFillRect(c, CGRectMake(x, i, 1, 1));
+        if (!((right + i) & 1)) CGContextFillRect(c, CGRectMake(right, i, 1, 1));
+    }
+    CGContextRestoreGState(c);
 }
 
 BOOL _cr_win32_group_key(_CRWin32Control *peer, BOOL forward, BOOL wraps, BOOL chooses) {

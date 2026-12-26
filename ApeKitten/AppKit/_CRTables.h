@@ -76,6 +76,7 @@ typedef NS_ENUM(int, CRTableDrop) {
     BOOL _syncing;
     BOOL _emphasizedNow;
     BOOL _resigning;
+    BOOL _focusFromPointer;      /* a click brought the focus here, and no key was pressed since: no mark of the focus */
     NSInteger _clickedRow, _clickedColumn;
     NSIndexSet *_contextRows;    /* the rows outlined while a context menu is open, nil for none */
     BOOL _contextActive;         /* the table was active (emphasized) when the menu opened: the look is chosen then */

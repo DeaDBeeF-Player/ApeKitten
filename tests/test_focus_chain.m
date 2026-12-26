@@ -416,6 +416,106 @@ static void test_tab_reaches_groups_without_a_choice(void) {
     [window close];
 }
 
+#if defined(_WIN32) || CR_GTK == 3
+@interface FCRows : NSObject <NSTableViewDataSource> {
+@public
+    NSInteger rows;
+}
+@end
+@implementation FCRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return rows; }
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row { return @"Row"; }
+@end
+
+/* Where the pictures differ, in the coordinates of the pictures; empty when they are the same */
+static NSRect difference(CRRender a, CRRender b) {
+    int x0 = a.width, y0 = a.height, x1 = -1, y1 = -1;
+    for (int y = 0; y < a.height; y++) {
+        for (int x = 0; x < a.width; x++) {
+            if (render_pixel(a, x, y) == render_pixel(b, x, y)) continue;
+            x0 = MIN(x0, x);
+            x1 = MAX(x1, x);
+            y0 = MIN(y0, y);
+            y1 = MAX(y1, y);
+        }
+    }
+    return x1 < 0 ? NSZeroRect : NSMakeRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+}
+
+static NSRect mark_of(NSTableView *table, CRRender without) {
+    pump();
+    CRRender now = render_view(table);
+    NSRect mark = difference(without, now);
+    render_free(now);
+    return mark;
+}
+
+/* A list which gets the focus without a selection has a mark: around the row where the arrow keys begin, around all of it
+   if it has no rows. As in the lists of the toolkits, a click shows none, and a selection shows by itself. */
+static void test_a_list_without_a_selection_is_marked(void) {
+    render_prepare_colours();
+    NSWindow *window = new_window();
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 400, 200, 24)];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 20, 280, 360)];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 280, 360)];
+    table.headerView = nil;
+    scroll.documentView = table;
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"a"]];
+    FCRows *source = [[FCRows alloc] init];
+    source->rows = 3;
+    table.dataSource = source;
+    [window.contentView addSubview:field];
+    [window.contentView addSubview:scroll];
+    render_make_key(window);
+    [window makeFirstResponder:field];
+    pump();
+    ASSERT_EQ(table.selectedRow, -1);
+    CRRender without = render_view(table);
+    NSRect row = [table rectOfRow:0];
+
+    press(window, FC_Tab, NO);
+    ASSERT_TRUE(window.firstResponder == table);
+    NSRect mark = mark_of(table, without);
+    ASSERT_TRUE(mark.size.width > row.size.width - 8);
+    ASSERT_TRUE(mark.size.height > row.size.height - 8);
+    ASSERT_TRUE(NSContainsRect(row, mark));
+    ASSERT_EQ(table.selectedRow, -1);
+
+    [window makeFirstResponder:field];
+    ASSERT_TRUE(NSIsEmptyRect(mark_of(table, without)));
+
+    /* a click where no row is */
+    NSEvent *event = [[NSEvent alloc] init];
+    event.type = NSEventTypeLeftMouseDown;
+    event.window = window;
+    event.clickCount = 1;
+    event.locationInWindow = [table convertPoint:NSMakePoint(100, 340) toView:nil];
+    [table mouseDown:event];
+    ASSERT_TRUE(window.firstResponder == table);
+    ASSERT_TRUE(NSIsEmptyRect(mark_of(table, without)));
+
+    /* the selection takes the place of the mark, in the first row */
+    press(window, FC_Down, NO);
+    ASSERT_EQ(table.selectedRow, 0);
+    [window makeFirstResponder:field];
+    [table deselectAll:nil];
+    ASSERT_TRUE(NSIsEmptyRect(mark_of(table, without)));
+    render_free(without);
+
+    source->rows = 0;
+    [table reloadData];
+    pump();
+    without = render_view(table);
+    press(window, FC_Tab, NO);
+    ASSERT_TRUE(window.firstResponder == table);
+    mark = mark_of(table, without);
+    ASSERT_TRUE(mark.size.width > 270);
+    ASSERT_TRUE(mark.size.height > 350);
+    render_free(without);
+    [window close];
+}
+#endif
+
 static void test_space_presses_what_has_the_focus(void) {
     if (!keys_reach_controls()) return;
     NSWindow *window = new_window();
@@ -785,6 +885,9 @@ void run_focus_chain_tests(void) {
     RUN_TEST(test_a_slider_whose_knob_has_no_border_is_marked);
 #endif
     RUN_TEST(test_tab_reaches_groups_without_a_choice);
+#if defined(_WIN32) || CR_GTK == 3
+    RUN_TEST(test_a_list_without_a_selection_is_marked);
+#endif
     RUN_TEST(test_space_presses_what_has_the_focus);
     RUN_TEST(test_arrow_keys_change_what_has_the_focus);
     RUN_TEST(test_arrow_keys_do_not_press_momentary_segments);

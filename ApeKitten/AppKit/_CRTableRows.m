@@ -760,6 +760,7 @@ static NSString *_cr_cell_value_string(id val) {
 
 - (BOOL)becomeFirstResponder {
     BOOL ok = [super becomeFirstResponder];
+    _focusFromPointer = NO; /* (-mouseDown: says so after this) */
     [self _updateEmphasis];
     return ok;
 }
@@ -779,11 +780,45 @@ static NSString *_cr_cell_value_string(id val) {
     [self _updateEmphasis];
 }
 
+/* --- The mark of the focus ---
+   The selection shows where the focus is. A table without one has a mark instead, as the lists of GTK and Windows do:
+   around the row where the arrow keys begin, or around all that shows when it has no rows or that row is not in sight.
+   As there, the mark is for the keyboard: a click into the table shows none. (AppKit marks no such table.) */
+
+- (BOOL)_showsFocusMark {
+    return !_focusFromPointer && self.focusRingType != NSFocusRingTypeNone && self.window.firstResponder == self &&
+           [self _isEmphasized] && [self _modelNumberOfSelected] == 0;
+}
+
+- (void)_setFocusFromPointer:(BOOL)pointer {
+    _focusFromPointer = pointer;
+    /* (also when it was so before: the first key in a window makes GTK show the focus) */
+    if ([self _modelNumberOfSelected] == 0) [self setNeedsDisplay:YES];
+}
+
+- (void)_drawFocusMark {
+    if (![self _showsFocusMark]) return;
+    NSRect mark = [self _visibleRect];
+    CGFloat header = [self _headerCover];
+    mark.origin.y += header;
+    mark.size.height -= header;
+    NSInteger count = [self _modelRowCount], row = 0;
+    while (row + 1 < count && [self _modelRowIsGroup:row]) row++; /* (the arrow keys skip it) */
+    if (count > 0) {
+        NSRect first = [self rectOfRow:row];
+        if (NSMinY(first) >= NSMinY(mark) && NSMaxY(first) <= NSMaxY(mark)) {
+            mark = [self _isSourceList] ? NSInsetRect(first, CR_TABLE_SIDEBAR_INSET, 0) : first;
+        }
+    }
+    if (!NSIsEmptyRect(mark)) _crb_view_draw_focus_mark(_peer, [NSGraphicsContext currentContext].CGContext, mark);
+}
+
 /* --- Scrolling and size --- */
 
 - (void)_scrolled:(NSNotification *)notification {
     (void)notification;
     [self _updateRows];
+    if ([self _showsFocusMark]) [self setNeedsDisplay:YES]; /* (it may be around what shows) */
 }
 
 - (void)_scrollViewResized:(NSNotification *)notification {
@@ -874,6 +909,7 @@ static NSString *_cr_cell_value_string(id val) {
     NSInteger count = [self _modelRowCount];
     NSInteger row = count > 0 ? [self _modelRowAtOffset:MAX(dirtyRect.origin.y - top, 0.0)] : -1;
     if (row < 0) {
+        [self _drawFocusMark];
         [self _drawDropMark];
         return;
     }
@@ -927,6 +963,7 @@ static NSString *_cr_cell_value_string(id val) {
         y += height;
     }
     [self _drawContextMenuHighlightInRect:dirtyRect];
+    [self _drawFocusMark];
     [self _drawDropMark];
 }
 
@@ -1106,6 +1143,7 @@ static NSString *_cr_cell_value_string(id val) {
     [self _updateRows];
     NSWindow *window = self.window;
     if (window.firstResponder != self) [window makeFirstResponder:self];
+    [self _setFocusFromPointer:YES];
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger row = [self rowAtPoint:point];
     _pressRowForDrag = -1;
@@ -1362,6 +1400,7 @@ static NSString *_cr_cell_value_string(id val) {
     NSEventModifierFlags modifiers = event.modifierFlags;
     BOOL shift = (modifiers & NSEventModifierFlagShift) != 0;
     [self _flushReload];
+    [self _setFocusFromPointer:NO];
     if ([self _keyDownHandled:event]) return;
     switch (key) {
         case kTableKeyUp:

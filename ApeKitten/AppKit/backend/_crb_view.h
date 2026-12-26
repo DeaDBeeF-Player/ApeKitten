@@ -93,6 +93,10 @@ extern void _crb_view_grab_focus(CRViewPeer peer);
 extern void _crb_view_update_tab_stop(CRViewPeer peer, void *view);
 /* If the keyboard focus of the window is on the peer or inside it, the window has none afterwards */
 extern void _crb_view_drop_focus(CRViewPeer peer);
+/* Paints the toolkit's mark of the keyboard focus for a row of a list (or for the whole list) inside of `rect`, while the
+   view paints itself. Nothing is painted when the toolkit shows no focus in the window now: none of its keys was used.
+   GTK 4 paints none yet. */
+extern void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect);
 
 /* --- Points --- */
 
