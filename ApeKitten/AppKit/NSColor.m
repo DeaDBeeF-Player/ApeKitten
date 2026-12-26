@@ -91,6 +91,10 @@ void _CRColorsRefresh(void) {
 
 @implementation NSColor
 
+BOOL _CRColorIsDynamic(NSColor *color) {
+    return color && color->_kind == _CRColorDynamic;
+}
+
 /* A new colour with the same components */
 - (NSColor *)_crWithKind:(_CRColorKind)kind {
     NSColor *c = [NSColor colorWithRed:_r green:_g blue:_b alpha:_a];

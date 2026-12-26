@@ -310,6 +310,69 @@ static void test_app_appearance_switches_dark_and_light(void) {
     [win close];
 }
 
+static GdkRGBA text_colour_at(GtkTextBuffer *buffer, int offset) {
+    GtkTextIter at;
+    gtk_text_buffer_get_iter_at_offset(buffer, &at, offset);
+    GSList *tags = gtk_text_iter_get_tags(&at); /* in the order of their priority: the last one with a colour counts */
+    GdkRGBA colour = { 0, 0, 1, 0 };
+    for (GSList *l = tags; l; l = l->next) {
+        gboolean set = FALSE;
+        g_object_get(l->data, "foreground-set", &set, NULL);
+        if (!set) continue;
+        GdkRGBA *found = NULL;
+        g_object_get(l->data, "foreground-rgba", &found, NULL);
+        if (found) colour = *found;
+        gdk_rgba_free(found);
+    }
+    g_slist_free(tags);
+    return colour;
+}
+
+/* A text view which is shown: its background, the text and what was appended with a semantic colour take the values of
+   the new theme, what was appended in red stays red */
+static void test_text_view_follows_the_appearance(void) {
+    [NSApplication sharedApplication];
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    text.textColor = NSColor.textColor;
+    text.backgroundColor = NSColor.textBackgroundColor;
+    text.string = @"abcd";
+    NSDictionary *red = @{ NSForegroundColorAttributeName : [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1] };
+    NSDictionary *usual = @{ NSForegroundColorAttributeName : NSColor.controlTextColor };
+    [text.textStorage appendAttributedString:[[NSAttributedString alloc] initWithString:@"efgh" attributes:red]];
+    [text.textStorage appendAttributedString:[[NSAttributedString alloc] initWithString:@"ijkl" attributes:usual]];
+    NSWindow *win = show_window(text, 200, 100);
+    pump_until(^BOOL { return luminance(NSColor.textBackgroundColor) > 0.5; });
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW([text _gtkWidget]));
+    CRRender light = render_view(text);
+    unsigned lightCorner = render_pixel(light, 190, 90);
+    render_free(light);
+    GdkRGBA lightTail = text_colour_at(buffer, 9);
+
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    pump_until(^BOOL { return luminance(NSColor.textBackgroundColor) < 0.5; });
+    pump(50);
+    CRRender dark = render_view(text);
+    unsigned darkCorner = render_pixel(dark, 190, 90);
+    double brightest = 0; /* of "abc", which has the colour of the view */
+    for (int y = 4; y < 24; y++) {
+        for (int x = 6; x < 26; x++) brightest = fmax(brightest, render_luminance(render_pixel(dark, x, y)));
+    }
+    render_free(dark);
+    GdkRGBA darkTail = text_colour_at(buffer, 9), darkRed = text_colour_at(buffer, 5);
+
+    NSApp.appearance = nil;
+    pump_until(^BOOL { return luminance(NSColor.textBackgroundColor) > 0.5; });
+    [win close];
+
+    ASSERT_TRUE(render_luminance(lightCorner) > render_luminance(darkCorner) * 2);
+    ASSERT_TRUE(lightTail.red < 0.5);
+    ASSERT_TRUE(darkTail.red > 0.5 && darkTail.green > 0.5);
+    ASSERT_TRUE(brightest > 0.6);
+    ASSERT_DOUBLE_EQ(darkRed.red, 1, 0.01);
+    ASSERT_DOUBLE_EQ(darkRed.green, 0, 0.01);
+}
+
 /* The colour GTK draws the text of the widget in (of an entry, its text) */
 static void widget_text_rgba(GtkWidget *w, double rgba[4]) {
     if (GTK_IS_EDITABLE(w)) w = _cr_gtk_editable_text_widget(w);
@@ -893,6 +956,7 @@ void run_styling_tests(void) {
     RUN_TEST(test_system_colours_have_a_light_and_a_dark_value);
     RUN_TEST(test_appearance_names);
     RUN_TEST(test_app_appearance_switches_dark_and_light);
+    RUN_TEST(test_text_view_follows_the_appearance);
     RUN_TEST(test_window_made_in_dark_appearance_has_the_dark_class);
     RUN_TEST(test_text_colour_of_labels_and_fields);
     RUN_TEST(test_fonts_and_colours_in_a_locale_with_a_decimal_comma);

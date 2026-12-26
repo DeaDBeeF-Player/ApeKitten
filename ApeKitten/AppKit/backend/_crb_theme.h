@@ -33,4 +33,8 @@ extern void _crb_set_appearance(int dark);
    which are long-lived objects, take the new values */
 extern void _CRColorsRefresh(void);
 
+/* It is one of those: a backend which has made a number of the colour has to do that again after a change of the theme */
+@class NSColor;
+extern BOOL _CRColorIsDynamic(NSColor *_Nullable color);
+
 #endif /* APEKITTEN_CRB_THEME_H */

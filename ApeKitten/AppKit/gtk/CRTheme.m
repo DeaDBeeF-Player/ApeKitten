@@ -50,6 +50,7 @@ static void _cr_lookup_first(GtkStyleContext *sc, const char *a, const char *b, 
 }
 
 extern void _CRRetintTemplateImages(void);
+extern void _cr_text_views_theme_changed(void); /* CRTextView.m */
 
 static void _cr_load_theme(void);
 
@@ -83,6 +84,7 @@ static gboolean _cr_theme_apply(gpointer data) {
     _cr_load_theme();
     _CRColorsRefresh();
     _CRRetintTemplateImages();
+    _cr_text_views_theme_changed();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"NSSystemColorsDidChangeNotification" object:nil];
     GList *tops = _cr_gtk_toplevels();
     for (GList *l = tops; l; l = l->next) {

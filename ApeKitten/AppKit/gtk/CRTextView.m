@@ -14,6 +14,7 @@
 #import "_cr_internal_gtk.h"
 #import "../backend/_crb_textview.h"
 #import "../backend/_crb_text.h"
+#import "../backend/_crb_theme.h"
 
 #define CR_TEXT_OVERRIDE_FONT "cr-override-font"
 #define CR_TEXT_OVERRIDE_COLOR "cr-override-color"
@@ -70,7 +71,31 @@ static GtkJustification _cr_text_justification(NSParagraphStyle *style) {
     }
 }
 
-/* The tag for a set of text attributes (font, colour, alignment), made once; NULL for none */
+static void _cr_release_color(gpointer color) {
+    (void)CFBridgingRelease(color);
+}
+
+/* A tag or a widget keeps the semantic colour it shows, for a change of the theme (_cr_text_views_theme_changed) */
+static void _cr_text_keep_color(gpointer object, const char *key, NSColor *color) {
+    if (_CRColorIsDynamic(color)) g_object_set_data_full(G_OBJECT(object), key, (gpointer)CFBridgingRetain(color), _cr_release_color);
+    else g_object_set_data(G_OBJECT(object), key, NULL);
+}
+
+static NSColor *_cr_text_kept_color(gpointer object, const char *key) {
+    return (__bridge NSColor *)g_object_get_data(G_OBJECT(object), key);
+}
+
+#define CR_TEXT_KEPT_TAG_COLOR "cr-kept-tag-color"
+
+static void _cr_text_tag_set_color(GtkTextTag *tag, NSColor *color) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    GdkRGBA rgba = { (float)r, (float)g, (float)b, (float)a };
+    g_object_set(tag, "foreground-rgba", &rgba, NULL);
+}
+
+/* The tag for a set of text attributes (font, colour, alignment), made once; NULL for none. A semantic colour has tags
+   of its own, as its numbers change. */
 static GtkTextTag *_cr_text_tag_for(GtkTextBuffer *buf, NSDictionary *attrs) {
     NSFont *font = attrs[NSFontAttributeName];
     NSColor *color = attrs[NSForegroundColorAttributeName];
@@ -78,11 +103,12 @@ static GtkTextTag *_cr_text_tag_for(GtkTextBuffer *buf, NSDictionary *attrs) {
     BOOL aligned = style && style.alignment != NSTextAlignmentLeft && style.alignment != NSTextAlignmentNatural;
     if (!font && !color && !aligned) return NULL;
     CGFloat r = 0, g = 0, b = 0, a = 1;
-    if (color) [color getRed:&r green:&g blue:&b alpha:&a];
+    BOOL dynamic = _CRColorIsDynamic(color);
+    if (color && !dynamic) [color getRed:&r green:&g blue:&b alpha:&a];
     char name[256];
-    snprintf(name, sizeof(name), "cr-%s-%g-%d-%d-%.3f-%.3f-%.3f-%.3f", font ? [font.fontName UTF8String] : "",
+    snprintf(name, sizeof(name), "cr-%s-%g-%d-%d-%.3f-%.3f-%.3f-%.3f-%p", font ? [font.fontName UTF8String] : "",
              font ? (double)font.pointSize : 0.0, font ? (int)_CRFontTraits(font) : 0, aligned ? (int)style.alignment : 0,
-             (double)r, (double)g, (double)b, (double)a);
+             (double)r, (double)g, (double)b, (double)a, dynamic ? (__bridge void *)color : NULL);
     GtkTextTagTable *table = gtk_text_buffer_get_tag_table(buf);
     GtkTextTag *tag = gtk_text_tag_table_lookup(table, name);
     if (tag) return tag;
@@ -93,8 +119,8 @@ static GtkTextTag *_cr_text_tag_for(GtkTextBuffer *buf, NSDictionary *attrs) {
         pango_font_description_free(desc);
     }
     if (color) {
-        GdkRGBA rgba = { (float)r, (float)g, (float)b, (float)a };
-        g_object_set(tag, "foreground-rgba", &rgba, NULL);
+        _cr_text_tag_set_color(tag, color);
+        _cr_text_keep_color(tag, CR_TEXT_KEPT_TAG_COLOR, color);
     }
     if (aligned) g_object_set(tag, "justification", _cr_text_justification(style), NULL);
     return tag;
@@ -118,10 +144,8 @@ static void _cr_text_override(GtkTextBuffer *buf, const char *name, NSFont *font
         pango_font_description_free(desc);
     }
     if (color) {
-        CGFloat r = 0, g = 0, b = 0, a = 1;
-        [color getRed:&r green:&g blue:&b alpha:&a];
-        GdkRGBA rgba = { (float)r, (float)g, (float)b, (float)a };
-        g_object_set(tag, "foreground-rgba", &rgba, NULL);
+        _cr_text_tag_set_color(tag, color);
+        _cr_text_keep_color(tag, CR_TEXT_KEPT_TAG_COLOR, color);
     }
     gtk_text_tag_set_priority(tag, gtk_text_tag_table_get_size(table) - 1);
     gtk_text_buffer_get_bounds(buf, &start, &end);
@@ -203,6 +227,42 @@ static void _cr_text_style_changed(GtkWidget *w) {
     _cr_text_apply_rule(w, font ?: "", text->str);
     g_string_free(text, TRUE);
     gtk_widget_queue_resize(w);
+}
+
+static void _cr_text_set_rule_color(GtkWidget *w, const char *key, NSColor *color) {
+    _cr_text_set_rule_part(w, key, color ? _cr_text_css_color(color) : nil);
+}
+
+/* --- A change of the theme --- */
+
+#define CR_TEXT_KEPT_COLOR "cr-kept-color"
+#define CR_TEXT_KEPT_BACKGROUND "cr-kept-background"
+
+static GList *g_textViews; /* all there are, not retained */
+
+static void _cr_text_view_gone(gpointer data, GObject *view) {
+    (void)data;
+    g_textViews = g_list_remove(g_textViews, view);
+}
+
+static void _cr_text_tag_theme_changed(GtkTextTag *tag, gpointer data) {
+    (void)data;
+    NSColor *color = _cr_text_kept_color(tag, CR_TEXT_KEPT_TAG_COLOR);
+    if (color) _cr_text_tag_set_color(tag, color);
+}
+
+/* The semantic colours have other values now: what was made of them is made again */
+void _cr_text_views_theme_changed(void) {
+    for (GList *l = g_textViews; l; l = l->next) {
+        GtkWidget *w = GTK_WIDGET(l->data);
+        NSColor *color = _cr_text_kept_color(w, CR_TEXT_KEPT_COLOR);
+        NSColor *background = _cr_text_kept_color(w, CR_TEXT_KEPT_BACKGROUND);
+        if (color) _cr_text_set_rule_color(w, CR_TEXT_KEY_COLOR, color);
+        if (background) _cr_text_set_rule_color(w, CR_TEXT_KEY_BACKGROUND, background);
+        if (color || background) _cr_text_style_changed(w);
+        gtk_text_tag_table_foreach(gtk_text_buffer_get_tag_table(gtk_text_view_get_buffer(GTK_TEXT_VIEW(w))),
+                                   _cr_text_tag_theme_changed, NULL);
+    }
 }
 
 /* --- The peer --- */
@@ -387,6 +447,8 @@ CRViewPeer _crb_text_view_create(void) {
     gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), 4);
     g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), "changed", G_CALLBACK(_cr_text_changed), tv);
     _cr_text_history_setup(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv))); /* allowsUndo turns it on */
+    g_textViews = g_list_prepend(g_textViews, tv);
+    g_object_weak_ref(G_OBJECT(tv), _cr_text_view_gone, NULL);
     return tv;
 }
 
@@ -445,13 +507,15 @@ void _crb_text_view_set_font(CRViewPeer peer, NSFont *font) {
 }
 
 void _crb_text_view_set_text_color(CRViewPeer peer, NSColor *color) {
-    _cr_text_set_rule_part(peer, CR_TEXT_KEY_COLOR, color ? _cr_text_css_color(color) : nil);
+    _cr_text_set_rule_color(peer, CR_TEXT_KEY_COLOR, color);
+    _cr_text_keep_color(peer, CR_TEXT_KEPT_COLOR, color);
     _cr_text_style_changed(peer);
     _cr_text_override(gtk_text_view_get_buffer(GTK_TEXT_VIEW(peer)), CR_TEXT_OVERRIDE_COLOR, nil, color);
 }
 
 void _crb_text_view_set_background(CRViewPeer peer, NSColor *color) {
-    _cr_text_set_rule_part(peer, CR_TEXT_KEY_BACKGROUND, color ? _cr_text_css_color(color) : nil);
+    _cr_text_set_rule_color(peer, CR_TEXT_KEY_BACKGROUND, color);
+    _cr_text_keep_color(peer, CR_TEXT_KEPT_BACKGROUND, color);
     _cr_text_style_changed(peer);
 }
 
