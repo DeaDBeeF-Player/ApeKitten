@@ -99,6 +99,11 @@ static void test_current_event_is_the_event_of_each_handler(void) {
     window.contentView = view; /* (the tracking areas are in a window) */
     [window makeKeyAndOrderFront:nil];
     pump(20);
+#if CR_GTK == 3
+    /* the real pointer over the view, as an earlier test may leave it: it has entered the view already */
+    _cr_gtk_test_real_move([window _gtkWindowWidget], 100, 80);
+    pump(5);
+#endif
     NSPoint p = NSMakePoint(20, 30);
 
     _CRViewMouseDown(view, 1, 1, 0, p);
@@ -117,6 +122,7 @@ static void test_current_event_is_the_event_of_each_handler(void) {
     ASSERT_TRUE(view.seenCurrent == view.argEvent);
     ASSERT_EQ(view.seenCurrent.type, NSEventTypeLeftMouseUp);
 
+    _CRViewMouseExited(view); /* (a view is entered only when the pointer is not in it) */
     _CRViewMouseEntered(view, p);
     ASSERT_TRUE(view.seenCurrent == view.argEvent);
     ASSERT_EQ(view.seenCurrent.type, NSEventTypeMouseEntered);
