@@ -14,7 +14,7 @@
  *
  * What was done last is shown in the window, and printed:
  *
- *   ready: modern menus on, transparency on
+ *   ready: modern menus: in use; transparency: wanted
  *   action 1: File > New tab
  *   delegate 1: menuWillOpen: Menu with a delegate
  */
@@ -128,8 +128,10 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
 
 - (NSString *)mode {
 #if HAS_MODERN_MENUS
-    return [NSString stringWithFormat:@"modern menus %s, transparency %s", CRModernMenusEnabled() ? "on" : "off",
-                                      CRModernMenuTransparencyEnabled() ? "on" : "off"];
+    const char *menus = CRModernMenusInUse() ? "in use" : "off";
+    if (CRModernMenusEnabled() && !CRModernMenusInUse()) menus = "asked for, not available here";
+    return [NSString stringWithFormat:@"modern menus: %s; transparency: %s", menus,
+                                      CRModernMenuTransparencyEnabled() ? "wanted" : "not wanted"];
 #else
     return @"menus of the system";
 #endif

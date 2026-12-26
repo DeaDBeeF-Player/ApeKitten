@@ -35,6 +35,12 @@ extern void CRSetModernMenusEnabled(BOOL enabled);
    although this is YES. */
 extern BOOL CRModernMenusEnabled(void);
 
+/* Does the program really show the modern menus: are they asked for, and can ApeKitten show them here? Asking does not
+   decide anything either: before the first menu is built this is what would hold if it were built now, and a call of
+   CRSetModernMenusEnabled can still change it; afterwards it is final. Ask once the application object exists, since
+   the answer can depend on the display. */
+extern BOOL CRModernMenusInUse(void);
+
 /* The two styles of the modern menus: with transparency (round corners and a shadow, YES, the default), or opaque
    (square corners, no shadow, NO). This may change at any time, and holds for the next menu which opens. */
 extern void CRSetModernMenuTransparencyEnabled(BOOL enabled);

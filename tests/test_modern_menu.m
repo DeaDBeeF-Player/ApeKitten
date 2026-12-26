@@ -125,6 +125,29 @@ static void check_unavailable(void) {
 
 static void test_modern_menus_need_a_backend_which_has_them(void) { with_environment(check_unavailable); }
 
+static void check_in_use(void) {
+    /* asked for and available; the question decides nothing */
+    start(1, NULL);
+    ASSERT_TRUE(!CRModernMenusInUse());
+    CRSetModernMenusEnabled(YES);
+    ASSERT_TRUE(CRModernMenusInUse());
+    CRSetModernMenusEnabled(NO);
+    ASSERT_TRUE(!CRModernMenusInUse());
+    /* once the menu code has asked it is final */
+    CRSetModernMenusEnabled(YES);
+    ASSERT_TRUE(_CRModernMenusInUse());
+    CRSetModernMenusEnabled(NO);
+    ASSERT_TRUE(CRModernMenusInUse());
+    /* asked for, but the backend has none: before and after the decision */
+    start(0, "1");
+    ASSERT_TRUE(CRModernMenusEnabled());
+    ASSERT_TRUE(!CRModernMenusInUse());
+    ASSERT_TRUE(!_CRModernMenusInUse());
+    ASSERT_TRUE(!CRModernMenusInUse());
+}
+
+static void test_modern_menus_in_use_tells_wanted_from_available(void) { with_environment(check_in_use); }
+
 /* --- Their transparency --- */
 
 static void check_transparency_function(void) {
@@ -188,6 +211,7 @@ void run_modernmenu_tests(void) {
     RUN_TEST(test_modern_menus_are_fixed_by_the_first_question);
     RUN_TEST(test_modern_menus_getter_decides_nothing);
     RUN_TEST(test_modern_menus_need_a_backend_which_has_them);
+    RUN_TEST(test_modern_menus_in_use_tells_wanted_from_available);
     RUN_TEST(test_modern_menu_transparency_is_on_until_switched_off);
     RUN_TEST(test_modern_menu_transparency_variable_wins_over_the_function);
     RUN_TEST(test_modern_menu_transparency_can_change_after_the_first_menu);

@@ -16,7 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /* Does this program show the modern menus? The one question for the menu code, to be asked when it builds or opens a
    menu: YES when they are asked for and the backend can show them. The first call decides, all later ones answer the
-   same. */
+   same. (CRModernMenusInUse is the question of the program, which decides nothing.) */
 extern BOOL _CRModernMenusInUse(void);
 
 /* For tests: forgets the decision and what the functions of the program have set. available: whether the backend can

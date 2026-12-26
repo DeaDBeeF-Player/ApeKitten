@@ -44,6 +44,11 @@ BOOL CRModernMenusEnabled(void) {
     return env >= 0 ? env == 1 : g_enabled;
 }
 
+BOOL CRModernMenusInUse(void) {
+    if (g_decided) return g_decidedInUse;
+    return CRModernMenusEnabled() && _cr_backend_has_modern_menus();
+}
+
 void CRSetModernMenuTransparencyEnabled(BOOL enabled) {
     g_transparency = enabled;
 }
@@ -56,7 +61,7 @@ BOOL CRModernMenuTransparencyEnabled(void) {
 BOOL _CRModernMenusInUse(void) {
     if (!g_decided) {
         g_decidedEnabled = CRModernMenusEnabled();
-        g_decidedInUse = g_decidedEnabled && _cr_backend_has_modern_menus();
+        g_decidedInUse = CRModernMenusInUse();
         g_decided = YES;
     }
     return g_decidedInUse;
