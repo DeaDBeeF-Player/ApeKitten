@@ -111,7 +111,6 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 
 - trimming with an ellipsis: a text which is too long is cut off
 - shaping and ordering of Arabic and Hebrew
-- dash offset
 
 ## Drawing, text and images
 
@@ -134,7 +133,8 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   touches, and the state has a list of those it covers in part: they are kept before each drawing operation and mixed
   with the result after it. So an edge costs its own pixels only, and text under such a clip keeps ClearType. The
   rectangle of `CGContextClipToRect` with a fraction of a pixel is not smoothed.
-- GDI+ has no square caps for dashes: a line with them is cut into its dashes first.
+- GDI+ has no square caps for dashes, and Wine's ignores the dash offset: a line with either is cut into its dashes
+  first.
 - Gradients do not use the brushes of GDI+: its path gradients have one point in the middle and no second circle. Linear
   and radial ones are computed for every pixel of the clip, with the results of CoreGraphics.
 - The system colours have no dark variant, so the dark colours are fixed; the accent colour is that of the window

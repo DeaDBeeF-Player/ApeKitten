@@ -577,6 +577,59 @@ static void test_dashes_with_square_caps(void) {
     ASSERT_PIXEL(pixels[10 * 60 + 4], RED);
 }
 
+/* Short dashes keep their gaps, and are grey only where they cover pixels in part. A row of pixels for each line (row 3 of
+   8, from the top): # full, + half, - a quarter, . nothing, as CoreGraphics paints them */
+static void test_dashes_of_a_point(void) {
+    static const struct {
+        const char *name;
+        CGFloat scale, width, on, off, phase, x, y, to;
+        const char *row;
+    } lines[] = {
+        { "on a row", 1, 1, 1, 1, 0, 2, 4.5, 14, "..#.#.#.#.#.#..." },
+        { "between two rows", 1, 1, 1, 1, 0, 2, 4, 14, "..+.+.+.+.+.+..." },
+        { "from the middle of a pixel", 1, 1, 1, 1, 0, 2.5, 4.5, 14.5, "..++++++++++++.." },
+        { "between two rows, from the middle", 1, 1, 1, 1, 0, 2.5, 4, 14.5, "..------------.." },
+        { "phase", 1, 1, 1, 1, 1, 2, 4.5, 14, "...#.#.#.#.#.#.." },
+        { "from the middle, half a dash", 1, 1, 1, 1, 0.5, 2.5, 4.5, 14.5, "..+.#.#.#.#.#.+." },
+        { "scale 2", 2, 1, 1, 1, 0, 1, 2.5, 7, "..##..##..##...." },
+        { "scale 2, on a whole point", 2, 1, 1, 1, 0, 1, 2, 7, "..##..##..##...." },
+        { "scale 2, from the middle of a point", 2, 1, 1, 1, 0, 1.5, 2.5, 7.5, "...##..##..##..." },
+        { "scale 2, dashes of a pixel", 2, 0.5, 0.5, 0.5, 0, 1, 2.25, 7, "..#.#.#.#.#.#..." },
+        { "longer", 1, 1, 4, 2, 0, 1, 4.5, 15, ".####..####..##." },
+        { "longer, phase", 1, 1, 4, 2, 3, 1, 4.5, 15, ".#..####..####.." },
+        { "wide", 1, 4, 3, 2, 0, 1, 4, 15, ".###..###..###.." },
+        { "wide, dashes of a point", 1, 4, 1, 1, 0, 1, 4, 15, ".#.#.#.#.#.#.#.." },
+        { "wide, phase", 1, 4, 3, 2, 4, 1, 4, 15, "..###..###..###." },
+    };
+    int wrong = 0;
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        for (int down = 0; down < 2; down++) { /* the same line as a column */
+            uint32_t pixels[16 * 16] = { 0 };
+            CGContextRef c = create_context(pixels, 16, 16, 64, PREMULTIPLIED);
+            CGContextTranslateCTM(c, 0, down ? 16 : 8);
+            CGContextScaleCTM(c, lines[i].scale, down ? -lines[i].scale : lines[i].scale);
+            CGContextSetRGBStrokeColor(c, 0, 0, 0, 1);
+            CGContextSetLineWidth(c, lines[i].width);
+            const CGFloat dash[2] = { lines[i].on, lines[i].off };
+            CGContextSetLineDash(c, lines[i].phase, dash, 2);
+            CGContextMoveToPoint(c, down ? lines[i].y : lines[i].x, down ? lines[i].x : lines[i].y);
+            CGContextAddLineToPoint(c, down ? lines[i].y : lines[i].to, down ? lines[i].to : lines[i].y);
+            CGContextStrokePath(c);
+            CGContextRelease(c);
+            char row[17] = { 0 };
+            for (int k = 0; k < 16; k++) {
+                uint32_t alpha = pixels[down ? k * 16 + 4 : 3 * 16 + k] >> 24;
+                row[k] = alpha < 0x10 ? '.' : alpha >= 0xf0 ? '#' : alpha >= 0x70 && alpha < 0x90 ? '+'
+                         : alpha >= 0x30 && alpha < 0x50 ? '-' : '?';
+            }
+            if (!strcmp(row, lines[i].row)) continue;
+            fprintf(stderr, "  %s%s: %s, expected %s\n", lines[i].name, down ? ", down" : "", row, lines[i].row);
+            wrong++;
+        }
+    }
+    ASSERT_EQ(wrong, 0);
+}
+
 /* 8 x 8 pixels, black with the alpha from the column on and clear before it */
 static CGImageRef create_mask(int column, double alpha) {
     CGContextRef c = create_context(NULL, 8, 8, 0, PREMULTIPLIED);
@@ -764,6 +817,7 @@ void run_bitmap_context_tests(void) {
     RUN_TEST(test_stroke_with_a_flat_pen);
     RUN_TEST(test_clip_path_has_a_smooth_edge);
     RUN_TEST(test_dashes_with_square_caps);
+    RUN_TEST(test_dashes_of_a_point);
     RUN_TEST(test_mask_without_a_saved_state);
     RUN_TEST(test_mask_ends_with_the_state);
     RUN_TEST(test_many_masks);

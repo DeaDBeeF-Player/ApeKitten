@@ -564,8 +564,8 @@ void set_dashes(Gdiplus::Pen *pen, const State &s, double width) {
     pen->SetDashCap(s.cap == 1 ? Gdiplus::DashCapRound : Gdiplus::DashCapFlat);
 }
 
-/* GDI+ has no square caps for dashes: a path with a figure for each dash, whose ends get the caps of the line. NULL when
-   there would be too many. */
+/* GDI+ has no square caps for dashes, and the one of Wine ignores their offset: a path with a figure for each dash, whose
+   ends get the caps of the line. NULL when there would be too many. */
 Gdiplus::GraphicsPath *dashed_path(const State &s, Gdiplus::GraphicsPath *path) {
     path->Flatten(NULL, (Gdiplus::REAL)(hairline_width(s.ctm) * 0.1));
     int count = path->GetPointCount(), left = 100000; /* dashes */
@@ -701,7 +701,7 @@ void stroke_current(CGContext *c, const double rgba[4]) {
         pen.SetLineJoin(s.join == 1 ? Gdiplus::LineJoinRound
                         : s.join == 2 ? Gdiplus::LineJoinBevel : Gdiplus::LineJoinMiterClipped);
         pen.SetMiterLimit((Gdiplus::REAL)s.miter);
-        Gdiplus::GraphicsPath *dashes = s.ndash > 0 && s.cap == 2 ? dashed_path(s, &path) : NULL;
+        Gdiplus::GraphicsPath *dashes = s.ndash > 0 && (s.cap == 2 || s.dash_phase != 0.0) ? dashed_path(s, &path) : NULL;
         if (s.ndash > 0 && !dashes) set_dashes(&pen, s, width);
         if (begin_paint(c)) {
             if (set_transform(c->g, s.ctm)) {
