@@ -289,35 +289,44 @@ NSWindow *_crb_view_window(CRViewPeer peer) {
 
 /* --- Keyboard focus --- */
 
+/* Makes the widgets of a control which GTK made focusable (the button of a combo box, not the box around it) that, or
+   not */
 static void _cr_set_subtree_focusable(GtkWidget *w, gboolean focusable) {
 #if CR_GTK == 3
     BOOL skip = GTK_IS_MENU_SHELL(w) || GTK_IS_WINDOW(w);
 #else
     BOOL skip = GTK_IS_POPOVER(w) || GTK_IS_WINDOW(w);
 #endif
-    if (!skip) {
-        _cr_gtk_set_focusable(w, focusable);
-        for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) _cr_set_subtree_focusable(c, focusable);
+    if (skip) return;
+    enum { Unknown, No, Yes };
+    int natural = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-focusable"));
+    if (natural == Unknown) {
+        natural = _cr_gtk_is_focusable(w) ? Yes : No;
+        g_object_set_data(G_OBJECT(w), "cr-focusable", GINT_TO_POINTER(natural));
     }
+    if (natural == Yes) _cr_gtk_set_focusable(w, focusable);
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) _cr_set_subtree_focusable(c, focusable);
 }
 
-static BOOL _cr_view_is_push_control(NSView *view) {
-    return [view isKindOfClass:[NSButton class]] || [view isKindOfClass:[NSPopUpButton class]] ||
-           [view isKindOfClass:[NSSegmentedControl class]] || [view isKindOfClass:[NSSlider class]] ||
-           [view isKindOfClass:[NSColorWell class]];
+static void _cr_set_subtree_focus_on_click(GtkWidget *w, gboolean takes) {
+    gtk_widget_set_focus_on_click(w, takes);
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) _cr_set_subtree_focus_on_click(c, takes);
 }
 
-/* Called for the widget of a view when it is made: a push control which does not opt in is not focusable (by a click,
-   nor by Tab) */
+/* Called for the widget of a view when it is made, and when what decides has changed: a push control takes no focus by a
+   click unless it opts in, and one which is kept from Tab is not focusable at all */
 void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget) {
-    if (!widget || _CRViewAcceptsFocusByItself(view)) return;
-    if (_cr_view_is_push_control(view)) {
-        g_object_set_data(G_OBJECT(widget), "cr-no-focus", GINT_TO_POINTER(2)); /* the widget and what is inside it */
-        _cr_set_subtree_focusable(widget, FALSE);
+    if (!widget) return;
+    if (_CRViewIsPushControl(view)) {
+        BOOL optsIn = _CRViewAcceptsFocusByItself(view), kept = !optsIn && _CRViewIsKeptFromTab(view);
+        g_object_set_data(G_OBJECT(widget), "cr-no-focus", GINT_TO_POINTER(kept ? 2 : 0)); /* 2: with what is inside it */
+        _cr_set_subtree_focusable(widget, kept ? FALSE : TRUE);
+        _cr_set_subtree_focus_on_click(widget, optsIn ? TRUE : FALSE);
+        if ([view isKindOfClass:[NSSegmentedControl class]] && !kept) _cr_segmented_update_tab_stop(widget);
     }
 #if CR_GTK == 4
     /* GTK 4 puts every focusable widget in the Tab chain (GTK 3's view widgets have their own, see CRViewWidget.m) */
-    else if (_cr_view_widget_is_view(widget)) {
+    else if (_cr_view_widget_is_view(widget) && !_CRViewAcceptsFocusByItself(view)) {
         g_object_set_data(G_OBJECT(widget), "cr-no-focus", GINT_TO_POINTER(1)); /* the widget only */
         _cr_gtk_set_focusable(widget, FALSE);
     }
@@ -362,10 +371,23 @@ static void _cr_grab_focus_without_scrolling(GtkWidget *widget) {
 #endif
 }
 
+void _crb_view_update_tab_stop(CRViewPeer peer, void *view) {
+    if (_CRViewIsPushControl((__bridge NSView *)view)) {
+        _CRViewApplyFocusPolicy((__bridge NSView *)view, (GtkWidget *)peer);
+    }
+}
+
 /* The program makes a view the first responder: a widget which is not focusable for the user takes the focus anyway */
 void _crb_view_grab_focus(CRViewPeer peer) {
     GtkWidget *widget = (GtkWidget *)peer;
     int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-no-focus"));
+    GtkWidget *segment = _cr_segmented_tab_stop(widget);
+    if (segment) {
+        _cr_gtk_set_focusable(segment, TRUE);
+        _cr_grab_focus_without_scrolling(segment);
+        if (mode == 2) _cr_gtk_set_focusable(segment, FALSE);
+        return;
+    }
 #if CR_GTK == 4
     /* As in AppKit the text of a field which gets the focus is selected. The text widget of an entry does that, but a
        search entry hands the focus to it without selecting (unlike its Tab), so it is asked directly. */

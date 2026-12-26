@@ -1125,6 +1125,7 @@ void _crb_window_move_focus(CRWindowPeer peer, BOOL forward) {
     }
     _cr_win32_window_set_focus(w, stops[next]);
     _cr_win32_focused_by_program(stops[next]);
+    _cr_win32_show_focus_mark(stops[next]);
 }
 
 /* --- Pointer, scale, screens --- */

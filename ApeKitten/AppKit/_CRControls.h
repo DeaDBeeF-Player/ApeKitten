@@ -45,6 +45,15 @@
 - (void)_peerValueChanged;
 @end
 
+/* How far an arrow key moves a slider: 1 in a range of up to 100, else a hundredth of the range (a small range, 0 to 1,
+   has no whole numbers in between: a hundredth too) */
+extern double _CRSliderStep(double low, double high);
+
+@interface NSButton (CRKeyboard)
+/* It is a radio button whose group is moved through with the arrow keys */
+- (BOOL)_changesWithArrowKeys;
+@end
+
 @interface NSImageView (CRPeerDraw)
 /* Paints the view's picture into c, which has its origin at the top left of the view, y pointing down */
 - (void)_drawInContext:(CGContextRef)c width:(int)width height:(int)height;

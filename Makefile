@@ -306,6 +306,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_app_modal.o \
 	$(BUILD_DIR)/test_url_session.o \
 	$(BUILD_DIR)/test_click_focus.o \
+	$(BUILD_DIR)/test_focus_chain.o \
 	$(BUILD_DIR)/test_initial_focus.o \
 	$(BUILD_DIR)/test_toolbar_toggle.o \
 	$(BUILD_DIR)/test_toolbar_select.o \
@@ -1048,6 +1049,9 @@ $(BUILD_DIR)/test_app_modal.o: tests/test_app_modal.m tests/test_harness.h tests
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_click_focus.o: tests/test_click_focus.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_focus_chain.o: tests/test_focus_chain.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_initial_focus.o: tests/test_initial_focus.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

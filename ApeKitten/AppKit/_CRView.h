@@ -185,8 +185,15 @@ extern void _CRViewDropFocus(NSWindow *window, NSView *view);
    views in it hear the style, as in AppKit (NSTableView.m) */
 extern void _CRTableRowTellAddedView(NSView *superview, NSView *view);
 
-/* Whether a click or Tab gives the view the focus by itself */
+/* Whether a click gives the view the focus by itself */
 extern BOOL _CRViewAcceptsFocusByItself(NSView *view);
+/* A button (of any kind), popup button, segmented control, slider or color well: a click on it leaves the focus where it
+   is (unless _CRViewAcceptsFocusByItself), Tab stops at it while it is enabled... */
+extern BOOL _CRViewIsPushControl(NSView *view);
+/* ...except at one which refuses the first responder, and at one in a toolbar */
+extern BOOL _CRViewIsKeptFromTab(NSView *view);
+/* Whether the control changes with this key (an arrow key, Home, End, Page Up, Page Down) while it has the focus */
+extern BOOL _CRViewUsesArrowKey(NSView *view, CRKey key);
 /* Whether Tab stops at a plain view: its class says it accepts the first responder (an NSView does not unless a
    subclass does) */
 extern BOOL _CRViewIsTabStop(NSView *view);

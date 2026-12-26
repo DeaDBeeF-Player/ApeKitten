@@ -120,6 +120,7 @@ NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbar
     int maxWidth;          /* 0: unbounded */
     BOOL flexible;
     BOOL withPicture;      /* a button with a picture over its label */
+    BOOL selects;          /* a button whose click selects the item */
 }
 @end
 
@@ -140,12 +141,20 @@ static void _cr_toolbar_item_size(NSView *view, int *w, int *h) {
 
 @interface _CRToolbarView : NSView
 - (void)addSpaceWidth:(int)width flexible:(BOOL)flexible;
-- (void)addItemView:(NSView *)view minSize:(NSSize)minSize maxSize:(NSSize)maxSize withPicture:(BOOL)withPicture;
+- (void)addItemView:(NSView *)view minSize:(NSSize)minSize maxSize:(NSSize)maxSize withPicture:(BOOL)withPicture
+            selects:(BOOL)selects;
 @end
 
 @implementation _CRToolbarView {
     NSMutableArray<_CRToolbarSlot *> *_slots;
     int _barHeight;
+}
+
+/* The controls of an item are in the toolbar now, which Tab passes over */
+static void _cr_update_tab_stops(NSView *view) {
+    CRViewPeer peer = [view _peer];
+    if (peer) _crb_view_update_tab_stop(peer, (__bridge void *)view);
+    for (NSView *sub in view.subviews) _cr_update_tab_stops(sub);
 }
 
 enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHeight = 38 };
@@ -170,7 +179,8 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
     [_slots addObject:s];
 }
 
-- (void)addItemView:(NSView *)view minSize:(NSSize)minSize maxSize:(NSSize)maxSize withPicture:(BOOL)withPicture {
+- (void)addItemView:(NSView *)view minSize:(NSSize)minSize maxSize:(NSSize)maxSize withPicture:(BOOL)withPicture
+            selects:(BOOL)selects {
     [self addSubview:view];
     CRViewPeer w = [view _peer];
     if (w) { /* the toolbar places the item; a view must not stretch itself */
@@ -183,6 +193,7 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
     _CRToolbarSlot *s = [[_CRToolbarSlot alloc] init];
     s->view = view;
     s->withPicture = withPicture;
+    s->selects = selects;
     s->baseWidth = prefW;
     s->maxWidth = [view _maxRequestedWidth];
     if (maxSize.width > 0.0 && maxSize.width < 100000.0 && (s->maxWidth == 0 || (int)maxSize.width < s->maxWidth)) {
@@ -190,11 +201,19 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
     }
     s->flexible = s->maxWidth > s->baseWidth;
     [_slots addObject:s];
+    _cr_update_tab_stops(view);
 
     if (prefH + 2 * kToolbarVPad > _barHeight) {
         _barHeight = prefH + 2 * kToolbarVPad;
         if (_peer) _crb_view_set_size_request(_peer, -1, _barHeight);
     }
+}
+
+- (BOOL)_itemSelects:(NSView *)view {
+    for (_CRToolbarSlot *s in _slots) {
+        if (s->view == view) return s->selects;
+    }
+    return NO;
 }
 
 /* The space after a slot: 1 pt between two items that have a picture over a label (the preferences style; measured
@@ -442,6 +461,13 @@ static NSImage *_cr_sidebar_glyph(void) {
     return image;
 }
 
+BOOL _CRToolbarKeepsFromTab(NSView *view) {
+    for (NSView *bar = view.superview, *item = view; bar; item = bar, bar = bar.superview) {
+        if ([bar isKindOfClass:[_CRToolbarView class]]) return ![(_CRToolbarView *)bar _itemSelects:item];
+    }
+    return NO;
+}
+
 NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) {
     if (!toolbar) return nil;
     id<NSToolbarDelegate> del = toolbar.delegate;
@@ -490,7 +516,7 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
             if (bw) {
                 _crb_toolbar_style_sidebar_toggle(bw);
                 [toolbar _registerItemView:button forIdentifier:ident];
-                [bar addItemView:button minSize:NSZeroSize maxSize:NSZeroSize withPicture:NO];
+                [bar addItemView:button minSize:NSZeroSize maxSize:NSZeroSize withPicture:NO selects:NO];
             }
             if (retainedItems) [retainedItems addObject:button];
             continue;
@@ -501,7 +527,7 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
         if ([item isKindOfClass:[NSTrackingSeparatorToolbarItem class]]) continue;
 
         NSView *view = item.view;
-        BOOL withPicture = NO;
+        BOOL withPicture = NO, selects = NO;
         if (!view || ![view _peer]) {
             NSButton *button = [NSButton buttonWithTitle:item.label ?: @"" target:item.target action:item.action];
             CRViewPeer bw = [button _peer];
@@ -510,13 +536,14 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
             if (bw && item.image) withPicture = _crb_toolbar_button_set_picture(bw, item.image, item.label);
             if (bw && selectable && [selectable containsObject:ident]) {
                 _crb_toolbar_button_selects(bw, toolbar, ident);
+                selects = YES;
             }
             button.enabled = item.enabled;
             item->_builtButton = button;
             view = button;
         }
         [toolbar _registerItemView:view forIdentifier:ident];
-        [bar addItemView:view minSize:item.minSize maxSize:item.maxSize withPicture:withPicture];
+        [bar addItemView:view minSize:item.minSize maxSize:item.maxSize withPicture:withPicture selects:selects];
     }
     if (retainedItems) [retainedItems addObject:bar]; /* keeps the view alive with the window */
     _CRToolbarsNeedValidation();

@@ -128,6 +128,7 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
     switch (message) {
         case WM_SETFOCUS: {
             result = DefSubclassProc(hwnd, message, wparam, lparam);
+            if (_cr_win32_focus_is_borrowed((HWND)wparam)) return result;
             _CRWin32Window *w = _cr_win32_view_window(peer);
             if (w && w->focus != peer) _cr_win32_window_set_focus(w, peer);
             [peer focusChanged:YES];
@@ -135,7 +136,7 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
         }
         case WM_KILLFOCUS:
             result = DefSubclassProc(hwnd, message, wparam, lparam);
-            [peer focusChanged:NO];
+            if (!_cr_win32_focus_is_borrowed((HWND)wparam)) [peer focusChanged:NO];
             return result;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
@@ -644,8 +645,15 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
 }
 
 - (BOOL)isTabStop {
-    return hwnd && enabled && !inert;
+    return _cr_win32_control_is_tab_stop(self);
 }
+- (NSArray<_CRWin32Control *> *)groupByPlace {
+    return nil;
+}
+- (BOOL)isChosen {
+    return NO;
+}
+- (void)choose {}
 
 /* The part of the frame of the peer which its ancestors leave visible, in points of the root; NO: none */
 static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {

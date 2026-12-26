@@ -184,8 +184,8 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
 }
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
     [self trackHover:message];
-    if (message == WM_LBUTTONDBLCLK) {
-        *result = DefSubclassProc(hwnd, WM_LBUTTONDOWN, wparam, lparam);
+    if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
+        *result = _cr_win32_press(self, WM_LBUTTONDOWN, wparam, lparam);
         return YES;
     }
     return NO;
@@ -407,6 +407,7 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
 @public
     BOOL radio;
     BOOL toggles; /* a radio button which a click switches off too */
+    BOOL takingFocus; /* a radio button of Windows sends a click when it gets the focus: that is none here */
     NSString *title;
     __unsafe_unretained _CRWin32Check *next;
 }
@@ -525,8 +526,31 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
 
 /* (Space is the control's own; Return is not a click of a check box) */
 - (BOOL)nativeKey:(WPARAM)key {
-    (void)key;
-    return NO;
+    BOOL forward = key == VK_DOWN || key == VK_RIGHT;
+    if (!radio || (!forward && key != VK_UP && key != VK_LEFT)) return NO;
+    return _cr_win32_group_key(self, forward, YES, YES);
+}
+
+- (NSArray<_CRWin32Control *> *)groupByPlace {
+    if (!radio) return nil;
+    NSMutableArray<_CRWin32Control *> *group = [NSMutableArray arrayWithObject:self];
+    for (_CRWin32Check *other = next; other != self; other = other->next) [group addObject:other];
+    [group sortUsingComparator:^NSComparisonResult(_CRWin32Control *a, _CRWin32Control *b) {
+        int d = a->y != b->y ? a->y - b->y : a->x - b->x;
+        return d < 0 ? NSOrderedAscending : d > 0 ? NSOrderedDescending : NSOrderedSame;
+    }];
+    return group;
+}
+- (BOOL)isChosen { return [self isOn]; }
+- (void)choose { [self click]; }
+
+- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    if (message == WM_SETFOCUS) takingFocus = YES;
+    else if (message == WM_KEYDOWN || message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) takingFocus = NO;
+    return [super nativeMessage:message wparam:wparam lparam:lparam result:result];
+}
+- (void)command:(unsigned)code {
+    if (!takingFocus) [super command:code];
 }
 - (BOOL)keepsKeyEscape:(BOOL)escape {
     (void)escape;
@@ -738,7 +762,26 @@ void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
 }
 
 - (void)command:(unsigned)code {
+    if (code == CBN_CLOSEUP) _cr_win32_popup_closed(self);
     if (code == CBN_SELCHANGE && view) [(__bridge NSPopUpButton *)view _peerSelectionChanged];
+}
+
+- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    return _cr_win32_popup_borrows_focus(self, message, wparam, lparam, result);
+}
+
+/* The list which is open has the keys */
+- (BOOL)keyGoesToControl {
+    return SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+}
+
+/* Space opens the list (the arrow keys choose without it) */
+- (BOOL)nativeKey:(WPARAM)key {
+    if (key != VK_SPACE) return NO;
+    MSG msg;
+    PeekMessageW(&msg, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE); /* else the list looks for an item with a space */
+    SendMessageW(hwnd, CB_SHOWDROPDOWN, TRUE, 0);
+    return YES;
 }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
@@ -864,7 +907,34 @@ void _crb_popup_select(CRViewPeer peer, NSInteger index) {
         *result = 0;
         return YES;
     }
+    if (message == WM_LBUTTONDOWN) {
+        *result = _cr_win32_press(self, message, wparam, lparam);
+        return YES;
+    }
     return NO;
+}
+
+/* The keys of a trackbar, with steps which fit the range: the program may take whole numbers from the value */
+- (BOOL)nativeKey:(WPARAM)key {
+    double step = _CRSliderStep(low, high), page = MAX(step, (high - low) / 10), now = value;
+    if (vertical) step = -step, page = -page; /* (the maximum is at the top) */
+    switch (key) {
+        case VK_RIGHT:
+        case VK_DOWN: now += step; break;
+        case VK_LEFT:
+        case VK_UP: now -= step; break;
+        case VK_NEXT: now += page; break;
+        case VK_PRIOR: now -= page; break;
+        case VK_HOME: now = vertical ? high : low; break;
+        case VK_END: now = vertical ? low : high; break;
+        default: return NO;
+    }
+    now = now < low ? low : now > high ? high : now;
+    if (now == value) return YES;
+    value = now;
+    [self showValue];
+    if (view) [(__bridge NSSlider *)view _peerValueChanged];
+    return YES;
 }
 
 - (void)measureVertical:(BOOL)measureVertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
@@ -1004,8 +1074,21 @@ static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CR
 - (void)click {
     _CRWin32Segmented *parentControl = group;
     if (!parentControl) return;
+    /* a click leaves the focus where it is, but in a control which has it, it goes along */
+    _CRWin32Window *w = _cr_win32_view_window(self);
+    if (w && w->focus != self && w->focus && w->focus->parent == parentControl) _cr_win32_window_set_focus(w, self);
     [self setOn:parentControl->selectOne ? YES : !on];
     if (parentControl->control) [(__bridge NSSegmentedControl *)parentControl->control _segmentClicked:index];
+}
+
+- (NSArray<_CRWin32Control *> *)groupByPlace {
+    return [group groupByPlace];
+}
+- (BOOL)isChosen { return on; }
+- (void)choose { [self click]; }
+- (BOOL)nativeKey:(WPARAM)key {
+    if (key != VK_LEFT && key != VK_RIGHT) return [super nativeKey:key];
+    return _cr_win32_group_key(self, key == VK_RIGHT, NO, group && group->selectOne);
 }
 
 - (CGFloat)naturalWidth {
@@ -1052,13 +1135,10 @@ static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CR
         _cr_draw_title(self, c, label, CGRectMake(0, 0, w, h), ink);
     }
     if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
-        _cr_rounded_path(c, CGRectInset(shape, 2, 2), radius - 2);
+        _cr_rounded_path(c, CGRectInset(face, 2.5, 2.5), radius - 2);
         _cr_set_colour(c, on ? theme->accentForeground : theme->accentBackground, 1.0);
         CGContextSetLineWidth(c, 1);
-        CGContextSaveGState(c);
-        CGContextClipToRect(c, face);
         CGContextStrokePath(c);
-        CGContextRestoreGState(c);
     }
 }
 
@@ -1099,6 +1179,12 @@ static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CR
 /* (the segments take the focus, not the control around them) */
 - (BOOL)isTabStop {
     return NO;
+}
+- (NSArray<_CRWin32Control *> *)groupByPlace {
+    return (NSArray<_CRWin32Control *> *)(id)children;
+}
+- (_CRWin32View *)focusTarget {
+    return _cr_win32_group_focus_target([self groupByPlace]) ?: self;
 }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
@@ -1324,6 +1410,11 @@ void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) 
     CGContextStrokePath(c);
     CGContextSetRGBFillColor(c, r, g, b, a);
     CGContextFillRect(c, CGRectInset(face, 4, 4));
+    if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
+        _cr_rounded_path(c, CGRectInset(face, 2, 2), 3);
+        _cr_set_colour(c, theme->accentBackground, 1.0);
+        CGContextStrokePath(c);
+    }
 }
 
 @end

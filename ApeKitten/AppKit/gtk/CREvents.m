@@ -241,8 +241,9 @@ BOOL _crb_focus_keeps_key(CRViewPeer focus, BOOL escape) {
     for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
         /* A popover which is open (a drop down list) closes itself on these keys, not the window under it */
         if (GTK_IS_POPOVER(p)) return YES;
-        /* Return in a text view is a new line, on a focused button it is that button's own press */
-        if (!escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return YES;
+        /* Return in a text view is a new line, on a focused button it is that button's own press. On a check box or a
+           radio button it is not (in GTK's own windows neither): the default button has it. */
+        if (!escape && (GTK_IS_TEXT_VIEW(p) || (GTK_IS_BUTTON(p) && !GTK_IS_CHECK_BUTTON(p)))) return YES;
         /* Return on a table with editable cells edits the cell of the selected row: the table has the key before the
            default button (the table's keyDown: in AppKit). Escape or Return while a cell is being edited ends the edit,
            handled by the cell. */

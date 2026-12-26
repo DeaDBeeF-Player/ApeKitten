@@ -78,7 +78,31 @@ typedef enum {
                       paint:(void (^)(CGContextRef c, CGFloat w, CGFloat h))paint;
 /* An owner drawn button: its face, in points */
 - (void)paintFace:(CGContextRef)context width:(CGFloat)width height:(CGFloat)height state:(UINT)state;
+/* The controls which are one Tab stop with this one, itself included, as they are placed (a group of radio buttons, the
+   segments of a control); nil: it is a stop of its own */
+- (NSArray<_CRWin32Control *> *)groupByPlace;
+/* Of a member of such a group: whether it is the one which is on, and what an arrow key does to one which is not */
+- (BOOL)isChosen;
+- (void)choose;
 @end
+
+/* --- CRFocus.m --- */
+
+BOOL _cr_win32_control_is_tab_stop(_CRWin32Control *peer);
+/* The member of a group which gets the focus when the group does, nil: none can */
+_CRWin32View *_cr_win32_group_focus_target(NSArray<_CRWin32Control *> *group);
+/* The peer got the focus by a key: its control shows the mark of the focus from now on */
+void _cr_win32_show_focus_mark(_CRWin32View *v);
+/* An arrow key in a member of a group: the next (or previous) one gets the focus, and with `chooses` is chosen. YES: the
+   key is used up (also at the end of a group which does not wrap). */
+BOOL _cr_win32_group_key(_CRWin32Control *peer, BOOL forward, BOOL wraps, BOOL chooses);
+/* WM_LBUTTONDOWN or WM_LBUTTONDBLCLK of a native control, which leaves the focus where it is */
+LRESULT _cr_win32_press(_CRWin32Control *peer, UINT message, WPARAM wparam, LPARAM lparam);
+/* The messages of a combo box which takes the focus only while its list is open; YES: handled, with *result */
+BOOL _cr_win32_popup_borrows_focus(_CRWin32Control *peer, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
+void _cr_win32_popup_closed(_CRWin32Control *peer); /* CBN_CLOSEUP */
+/* The window which got or lost the focus is such a combo box: the other one of the two still counts as focused */
+BOOL _cr_win32_focus_is_borrowed(HWND other);
 
 /* --- CRTextField.m --- */
 

@@ -23,11 +23,80 @@ static void _cr_segment_deactivate_cb(GtkWidget *button, gpointer keep) {
 }
 #endif
 
+/* --- The keyboard: the control is one Tab stop, the arrow keys go from segment to segment --- */
+
+#define CR_SEGMENTED "cr-segmented-kind" /* on the box: 1, 2 when it selects one segment */
+
+GtkWidget *_cr_segmented_tab_stop(GtkWidget *widget) {
+    if (!g_object_get_data(G_OBJECT(widget), CR_SEGMENTED)) return NULL;
+    GtkWidget *on = NULL, *first = NULL;
+    for (GtkWidget *b = _cr_gtk_first_child(widget); b; b = _cr_gtk_next_sibling(b)) {
+        if (gtk_widget_is_focus(b)) return b;
+        if (!gtk_widget_get_sensitive(b)) continue;
+        if (!first) first = b;
+        if (!on && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b))) on = b;
+    }
+    return on ? on : first;
+}
+
+void _cr_segmented_update_tab_stop(GtkWidget *box) {
+    if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), "cr-no-focus")) == 2) return; /* none of them is one */
+    GtkWidget *stop = _cr_segmented_tab_stop(box);
+    for (GtkWidget *b = _cr_gtk_first_child(box); b; b = _cr_gtk_next_sibling(b)) {
+        _cr_gtk_set_focusable(b, b == stop ? TRUE : FALSE);
+    }
+}
+
+static void _cr_segment_take_focus(GtkWidget *box, GtkWidget *button) {
+    _cr_gtk_set_focusable(button, TRUE);
+    gtk_widget_grab_focus(button);
+    _cr_segmented_update_tab_stop(box);
+}
+
+static void _cr_segment_toggled_cb(GtkWidget *button, gpointer user_data) {
+    (void)user_data;
+    GtkWidget *box = gtk_widget_get_parent(button);
+    if (box) _cr_segmented_update_tab_stop(box);
+}
+
+/* The next segment which is enabled gets the focus, and is chosen in a control which selects one */
+static gboolean _cr_segmented_key_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode, GdkModifierType state,
+                                     gpointer user_data) {
+    (void)ctrl;
+    (void)keycode;
+    GtkWidget *box = user_data;
+    BOOL left = keyval == GDK_KEY_Left || keyval == GDK_KEY_KP_Left;
+    if (!left && keyval != GDK_KEY_Right && keyval != GDK_KEY_KP_Right) return FALSE;
+    if (state & gtk_accelerator_get_default_mod_mask()) return FALSE;
+    if (gtk_widget_get_direction(box) == GTK_TEXT_DIR_RTL) left = !left;
+    GtkWidget *previous = NULL, *next = NULL;
+    BOOL passed = NO;
+    for (GtkWidget *b = _cr_gtk_first_child(box); b && !next; b = _cr_gtk_next_sibling(b)) {
+        if (gtk_widget_is_focus(b)) passed = YES;
+        else if (!gtk_widget_get_sensitive(b)) continue;
+        else if (passed) next = b;
+        else previous = b;
+    }
+    if (!passed) return FALSE;
+    GtkWidget *target = left ? previous : next;
+    if (!target) return TRUE; /* (at the end the focus stays in the control) */
+    _cr_segment_take_focus(box, target);
+    if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), CR_SEGMENTED)) == 2) g_signal_emit_by_name(target, "clicked");
+    return TRUE;
+}
+
 static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
     NSSegmentedControl *sc = (__bridge NSSegmentedControl *)user_data;
     int tag = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "cr-segment"));
     if (tag > 0) {
+        g_object_ref(button); /* (the action may take it away) */
         [sc _segmentClicked:tag - 1];
+        /* a click leaves the focus where it is, but in a control which has it, it goes along */
+        GtkWidget *box = gtk_widget_get_parent(button);
+        if (box && sc.selectedSegment == tag - 1 && !gtk_widget_is_focus(button) && _cr_gtk_focus_within(box)) {
+            _cr_segment_take_focus(box, button);
+        }
+        g_object_unref(button);
     }
 }
 
@@ -43,6 +112,8 @@ CRViewPeer _crb_segmented_create(void) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     _cr_gtk_add_class(box, "linked");
     _cr_gtk_add_class(box, "cr-segmented");
+    g_object_set_data(G_OBJECT(box), CR_SEGMENTED, GINT_TO_POINTER(1));
+    g_signal_connect(_cr_gtk_add_key(box, GTK_PHASE_BUBBLE), "key-pressed", G_CALLBACK(_cr_segmented_key_cb), box);
     return box;
 }
 
@@ -52,6 +123,7 @@ void _crb_segmented_set_count(CRViewPeer peer, NSSegmentedControl *control, NSIn
     while ((c = _cr_gtk_first_child(box)) != NULL) {
         _cr_gtk_box_remove(box, c);
     }
+    g_object_set_data(G_OBJECT(box), CR_SEGMENTED, GINT_TO_POINTER(selectOne ? 2 : 1));
     GtkWidget *firstGroup = NULL;
     for (NSInteger i = 0; i < count; i++) {
         GtkWidget *tb = gtk_toggle_button_new_with_label("");
@@ -65,6 +137,7 @@ void _crb_segmented_set_count(CRViewPeer peer, NSSegmentedControl *control, NSIn
         }
         g_object_set_data(G_OBJECT(tb), "cr-segment", GINT_TO_POINTER((int)i + 1));
         g_signal_connect(tb, "clicked", G_CALLBACK(_cr_segment_clicked_cb), (__bridge void *)control);
+        g_signal_connect(tb, "toggled", G_CALLBACK(_cr_segment_toggled_cb), (__bridge void *)control);
         gtk_widget_set_hexpand(tb, gtk_box_get_homogeneous(GTK_BOX(box))); /* equal segments, see _crb_segmented_set_equal */
         _cr_gtk_box_append(box, tb);
     }
@@ -181,6 +254,7 @@ void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) 
     GtkWidget *b = _cr_segment_button(peer, segment);
     if (b) {
         gtk_widget_set_sensitive(b, enabled ? TRUE : FALSE);
+        _cr_segmented_update_tab_stop((GtkWidget *)peer);
     }
 }
 

@@ -60,6 +60,10 @@
     return view && _CRViewIsTabStop((__bridge NSView *)view);
 }
 
+- (_CRWin32View *)focusTarget {
+    return self;
+}
+
 - (BOOL)keepsKeyEscape:(BOOL)escape {
     (void)escape;
     return NO;
@@ -491,11 +495,17 @@ void _crb_view_paint_picture(CRViewPeer peer, CGContextRef c) {
 /* --- Focus --- */
 
 void _crb_view_grab_focus(CRViewPeer peer) {
-    _CRWin32View *v = _cr_win32_view(peer);
+    _CRWin32View *v = [_cr_win32_view(peer) focusTarget];
     _CRWin32Window *w = _cr_win32_view_window(v);
     if (!w) return;
     _cr_win32_window_set_focus(w, v);
     _cr_win32_focused_by_program(v);
+}
+
+/* (Tab asks each peer when it is pressed) */
+void _crb_view_update_tab_stop(CRViewPeer peer, void *view) {
+    (void)peer;
+    (void)view;
 }
 
 void _crb_view_drop_focus(CRViewPeer peer) {

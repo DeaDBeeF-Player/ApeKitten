@@ -84,6 +84,8 @@ typedef struct {
 /* The peer's own content, under its children; the context has its origin at the top left of the peer */
 - (void)paintInContext:(CGContextRef)context;
 - (BOOL)isTabStop;
+/* The peer which has the focus when the program gives it to this one (a part of it) */
+- (_CRWin32View *)focusTarget;
 /* Escape (or Return) is the peer's own, not that of a button of the window */
 - (BOOL)keepsKeyEscape:(BOOL)escape;
 /* The height asked for depends on the width given */

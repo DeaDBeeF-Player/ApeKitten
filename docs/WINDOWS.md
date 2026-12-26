@@ -155,7 +155,8 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - A window is painted after its layout. Until then `WM_ERASEBKGND` shows the last picture where something was uncovered,
   and the background of the window where that has grown.
 - Input goes through the same dispatch as on Linux. A primary click gives the focus to a view which accepts it, and
-  Tab moves it.
+  Tab moves it. Tab also stops at buttons and other controls which are pressed (on macOS only with "Keyboard
+  navigation"), but a click on one of them leaves the focus where it is (`CRFocus.m`).
 - An alert is a task dialog (`TaskDialogIndirect`), without a close button, as on macOS. An alert which is a sheet runs as
   a modal dialog over its window.
 - A sheet is an owned window over a disabled owner.

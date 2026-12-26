@@ -248,6 +248,7 @@ extern void run_win32_panel_tests(void);
 extern void run_save_panel_tests(void);
 extern void run_color_panel_tests(void);
 extern void run_key_events_tests(void);
+extern void run_focus_chain_tests(void);
 extern void run_recycle_tests(void);
 extern void run_win32_dll_tests(void);
 extern void run_win32_action_tests(void);
@@ -276,7 +277,7 @@ typedef struct {
 static const TestSuite g_suites[] = {
     SUITE(runtime), SUITE(runtime_thread), SUITE(ref_table), SUITE(utf), SUITE(string16), SUITE(utftext), SUITE(stringunicode), SUITE(attrstring), SUITE(arc), SUITE(msgsendsuper), SUITE(dispatch),
     SUITE(foundation), SUITE(foundation_copy), SUITE(foundation_types), SUITE(url_session), SUITE(win32_file), SUITE(recycle), SUITE(win32_drawing),
-    SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(pdfstroke), SUITE(win32_window), SUITE(key_events),
+    SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(pdfstroke), SUITE(win32_window), SUITE(key_events), SUITE(focus_chain),
     SUITE(win32_control), SUITE(win32_container), SUITE(win32_tabs_text), SUITE(win32_popover),
     SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(paint_clip), SUITE(selection_shape), SUITE(context_menu_outline), SUITE(table_dnd), SUITE(table_keys), SUITE(table_header), SUITE(field_selection), SUITE(win32_pictures),
     SUITE(table_attributed), SUITE(tabs_text), SUITE(text_smoothing), SUITE(text_runs), SUITE(textlayout), SUITE(labelruns), SUITE(truncation), SUITE(fonttraits), SUITE(textutf16), SUITE(menu_shortcuts), SUITE(menu_literal), SUITE(menus_toolbars), SUITE(search_index), SUITE(pasteboard), SUITE(view_layout), SUITE(progress), SUITE(scroll_notifications), SUITE(popover_fit), SUITE(undo), SUITE(localization), SUITE(text_signatures),

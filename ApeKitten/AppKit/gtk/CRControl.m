@@ -547,6 +547,18 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     return TRUE;
 }
 
+#if CR_GTK == 3
+/* A GtkRange takes the focus when it is pressed, whatever its focus-on-click says. (Runs before GTK does it.) */
+static void _cr_slider_grab_focus_cb(GtkWidget *widget, gpointer user_data) {
+    (void)user_data;
+    GdkEvent *event = gtk_get_current_event();
+    if (!event) return;
+    BOOL pressed = event->type == GDK_BUTTON_PRESS && gtk_get_event_widget(event) == widget;
+    gdk_event_free(event);
+    if (pressed && !gtk_widget_get_focus_on_click(widget)) g_signal_stop_emission_by_name(widget, "grab-focus");
+}
+#endif
+
 CRViewPeer _crb_slider_create(void *view) {
     GtkWidget *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
     gtk_scale_set_draw_value(GTK_SCALE(scale), FALSE);
@@ -554,6 +566,9 @@ CRViewPeer _crb_slider_create(void *view) {
     GtkEventController *scroll = _cr_gtk_add_scroll(scale, GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES, GTK_PHASE_CAPTURE);
     g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_slider_scroll_cb), view);
     g_signal_connect(scale, "value-changed", G_CALLBACK(_cr_slider_value_changed_cb), view);
+#if CR_GTK == 3
+    g_signal_connect(scale, "grab-focus", G_CALLBACK(_cr_slider_grab_focus_cb), NULL);
+#endif
     return scale;
 }
 
@@ -587,6 +602,8 @@ static void _cr_slider_block(CRViewPeer peer, BOOL block) {
 void _crb_slider_set_range(CRViewPeer peer, double low, double high, double value) {
     _cr_slider_block(peer, YES);
     gtk_range_set_range(GTK_RANGE(peer), low, high);
+    double step = _CRSliderStep(low, high);
+    gtk_range_set_increments(GTK_RANGE(peer), step, MAX(step, (high - low) / 10)); /* the arrow keys, Page Up and Down */
     gtk_range_set_value(GTK_RANGE(peer), value);
     _cr_slider_block(peer, NO);
 }

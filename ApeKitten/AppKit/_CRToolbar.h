@@ -19,6 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
    the view included. */
 extern NSView *_Nullable _CRToolbarCreateView(NSToolbar *_Nullable toolbar, NSMutableArray *_Nullable retainedItems);
 
+/* Whether the view is in a toolbar, which Tab passes over (not a button which selects its item: it is like a tab) */
+extern BOOL _CRToolbarKeepsFromTab(NSView *view);
+
 NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_CRTOOLBAR_H */

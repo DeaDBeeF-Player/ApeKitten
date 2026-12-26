@@ -10,6 +10,11 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+double _CRSliderStep(double low, double high) {
+    double range = high - low;
+    return range > 2 && range < 100 ? 1 : range / 100;
+}
+
 @implementation NSSlider {
     double _minValue;
     double _maxValue;

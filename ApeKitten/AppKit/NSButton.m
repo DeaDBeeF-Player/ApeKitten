@@ -169,6 +169,11 @@
     _radioGrouped = (leader != nil);
 }
 
+/* (one with a picture or a push type is a push button for the user) */
+- (BOOL)_changesWithArrowKeys {
+    return _isRadio && !_showsPicture && !_pushes;
+}
+
 /* A radio button in the mixed state is off for the group of the peers: the one which is switched on takes that state from it */
 - (void)_switchOffMixedOfGroup {
     if (!_superview || !self.action) return;

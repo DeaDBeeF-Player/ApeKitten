@@ -8,9 +8,9 @@
  *  - a plain NSView subclass which does not override -acceptsFirstResponder (a custom tab strip) leaves
  *    the first responder and the GTK focus where they are when it is clicked, and is not a Tab stop;
  *  - a view which accepts the first responder takes it by a click;
- *  - push controls (buttons, checkboxes, radio buttons, popup buttons, segmented controls, sliders) neither take the
- *    focus by a click nor are Tab stops, unless a subclass overrides -acceptsFirstResponder; -makeFirstResponder:
- *    still gives them the focus;
+ *  - push controls (buttons, checkboxes, radio buttons, popup buttons, segmented controls, sliders) do not take the
+ *    focus by a click, unless a subclass overrides -acceptsFirstResponder, but they are Tab stops, as GTK's are;
+ *    -makeFirstResponder: gives them the focus too;
  *  - text fields take it as before.
  * The clicks are real (the X server presses the button: GTK 3 on X11); GTK 4 has no such API, there the clicks on the
  * views are the gesture's signals, and for the native controls the GTK property which a click would use is checked.
@@ -149,6 +149,8 @@ static BOOL widget_focusable(GtkWidget *w) {
 
 static BOOL gtk_can_take_focus(NSView *v) { return widget_focusable([v _gtkWidget]); }
 
+static BOOL widget_focus_on_click(GtkWidget *w) { return gtk_widget_get_focus_on_click(w); }
+
 /* --- views --- */
 
 static void test_click_on_a_plain_view_keeps_the_first_responder(void) {
@@ -207,7 +209,7 @@ static void test_click_on_a_button_keeps_the_first_responder(void) {
     f.button.action = @selector(act:);
     ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
     pump(20);
-    ASSERT_TRUE(!gtk_can_take_focus(f.button)); /* what a click or Tab would need, on both backends */
+    ASSERT_TRUE(!widget_focus_on_click([f.button _gtkWidget])); /* what a click would need, on both backends */
     if (click_view(f.button)) {
         ASSERT_EQ(t.actions, 1); /* the click still presses it */
         ASSERT_TRUE(f.window.firstResponder == f.focused);
@@ -217,7 +219,7 @@ static void test_click_on_a_button_keeps_the_first_responder(void) {
     [f.window orderOut:nil];
 }
 
-static void test_other_push_controls_do_not_take_the_focus(void) {
+static void test_other_push_controls_do_not_take_the_focus_by_a_click(void) {
     [NSApplication sharedApplication];
     NSButton *check = [NSButton checkboxWithTitle:@"Check" target:nil action:nil];
     NSButton *radio = [NSButton radioButtonWithTitle:@"Radio" target:nil action:nil];
@@ -228,39 +230,40 @@ static void test_other_push_controls_do_not_take_the_focus(void) {
                                                                        target:nil action:nil];
     NSSlider *slider = [NSSlider sliderWithValue:5 minValue:0 maxValue:10 target:nil action:nil];
     for (NSView *v in @[ check, radio, popup, slider ]) {
-        ASSERT_TRUE(!gtk_can_take_focus(v));
+        ASSERT_TRUE(!widget_focus_on_click([v _gtkWidget]));
     }
     GtkWidget *segment = _cr_gtk_test_find_type([segs _gtkWidget], GTK_TYPE_TOGGLE_BUTTON);
     ASSERT_TRUE(segment != NULL);
-    ASSERT_TRUE(!widget_focusable(segment));
-    NSWindow *win = make_window(@[ check, radio, popup, segs, slider ]);
-    ASSERT_TRUE([win makeFirstResponder:nil]);
-    for (int i = 0; i < 6; i++) {
-        [win selectNextKeyView:nil];
-        ASSERT_TRUE(win.firstResponder == nil || ![win.firstResponder isKindOfClass:[NSControl class]] ||
-                    [win.firstResponder isKindOfClass:[NSTextField class]]);
-        ASSERT_TRUE(win.firstResponder != check && win.firstResponder != radio && win.firstResponder != popup &&
-                    win.firstResponder != slider && win.firstResponder != segs);
+    ASSERT_TRUE(!widget_focus_on_click(segment));
+    check.frame = NSMakeRect(10, 260, 200, 24);
+    radio.frame = NSMakeRect(10, 220, 200, 24);
+    popup.frame = NSMakeRect(10, 170, 200, 30);
+    segs.frame = NSMakeRect(10, 120, 200, 30);
+    slider.frame = NSMakeRect(10, 70, 200, 30);
+    CFFocusView *focused = [[CFFocusView alloc] initWithFrame:NSMakeRect(300, 10, 100, 100)];
+    NSWindow *win = make_window(@[ check, radio, popup, segs, slider, focused ]);
+    ASSERT_TRUE([win makeFirstResponder:focused]);
+    pump(20);
+    for (NSView *v in @[ check, radio, segs, slider ]) { /* (the list of the popup button would stay open) */
+        if (!click_view(v)) break;
+        ASSERT_STR_EQ([NSStringFromClass([win.firstResponder class]) UTF8String], "CFFocusView");
+        ASSERT_TRUE(gtk_focus_in(focused));
     }
     [win orderOut:nil];
 }
 
-static void test_buttons_are_not_tab_stops_and_a_text_field_is(void) {
+static void test_buttons_and_text_fields_are_tab_stops(void) {
     CFFixture f = fixture();
-    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
-    pump(20);
-    for (int i = 0; i < 6; i++) {
-        [f.window selectNextKeyView:nil];
-        ASSERT_TRUE(f.window.firstResponder != f.button);
+    for (NSView *stop in @[ f.button, f.field ]) {
+        ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+        pump(20);
+        BOOL reached = NO;
+        for (int i = 0; i < 6 && !reached; i++) {
+            [f.window selectNextKeyView:nil];
+            reached = f.window.firstResponder == stop;
+        }
+        ASSERT_TRUE(reached);
     }
-    /* the text field is a stop */
-    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
-    BOOL reached = NO;
-    for (int i = 0; i < 6 && !reached; i++) {
-        [f.window selectNextKeyView:nil];
-        reached = f.window.firstResponder == f.field;
-    }
-    ASSERT_TRUE(reached);
     [f.window orderOut:nil];
 }
 
@@ -269,7 +272,7 @@ static void test_make_first_responder_still_focuses_a_button(void) {
     ASSERT_TRUE([f.window makeFirstResponder:f.button]);
     ASSERT_TRUE(f.window.firstResponder == f.button);
     ASSERT_TRUE(gtk_focus_in(f.button));
-    ASSERT_TRUE(!gtk_can_take_focus(f.button)); /* still not a Tab stop afterwards */
+    ASSERT_TRUE(!widget_focus_on_click([f.button _gtkWidget])); /* still not by a click afterwards */
     [f.window orderOut:nil];
 }
 
@@ -497,8 +500,8 @@ void run_click_focus_tests(void) {
     RUN_TEST(test_click_on_a_view_which_accepts_the_first_responder_takes_it);
     RUN_TEST(test_a_plain_view_is_not_a_tab_stop);
     RUN_TEST(test_click_on_a_button_keeps_the_first_responder);
-    RUN_TEST(test_other_push_controls_do_not_take_the_focus);
-    RUN_TEST(test_buttons_are_not_tab_stops_and_a_text_field_is);
+    RUN_TEST(test_other_push_controls_do_not_take_the_focus_by_a_click);
+    RUN_TEST(test_buttons_and_text_fields_are_tab_stops);
     RUN_TEST(test_make_first_responder_still_focuses_a_button);
     RUN_TEST(test_a_button_subclass_which_accepts_the_first_responder_is_focusable);
     RUN_TEST(test_click_on_a_text_field_takes_the_focus);

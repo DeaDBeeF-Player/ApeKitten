@@ -89,6 +89,8 @@ extern void _crb_view_paint_picture(CRViewPeer peer, CGContextRef c);
 
 /* Gives the peer the keyboard focus, also when the user could not give it that */
 extern void _crb_view_grab_focus(CRViewPeer peer);
+/* What decides whether Tab stops at the view (_CRViewIsKeptFromTab) may have changed */
+extern void _crb_view_update_tab_stop(CRViewPeer peer, void *view);
 /* If the keyboard focus of the window is on the peer or inside it, the window has none afterwards */
 extern void _crb_view_drop_focus(CRViewPeer peer);
 

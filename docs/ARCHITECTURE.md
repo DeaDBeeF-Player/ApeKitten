@@ -144,7 +144,8 @@ ApeKitten/
                           CRCoreGraphics.m, CRImage.m, CRText.m, CRTheme.m. CRApp.m (event loop), CRWindow.m,
                           CRView.m (windowless views), CRInput.m, CREvents.m, CRAlert.m (task dialog), with the
                           internal header _cr_win32_ui.h; the controls: CRNative.m (native child windows: hosting,
-                          clipping, their background, fonts, messages), CRControl.m (buttons, popup, slider,
+                          clipping, their background, fonts, messages), CRFocus.m (which of them Tab stops at, groups,
+                          clicks which leave the focus), CRControl.m (buttons, popup, slider,
                           segmented, color well, progress indicator, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRAccessibleName.c (the name of a control for assistive
                           technology, when it is not the text it draws); CRMenu.m (menu bar, context menus), CRStatus.m (status items, the icons

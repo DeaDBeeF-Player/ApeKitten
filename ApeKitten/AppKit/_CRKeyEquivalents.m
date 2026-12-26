@@ -353,9 +353,11 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
     }
     /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
        set the mask to 0), as in AppKit, before the view sees the key. Not while text is typed (a text field, a text
-       view) or an open popup has the key, and not the keys which buttons and focus navigation use. */
+       view) or an open popup has the key, and not the keys which buttons and focus navigation use, nor those which
+       change the control with the focus (a slider, a group of radio buttons). */
     if (!modifierOnly && key != CRKeyEscape && key != CRKeyReturn && key != CRKeyKeypadEnter &&
-        key != CRKeyTab && key != CRKeyBackTab && key != ' ') {
+        key != CRKeyTab && key != CRKeyBackTab && key != ' ' &&
+        !(flags == 0 && _CRViewUsesArrowKey(_crb_focus_view(focus), key))) {
         if (!_crb_focus_is_typing(focus) && _cr_perform_menu_key(key, key, keycode, flags)) return YES;
     }
     NSString *equivalent = nil;

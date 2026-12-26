@@ -29,6 +29,7 @@ extern void _CRApplyThemeClass(GtkWidget *window);
     GtkWidget *toolbarWidget;
     GtkWidget *contentWidget;
     BOOL focusSettling;   /* GTK 4: the window has just been mapped, GTK's focus changes do not reach the first responder */
+    BOOL focusShowing;    /* GTK 3: the window is being shown, which gives the focus to its first control */
     BOOL menuFocusActive; /* the GTK focus is in (or was just in) a menu popover: the first responder is kept */
     BOOL ownsSheetGroup;  /* this window made the GTK window group which keeps its sheet's modality to itself */
     BOOL placed;          /* -center chose a position which the window, not shown yet, takes when it is */
@@ -543,12 +544,24 @@ static void _cr_window_scale_factor_cb(GObject *object, GParamSpec *pspec, gpoin
    The first responder follows the GTK focus (the NSView whose widget, or a widget inside it, has the focus), on both
    backends. */
 
+/* GTK gives the focus of a window which has none to the first widget Tab would stop at. A button does not get it so: as in
+   AppKit the first focus goes to a text field, a table or a view like these (NSWindow.m), or to nothing. */
+static BOOL _cr_focus_is_on_push_control(GtkWidget *focus) {
+    NSView *view = focus ? _crb_focus_view(focus) : nil;
+    return view && _CRViewIsPushControl(view) && !_CRViewAcceptsFocusByItself(view);
+}
+
 #if CR_GTK == 3
 /* "set-focus" (connected with _after: the focus has moved when it runs; GTK 3 has no focus-widget property) */
 static void _cr_window_set_focus_cb(GtkWindow *window, GtkWidget *widget, gpointer user_data) {
     (void)widget;
     NSWindow *win = (__bridge NSWindow *)user_data;
-    if (!win || !_cr_state(win) || _CRWindowIsChangingFirstResponder(win)) return;
+    _CRGtkWindow *s = win ? _cr_state(win) : nil;
+    if (!s || _CRWindowIsChangingFirstResponder(win)) return;
+    if (s->focusShowing && _cr_focus_is_on_push_control(gtk_window_get_focus(window))) {
+        gtk_window_set_focus(window, NULL);
+        return;
+    }
     _CRWindowFocusChanged(win, gtk_window_get_focus(window));
 }
 #endif
@@ -614,8 +627,9 @@ static gboolean _cr_menu_focus_restore_idle(gpointer data) {
     if (w && w != focus && gtk_widget_get_mapped(w)) {
         _CRWindowGrabFocus(win, w);
     } else if (!w && focus) {
-        /* no responder: nothing to give the focus back to, follow GTK */
-        _CRWindowFocusChanged(win, focus);
+        /* no responder: nothing to give the focus back to, follow GTK (but not to the button whose list was open) */
+        if (_cr_focus_is_on_push_control(focus)) gtk_window_set_focus(GTK_WINDOW(s->window), NULL);
+        else _CRWindowFocusChanged(win, focus);
     }
     return G_SOURCE_REMOVE;
 }
@@ -647,7 +661,9 @@ static gboolean _cr_window_focus_settled_idle(gpointer data) {
     if (w && !_cr_gtk_focus_within(w)) {
         _CRWindowGrabFocus(win, w);
     } else if (responder == win) {
-        _CRWindowFocusChanged(win, gtk_window_get_focus(GTK_WINDOW(s->window))); /* none chosen: follow GTK */
+        GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(s->window));
+        if (_cr_focus_is_on_push_control(focus)) gtk_window_set_focus(GTK_WINDOW(s->window), NULL);
+        else _CRWindowFocusChanged(win, focus); /* none chosen: follow GTK */
     }
     return G_SOURCE_REMOVE;
 }
@@ -1205,11 +1221,14 @@ void _crb_window_size(CRWindowPeer peer, int *width, int *height) {
 /* --- Show, hide, state --- */
 
 void _crb_window_present(CRWindowPeer peer) {
-    GtkWidget *window = _cr_peer(peer)->window;
+    _CRGtkWindow *s = _cr_peer(peer);
+    GtkWidget *window = s->window;
 #if CR_GTK == 3
     gtk_window_set_focus_on_map(GTK_WINDOW(window), TRUE); /* it may have been shown without the focus before */
 #endif
+    s->focusShowing = !gtk_widget_get_visible(window);
     gtk_window_present(GTK_WINDOW(window));
+    s->focusShowing = NO;
 }
 
 /* (a window manager may ignore it: -performClose: then does nothing) */
@@ -1249,7 +1268,9 @@ void _crb_window_present_inactive(CRWindowPeer peer, BOOL floating) {
         GdkWindow *gdkWindow = gtk_widget_get_window(window);
         if (gdkWindow) gdk_window_raise(gdkWindow);
     } else {
+        _cr_peer(peer)->focusShowing = YES;
         gtk_widget_show(window);
+        _cr_peer(peer)->focusShowing = NO;
     }
 #else
     if (!gtk_widget_get_visible(window)) {

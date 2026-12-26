@@ -120,6 +120,11 @@ extern void CRDebugDumpWidgetTrees(void);
 
 /* The focus policy of the widget of a view (gtk/CRView.m); input is dispatched by the functions of _CREvents.h */
 extern void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget);
+/* The segments of a control are one Tab stop: the segment which has the focus, else the one which is on, else the first
+   which is enabled (gtk/CRSegmented.m). NULL: no segmented control, or no such segment. */
+extern GtkWidget *_cr_segmented_tab_stop(GtkWidget *widget);
+/* Only that segment is focusable */
+extern void _cr_segmented_update_tab_stop(GtkWidget *box);
 
 /* The window a widget is in, found through its GTK root, and the GtkWindow of a window peer, NULL for NULL or one
    which is destroyed (gtk/CRWindow.m) */

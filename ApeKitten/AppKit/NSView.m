@@ -11,6 +11,7 @@
 
 #import "_CRView.h"
 #import "_CRControls.h"
+#import "_CRToolbar.h"
 #import "_CRWindow.h"
 #import "backend/_crb_drawing.h"
 #import <QuartzCore/QuartzCore.h>
@@ -422,6 +423,12 @@ static void _cr_tell_backing(NSView *view) {
 /* A new peer of the view (a control which changed its kind) shows the tool tip too */
 - (void)_applyToolTipToPeer {
     if (_peer && _toolTip.length > 0) _crb_view_set_tooltip(_peer, _toolTip);
+}
+
+- (void)setRefusesFirstResponder:(BOOL)refuses {
+    if (_refusesFirstResponder == refuses) return;
+    _refusesFirstResponder = refuses;
+    if (_peer) _crb_view_update_tab_stop(_peer, (__bridge void *)self);
 }
 
 /* The size which the widget asks for, for the time it does not show */
@@ -1431,11 +1438,13 @@ void _CRViewDrawShadow(NSView *view, CGContextRef c, int width, int height) {
 }
 
 /* --- Which views take the keyboard focus by themselves ---
-   AppKit: a click gives the focus only to a view whose class says it accepts the first responder (NSView's default is
-   no), and push-type controls (buttons, checkboxes, radio buttons, popup buttons, segmented controls, sliders, color
-   wells) neither take it by a click nor are Tab stops (that needs "full keyboard access", off by default); text
-   fields, tables and text views take it. A program opts a control in with a subclass which overrides
-   -acceptsFirstResponder. -makeFirstResponder: still works for every view. */
+   A click, as in AppKit: it gives the focus only to a view whose class says it accepts the first responder (NSView's
+   default is no), so text fields, tables and text views take it, and push-type controls (buttons, check boxes, radio
+   buttons, popup buttons, segmented controls, sliders, color wells) leave it where it is. A program opts a control in
+   with a subclass which overrides -acceptsFirstResponder. The first focus of a window goes to no push control either.
+   Tab, as on the systems this runs on: it stops at the push controls too (macOS does so only with "Keyboard
+   navigation", which is off by default), except at those which refuse the first responder and at the buttons of a
+   toolbar. -makeFirstResponder: works for every view. */
 
 /* The view's class has an -acceptsFirstResponder of its own, not NSResponder's */
 static BOOL _cr_view_says_about_focus(NSView *view) {
@@ -1471,4 +1480,22 @@ BOOL _CRViewIsTabStop(NSView *view) {
        says it accepts the first responder are in the Tab chain (AppKit's NSView says no) */
     if (!view || !_cr_view_says_about_focus(view)) return NO;
     return [view acceptsFirstResponder] ? YES : NO;
+}
+
+BOOL _CRViewIsPushControl(NSView *view) {
+    return [view isKindOfClass:[NSButton class]] || [view isKindOfClass:[NSPopUpButton class]] ||
+           [view isKindOfClass:[NSSegmentedControl class]] || [view isKindOfClass:[NSSlider class]] ||
+           [view isKindOfClass:[NSColorWell class]];
+}
+
+BOOL _CRViewIsKeptFromTab(NSView *view) {
+    return _CRViewIsPushControl(view) && (view.refusesFirstResponder || _CRToolbarKeepsFromTab(view));
+}
+
+BOOL _CRViewUsesArrowKey(NSView *view, CRKey key) {
+    BOOL arrow = key == CRKeyUp || key == CRKeyDown || key == CRKeyLeft || key == CRKeyRight;
+    if ([view isKindOfClass:[NSButton class]]) return arrow && [(NSButton *)view _changesWithArrowKeys];
+    if (!arrow && key != CRKeyHome && key != CRKeyEnd && key != CRKeyPageUp && key != CRKeyPageDown) return NO;
+    return [view isKindOfClass:[NSPopUpButton class]] || [view isKindOfClass:[NSSegmentedControl class]] ||
+           [view isKindOfClass:[NSSlider class]];
 }
