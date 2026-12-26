@@ -8,6 +8,7 @@
 #import "test_harness.h"
 #include <ftw.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 
 /* The scratch folder (test_harness.h) */
@@ -49,6 +50,31 @@ int g_current_test_skipped = 0;
 int g_tests_expected_failed = 0;
 int g_tests_unexpected_passed = 0;
 int g_tests_leaked_windows = 0;
+
+/* How long every test took is added to the file CR_TEST_TIMES, to find the slow ones: "suite test milliseconds busy", busy
+   being the time this process was working, so that a wait can be told from work. Several processes can share the file. */
+static const char *g_suite_name = "";
+
+static double clock_ms(clockid_t clock) {
+    struct timespec now;
+    clock_gettime(clock, &now);
+    return (double)now.tv_sec * 1000 + (double)now.tv_nsec / 1000000;
+}
+
+void cr_test_mark(const char *name, int running) {
+    static double wall, busy;
+    if (running) {
+        wall = clock_ms(CLOCK_MONOTONIC);
+        busy = clock_ms(CLOCK_PROCESS_CPUTIME_ID);
+        return;
+    }
+    const char *path = getenv("CR_TEST_TIMES");
+    FILE *file = path && *path ? fopen(path, "a") : NULL;
+    if (!file) return;
+    fprintf(file, "%s %s %.0f %.0f\n", g_suite_name, name, clock_ms(CLOCK_MONOTONIC) - wall,
+            clock_ms(CLOCK_PROCESS_CPUTIME_ID) - busy);
+    fclose(file);
+}
 
 #if !CR_TEST_APPKIT
 int cr_test_hide_leftover_windows(char *report, size_t size) {
@@ -457,14 +483,14 @@ int main(int argc, const char *argv[]) {
 
     /* --suite=a,b (the names of g_suites; "core" = the backend independent ones) */
     const char *suites = NULL;
+    int list = 0;
     for (int i = 1; i < argc; i++) {
         if (strncmp(argv[i], "--suite=", 8) == 0) {
             suites = argv[i] + 8;
         } else if (strncmp(argv[i], "--only=", 7) == 0) {
             g_tests_only = argv[i] + 7;
-        } else if (strcmp(argv[i], "--list-suites") == 0) { /* for scripts/test-parallel.sh */
-            for (size_t k = 0; k < SUITE_COUNT; k++) printf("%s\n", g_suites[k].name);
-            return 0;
+        } else if (strcmp(argv[i], "--list-suites") == 0) { /* those --suite= selects, for scripts/test-parallel.sh */
+            list = 1;
         } else {
             fprintf(stderr, "usage: %s [--suite=name,...] [--only=substring,...] | --list-suites\n", argv[0]);
             print_suite_names(stderr);
@@ -479,6 +505,12 @@ int main(int argc, const char *argv[]) {
         fprintf(stderr, "no test suite matches '%s' in this build\n", suites);
         print_suite_names(stderr);
         return 2;
+    }
+    if (list) {
+        for (size_t i = 0; i < SUITE_COUNT; i++) {
+            if (suite_selected(&g_suites[i], suites)) printf("%s\n", g_suites[i].name);
+        }
+        return 0;
     }
     atexit(fail_if_ended_early);
     /* user defaults are saved by themselves: those of the tests go with the scratch folder, and none are found */
@@ -496,6 +528,7 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         for (size_t i = 0; i < SUITE_COUNT; i++) {
             if (suite_selected(&g_suites[i], suites)) {
+                g_suite_name = g_suites[i].name;
                 g_suites[i].run();
                 cr_test_check_leftover_windows(g_suites[i].name);
                 appkitRan |= strcmp(g_suites[i].name, "appkit") == 0;

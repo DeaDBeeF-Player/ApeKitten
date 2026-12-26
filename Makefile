@@ -1179,15 +1179,17 @@ check-selectors:
 
 # Without a DISPLAY the suites run in processes of their own, TEST_JOBS at once, each with a display of its own
 # (scripts/test-parallel.sh). TEST_JOBS=1: all of them in one process, one after the other, as on a given DISPLAY.
+# SUITE=a,b and ONLY=x,y scope the run as in Makefile.windows (the program takes --suite= and --only=).
 TEST_JOBS ?= 8
+TEST_ARGS := $(if $(SUITE),--suite=$(SUITE)) $(if $(ONLY),--only=$(ONLY))
 
 test: check-selectors $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 	@if [ -n "$$DISPLAY" ]; then \
-		./$(TEST_TARGET); \
+		./$(TEST_TARGET) $(TEST_ARGS); \
 	elif [ "$(TEST_JOBS)" = 1 ]; then \
-		xvfb-run -a ./$(TEST_TARGET); \
+		xvfb-run -a ./$(TEST_TARGET) $(TEST_ARGS); \
 	else \
-		scripts/test-parallel.sh $(TEST_JOBS) ./$(TEST_TARGET); \
+		scripts/test-parallel.sh $(TEST_JOBS) ./$(TEST_TARGET) $(TEST_ARGS); \
 	fi
 
 # The same suite under a real window manager (openbox) on a private Xvfb display (CR_WM_DISPLAY, default :98), so

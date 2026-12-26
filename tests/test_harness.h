@@ -110,11 +110,12 @@ static inline int cr_test_left_windows_visible(const char *test) {
     return count > 0;
 }
 
-/* On Windows a crash or a hang is reported with the name of the test (test_main_win32.m) */
-#ifdef _WIN32
-extern void cr_test_mark(const char *name, int running);
-#else
+/* Before and after every test: the time it takes (CR_TEST_TIMES), and on Windows its name for the report of a crash or a
+   hang (test_main.m, test_main_win32.m). The files which can have a main() of their own do without it. */
+#if defined(PDFICON_STANDALONE) || defined(UTF_STANDALONE) || defined(UTF_TEXT_STANDALONE)
 #define cr_test_mark(name, running) ((void)0)
+#else
+extern void cr_test_mark(const char *name, int running);
 #endif
 
 /* --only=a,b: run the tests whose name contains one of the substrings. NULL (the default, defined by the test
