@@ -17,7 +17,7 @@
 #import "../ApeKitten/AppKit/_CRWindow.h"
 #import "test_harness.h"
 #ifdef _WIN32
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #endif
 
 /* Runs the main loop for a fixed time, with nothing to wait for: a pure flush of the frames and repaints a call has
@@ -25,7 +25,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
    pump_until() / WAIT_FOR(). */
 static void pump_idle(int ms) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop((unsigned)ms);
+    cr_test_pump_until_quiet((unsigned)ms); /* (until there is nothing left to do, ms at most) */
 #else
     for (int i = 0; i < ms; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);

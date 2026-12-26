@@ -437,13 +437,13 @@ static void test_url_refused(void) {
     int port = 0;
     TestSocket closed = bind_local(&port);
     ASSERT_TRUE(closed != INVALID_SOCKET);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     /* (the kernel of macOS does not answer for such a port, it refuses only one without a socket: the request would time
-       out) */
+       out. The tests for Windows run under Wine on macOS, where that took 8 seconds) */
     close_socket(closed);
 #endif
     TestFetch *fetch = fetch_url([NSString stringWithFormat:@"http://127.0.0.1:%d/", port]);
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
     close_socket(closed);
 #endif
     ASSERT_FAILED(fetch, NSURLErrorCannotConnectToHost);

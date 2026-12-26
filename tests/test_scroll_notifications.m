@@ -15,7 +15,7 @@
 #import "test_harness.h"
 #include <math.h>
 #ifdef _WIN32
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #elif !defined(__APPLE__)
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #include "gtk_test_helpers.h"
@@ -30,7 +30,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 
 static void pump(unsigned int milliseconds) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(milliseconds);
+    cr_test_pump_until_quiet(milliseconds);
 #elif defined(__APPLE__)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:milliseconds / 1000.0]];
 #else

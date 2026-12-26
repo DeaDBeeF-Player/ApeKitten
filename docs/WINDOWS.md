@@ -28,6 +28,12 @@ select those tests of those suites. A scoped run says "scoped" in its summary li
 test. The tests are one program: a scoped run links all of it, and builds only what is out of date. The test program
 takes the same as `--suite=` and `--only=`; the GTK test program (`tests/test_main.m`) takes `--only=` too.
 
+A run which takes more than 10 seconds ends with its slowest suites and tests, and `build/windows/test-times.txt` has the
+time of every test. `make test` stops the program after 10 minutes, so a new test should not wait longer than it has to:
+`cr_test_pump_until_quiet()` (`tests/win32/quiet_pump.h`) runs the main loop until nothing is left to do, for a given
+time at most. `_CRPlatformPumpMainLoop()` always takes the whole time: it is for a check that nothing happens later, and
+for a wait which counts its steps.
+
 To run a sample under Wine: `wine build/windows/bin/kitchen-sink.exe` (also the targets `hello-alert`, `sine-wave`,
 `image-loader` and `kitchen-sink` build one each).
 

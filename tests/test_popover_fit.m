@@ -18,12 +18,12 @@
 #ifdef _WIN32
 #import "win32/test_png.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #endif
 
 static void pump(void) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(80);
+    cr_test_pump_until_quiet(80);
 #else
     for (int i = 0; i < 60; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);

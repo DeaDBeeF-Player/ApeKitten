@@ -7,6 +7,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#import "win32/quiet_pump.h"
 #import "win32/test_layout.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
@@ -72,10 +73,73 @@ static const char *volatile g_test_name = "(none)";
 static volatile int g_test_running;
 static volatile ULONGLONG g_test_since;
 
+/* How long every test took, to find the slow ones: in milliseconds, and of these the time this process was busy, so that
+   a wait can be told from work. The slowest are printed after the run, all are in the file CR_TEST_TIMES. */
+typedef struct {
+    const char *suite;
+    const char *name;
+    double wall, busy;
+} TestTime;
+
+static TestTime g_times[4096];
+static size_t g_time_count;
+static const char *g_suite_name = "";
+static double g_wall_start, g_busy_start;
+
+static double wall_ms(void) {
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    return (double)now.QuadPart * 1000 / (double)frequency.QuadPart;
+}
+
+static double busy_ms(void) {
+    FILETIME created, ended;
+    ULARGE_INTEGER kernel, user;
+    FILETIME k, u;
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &ended, &k, &u)) return 0;
+    kernel.LowPart = k.dwLowDateTime;
+    kernel.HighPart = k.dwHighDateTime;
+    user.LowPart = u.dwLowDateTime;
+    user.HighPart = u.dwHighDateTime;
+    return (double)(kernel.QuadPart + user.QuadPart) / 10000;
+}
+
+static int slower_first(const void *a, const void *b) {
+    double x = ((const TestTime *)a)->wall, y = ((const TestTime *)b)->wall;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+static void write_times(void) {
+    const char *path = getenv("CR_TEST_TIMES");
+    FILE *file = path && *path ? fopen(path, "w") : NULL;
+    if (!file) return;
+    fprintf(file, "# suite test milliseconds busy\n");
+    for (size_t i = 0; i < g_time_count; i++) {
+        fprintf(file, "%s %s %.0f %.0f\n", g_times[i].suite, g_times[i].name, g_times[i].wall, g_times[i].busy);
+    }
+    fclose(file);
+}
+
+static void print_slowest(const char *title, TestTime *times, size_t count, size_t most) {
+    qsort(times, count, sizeof(*times), slower_first);
+    printf("\n%s (seconds, busy):\n", title);
+    for (size_t i = 0; i < count && i < most; i++) {
+        printf("  %7.2f %7.2f  %s\n", times[i].wall / 1000, times[i].busy / 1000, times[i].name);
+    }
+}
+
 void cr_test_mark(const char *name, int running) {
     g_test_since = GetTickCount64();
     g_test_name = name;
     g_test_running = running;
+    if (running) {
+        g_wall_start = wall_ms();
+        g_busy_start = busy_ms();
+    } else if (g_time_count < sizeof(g_times) / sizeof(g_times[0])) {
+        TestTime time = { g_suite_name, name, wall_ms() - g_wall_start, busy_ms() - g_busy_start };
+        g_times[g_time_count++] = time;
+    }
 }
 
 /* Neither stdio, whose locks the failing thread may hold, nor much stack, of which an overflow leaves little */
@@ -351,6 +415,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     guard_against_crashes();
+    cr_test_watch_timers();
     /* user defaults are saved by themselves: those of the tests go with the scratch folder, and none are found */
     char config[MAX_PATH + 96];
     snprintf(config, sizeof(config), "%s/config", cr_test_scratch_dir());
@@ -358,13 +423,27 @@ int main(int argc, char **argv) {
     /* the pixels the tests look at do not depend on the font smoothing of the machine (tests/test_text_smoothing.m) */
     _cr_win32_text_smoothing_override(CR_TEXT_SMOOTH_GRAY);
     cr_test_use_us_layout(); /* whatever the computer's keyboard layout is */
+    TestTime suite_times[SUITE_COUNT];
+    size_t suite_count = 0;
+    double run_start = wall_ms();
     @autoreleasepool {
         for (size_t i = 0; i < SUITE_COUNT; i++) {
             if (!suites || selected[i]) {
+                double wall = wall_ms(), busy = busy_ms();
+                g_suite_name = g_suites[i].name;
                 g_suites[i].run();
                 cr_test_check_leftover_windows(g_suites[i].name);
+                TestTime time = { g_suite_name, g_suite_name, wall_ms() - wall, busy_ms() - busy };
+                suite_times[suite_count++] = time;
             }
         }
+    }
+    double run_ms = wall_ms() - run_start;
+    write_times();
+    if (run_ms > 10000) {
+        print_slowest("Slowest suites", suite_times, suite_count, 20);
+        print_slowest("Slowest tests", g_times, g_time_count, 20);
+        printf("\nAll tests: %.0f s\n", run_ms / 1000);
     }
     if (g_tests_leaked_windows > 0) printf("Windows left visible by tests (counted as failures): %d\n", g_tests_leaked_windows);
     int scoped = suites || g_tests_only;

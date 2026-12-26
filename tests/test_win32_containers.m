@@ -21,10 +21,10 @@
 #include <stdlib.h>
 #include <wchar.h>
 
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 
 static void pump(void) {
-    _CRPlatformPumpMainLoop(50);
+    cr_test_pump_until_quiet(50);
 }
 
 /* --- Helpers --- */

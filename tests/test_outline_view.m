@@ -16,14 +16,14 @@
 #endif
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #ifdef _WIN32
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #elif !defined(__APPLE__)
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 
 static void pump(void) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(80);
+    cr_test_pump_until_quiet(80);
 #elif defined(__APPLE__)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
 #else
@@ -31,6 +31,15 @@ static void pump(void) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
         g_usleep(1000);
     }
+#endif
+}
+
+/* The same for the whole time also on Windows: a step of a wait whose limit is the number of steps */
+static void pump_for_a_while(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(80);
+#else
+    pump();
 #endif
 }
 
@@ -752,7 +761,7 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
     /* (a loaded machine may take longer than the one pump of make_outline) */
     for (int turn = 0; turn < 50 && row_text_ink(render, outline, outline, 0) < 15; turn++) {
         render_free(render);
-        pump();
+        pump_for_a_while();
         render = render_view(outline);
     }
     ASSERT_TRUE(row_text_ink(render, outline, outline, 0) >= 15); /* the title of the group */
@@ -763,7 +772,7 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
     [outline scrollRowToVisible:last];
     int seen = 0, missing = 0;
     for (int turn = 0; turn < 50; turn++) {
-        pump();
+        pump_for_a_while();
         seen = missing = 0;
         render = render_view(scroll);
         NSRect visible = scroll.contentView.documentVisibleRect;

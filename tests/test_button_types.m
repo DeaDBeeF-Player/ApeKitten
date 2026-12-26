@@ -16,12 +16,12 @@
 #import "render_view.h"
 #endif
 #ifdef _WIN32
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #endif
 
 static void pump(void) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(50);
+    cr_test_pump_until_quiet(50);
 #elif defined(__APPLE__)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
 #else

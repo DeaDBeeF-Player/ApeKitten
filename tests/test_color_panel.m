@@ -21,7 +21,7 @@
 #import <objc/runtime.h>
 #include <zlib.h>
 #ifdef _WIN32
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #define BACKEND "win"
 #else
 #import "../ApeKitten/AppKit/gtk/_cr_x11.h"
@@ -141,7 +141,7 @@ static void test_basic_colors(void) {
 
 static void pump(int ms) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop((unsigned)ms);
+    cr_test_pump_until_quiet((unsigned)ms);
 #else
     for (int i = 0; i < ms; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);

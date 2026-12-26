@@ -15,10 +15,10 @@
 #import "test_harness.h"
 #import <objc/runtime.h>
 
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 
 static void pump(void) {
-    _CRPlatformPumpMainLoop(50);
+    cr_test_pump_until_quiet(50);
 }
 
 /* --- The program: a table of three columns, the last one not editable --- */
@@ -1161,7 +1161,7 @@ static void test_field_removed_while_edited_ends_the_edit(void) {
     field_focus(f, f.search);
     field_type(f.search, L"x");
     [f.search removeFromSuperview];
-    for (int i = 0; i < 6; i++) pump();
+    _CRPlatformPumpMainLoop(300); /* (longer than a delayed search takes) */
     ASSERT_FIELD_LOG(f, "begin, should, end S 0, action S");
 
     field_focus(f, f.b);
@@ -1192,7 +1192,7 @@ static void test_search_field_escape_clears_the_text(void) {
     f.search.stringValue = @"old";
     field_focus(f, f.search);
     key(native_of(f.search), VK_ESCAPE);
-    for (int i = 0; i < 6; i++) pump(); /* (the delayed search sends nothing more) */
+    _CRPlatformPumpMainLoop(300); /* (the delayed search sends nothing more) */
     ASSERT_FIELD_LOG(f, "cmd cancelOperation:, begin, action S, change '', action S");
     ASSERT_STR_EQ([f.search.stringValue UTF8String], "");
     ASSERT_TRUE(f.window.firstResponder == f.search);

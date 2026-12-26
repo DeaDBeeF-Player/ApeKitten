@@ -16,7 +16,7 @@
 #include <float.h>
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #include "gtk_test_helpers.h"
@@ -30,12 +30,21 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 
 static void pump(void) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(50);
+    cr_test_pump_until_quiet(50);
 #else
     for (int i = 0; i < 60; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
         g_usleep(1000);
     }
+#endif
+}
+
+/* The same for the whole time also on Windows: a timer becomes overdue meanwhile, or the time is a limit */
+static void pump_for_a_while(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(50);
+#else
+    pump();
 #endif
 }
 
@@ -1902,7 +1911,7 @@ static void test_timer_fire_date_and_interval(void) {
     ASSERT_EQ(target->fired, 3);
     timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.05];
     timer.fireDate = [NSDate distantFuture];
-    for (int i = 0; i < 4; i++) pump();
+    for (int i = 0; i < 4; i++) pump_for_a_while();
     ASSERT_EQ(target->fired, 3);
     ASSERT_TRUE(timer.valid);
 
@@ -1960,7 +1969,7 @@ static void test_modal_mode_timers_wait_for_a_session(void) {
     for (NSTimer *timer in @[ onceTimer, repeatingTimer, slowTimer ]) {
         [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
     }
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     ASSERT_EQ(once->fired, 0);
     ASSERT_EQ(repeating->fired, 0);
     ASSERT_EQ(slow->fired, 0);
@@ -1973,7 +1982,7 @@ static void test_modal_mode_timers_wait_for_a_session(void) {
         [NSApp stopModal];
     });
     int afterSession = repeating->fired;
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     ASSERT_EQ(onceInside, 1);
     ASSERT_TRUE(!onceTimer.valid);
     ASSERT_TRUE(repeatingInside > 1);
@@ -1990,7 +1999,7 @@ static void test_modal_mode_timers_wait_for_a_session(void) {
     CRTimerTestTarget *never = [[CRTimerTestTarget alloc] init];
     NSTimer *neverTimer = [NSTimer timerWithTimeInterval:0.02 target:never selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop currentRunLoop] addTimer:neverTimer forMode:NSModalPanelRunLoopMode];
-    pump();
+    pump_for_a_while();
     [neverTimer invalidate];
     run_modal(window, ^{ [NSApp stopModal]; });
     pump();
@@ -2039,14 +2048,14 @@ static void test_tracking_mode_timers_wait_for_the_mouse(void) {
                                                      repeats:YES];
     [[NSRunLoop currentRunLoop] addTimer:onceTimer forMode:NSEventTrackingRunLoopMode];
     [[NSRunLoop currentRunLoop] addTimer:repeatingTimer forMode:NSEventTrackingRunLoopMode];
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     int idle = repeating->fired;
     BOOL waits = onceTimer.valid;
 
     /* a view which gets its events from the ordinary loop is not tracked */
     NSPoint at = NSMakePoint(50, 50);
     _CRViewMouseDown(view, CRButtonPrimary, 1, 0, at);
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     _CRViewMouseUp(view, CRButtonPrimary, 1, 0, at);
     int pressed = repeating->fired;
 
@@ -2055,7 +2064,7 @@ static void test_tracking_mode_timers_wait_for_the_mouse(void) {
     after(0.3, ^{ _CRViewMouseUp(view, CRButtonPrimary, 1, 0, at); });
     _CRViewMouseDown(view, CRButtonPrimary, 1, 0, at);
     int inLoop = repeating->fired, onceInLoop = once->fired;
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     int afterLoop = repeating->fired;
 
     __block int inSession = -1;
@@ -2069,7 +2078,7 @@ static void test_tracking_mode_timers_wait_for_the_mouse(void) {
     int before = repeating->fired;
     button.enabled = NO;
     _CRViewMouseDown(button, CRButtonPrimary, 1, 0, onButton);
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     _CRViewMouseUp(button, CRButtonPrimary, 1, 0, onButton);
     int onDisabled = repeating->fired;
     button.enabled = YES;
@@ -2077,7 +2086,7 @@ static void test_tracking_mode_timers_wait_for_the_mouse(void) {
     BOOL firesOnButton = pump_until(^BOOL { return repeating->fired > onDisabled + 1; });
     _CRViewMouseUp(button, CRButtonPrimary, 1, 0, onButton);
     int released = repeating->fired;
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     int afterButton = repeating->fired;
 
     /* an open menu tracks the mouse as well (told as a backend does it) */
@@ -2086,7 +2095,7 @@ static void test_tracking_mode_timers_wait_for_the_mouse(void) {
     BOOL firesInMenu = pump_until(^BOOL { return repeating->fired > released + 1; });
     _CRMenuDidClose(menu);
     int closed = repeating->fired;
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     int afterMenu = repeating->fired;
 
     /* added for the default mode too, it goes on at once */
@@ -2155,9 +2164,9 @@ enum { TimerDefault, TimerCommon, TimerTracking, TimerModal, TimerInvented, Time
     return letters;
 }
 - (NSString *)firedWhilePumping {
-    pump(); /* (what was overdue) */
+    pump_for_a_while(); /* (what was overdue) */
     [self reset];
-    for (int i = 0; i < 4; i++) pump();
+    for (int i = 0; i < 4; i++) pump_for_a_while();
     return [self fired];
 }
 - (void)invalidate {
@@ -2359,7 +2368,7 @@ static void test_timers_of_an_invented_mode_do_not_fire(void) {
     CRTimerTestTarget *target = [[CRTimerTestTarget alloc] init];
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.02 target:target selector:@selector(tick:) userInfo:nil repeats:NO];
     [[NSRunLoop currentRunLoop] addTimer:timer forMode:@"TestInventedMode"];
-    for (int i = 0; i < 3; i++) pump();
+    for (int i = 0; i < 3; i++) pump_for_a_while();
     run_modal(window, ^{ [NSApp stopModal]; });
     int before = target->fired;
     BOOL waits = timer.valid;
@@ -2505,7 +2514,7 @@ static void test_menu_key_equivalents_in_a_modal_session(void) {
    action without a target still finds the window shown last. */
 #if defined(_WIN32) || CR_GTK == 3
 static void wait_until_inactive(void) {
-    for (int i = 0; i < 100 && NSApp.active; i++) pump();
+    for (int i = 0; i < 100 && NSApp.active; i++) pump_for_a_while();
 }
 #endif
 
@@ -2872,7 +2881,7 @@ static void test_application_is_active_while_a_window_has_the_focus(void) {
     give_focus(b);
     give_focus(a);
     give_focus(panel);
-    for (int i = 0; i < 4; i++) pump();
+    for (int i = 0; i < 4; i++) pump_for_a_while();
     ASSERT_LOGGED("WillBecome, B+main!, B+key, DidBecome, B-key, A+key, B-main!, A+main!, A-key, P+key");
     ASSERT_TRUE(NSApp.active);
 
@@ -2892,7 +2901,7 @@ static void test_application_is_active_while_a_window_has_the_focus(void) {
 #else
     _cr_gtk_test_window_focus_change([panel _gtkWindowWidget], FALSE);
 #endif
-    for (int i = 0; i < 4; i++) pump();
+    for (int i = 0; i < 4; i++) pump_for_a_while();
     ASSERT_LOGGED("P-key");
     ASSERT_TRUE(NSApp.active);
     ASSERT_KEY_AND_MAIN(nil, a);
@@ -3031,12 +3040,12 @@ static void test_window_delegate_chooses_the_size_the_user_gives(void) {
     delegate->answer = NSMakeSize(50, 40);
     int count = delegate->count;
     user_resizes(window, 660, 410);
-    for (int i = 0; i < 4; i++) pump();
+    for (int i = 0; i < 4; i++) pump_for_a_while();
     /* (GTK 4 gives the window two sizes on the way, the user's and the least one, and each can be asked about four times) */
     ASSERT_TRUE(delegate->count > count && delegate->count <= count + 8);
     ASSERT_TRUE(window.frame.size.width >= 200.0 && window.frame.size.height >= 100.0);
     count = delegate->count;
-    for (int i = 0; i < 4; i++) pump();
+    for (int i = 0; i < 4; i++) pump_for_a_while();
     ASSERT_EQ(delegate->count, count);
 #endif
     [window close];

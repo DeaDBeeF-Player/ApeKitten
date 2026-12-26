@@ -22,7 +22,7 @@
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #ifdef _WIN32
 #include <windows.h>
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 extern HWND _cr_win32_window_hwnd(NSWindow *window);
 #else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
@@ -31,7 +31,7 @@ extern HWND _cr_win32_window_hwnd(NSWindow *window);
 
 static void pump(void) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(60);
+    cr_test_pump_until_quiet(60);
 #else
     for (int i = 0; i < 60; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
@@ -1420,9 +1420,18 @@ static NSString *long_value(NSUInteger length) {
     return value;
 }
 
-static NSArray<NSString *> *awkward_values(void) {
+/* The length of the long value in the edits with typing. For each of them the field makes a field editor with the text for
+   the delegate. On Windows this is a rich edit control without a width, where every character is a line of its own: under
+   Wine 5500 characters take 5 seconds. The edits without typing have the 5500 there too. */
+#ifdef _WIN32
+#define CR_TYPED_LENGTH 1000
+#else
+#define CR_TYPED_LENGTH 5500
+#endif
+
+static NSArray<NSString *> *awkward_values(NSUInteger length) {
     return @[
-        @"one\ntwo", @"\nfirst line empty", @"one\r\ntwo\r\n", @"tab\tand\rreturn", @"  spaces  \n\n", long_value(5500),
+        @"one\ntwo", @"\nfirst line empty", @"one\r\ntwo\r\n", @"tab\tand\rreturn", @"  spaces  \n\n", long_value(length),
 #ifndef _WIN32
         long_value(70000),
 #endif
@@ -1469,7 +1478,7 @@ static void check_unchanged_edits(BOOL formats) {
     KeysListener *l = listen(k, NO);
     l.formatter = [KeysShortener new];
     l.formats = formats;
-    for (NSString *value in awkward_values()) {
+    for (NSString *value in awkward_values(5500)) {
         k.ds.cells[0][1] = value;
         [k.table reloadData];
         pump();
@@ -1500,7 +1509,7 @@ static void test_typing_into_a_value_which_is_shown_shortened_keeps_the_rest(voi
     l.formatter = [KeysShortener new];
     l.formats = YES;
     int sets = 0;
-    for (NSString *value in awkward_values()) {
+    for (NSString *value in awkward_values(CR_TYPED_LENGTH)) {
         if (value.length > 60000) continue; /* (more than a GTK entry can hold) */
         for (KeysEnd end = 0; end < KeysEndCount; end++) {
             k.ds.cells[0][1] = value;
@@ -1527,7 +1536,7 @@ static void test_typing_into_a_value_which_is_shown_shortened_keeps_the_rest(voi
 static void check_formatted_field(NSWindow *window, NSTextField *field, NSView *other, BOOL cell) {
     KeysShortener *formatter = [KeysShortener new];
     field.formatter = formatter;
-    for (NSString *value in awkward_values()) {
+    for (NSString *value in awkward_values(CR_TYPED_LENGTH)) {
         if (value.length > 60000) continue;
         for (int typed = 0; typed < 2; typed++) {
             NSString *expected = typed ? [value stringByAppendingString:@"x"] : value;

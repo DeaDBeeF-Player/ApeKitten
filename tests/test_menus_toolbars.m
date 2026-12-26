@@ -12,7 +12,7 @@
 #import <objc/runtime.h>
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #else
 #include <dlfcn.h>
 #import "gtk_test_helpers.h"
@@ -24,7 +24,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 
 static void pump(int iterations) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(10 * (unsigned)iterations);
+    cr_test_pump_until_quiet(10 * (unsigned)iterations);
 #else
     for (int i = 0; i < iterations; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);

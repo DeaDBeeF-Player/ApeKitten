@@ -20,14 +20,14 @@
 #import "../ApeKitten/AppKit/backend/_crb_app.h"
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #ifdef _WIN32
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 
 static void pump(void) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(80);
+    cr_test_pump_until_quiet(80);
 #else
     for (int i = 0; i < 80; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);

@@ -24,14 +24,14 @@
 #import "../ApeKitten/AppKit/_CRViewLayout.h"
 #endif
 #ifdef _WIN32
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #elif !defined(__APPLE__)
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 
 static void pump(void) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(50);
+    cr_test_pump_until_quiet(50);
 #elif defined(__APPLE__)
     /* (on macOS the file checks its own numbers against AppKit) */
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];

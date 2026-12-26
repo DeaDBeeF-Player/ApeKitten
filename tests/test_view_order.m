@@ -15,7 +15,7 @@
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "win32/test_png.h"
-extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#include "win32/quiet_pump.h"
 #else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
@@ -26,7 +26,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 
 static void pump(void) {
 #ifdef _WIN32
-    _CRPlatformPumpMainLoop(50);
+    cr_test_pump_until_quiet(50);
 #else
     for (int i = 0; i < 60; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
