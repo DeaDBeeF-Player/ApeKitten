@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: ApeKitten\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 15:07+0100\n"
+"POT-Creation-Date: 2026-12-27 00:05+0100\n"
 "PO-Revision-Date: 2026-12-24 02:31+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -65,7 +65,7 @@ msgstr "隐藏边栏"
 msgid "Typing"
 msgstr "键入"
 
-#: ApeKitten/AppKit/NSTextField.m
+#: ApeKitten/AppKit/NSTextField.m ApeKitten/AppKit/_CRMenuSearch.m
 msgid "Search"
 msgstr "搜索"
 
@@ -104,6 +104,10 @@ msgstr "从屏幕上拾取颜色"
 #: ApeKitten/AppKit/_CRColorPicker.m
 msgid "Click the old color to go back to it"
 msgstr "点击旧颜色可恢复为该颜色"
+
+#: ApeKitten/AppKit/_CRMenuSearch.m
+msgid "No Results Found"
+msgstr "未找到结果"
 
 #: ApeKitten/AppKit/gtk/CRAbout.m ApeKitten/AppKit/win32/CRAbout.m
 #, objc-format

@@ -1,0 +1,339 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The search for commands in the menus (_CRMenuSearch.h). Titles and paths are folded once, when the index is made:
+ * without case and accents, each unit with the place in the title it comes from. A query only compares numbers.
+ */
+
+#import "_CRMenuSearch.h"
+#import "_CREvents.h"
+#import "_CRMenus.h"
+#import "../Foundation/_CRLocalization.h"
+#import "../Foundation/_CRUtf.h"
+#import "../Foundation/_CRUtfData.h"
+#import <string.h>
+
+/* --- Folded text --- */
+
+/* A code point of the folded text. A character may give several ("ß" is "ss", a Hangul syllable its letters). */
+typedef struct {
+    uint32_t code;
+    BOOL first;     /* of its character: a match begins only here */
+    BOOL wordStart; /* the character begins a word */
+    NSRange range;  /* of the character, with the accents after it */
+} _CRFoldedUnit;
+
+@interface _CRFoldedText : NSObject {
+@public
+    NSMutableData *_data;
+    const _CRFoldedUnit *_units; /* in _data */
+    NSUInteger _count;
+}
+@end
+
+@implementation _CRFoldedText
+@end
+
+/* The text without case and accents; white space is one space, and none at the ends */
+static _CRFoldedText *_cr_fold(NSString *text) {
+    NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *alphanumerics = [NSCharacterSet alphanumericCharacterSet];
+    NSMutableData *data = [NSMutableData data];
+    NSUInteger count = 0, place = 0;
+    BOOL inWord = NO;
+    const char *s = text.UTF8String ?: "";
+    size_t length = strlen(s);
+    for (size_t i = 0; i < length;) {
+        uint32_t c;
+        i += cr_utf8_decode(s + i, length - i, &c);
+        NSRange range = NSMakeRange(place, c > 0xffff ? 2 : 1);
+        place = NSMaxRange(range);
+        _CRFoldedUnit *units = data.mutableBytes;
+        if ([spaces longCharacterIsMember:c]) {
+            inWord = NO;
+            if (count == 0) continue;
+            if (units[count - 1].code == ' ') {
+                units[count - 1].range.length = place - units[count - 1].range.location;
+                continue;
+            }
+            _CRFoldedUnit space = { ' ', YES, NO, range };
+            [data appendBytes:&space length:sizeof(space)];
+            count++;
+            continue;
+        }
+        BOOL first = YES;
+        uint32_t folded[3];
+        size_t foldedCount = cr_unicode_fold(c, folded);
+        for (size_t f = 0; f < foldedCount; f++) {
+            uint32_t parts[8];
+            size_t partCount = cr_unicode_decompose(folded[f], parts);
+            for (size_t p = 0; p < partCount; p++) {
+                if (cr_unicode_class(parts[p]) & CR_UTF_CLASS_MARK) continue;
+                _CRFoldedUnit unit = { parts[p], first, first && !inWord, range };
+                [data appendBytes:&unit length:sizeof(unit)];
+                count++;
+                first = NO;
+            }
+        }
+        if (!first) {
+            inWord = [alphanumerics longCharacterIsMember:c];
+        } else if (count > 0) {
+            /* an accent by itself belongs to the character before it */
+            NSUInteger start = units[count - 1].range.location;
+            for (NSUInteger u = count; u > 0 && units[u - 1].range.location == start; u--) {
+                units[u - 1].range.length = place - start;
+            }
+        }
+    }
+    _CRFoldedText *result = [[_CRFoldedText alloc] init];
+    result->_data = data;
+    result->_units = data.bytes;
+    if (count > 0 && result->_units[count - 1].code == ' ') count--;
+    result->_count = count;
+    return result;
+}
+
+static BOOL _cr_folded_match_at(_CRFoldedText *text, NSUInteger at, const _CRFoldedUnit *word, NSUInteger length) {
+    if (!text->_units[at].first || length > text->_count - at) return NO;
+    for (NSUInteger i = 0; i < length; i++) {
+        if (text->_units[at + i].code != word[i].code) return NO;
+    }
+    return YES;
+}
+
+/* The index of the first unit of the word in the text, or NSNotFound */
+static NSUInteger _cr_folded_find(_CRFoldedText *text, const _CRFoldedUnit *word, NSUInteger length, BOOL atWordStart) {
+    for (NSUInteger at = 0; at + length <= text->_count; at++) {
+        if (atWordStart && !text->_units[at].wordStart) continue;
+        if (_cr_folded_match_at(text, at, word, length)) return at;
+    }
+    return (NSUInteger)NSNotFound;
+}
+
+static NSRange _cr_range_over(NSRange a, NSRange b) {
+    NSUInteger start = MIN(a.location, b.location);
+    return NSMakeRange(start, MAX(NSMaxRange(a), NSMaxRange(b)) - start);
+}
+
+static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger length) {
+    return _cr_range_over(text->_units[at].range, text->_units[at + length - 1].range);
+}
+
+/* --- The commands --- */
+
+@interface _CRMenuSearchRow : NSObject {
+@public
+    NSMenuItem *_item;
+    NSString *_title;
+    NSArray<NSString *> *_path; /* with the menu of the bar */
+    BOOL _enabled;
+    _CRFoldedText *_foldedTitle;
+    NSArray<_CRFoldedText *> *_foldedPath;
+    /* how to get to the item, to see later whether it is still there */
+    NSMenu *_root;
+    BOOL _rootIsMainMenu;
+    NSArray<NSMenuItem *> *_owners; /* the items whose submenus lead to it, the one in the root first */
+}
+@end
+
+@implementation _CRMenuSearchRow
+
+/* Whether the user could still choose the item in its menu */
+- (BOOL)_isReachable {
+    if (_rootIsMainMenu && NSApp.mainMenu != _root) return NO;
+    NSMenu *menu = _root;
+    for (NSMenuItem *owner in _owners) {
+        if (owner.isHidden || !owner.isEnabled || !owner.submenu || [menu indexOfItem:owner] < 0) return NO;
+        menu = owner.submenu;
+    }
+    return !_item.isHidden && !_item.submenu && [menu indexOfItem:_item] >= 0;
+}
+
+@end
+
+@interface _CRMenuSearchResult () {
+@public
+    _CRMenuSearchRow *_row;
+}
+@end
+
+@implementation _CRMenuSearchResult
+
+- (instancetype)_initWithRow:(_CRMenuSearchRow *)row ranges:(NSArray<NSValue *> *)ranges {
+    self = [super init];
+    if (self) {
+        _row = row;
+        _titleRanges = [ranges copy];
+    }
+    return self;
+}
+
+- (NSMenuItem *)item { return _row->_item; }
+- (NSString *)title { return _row->_title; }
+- (BOOL)isEnabled { return _row->_enabled; }
+
+- (NSArray<NSString *> *)path {
+    NSArray<NSString *> *whole = _row->_path;
+    return whole.count > 1 ? [whole subarrayWithRange:NSMakeRange(1, whole.count - 1)] : @[];
+}
+
+- (NSString *)pathText {
+    return [[self.path arrayByAddingObject:self.title] componentsJoinedByString:@" > "];
+}
+
+@end
+
+/* --- The index --- */
+
+@implementation _CRMenuSearchIndex {
+    NSMutableArray<_CRMenuSearchRow *> *_rows;
+    NSMenu *_root;
+    BOOL _rootIsMainMenu;
+}
+
+- (instancetype)initWithMenu:(NSMenu *)menu {
+    self = [super init];
+    if (self) {
+        _rows = [NSMutableArray array];
+        _root = menu;
+        _rootIsMainMenu = menu && menu == NSApp.mainMenu;
+        if (menu) {
+            _CRMenuRefreshBegin(nil); /* (_CRMenuEnumerate asks the delegates) */
+            [self _addMenu:menu owners:@[] path:@[] folded:@[] enabled:YES visited:[NSMutableSet set]];
+            _CRMenuRefreshEnd();
+        }
+    }
+    return self;
+}
+
+- (void)_addMenu:(NSMenu *)menu
+          owners:(NSArray<NSMenuItem *> *)owners
+            path:(NSArray<NSString *> *)path
+          folded:(NSArray<_CRFoldedText *> *)foldedPath
+         enabled:(BOOL)enabled
+         visited:(NSMutableSet<NSMenu *> *)visited {
+    if ([visited containsObject:menu]) return;
+    [visited addObject:menu];
+    _CRMenuEnumerate(menu, ^(NSMenuItem *item, BOOL startsGroup) {
+        (void)startsGroup;
+        if (item.submenu) {
+            NSString *title = _CRMenuSubmenuTitle(menu, item);
+            [self _addMenu:item.submenu
+                    owners:[owners arrayByAddingObject:item]
+                      path:[path arrayByAddingObject:title]
+                    folded:[foldedPath arrayByAddingObject:_cr_fold(title)]
+                   enabled:enabled && item.isEnabled
+                   visited:visited];
+            return;
+        }
+        _CRMenuItemValidate(item, nil);
+        if (item.isHidden) return;
+        _CRMenuSearchRow *row = [[_CRMenuSearchRow alloc] init];
+        row->_item = item;
+        row->_title = [item.title copy];
+        row->_foldedTitle = _cr_fold(row->_title);
+        if (row->_foldedTitle->_count == 0) return;
+        row->_path = path;
+        row->_foldedPath = foldedPath;
+        row->_enabled = enabled && item.isEnabled;
+        row->_root = self->_root;
+        row->_rootIsMainMenu = self->_rootIsMainMenu;
+        row->_owners = owners;
+        [self->_rows addObject:row];
+    });
+}
+
+/* Puts a range into the list, which stays in order; those which overlap or touch become one */
+static void _cr_add_range(NSMutableArray<NSValue *> *ranges, NSRange range) {
+    NSUInteger at = 0;
+    while (at < ranges.count) {
+        NSRange other = ranges[at].rangeValue;
+        if (NSMaxRange(other) < range.location) {
+            at++;
+        } else if (NSMaxRange(range) < other.location) {
+            break;
+        } else {
+            range = _cr_range_over(range, other);
+            [ranges removeObjectAtIndex:at];
+        }
+    }
+    [ranges insertObject:[NSValue valueWithRange:range] atIndex:at];
+}
+
+/* The place of a row in the order (0 to 3, see resultsForText:), or -1: not found. words: the ranges of the words in the
+   units of the text. */
+static int _cr_match(_CRMenuSearchRow *row, _CRFoldedText *text, NSArray<NSValue *> *words,
+                     NSMutableArray<NSValue *> *ranges) {
+    _CRFoldedText *title = row->_foldedTitle;
+    if (_cr_folded_match_at(title, 0, text->_units, text->_count)) {
+        _cr_add_range(ranges, _cr_folded_range(title, 0, text->_count));
+        return 0;
+    }
+    BOOL allBeginWords = YES;
+    for (NSValue *value in words) {
+        const _CRFoldedUnit *word = text->_units + value.rangeValue.location;
+        NSUInteger length = value.rangeValue.length;
+        NSUInteger at = _cr_folded_find(title, word, length, YES);
+        if (at == (NSUInteger)NSNotFound) {
+            allBeginWords = NO;
+            at = _cr_folded_find(title, word, length, NO);
+        }
+        if (at != (NSUInteger)NSNotFound) {
+            _cr_add_range(ranges, _cr_folded_range(title, at, length));
+            continue;
+        }
+        BOOL inPath = NO;
+        for (_CRFoldedText *part in row->_foldedPath) {
+            inPath = _cr_folded_find(part, word, length, NO) != (NSUInteger)NSNotFound;
+            if (inPath) break;
+        }
+        if (!inPath) return -1;
+    }
+    if (ranges.count == 0) return 3;
+    return allBeginWords ? 1 : 2;
+}
+
+- (NSArray<_CRMenuSearchResult *> *)resultsForText:(NSString *)string {
+    _CRFoldedText *text = _cr_fold(string);
+    if (text->_count == 0) return @[];
+    NSMutableArray<NSValue *> *words = [NSMutableArray array];
+    NSUInteger start = 0;
+    for (NSUInteger i = 0; i <= text->_count; i++) {
+        if (i < text->_count && text->_units[i].code != ' ') continue;
+        [words addObject:[NSValue valueWithRange:NSMakeRange(start, i - start)]];
+        start = i + 1;
+    }
+    NSMutableArray<_CRMenuSearchResult *> *found[4];
+    for (int i = 0; i < 4; i++) found[i] = [NSMutableArray array];
+    for (_CRMenuSearchRow *row in _rows) {
+        NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
+        int place = _cr_match(row, text, words, ranges);
+        if (place >= 0) [found[place] addObject:[[_CRMenuSearchResult alloc] _initWithRow:row ranges:ranges]];
+    }
+    for (int i = 1; i < 4; i++) [found[0] addObjectsFromArray:found[i]];
+    return found[0];
+}
+
+@end
+
+BOOL _CRMenuSearchPerform(_CRMenuSearchResult *result) {
+    _CRMenuSearchRow *row = result->_row;
+    if (![row _isReachable]) return NO;
+    NSMenuItem *item = row->_item;
+    _CRMenuItemValidate(item, nil);
+    /* (the validation is the program's code, which may change the menu) */
+    if (!item.isEnabled || ![row _isReachable]) return NO;
+    _CRMenuItemPerform(item, nil);
+    return YES;
+}
+
+NSString *_CRMenuSearchPlaceholder(void) {
+    return _CRLocalized(@"Search");
+}
+
+NSString *_CRMenuSearchNoResultsText(void) {
+    return _CRLocalized(@"No Results Found");
+}

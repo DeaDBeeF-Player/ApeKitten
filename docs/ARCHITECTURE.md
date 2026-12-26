@@ -61,6 +61,8 @@ ApeKitten/
     _CRModernMenu.m       whether a program has menus which ApeKitten draws itself, and in which style: the functions of
                           CRModernMenu.h (ApeKitten's own, not in AppKit.h) and the variables APEKITTEN_MODERN_MENU and
                           APEKITTEN_MODERN_MENU_TRANSPARENCY (_CRModernMenu.h); no toolkit header or type
+    _CRMenuSearch.m       the search for commands in the menus, without a user interface (_CRMenuSearch.h); no toolkit
+                          header or type
     NSStatusBar.m         status items: the icon of the taskbar with its button and menu, over backend/_crb_status.h (a stub
                           on Linux, docs/STUBS.md); no toolkit header or type
     NSScrollView.m NSSplitView.m NSSplitViewController.m NSTabView.m NSPopover.m

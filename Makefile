@@ -217,6 +217,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CRKeyEquivalents.o \
 	$(BUILD_DIR)/_CRModernMenuLayout.o \
 	$(BUILD_DIR)/_CRModernMenuView.o \
+	$(BUILD_DIR)/_CRMenuSearch.o \
 	$(BUILD_DIR)/CREvents.o \
 	$(BUILD_DIR)/NSLayoutConstraint.o \
 	$(BUILD_DIR)/NSViewLayout.o \
@@ -267,6 +268,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_modern_menu.o \
 	$(BUILD_DIR)/test_menus_toolbars.o \
 	$(BUILD_DIR)/test_search_index.o \
+	$(BUILD_DIR)/test_modern_search.o \
 	$(BUILD_DIR)/test_edit_actions.o \
 	$(BUILD_DIR)/test_undo.o \
 	$(BUILD_DIR)/test_localization.o \
@@ -850,6 +852,9 @@ $(BUILD_DIR)/_CRModernMenuLayout.o: ApeKitten/AppKit/_CRModernMenuLayout.m ApeKi
 $(BUILD_DIR)/_CRModernMenuView.o: ApeKitten/AppKit/_CRModernMenuView.m ApeKitten/AppKit/_CRModernMenuView.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRMenuSearch.o: ApeKitten/AppKit/_CRMenuSearch.m ApeKitten/AppKit/_CRMenuSearch.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 # The GTK side of it, the same file for both versions
 $(BUILD_DIR)/CREvents.o: ApeKitten/AppKit/gtk/CREvents.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
@@ -934,6 +939,9 @@ $(BUILD_DIR)/test_menus_toolbars.o: tests/test_menus_toolbars.m tests/test_harne
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_search_index.o: tests/test_search_index.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_modern_search.o: tests/test_modern_search.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRMenuSearch.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_dealloc_order.o: tests/test_dealloc_order.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
