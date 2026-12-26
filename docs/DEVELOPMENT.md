@@ -20,7 +20,7 @@ The goal is that real-world macOS applications compile and run unchanged, withou
   - `QuartzCore/` — `CALayer`, `CAMetalLayer`, `CATextLayer`, `CATransaction`
   - `Metal/` & `simd/` — Honest-unavailable Metal stubs (`MTLCreateSystemDefaultDevice() == nil`) and vector/matrix types
   - `MediaPlayer/`, `CoreImage/`, `UniformTypeIdentifiers/` — Lightweight macOS-only framework stubs
-- `examples/` — Standalone macOS-compatible sample apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`)
+- `examples/` — Standalone macOS-compatible sample apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`, `modern-menu`)
 - `tests/` — Automated regression suite (`apekitten-tests`)
 - `docker/` — `Dockerfile`, persistent dev container manager (`dev.sh`), and test runner (`test.sh`)
 - `scripts/` — Ubuntu VM bootstrap (`bootstrap-ubuntu.sh`), source export (`export.sh`) and the refresh of the translations (`update-po.sh`)
@@ -47,7 +47,7 @@ All Linux builds and tests run inside a persistent `linux/arm64` (`aarch64`) Ubu
 ### Building & Running Examples
 
 ```sh
-# Build all examples (hello-alert, sine-wave, image-loader, kitchen-sink)
+# Build all examples (hello-alert, sine-wave, image-loader, kitchen-sink, modern-menu)
 ./docker/dev.sh exec make
 
 # Clean build

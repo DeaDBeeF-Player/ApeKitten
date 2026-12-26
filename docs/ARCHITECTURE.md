@@ -58,6 +58,9 @@ ApeKitten/
     NSMenu.m NSToolbar.m  menus and toolbars: the menu model, which items are shown, their titles, where a context menu
                           opens (_CRMenus.h); toolbar items, the view which lays them out, the selection (_CRToolbar.h);
                           validation and key equivalents of items are in _CRKeyEquivalents.m; no toolkit header or type
+    _CRModernMenu.m       whether a program has menus which ApeKitten draws itself, and in which style: the functions of
+                          CRModernMenu.h (ApeKitten's own, not in AppKit.h) and the variables APEKITTEN_MODERN_MENU and
+                          APEKITTEN_MODERN_MENU_TRANSPARENCY (_CRModernMenu.h); no toolkit header or type
     NSStatusBar.m         status items: the icon of the taskbar with its button and menu, over backend/_crb_status.h (a stub
                           on Linux, docs/STUBS.md); no toolkit header or type
     NSScrollView.m NSSplitView.m NSSplitViewController.m NSTabView.m NSPopover.m
@@ -163,7 +166,7 @@ ApeKitten/
                           (its OLE objects); app.manifest and app.rc, linked
                           into every program; CRActCtx.m and app_dll.rc (the same manifest in libapekitten.dll,
                           docs/WINDOWS.md); CRCxxRuntime.c (__cxa_pure_virtual for the C++ files, no C++ library)
-examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
+examples/                 hello-alert, sine-wave, image-loader, kitchen-sink, modern-menu
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt; for
                           Windows test_main_win32.m, test_win32_drawing.m, test_win32_window.m (windows, views, input,
                           alerts), test_win32_controls.m, test_win32_containers.m (menus, toolbar, tables,
@@ -231,7 +234,7 @@ State of GTK3: runs the sample apps and larger real-world applications, and pass
 
 ## Examples and Tests
 
-- `examples/` — Source-compatible macOS Objective-C apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`)
+- `examples/` — Source-compatible macOS Objective-C apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`, `modern-menu`)
 - `tests/` — Unit and GTK/Xvfb regression tests, run on both backends (`make test` for GTK3, `make GTK=4 test`, `make test-all`), and under a window manager (`make test-wm`), at scale 2 (`make test-hidpi`) and under sanitizers (`make test-pdf-asan`); the GTK3 widget tests allow for unfinished parts through an expected-failure list (empty now)
 
 ## Source Compatibility Principle

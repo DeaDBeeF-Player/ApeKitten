@@ -35,7 +35,7 @@ time at most. `_CRPlatformPumpMainLoop()` always takes the whole time: it is for
 for a wait which counts its steps.
 
 To run a sample under Wine: `wine build/windows/bin/kitchen-sink.exe` (also the targets `hello-alert`, `sine-wave`,
-`image-loader` and `kitchen-sink` build one each).
+`image-loader`, `kitchen-sink` and `modern-menu` build one each).
 
 The `.exe` and the DLLs it needs are in `build/windows/bin/`; that folder can be copied to a Windows machine as it is.
 Only Wine has been tried.

@@ -159,6 +159,7 @@ extern void run_metal_tests(void);
 extern void run_menu_title_tests(void);
 extern void run_menu_shortcuts_tests(void);
 extern void run_menu_literal_tests(void);
+extern void run_modernmenu_tests(void);
 extern void run_menus_toolbars_tests(void);
 extern void run_search_index_tests(void);
 extern void run_toolbarmetrics_tests(void);
@@ -288,6 +289,7 @@ static const TestSuite g_suites[] = {
     { "menus", 0, run_menu_title_tests },
     { "menushortcuts", 0, run_menu_shortcuts_tests },
     { "menuliteral", 0, run_menu_literal_tests },
+    { "modernmenu", 0, run_modernmenu_tests },
     { "menustoolbars", 0, run_menus_toolbars_tests },
     { "searchindex", 0, run_search_index_tests },
     { "edit", 0, run_edit_action_tests },

@@ -67,6 +67,7 @@ TARGET := $(BUILD_DIR)/hello-alert
 SINE_TARGET := $(BUILD_DIR)/sine-wave
 IMAGE_TARGET := $(BUILD_DIR)/image-loader
 KITCHEN_TARGET := $(BUILD_DIR)/kitchen-sink
+MODERN_MENU_TARGET := $(BUILD_DIR)/modern-menu
 TEST_TARGET := $(BUILD_DIR)/apekitten-tests
 
 # The files of the selected backend: every .m in ApeKitten/AppKit/gtk$(GTK) (see gtk/_cr_backend.h)
@@ -163,6 +164,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSBox.o \
 	$(BUILD_DIR)/NSPopUpButton.o \
 	$(BUILD_DIR)/NSMenu.o \
+	$(BUILD_DIR)/_CRModernMenu.o \
 	$(BUILD_DIR)/NSToolbar.o \
 	$(BUILD_DIR)/CRMenu.o \
 	$(BUILD_DIR)/CRToolbar.o \
@@ -230,6 +232,7 @@ APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
 SINE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/sine_main.o
 IMAGE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/image_main.o
 KITCHEN_OBJS := $(CORE_OBJS) $(BUILD_DIR)/kitchen_main.o
+MODERN_MENU_OBJS := $(CORE_OBJS) $(BUILD_DIR)/modern_menu_main.o
 
 # The widget tests (tests/test_appkit.m) build and run on both backends. The tests which
 # cannot pass on GTK3 yet are listed in tests/gtk3_expected_failures.txt, which the test program reads on GTK3 only.
@@ -261,6 +264,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_menu_titles.o \
 	$(BUILD_DIR)/test_menu_shortcuts.o \
 	$(BUILD_DIR)/test_menu_literal.o \
+	$(BUILD_DIR)/test_modern_menu.o \
 	$(BUILD_DIR)/test_menus_toolbars.o \
 	$(BUILD_DIR)/test_search_index.o \
 	$(BUILD_DIR)/test_edit_actions.o \
@@ -348,7 +352,7 @@ TEST_OBJS := \
 
 .PHONY: swift-test all clean clean-all run check-selectors test test-wm test-hidpi test-all test-all-wm test-core test-pdf-asan test-utf-asan syntax3 syntax3-tests
 
-all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
+all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET) $(MODERN_MENU_TARGET)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -713,6 +717,9 @@ $(BUILD_DIR)/NSViewExtras.o: ApeKitten/AppKit/NSViewExtras.m | $(BUILD_DIR)
 $(BUILD_DIR)/NSMenu.o: ApeKitten/AppKit/NSMenu.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRModernMenu.o: ApeKitten/AppKit/_CRModernMenu.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/NSToolbar.o: ApeKitten/AppKit/NSToolbar.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -888,6 +895,9 @@ $(BUILD_DIR)/image_main.o: examples/image-loader/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/kitchen_main.o: examples/kitchen-sink/main.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/modern_menu_main.o: examples/modern-menu/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/test_dispatch.o: tests/test_dispatch.m tests/test_harness.h | $(BUILD_DIR)
@@ -1166,7 +1176,7 @@ $(BUILD_DIR)/test_%.o: tests/test_%.m tests/test_harness.h | $(BUILD_DIR)
 $(BUILD_DIR)/options: FORCE | $(BUILD_DIR)
 	@echo '$(OPT)' | cmp -s - $@ || echo '$(OPT)' > $@
 
-$(sort $(APP_OBJS) $(SINE_OBJS) $(IMAGE_OBJS) $(KITCHEN_OBJS) $(TEST_OBJS)): $(BUILD_DIR)/options
+$(sort $(APP_OBJS) $(SINE_OBJS) $(IMAGE_OBJS) $(KITCHEN_OBJS) $(MODERN_MENU_OBJS) $(TEST_OBJS)): $(BUILD_DIR)/options
 
 $(TARGET): $(APP_OBJS)
 	$(CC) $(APP_OBJS) $(GTK_LIBS) -o $@
@@ -1179,6 +1189,9 @@ $(IMAGE_TARGET): $(IMAGE_OBJS)
 
 $(KITCHEN_TARGET): $(KITCHEN_OBJS)
 	$(CC) $(KITCHEN_OBJS) $(GTK_LIBS) -o $@
+
+$(MODERN_MENU_TARGET): $(MODERN_MENU_OBJS)
+	$(CC) $(MODERN_MENU_OBJS) $(GTK_LIBS) -o $@
 
 $(TEST_TARGET): $(TEST_OBJS)
 	$(CC) $(TEST_OBJS) $(GTK_LIBS) -o $@
@@ -1199,7 +1212,7 @@ check-selectors:
 TEST_JOBS ?= 8
 TEST_ARGS := $(if $(SUITE),--suite=$(SUITE)) $(if $(ONLY),--only=$(ONLY))
 
-test: check-selectors $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
+test: check-selectors $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET) $(MODERN_MENU_TARGET)
 	@if [ -n "$$DISPLAY" ]; then \
 		./$(TEST_TARGET) $(TEST_ARGS); \
 	elif [ "$(TEST_JOBS)" = 1 ]; then \

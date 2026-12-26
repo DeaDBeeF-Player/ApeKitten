@@ -103,8 +103,9 @@ HELLO_ALERT := $(BIN_DIR)/hello-alert.exe
 SINE_WAVE := $(BIN_DIR)/sine-wave.exe
 IMAGE_LOADER := $(BIN_DIR)/image-loader.exe
 KITCHEN_SINK := $(BIN_DIR)/kitchen-sink.exe
+MODERN_MENU := $(BIN_DIR)/modern-menu.exe
 CAPTURE_DLL := $(BIN_DIR)/capture-window.dll
-SAMPLES := $(HELLO_ALERT) $(SINE_WAVE) $(IMAGE_LOADER) $(KITCHEN_SINK)
+SAMPLES := $(HELLO_ALERT) $(SINE_WAVE) $(IMAGE_LOADER) $(KITCHEN_SINK) $(MODERN_MENU)
 
 TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_runtime_threads.o test_ref_table.o test_utf.o test_utf_text.o test_string_utf16.o test_string_unicode.o test_attributed_string.o test_arc.o test_msgsendsuper.o \
 	test_dispatch.o test_foundation.o test_foundation_copy.o test_foundation_types.o test_win32_drawing.o test_image_drawing.o test_win32_window.o \
@@ -116,7 +117,7 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_win32_dnd.o test_win32_appearance.o test_win32_dark.o test_win32_workspace.o test_win32_sidebar.o test_win32_combo_box.o \
 	test_win32_toolbar.o test_outline_view.o test_paint_clip.o test_selection_shape.o test_context_menu_outline.o test_table_dnd.o test_table_keys.o test_table_header.o test_field_selection.o test_table_attributed.o test_tabs_text.o test_tab_fit.o test_text_smoothing.o test_text_runs.o test_text_layout.o test_label_runs.o test_truncation.o test_font_traits.o test_text_utf16.o test_pasteboard.o test_menu_shortcuts.o test_menu_literal.o test_search_index.o test_win32_pictures.o test_pdficon_stroke.o \
 	test_drag_image.o test_toolbar_metrics.o test_menus_toolbars.o test_button_types.o test_copying.o test_focus_chain.o \
-	test_localization.o test_win32_session.o test_win32_status.o trash_mock.o clipboard_mock.o shell_mock.o \
+	test_modern_menu.o test_localization.o test_win32_session.o test_win32_status.o trash_mock.o clipboard_mock.o shell_mock.o \
 	accessible_names.o quiet_pump.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
@@ -128,7 +129,7 @@ $(BUILD_DIR)/test_image_drawing.o $(BUILD_DIR)/test_affine_transform.o: OBJCFLAG
 DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libwinpthread-1.dll
 BIN_DLLS := $(addprefix $(BIN_DIR)/,$(DLLS))
 
-.PHONY: all check-selectors test dll samples hello-alert sine-wave image-loader kitchen-sink clean
+.PHONY: all check-selectors test dll samples hello-alert sine-wave image-loader kitchen-sink modern-menu clean
 
 all: $(TEST_TARGET) $(SAMPLES) $(DLL_HOST) $(DLL_PLUGIN)
 
@@ -141,6 +142,7 @@ hello-alert: $(HELLO_ALERT)
 sine-wave: $(SINE_WAVE)
 image-loader: $(IMAGE_LOADER)
 kitchen-sink: $(KITCHEN_SINK)
+modern-menu: $(MODERN_MENU)
 
 $(BUILD_DIR) $(BIN_DIR):
 	mkdir -p $@
