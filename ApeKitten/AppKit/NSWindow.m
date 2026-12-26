@@ -346,11 +346,21 @@ void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
    to right, any others from the top down; each with its own views before the next. Views of one row overlap by most
    of their height: a few points of overlap (a window which is still settling its size lays out some views of a column
    a little late, so a search field above a list overlaps the list's top by 3 points) is not a row. */
-static BOOL _cr_key_view_precedes(NSView *a, NSView *b) {
-    NSRect ra = [a convertRect:a.bounds toView:nil], rb = [b convertRect:b.bounds toView:nil];
-    CGFloat overlap = MIN(NSMaxY(ra), NSMaxY(rb)) - MAX(NSMinY(ra), NSMinY(rb));
-    if (overlap > 0 && overlap * 2 > MIN(NSHeight(ra), NSHeight(rb))) return NSMinX(ra) < NSMinX(rb);
-    return NSMaxY(ra) > NSMaxY(rb);
+static BOOL _cr_key_view_precedes(NSRect a, NSRect b) {
+    CGFloat overlap = MIN(NSMaxY(a), NSMaxY(b)) - MAX(NSMinY(a), NSMinY(b));
+    if (overlap > 0 && overlap * 2 > MIN(NSHeight(a), NSHeight(b))) return NSMinX(a) < NSMinX(b);
+    return NSMinY(a) < NSMinY(b);
+}
+
+/* (Not a sort with a comparison function, which would want "precedes" to be transitive: a view can be in one row with two
+   others which are not in one row with each other.) */
+void _CRKeyViewOrder(const NSRect *rects, NSUInteger count, NSUInteger *order) {
+    for (NSUInteger i = 0; i < count; i++) {
+        NSUInteger at = 0;
+        while (at < i && !_cr_key_view_precedes(rects[i], rects[order[at]])) at++;
+        for (NSUInteger k = i; k > at; k--) order[k] = order[k - 1];
+        order[at] = i;
+    }
 }
 
 static NSView *_cr_first_key_view(NSView *view) {
@@ -364,11 +374,18 @@ static NSView *_cr_first_key_view(NSView *view) {
         NSView *page = [(NSTabView *)view selectedTabViewItem].view;
         if (page) [views addObject:page];
     } else {
-        for (NSView *sub in view.subviews) {
-            NSUInteger at = 0;
-            while (at < views.count && !_cr_key_view_precedes(sub, views[at])) at++;
-            [views insertObject:sub atIndex:at];
+        NSArray<NSView *> *subviews = view.subviews;
+        NSUInteger count = subviews.count;
+        NSRect *rects = malloc((count + 1) * sizeof(NSRect));
+        NSUInteger *order = malloc((count + 1) * sizeof(NSUInteger));
+        for (NSUInteger i = 0; i < count; i++) {
+            rects[i] = [subviews[i] convertRect:subviews[i].bounds toView:nil];
+            rects[i].origin.y = -NSMaxY(rects[i]); /* (the window's y points up) */
         }
+        _CRKeyViewOrder(rects, count, order);
+        for (NSUInteger i = 0; i < count; i++) [views addObject:subviews[order[i]]];
+        free(rects);
+        free(order);
     }
     for (NSView *sub in views) {
         NSView *found = _cr_first_key_view(sub);

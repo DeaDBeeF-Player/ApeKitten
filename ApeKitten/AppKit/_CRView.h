@@ -197,6 +197,9 @@ extern BOOL _CRViewUsesArrowKey(NSView *view, CRKey key);
 /* Whether Tab stops at a plain view: its class says it accepts the first responder (an NSView does not unless a
    subclass does) */
 extern BOOL _CRViewIsTabStop(NSView *view);
+/* The order in which Tab goes through the views of one superview, from their rectangles (y pointing down, all in the same
+   coordinates): the indexes of the rectangles are written to `order`, which has room for `count` */
+extern void _CRKeyViewOrder(const NSRect *rects, NSUInteger count, NSUInteger *order);
 /* Whether the view can be the first responder a window chooses when it is first shown */
 extern BOOL _CRViewIsKeyViewCandidate(NSView *view);
 

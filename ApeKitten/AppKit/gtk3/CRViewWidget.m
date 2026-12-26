@@ -18,7 +18,9 @@
  *  - the container owns the children (a reference each, through gtk_widget_set_parent) and draws them itself, in the
  *    order they were added.
  */
+#import <AppKit/AppKit.h>
 #include "../gtk/_cr_backend.h"
+#import "../_CRView.h"
 
 typedef struct {
     GtkContainerClass parent_class;
@@ -174,16 +176,21 @@ static GType _cr_al_child_type(GtkContainer *container) {
 /* --- Keyboard focus (Tab) ---
    Every view widget can take the focus (a program can make any view the first responder), but Tab stops only at the
    views which accept the first responder, and it walks the subviews: GtkContainer's own "focus" would stop at every
-   container which can take the focus, so the controls inside never got it. The order is the one GTK uses for a
-   container without a focus chain: top to bottom, then left to right (allocations are relative to the same parent). */
+   container which can take the focus, so the controls inside never got it. The order is AppKit's (_CRKeyViewOrder). */
 
-static gint _cr_al_compare_position(gconstpointer a, gconstpointer b) {
-    GtkAllocation x, y;
-    gtk_widget_get_allocation(*(GtkWidget *const *)a, &x);
-    gtk_widget_get_allocation(*(GtkWidget *const *)b, &y);
-    if (x.y != y.y) return x.y < y.y ? -1 : 1;
-    if (x.x != y.x) return x.x < y.x ? -1 : 1;
-    return 0;
+/* Adds the subviews in the order of Tab */
+static void _cr_al_add_in_key_view_order(GPtrArray *seq, GPtrArray *views) {
+    NSRect *rects = g_new(NSRect, views->len);
+    NSUInteger *order = g_new(NSUInteger, views->len);
+    for (guint i = 0; i < views->len; i++) {
+        GtkAllocation a; /* (relative to the same parent) */
+        gtk_widget_get_allocation(g_ptr_array_index(views, i), &a);
+        rects[i] = NSMakeRect(a.x, a.y, a.width, a.height);
+    }
+    _CRKeyViewOrder(rects, views->len, order);
+    for (guint i = 0; i < views->len; i++) g_ptr_array_add(seq, g_ptr_array_index(views, order[i]));
+    g_free(rects);
+    g_free(order);
 }
 
 static gboolean _cr_al_focus(GtkWidget *widget, GtkDirectionType direction) {
@@ -194,11 +201,7 @@ static gboolean _cr_al_focus(GtkWidget *widget, GtkDirectionType direction) {
     /* the sequence: the view itself if it is a stop, then its subviews in order */
     GPtrArray *seq = g_ptr_array_new();
     if (_cr_view_widget_is_tab_stop(widget)) g_ptr_array_add(seq, widget);
-    GPtrArray *kids = g_ptr_array_new();
-    for (guint i = 0; i < self->views->len; i++) g_ptr_array_add(kids, g_ptr_array_index(self->views, i));
-    g_ptr_array_sort(kids, _cr_al_compare_position);
-    for (guint i = 0; i < kids->len; i++) g_ptr_array_add(seq, g_ptr_array_index(kids, i));
-    g_ptr_array_unref(kids);
+    _cr_al_add_in_key_view_order(seq, self->views);
 
     /* where the focus is now: the view itself, a child, or (-1) outside */
     int current = -1;

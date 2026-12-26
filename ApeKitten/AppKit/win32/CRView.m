@@ -247,17 +247,21 @@ void _cr_win32_view_park_native(_CRWin32View *v) {
     for (_CRWin32View *child in v->children) _cr_win32_view_park_native(child);
 }
 
-/* The order GTK uses for a container without a focus chain: top to bottom, then left to right */
 void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32View *> *out) {
     if (!v->visible || v->paneHidden) return;
     if ([v isTabStop]) [out addObject:v];
-    NSArray<_CRWin32View *> *ordered = [v->children sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
-        _CRWin32View *first = a, *second = b;
-        if (first->y != second->y) return first->y < second->y ? NSOrderedAscending : NSOrderedDescending;
-        if (first->x != second->x) return first->x < second->x ? NSOrderedAscending : NSOrderedDescending;
-        return NSOrderedSame;
-    }];
-    for (_CRWin32View *child in ordered) _cr_win32_view_collect_tab_stops(child, out);
+    NSUInteger count = v->children.count;
+    if (!count) return;
+    NSRect *rects = malloc(count * sizeof(NSRect));
+    NSUInteger *order = malloc(count * sizeof(NSUInteger));
+    for (NSUInteger i = 0; i < count; i++) {
+        _CRWin32View *child = v->children[i];
+        rects[i] = NSMakeRect(child->x, child->y, child->width, child->height);
+    }
+    _CRKeyViewOrder(rects, count, order);
+    for (NSUInteger i = 0; i < count; i++) _cr_win32_view_collect_tab_stops(v->children[order[i]], out);
+    free(rects);
+    free(order);
 }
 
 /* --- Sizes which are kept ---

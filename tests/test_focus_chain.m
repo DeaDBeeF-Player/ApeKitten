@@ -200,6 +200,38 @@ static void test_tab_reaches_every_enabled_control(void) {
     [window close];
 }
 
+/* Views of one row are reached from left to right, as in AppKit, also when one further to the right is higher and so
+   starts a little above the others; a pop-up in a container of its own counts with that container */
+static void test_tab_goes_through_a_row_from_left_to_right(void) {
+    NSWindow *window = new_window();
+    NSView *content = window.contentView;
+    NSTextField *above = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 400, 260, 24)];
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(20, 348, 168, 20)];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 130, 20) pullsDown:NO];
+    [popup addItemWithTitle:@"First"];
+    NSButton *inner = [NSButton buttonWithTitle:@"I" target:nil action:NULL];
+    inner.frame = NSMakeRect(138, 0, 30, 20);
+    NSButton *higher = [NSButton buttonWithTitle:@"Higher" target:nil action:NULL];
+    higher.frame = NSMakeRect(196, 344, 84, 28);
+    NSTextField *below = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 300, 260, 24)];
+    [container addSubview:inner];
+    [container addSubview:popup];
+    for (NSView *view in @[ below, higher, container, above ]) [content addSubview:view];
+    render_make_key(window);
+    [window makeFirstResponder:above];
+    pump();
+    NSArray<NSView *> *order = @[ above, popup, inner, higher, below ];
+    for (NSUInteger i = 1; i < order.count; i++) {
+        press(window, FC_Tab, NO);
+        ASSERT_TRUE(window.firstResponder == order[i]);
+    }
+    for (NSUInteger i = order.count - 1; i > 0; i--) {
+        press(window, FC_Tab, YES);
+        ASSERT_TRUE(window.firstResponder == order[i - 1]);
+    }
+    [window close];
+}
+
 /* The pixels of the content of the window; on Windows as it is on the screen, since the controls are the system's */
 static CRRender picture_of(NSWindow *window) {
 #ifdef _WIN32
@@ -688,6 +720,7 @@ static void test_a_click_on_a_control_leaves_the_focus_where_it_is(void) {
 
 void run_focus_chain_tests(void) {
     RUN_TEST(test_tab_reaches_every_enabled_control);
+    RUN_TEST(test_tab_goes_through_a_row_from_left_to_right);
     RUN_TEST(test_the_control_with_the_focus_is_marked);
     RUN_TEST(test_tab_reaches_groups_without_a_choice);
     RUN_TEST(test_space_presses_what_has_the_focus);
