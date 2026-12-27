@@ -44,6 +44,18 @@ typedef NS_ENUM(NSInteger, _CRModernMenuRowKind) {
                         path:(nullable NSString *)path
                     shortcut:(nullable NSString *)shortcut
                      enabled:(BOOL)enabled;
+/* A search result: one text, of which the title begins at titleStart; before it is what it is in ("UI Layouts > "). The
+   ranges (NSRange, UTF-16 units of the text, in order) are drawn bold. When the text is too wide the layout cuts the end
+   of what is before the title first ("UI Lay… > Player"), then the title, between the bold ranges. It can be chosen when
+   it is disabled too. */
++ (instancetype)rowWithResult:(NSString *)text
+                   titleStart:(NSUInteger)titleStart
+                   boldRanges:(NSArray<NSValue *> *)ranges
+                     shortcut:(nullable NSString *)shortcut
+                 opensSubmenu:(BOOL)opensSubmenu
+                      enabled:(BOOL)enabled;
+/* Free space, which nothing can be done with */
++ (instancetype)spaceRowWithHeight:(CGFloat)height;
 
 /* The rows of a menu, with the separators between its groups. The targets are asked for the state of the items
    (validateMenuItem:), and with askDelegate the delegate of the menu to update it before. contextView: the view a context
@@ -64,11 +76,16 @@ typedef NS_ENUM(NSInteger, _CRModernMenuRowKind) {
 @property (nullable, nonatomic, readonly, strong) NSImage *image;
 @property (nullable, nonatomic, readonly, strong) NSView *view;
 /* Up and Down stop at it, and the pointer highlights it: an enabled item or text. As in WinUI, where only what can have
-   the focus counts, disabled rows are skipped. */
+   the focus counts, disabled rows are skipped, but not those of rowWithResult: (as on macOS). */
 @property (nonatomic, readonly) BOOL selectable;
+/* Whatever the row stands for, for whoever made it */
+@property (nullable, nonatomic, strong) id representedObject;
 
 /* Set by the layout */
 @property (nonatomic, readonly) NSRect frame;
+/* Of a search result: what of its text there is room for, and the bold ranges in that. shownText is nil for all others. */
+@property (nullable, nonatomic, readonly, copy) NSString *shownText;
+@property (nullable, nonatomic, readonly, copy) NSArray<NSValue *> *shownBoldRanges;
 @end
 
 /* --- A menu --- */
@@ -182,6 +199,12 @@ extern CGFloat _CRModernMenuClosingOpacity(double milliseconds);
 extern NSString *_CRModernMenuFontFamily(void);
 /* The width of a text of one line */
 extern CGFloat _CRModernMenuTextWidth(NSString *text, CGFloat fontSize);
+/* A search result (rowWithResult:) for this width, and the bold ranges in what is given back */
+extern NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<NSValue *> *bold, CGFloat width,
+                                        NSArray<NSValue *> *_Nonnull __autoreleasing *_Nonnull outBold);
+/* The pieces of a text with bold ranges, one after the other */
+extern void _CRModernMenuEachRun(NSString *text, NSArray<NSValue *> *_Nullable bold,
+                                 void (^block)(NSString *run, BOOL isBold));
 
 NS_ASSUME_NONNULL_END
 

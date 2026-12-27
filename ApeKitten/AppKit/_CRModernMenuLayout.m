@@ -55,10 +55,169 @@ static NSString *_cr_mm_one_line(NSString *text) {
     return line;
 }
 
+/* --- The text of a search result --- */
+
+/* Letters of a script which is written from right to left: the pieces of such a text can't be put one after the other, so
+   nothing in it is bold */
+static BOOL _cr_mm_has_right_to_left(NSString *text) {
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if ((c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFC)) return YES;
+    }
+    return NO;
+}
+
+/* (results are only in a menu of the bar, which has the default size) */
+static CGFloat _cr_mm_styled_width(NSString *text, NSArray<NSValue *> *bold) {
+    __block CGFloat width = 0.0;
+    _CRModernMenuEachRun(text, bold, ^(NSString *run, BOOL isBold) {
+        const char *utf8 = run.UTF8String;
+        if (utf8) {
+            width += _crb_text_measure_run(_CRModernMenuFontFamily(), CR_MM_TITLE_FONT_SIZE,
+                                           isBold ? CRFontTraitBold : CRFontTraitsRegular, utf8, strlen(utf8));
+        }
+    });
+    return ceil(width - 0.01);
+}
+
+void _CRModernMenuEachRun(NSString *text, NSArray<NSValue *> *bold, void (^block)(NSString *run, BOOL isBold)) {
+    NSUInteger at = 0;
+    for (NSValue *value in bold) {
+        NSRange range = value.rangeValue;
+        if (range.location < at || range.length == 0 || NSMaxRange(range) > text.length) continue;
+        if (range.location > at) block([text substringWithRange:NSMakeRange(at, range.location - at)], NO);
+        block([text substringWithRange:range], YES);
+        at = NSMaxRange(range);
+    }
+    if (at < text.length) block([text substringFromIndex:at], NO);
+}
+
+/* The text with an ellipsis in the place of a range, and what is left of the bold ranges */
+static NSString *_cr_mm_without(NSString *text, NSRange cut, NSArray<NSValue *> *bold, NSArray<NSValue *> **outBold) {
+    NSMutableArray<NSValue *> *left = [NSMutableArray array];
+    NSUInteger end = NSMaxRange(cut);
+    for (NSValue *value in bold) {
+        NSRange range = value.rangeValue;
+        NSUInteger from = range.location, to = NSMaxRange(range);
+        if (from < cut.location) {
+            [left addObject:[NSValue valueWithRange:NSMakeRange(from, MIN(to, cut.location) - from)]];
+        }
+        if (to > end) {
+            NSUInteger start = MAX(from, end);
+            [left addObject:[NSValue valueWithRange:NSMakeRange(start - cut.length + 1, to - start)]];
+        }
+    }
+    *outBold = left;
+    return [NSString stringWithFormat:@"%@\u2026%@", [text substringToIndex:cut.location], [text substringFromIndex:end]];
+}
+
+/* Where the characters of a range begin (whole ones: a letter with its accents), and where the last one ends */
+static NSArray<NSNumber *> *_cr_mm_borders(NSString *text, NSRange range) {
+    NSMutableArray<NSNumber *> *borders = [NSMutableArray array];
+    NSUInteger at = range.location;
+    while (at < NSMaxRange(range)) {
+        [borders addObject:@(at)];
+        NSUInteger next = NSMaxRange([text rangeOfComposedCharacterSequenceAtIndex:at]);
+        at = next > at ? next : at + 1;
+    }
+    [borders addObject:@(NSMaxRange(range))];
+    return borders;
+}
+
+/* Takes as few characters as possible out of a range: at its end, or in its middle. NO: even without all of them the text
+   is too wide; it is given back without them. */
+static BOOL _cr_mm_cut(NSString **text, NSArray<NSValue *> **bold, NSRange range, BOOL inMiddle, CGFloat width) {
+    NSArray<NSNumber *> *borders = _cr_mm_borders(*text, range);
+    NSUInteger count = borders.count - 1, low = 0, high = count; /* how many characters stay */
+    NSString *best = nil;
+    NSArray<NSValue *> *bestBold = nil;
+    BOOL fits = NO;
+    while (count > 0) {
+        NSUInteger keep = best ? (low + high) / 2 : 0;
+        NSUInteger behind = inMiddle ? (keep + 1) / 2 : 0;
+        NSUInteger from = borders[keep - behind].unsignedIntegerValue, to = borders[count - behind].unsignedIntegerValue;
+        NSArray<NSValue *> *left;
+        NSString *shorter = _cr_mm_without(*text, NSMakeRange(from, to - from), *bold, &left);
+        BOOL good = _cr_mm_styled_width(shorter, left) <= width;
+        if (good || !best) {
+            best = shorter;
+            bestBold = left;
+        }
+        if (keep == 0) fits = good;
+        if (!fits) break;
+        if (good) low = keep + 1;
+        else high = keep;
+        if (low >= high) break;
+    }
+    if (best) {
+        *text = best;
+        *bold = bestBold;
+    }
+    return fits;
+}
+
+/* The pieces of the title between the bold ranges */
+static NSArray<NSValue *> *_cr_mm_gaps(NSString *text, NSUInteger titleStart, NSArray<NSValue *> *bold) {
+    NSMutableArray<NSValue *> *gaps = [NSMutableArray array];
+    NSUInteger at = titleStart;
+    for (NSUInteger i = 0; i <= bold.count; i++) {
+        NSRange range = i < bold.count ? bold[i].rangeValue : NSMakeRange(text.length, 0);
+        if (range.location > at) [gaps addObject:[NSValue valueWithRange:NSMakeRange(at, range.location - at)]];
+        at = MAX(at, NSMaxRange(range));
+    }
+    return gaps;
+}
+
+/* Cuts the title in the middle of a piece which didn't match: of the one which loses the fewest letters by it. If none is
+   long enough the longest one goes as a whole, then the next. NO: what matched is too wide by itself. */
+static BOOL _cr_mm_cut_title(NSString **text, NSArray<NSValue *> **bold, NSUInteger titleStart, CGFloat width) {
+    while (YES) {
+        NSString *best = nil;
+        NSArray<NSValue *> *bestBold = nil;
+        BOOL fits = NO;
+        for (NSValue *gap in _cr_mm_gaps(*text, titleStart, *bold)) {
+            if (gap.rangeValue.length < 2) continue; /* (the ellipsis is not shorter) */
+            NSString *shorter = *text;
+            NSArray<NSValue *> *left = *bold;
+            BOOL good = _cr_mm_cut(&shorter, &left, gap.rangeValue, YES, width);
+            if (best && (good != fits ? !good : good ? shorter.length <= best.length : shorter.length >= best.length)) continue;
+            best = shorter;
+            bestBold = left;
+            fits = good;
+        }
+        if (!best) return NO;
+        *text = best;
+        *bold = bestBold;
+        if (fits) return YES;
+    }
+}
+
+NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<NSValue *> *bold, CGFloat width,
+                                 NSArray<NSValue *> **outBold) {
+    BOOL drawsBold = !_cr_mm_has_right_to_left(text);
+    titleStart = MIN(titleStart, text.length);
+    BOOL fits = _cr_mm_styled_width(text, bold) <= width;
+    NSUInteger separator = [@" > " length];
+    if (!fits && titleStart > separator) {
+        /* What the title is in says least: it is cut at its end, and as many letters of it stay as there is room for */
+        NSUInteger length = text.length;
+        fits = _cr_mm_cut(&text, &bold, NSMakeRange(0, titleStart - separator), NO, width);
+        titleStart = titleStart + text.length - length;
+    }
+    if (!fits) fits = _cr_mm_cut_title(&text, &bold, titleStart, width);
+    if (!fits) _cr_mm_cut(&text, &bold, NSMakeRange(titleStart, text.length - titleStart), YES, width);
+    *outBold = drawsBold ? bold : @[];
+    return text;
+}
+
 /* --- Rows --- */
 
 @interface _CRModernMenuRow () {
 @public
+    BOOL _isResult;
+    NSUInteger _titleStart;
+    NSArray<NSValue *> *_boldRanges, *_shownBoldRanges;
+    NSString *_shownText;
     _CRModernMenuRowKind _kind;
     NSString *_title, *_path, *_shortcut;
     BOOL _enabled, _hasSubmenu;
@@ -73,6 +232,7 @@ static NSString *_cr_mm_one_line(NSString *text) {
 @implementation _CRModernMenuRow
 @synthesize kind = _kind, title = _title, path = _path, shortcut = _shortcut, enabled = _enabled, state = _state;
 @synthesize hasSubmenu = _hasSubmenu, image = _image, view = _view, frame = _frame;
+@synthesize shownText = _shownText, shownBoldRanges = _shownBoldRanges;
 
 + (instancetype)rowWithItem:(NSMenuItem *)item inMenu:(NSMenu *)menu {
     _CRModernMenuRow *row = [[self alloc] init];
@@ -114,6 +274,32 @@ static NSString *_cr_mm_one_line(NSString *text) {
     return row;
 }
 
++ (instancetype)rowWithResult:(NSString *)text
+                   titleStart:(NSUInteger)titleStart
+                   boldRanges:(NSArray<NSValue *> *)ranges
+                     shortcut:(NSString *)shortcut
+                 opensSubmenu:(BOOL)opensSubmenu
+                      enabled:(BOOL)enabled {
+    /* (one character for one, so that the ranges stay right) */
+    for (NSString *control in @[ @"\n", @"\r", @"\t" ]) {
+        text = [text stringByReplacingOccurrencesOfString:control withString:@" "];
+    }
+    _CRModernMenuRow *row = [self rowWithTitle:text path:nil shortcut:opensSubmenu ? nil : shortcut enabled:enabled];
+    row->_isResult = YES;
+    row->_titleStart = titleStart;
+    row->_boldRanges = [ranges copy];
+    row->_hasSubmenu = opensSubmenu;
+    return row;
+}
+
++ (instancetype)spaceRowWithHeight:(CGFloat)height {
+    _CRModernMenuRow *row = [[self alloc] init];
+    row->_kind = _CRModernMenuRowView;
+    row->_title = @"";
+    row->_viewHeight = height;
+    return row;
+}
+
 + (NSArray<_CRModernMenuRow *> *)rowsOfMenu:(NSMenu *)menu
                                 contextView:(NSView *)contextView
                                 askDelegate:(BOOL)askDelegate {
@@ -131,6 +317,7 @@ static NSString *_cr_mm_one_line(NSString *text) {
 }
 
 - (BOOL)selectable {
+    if (_isResult) return YES;
     return _enabled && (_kind == _CRModernMenuRowItem || _kind == _CRModernMenuRowText);
 }
 @end
@@ -182,8 +369,10 @@ static NSString *_cr_mm_one_line(NSString *text) {
             case _CRModernMenuRowView: height = row->_viewHeight; break;
             default:
                 height = shortcuts && !row->_hasSubmenu ? CR_MM_ROW_HEIGHT_SHORTCUTS : CR_MM_ROW_HEIGHT;
+                if (row->_isResult) height = CR_MM_ROW_HEIGHT_SHORTCUTS; /* (they don't move with each letter typed) */
                 height = fmax([self scaled:height], CR_MM_ROW_HEIGHT_MIN);
-                width = fmax(width, _titleX + _cr_mm_title_width(row->_title, _factor) +
+                width = fmax(width, _titleX + (row->_isResult ? _cr_mm_styled_width(row->_title, row->_boldRanges)
+                                                              : _cr_mm_title_width(row->_title, _factor)) +
                                     (row->_path ? [self scaled:CR_MM_PATH_GAP] + _cr_mm_small_width(row->_path, _factor) : 0.0) +
                                     [self _trailingWidthOfRow:row] + contentX);
                 break;
@@ -194,6 +383,13 @@ static NSString *_cr_mm_one_line(NSString *text) {
     if (options.maximumWidth > 0.0) width = fmin(width, options.maximumWidth);
     for (_CRModernMenuRow *row in _rows) row->_frame.size.width = fmax(width - 2 * CR_MM_MENU_BORDER, 0.0);
     _trailingX = width - contentX;
+    for (_CRModernMenuRow *row in _rows) {
+        if (!row->_isResult) continue;
+        CGFloat room = _trailingX - [self _trailingWidthOfRow:row] - _titleX;
+        NSArray<NSValue *> *bold;
+        row->_shownText = _CRModernMenuFitResult(row->_title, row->_titleStart, row->_boldRanges, room, &bold);
+        row->_shownBoldRanges = bold;
+    }
     _contentHeight = y - CR_MM_CONTENT_Y;
 
     CGFloat minimumHeight = [self scaled:CR_MM_MENU_MIN_HEIGHT];
@@ -203,10 +399,13 @@ static NSString *_cr_mm_one_line(NSString *text) {
     return self;
 }
 
-/* What the row needs behind its title: all commands share the column of the shortcuts, also those without one */
+/* What the row needs behind its title: all commands share the column of the shortcuts, also those without one. The texts of
+   search results are long, they get the room which is there. */
 - (CGFloat)_trailingWidthOfRow:(_CRModernMenuRow *)row {
     if (row->_hasSubmenu) return [self scaled:CR_MM_ARROW_GAP] + [self scaled:CR_MM_ARROW_SIZE];
-    return _shortcutWidth > 0.0 ? [self scaled:CR_MM_SHORTCUT_GAP] + _shortcutWidth : 0.0;
+    CGFloat shortcut = _shortcutWidth;
+    if (row->_isResult) shortcut = row->_shortcut ? _cr_mm_small_width(row->_shortcut, _factor) : 0.0;
+    return shortcut > 0.0 ? [self scaled:CR_MM_SHORTCUT_GAP] + shortcut : 0.0;
 }
 
 - (_CRModernMenuRow *)_rowAt:(NSInteger)index {

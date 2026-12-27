@@ -1152,6 +1152,95 @@ static void test_pixels_of_the_bar(void) {
     free(after.pixels);
 }
 
+/* --- Search results --- */
+
+static NSString *fitted(NSString *text, NSUInteger titleStart, NSRange bold, CGFloat width, NSString **boldText) {
+    NSArray<NSValue *> *ranges = nil;
+    NSString *shown = _CRModernMenuFitResult(text, titleStart, @[ [NSValue valueWithRange:bold] ], width, &ranges);
+    NSMutableString *all = [NSMutableString string];
+    for (NSValue *value in ranges) [all appendString:[shown substringWithRange:value.rangeValue]];
+    *boldText = all;
+    return shown;
+}
+
+static void test_long_results_are_cut(void) {
+    NSString *text = @"View > Playback Order > Shuffle the Tracks of Each Album", *bold = nil;
+    NSUInteger start = [text rangeOfString:@"Shuffle"].location;
+    NSRange album = [text rangeOfString:@"Album"];
+    ASSERT_STR_EQ(fitted(text, start, album, 2000, &bold).UTF8String, text.UTF8String);
+    ASSERT_STR_EQ(bold.UTF8String, "Album");
+    /* what it is in gives way first, at its end; some letters of it stay, and the whole title */
+    CGFloat title = _CRModernMenuTextWidth([text substringFromIndex:start], 14);
+    NSString *shown = fitted(text, start, album, title + 80, &bold);
+    ASSERT_TRUE(shown.length < text.length);
+    ASSERT_TRUE([shown hasPrefix:@"View"]);
+    ASSERT_TRUE([shown hasSuffix:@"… > Shuffle the Tracks of Each Album"]);
+    ASSERT_STR_EQ(bold.UTF8String, "Album");
+    /* the title just fits, with nothing left of the other */
+    NSString *least = [@"… > " stringByAppendingString:[text substringFromIndex:start]];
+    CGFloat just = 0;
+    while (![fitted(text, start, album, just, &bold) isEqualToString:least]) {
+        just++;
+        ASSERT_TRUE(just < 1000);
+    }
+    ASSERT_TRUE(just >= _CRModernMenuTextWidth(least, 14) - 1 && just <= _CRModernMenuTextWidth(least, 14) + 12);
+    /* one point less: the title is cut, but not at its end and not in what matched */
+    shown = fitted(text, start, album, just - 1, &bold);
+    ASSERT_TRUE([shown hasPrefix:@"… > Shuffle"] && [shown hasSuffix:@" Album"]);
+    ASSERT_TRUE([[shown substringFromIndex:4] rangeOfString:@"…"].location != NSNotFound);
+    ASSERT_STR_EQ(bold.UTF8String, "Album");
+    /* also when that is in the middle */
+    NSRange tracks = [text rangeOfString:@"Tracks of"];
+    for (CGFloat width = just - 1; width > 150; width -= 10) {
+        shown = fitted(text, start, tracks, width, &bold);
+        ASSERT_STR_EQ(bold.UTF8String, "Tracks of");
+        ASSERT_TRUE([shown rangeOfString:@"Tracks of"].location != NSNotFound);
+        ASSERT_TRUE(_CRModernMenuTextWidth(shown, 14) <= width);
+    }
+    /* no half characters, whatever the width */
+    NSString *faces = @"A > 😀😀😀😀😀😀😀😀";
+    for (int width = 1; width < 200; width += 7) {
+        shown = fitted(faces, 4, NSMakeRange(4, 2), width, &bold);
+        ASSERT_TRUE(shown.UTF8String != NULL && [shown rangeOfString:@"\uFFFD"].location == NSNotFound);
+        for (NSUInteger i = 0; i < shown.length; i++) {
+            unichar c = [shown characterAtIndex:i];
+            if (c >= 0xd800 && c < 0xdc00) {
+                ASSERT_TRUE(i + 1 < shown.length && [shown characterAtIndex:i + 1] >= 0xdc00);
+                i++;
+            } else {
+                ASSERT_TRUE(c < 0xdc00 || c > 0xdfff);
+            }
+        }
+    }
+}
+
+static void test_a_result_can_be_chosen_when_disabled(void) {
+    _CRModernMenuRow *row = [_CRModernMenuRow rowWithResult:@"Edit > Paste" titleStart:7 boldRanges:@[] shortcut:@"Ctrl+V"
+                                               opensSubmenu:NO enabled:NO];
+    ASSERT_TRUE(row.selectable && !row.enabled && !row.hasSubmenu);
+    ASSERT_TRUE(![_CRModernMenuRow spaceRowWithHeight:20].selectable);
+    _CRModernMenuOptions options = { _CRModernMenuStylePlain, 200, 200, 0 };
+    _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:@[ row, [_CRModernMenuRow spaceRowWithHeight:20] ]
+                                                                    options:options];
+    ASSERT_EQ((int)layout.size.width, 200);
+    ASSERT_EQ((int)layout.rows[1].frame.size.height, 20);
+    ASSERT_STR_EQ(layout.rows[0].shownText.UTF8String, "Edit > Paste");
+}
+
+/* The shortcut of another result takes no room from the text, and all rows have one height */
+static void test_a_result_has_the_width_of_its_row(void) {
+    NSString *text = @"A submenu with a name > A title with some more words in it";
+    _CRModernMenuRow *wide = [_CRModernMenuRow rowWithResult:text titleStart:24 boldRanges:@[] shortcut:nil opensSubmenu:NO enabled:YES];
+    _CRModernMenuRow *other = [_CRModernMenuRow rowWithResult:@"Other" titleStart:0 boldRanges:@[] shortcut:@"Ctrl+Alt+Shift+F12"
+                                                 opensSubmenu:NO enabled:YES];
+    _CRModernMenuRow *arrow = [_CRModernMenuRow rowWithResult:@"Sub" titleStart:0 boldRanges:@[] shortcut:nil opensSubmenu:YES enabled:YES];
+    CGFloat alone = [[_CRModernMenuLayout alloc] initWithRows:@[ wide ] options:kPlain].size.width;
+    _CRModernMenuOptions options = { _CRModernMenuStylePlain, alone, alone, 0 };
+    _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:@[ wide, other, arrow ] options:options];
+    ASSERT_STR_EQ(layout.rows[0].shownText.UTF8String, text.UTF8String);
+    for (_CRModernMenuRow *row in layout.rows) ASSERT_EQ((int)row.frame.size.height, 33);
+}
+
 /* --- Pictures --- */
 
 static unsigned char *chunk(unsigned char *out, const char *type, const unsigned char *data, size_t length) {
@@ -1319,6 +1408,9 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_the_bar_has_no_font_of_its_own);
     RUN_TEST(test_pixels_of_other_sizes);
     RUN_TEST(test_pixels_of_the_bar);
+    RUN_TEST(test_long_results_are_cut);
+    RUN_TEST(test_a_result_can_be_chosen_when_disabled);
+    RUN_TEST(test_a_result_has_the_width_of_its_row);
     RUN_TEST(test_pictures);
     RUN_TEST(test_pictures_of_sizes);
 }

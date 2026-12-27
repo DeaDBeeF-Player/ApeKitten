@@ -155,6 +155,23 @@ static void _cr_mm_text(CGContextRef c, NSString *text, double x, double end, do
     if (cut) CGContextRestoreGState(c);
 }
 
+/* The text of a search result, with its bold parts. The layout has made it fit. */
+static void _cr_mm_result(CGContextRef c, _CRModernMenuRow *row, double x, double centerY, double scale, uint32_t argb) {
+    CGFloat color[4];
+    _cr_mm_rgba(argb, color);
+    const CGFloat *rgba = color;
+    double baseline = _cr_mm_baseline(centerY, CR_MM_TITLE_FONT_SIZE, scale);
+    __block double at = _cr_mm_snap(x, scale);
+    _CRModernMenuEachRun(row.shownText, row.shownBoldRanges, ^(NSString *run, BOOL isBold) {
+        const char *utf8 = run.UTF8String;
+        if (!utf8) return;
+        CRFontTraits traits = isBold ? CRFontTraitBold : CRFontTraitsRegular;
+        size_t length = strlen(utf8);
+        _crb_text_draw_run(c, at, baseline, _CRModernMenuFontFamily(), CR_MM_TITLE_FONT_SIZE, traits, rgba, utf8, length);
+        at += _crb_text_measure_run(_CRModernMenuFontFamily(), CR_MM_TITLE_FONT_SIZE * scale, traits, utf8, length) / scale;
+    });
+}
+
 /* --- The shadow ---
    Blurring is slow, and during the animation the shadow has another height in every frame. So it is made once, as a picture
    with the pixels of the screen, for a menu of this width which is only as high as it needs to be: in the middle of the
@@ -587,7 +604,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 
     NSPoint origin = [self _contentOrigin];
     NSRect highlight = NSOffsetRect([_menuLayout highlightOfRow:index], origin.x, origin.y);
-    BOOL lit = row.enabled && (index == _highlightedRow || index == _openRow);
+    BOOL lit = row.selectable && (index == _highlightedRow || index == _openRow);
     if (lit) {
         BOOL pressed = _pressed && index == _highlightedRow;
         _cr_mm_fill(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS,
@@ -617,7 +634,8 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 
     double x = origin.x + _menuLayout.titleX, end = origin.x + [_menuLayout titleEndOfRow:index];
     double trailing = origin.x + _menuLayout.trailingX;
-    _cr_mm_text(c, row.title, x, end, middle, CR_MM_TITLE_FONT_SIZE * factor, scale, text);
+    if (row.shownText) _cr_mm_result(c, row, x, middle, scale, text);
+    else _cr_mm_text(c, row.title, x, end, middle, CR_MM_TITLE_FONT_SIZE * factor, scale, text);
     if (row.path) {
         double pathX = x + ceil(_CRModernMenuTextWidth(row.title, CR_MM_TITLE_FONT_SIZE * factor) - 0.01) +
                        [_menuLayout scaled:CR_MM_PATH_GAP];
