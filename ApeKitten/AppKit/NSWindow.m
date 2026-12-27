@@ -1179,7 +1179,10 @@ static void _cr_view_backing_changed(NSView *view) {
 }
 
 + (id)defaultAnimationForKey:(NSAnimatablePropertyKey)key {
-    return [key isEqualToString:@"alphaValue"] ? [CABasicAnimation animation] : nil;
+    if (![key isEqualToString:@"alphaValue"]) return nil;
+    CABasicAnimation *animation = [CABasicAnimation animation];
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault];
+    return animation;
 }
 
 - (void)setAlphaValue:(CGFloat)alphaValue {

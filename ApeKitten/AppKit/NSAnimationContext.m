@@ -8,7 +8,7 @@
  *
  * An animator is a stand-in for the object: the messages it gets go to the object (-forwardingTargetForSelector:), but the
  * setter of a property which has an animation goes to a catcher, an object with just that method, which begins the
- * animation. An animation sets the property once for every picture (backend/_crb_animation.h says when), through its
+ * animation, and the getter of one which is on its way to another, which gives the value it goes to. An animation sets the property once for every picture (backend/_crb_animation.h says when), through its
  * setter, so the object needs to know nothing about it. Its time begins with the first picture.
  */
 
@@ -222,6 +222,10 @@ static void _cr_frame(_CRRunningAnimation *animation, double time) {
         _cr_finish(animation); /* somebody else has set it */
         return;
     }
+    if (!(animation.duration > 0)) {
+        _cr_finish(animation); /* it was set at the beginning */
+        return;
+    }
     if (animation.start < 0) animation.start = time;
     double part = (time - animation.start) / animation.duration;
     if (part < 0) part = 0; /* (the two clocks of a backend) */
@@ -279,7 +283,7 @@ static void _cr_animate(NSObject *object, NSString *key, id value) {
     double duration = description.duration > 0 ? description.duration : context.duration;
     id from = description.fromValue ?: [object valueForKey:key];
     _CRRunningAnimation *before = _cr_running(object, key);
-    if (!description || !(duration > 0) || !_cr_same_kind(from, value)) {
+    if (!description || !_cr_same_kind(from, value)) {
         [object setValue:value forKey:key];
         _cr_finish(before);
         return;
@@ -291,8 +295,10 @@ static void _cr_animate(NSObject *object, NSString *key, id value) {
     animation.to = value;
     animation.duration = duration;
     animation.start = -1;
-    animation.timing = description.timingFunction ?: context.timingFunction
-                           ?: [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault];
+    /* (as in AppKit: the duration of the animation goes before that of the context, but the curve of the context before
+       that of the animation) */
+    animation.timing = context.timingFunction ?: description.timingFunction
+                           ?: [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
     animation.group = context.group;
     [animation.group enter];
     if (!g_running) g_running = [[NSMutableArray alloc] init];
@@ -303,7 +309,8 @@ static void _cr_animate(NSObject *object, NSString *key, id value) {
     /* (the one before is found first: it has to be gone before the setter is called) */
     _cr_finish(before);
     if (![g_running containsObject:animation]) return; /* by a completion */
-    if (description.fromValue) _cr_set(animation, from);
+    if (!(duration > 0)) _cr_set(animation, value); /* (only the completion comes later) */
+    else if (description.fromValue) _cr_set(animation, from);
     else animation.last = [object valueForKey:key];
 }
 
@@ -323,30 +330,35 @@ static NSString *_cr_key_of_setter(SEL selector) {
     return string;
 }
 
-/* The setters which an animator catches are methods of these, added when they are first used: a class for each type of
-   argument, as each is passed in its own way */
-@interface _CRSetterCatcher : NSObject
+/* The setters which an animator catches are methods of these, and so are the getters of what is on its way, added when they
+   are first used: a class for each type of value, as each is passed in its own way */
+@interface _CRCatcher : NSObject
 @property (nonatomic, strong) NSObject *object;
 @property (nonatomic, copy) NSString *key;
+@property (nonatomic, strong) id target; /* what a getter gives */
 @end
-@implementation _CRSetterCatcher
+@implementation _CRCatcher
 @end
 
 #define CR_FOR_EACH_CAUGHT(X) \
-    X(CGFloat, CGFloat, @(value)) \
-    X(float, Float, @(value)) \
-    X(NSPoint, Point, [NSValue valueWithPoint:value]) \
-    X(NSSize, Size, [NSValue valueWithSize:value]) \
-    X(NSRect, Rect, [NSValue valueWithRect:value])
+    X(CGFloat, CGFloat, @(value), doubleValue) \
+    X(float, Float, @(value), floatValue) \
+    X(NSPoint, Point, [NSValue valueWithPoint:value], pointValue) \
+    X(NSSize, Size, [NSValue valueWithSize:value], sizeValue) \
+    X(NSRect, Rect, [NSValue valueWithRect:value], rectValue)
 
-#define CR_CATCHER(TYPE, NAME, BOXED) \
-    @interface _CR##NAME##Catcher : _CRSetterCatcher \
+#define CR_CATCHER(TYPE, NAME, BOXED, UNBOX) \
+    @interface _CR##NAME##Catcher : _CRCatcher \
     @end \
     @implementation _CR##NAME##Catcher \
     @end \
-    static void _cr_caught_##NAME(_CRSetterCatcher *self, SEL _cmd, TYPE value) { \
+    static void _cr_caught_##NAME(_CRCatcher *self, SEL _cmd, TYPE value) { \
         (void)_cmd; \
         _cr_animate(self.object, self.key, BOXED); \
+    } \
+    static TYPE _cr_target_##NAME(_CRCatcher *self, SEL _cmd) { \
+        (void)_cmd; \
+        return [self.target UNBOX]; \
     }
 CR_FOR_EACH_CAUGHT(CR_CATCHER)
 
@@ -360,25 +372,36 @@ static const char *_cr_argument_type(const char *types) {
     return at;
 }
 
-static _CRSetterCatcher *_cr_catcher(NSObject *object, SEL selector, NSString *key) {
+/* For the setter of the property; with a target, for its getter */
+static _CRCatcher *_cr_catcher(NSObject *object, SEL selector, NSString *key, id target) {
     const char *types = class_getMethodTypeEncoding(object_getClass(object), selector);
-    const char *type = _cr_argument_type(types);
-    _CRSetterCatcher *catcher = nil;
-#define CR_MAKE_CATCHER(TYPE, NAME, BOXED) \
+    const char *type = target ? (types ?: "") : _cr_argument_type(types);
+    _CRCatcher *catcher = nil;
+#define CR_MAKE_CATCHER(TYPE, NAME, BOXED, UNBOX) \
     if (!catcher && strncmp(type, @encode(TYPE), strlen(@encode(TYPE))) == 0) { \
-        class_addMethod([_CR##NAME##Catcher class], selector, (IMP)(void *)_cr_caught_##NAME, types); \
+        IMP method = target ? (IMP)(void *)_cr_target_##NAME : (IMP)(void *)_cr_caught_##NAME; \
+        class_addMethod([_CR##NAME##Catcher class], selector, method, types); \
         catcher = [[_CR##NAME##Catcher alloc] init]; \
     }
     CR_FOR_EACH_CAUGHT(CR_MAKE_CATCHER)
     catcher.object = object;
     catcher.key = key;
+    catcher.target = target;
     return catcher;
+}
+
+/* Where a property is on its way to, nil: it is not */
+static id _cr_target(NSObject *object, NSString *key) {
+    if (!_CRIsMainThread() || g_running.count == 0) return nil;
+    _CRRunningAnimation *animation = _cr_running(object, key);
+    /* (not when somebody else has set it since the last picture) */
+    return animation && _cr_same_value([object valueForKey:key], animation.last) ? animation.to : nil;
 }
 
 /* What NSObject has itself is not forwarded: here is what of that makes a difference */
 @interface _CRAnimator : NSObject
 @property (nonatomic, strong) NSObject *animatedObject;
-@property (nonatomic, strong) _CRSetterCatcher *catcher; /* has to live until the message has reached it */
+@property (nonatomic, strong) _CRCatcher *catcher; /* has to live until the message has reached it */
 @end
 
 @implementation _CRAnimator
@@ -386,8 +409,14 @@ static _CRSetterCatcher *_cr_catcher(NSObject *object, SEL selector, NSString *k
 - (id)forwardingTargetForSelector:(SEL)selector {
     NSString *key = _cr_key_of_setter(selector);
     if (key && _cr_animation_for(_animatedObject, key)) {
-        self.catcher = _cr_catcher(_animatedObject, selector, key);
+        self.catcher = _cr_catcher(_animatedObject, selector, key, nil);
         if (_catcher) return _catcher;
+    }
+    if (g_running.count > 0 && !strchr(sel_getName(selector), ':')) {
+        NSString *property = NSStringFromSelector(selector);
+        id target = _cr_target(_animatedObject, property);
+        if (target) self.catcher = _cr_catcher(_animatedObject, selector, property, target);
+        if (target && _catcher) return _catcher;
     }
     return _animatedObject;
 }
@@ -406,7 +435,7 @@ static _CRSetterCatcher *_cr_catcher(NSObject *object, SEL selector, NSString *k
     return [_animatedObject performSelector:aSelector withObject:object];
 }
 #pragma clang diagnostic pop
-- (id)valueForKey:(NSString *)key { return [_animatedObject valueForKey:key]; }
+- (id)valueForKey:(NSString *)key { return _cr_target(_animatedObject, key) ?: [_animatedObject valueForKey:key]; }
 - (id)valueForKeyPath:(NSString *)keyPath { return [_animatedObject valueForKeyPath:keyPath]; }
 - (void)setValue:(id)value forKey:(NSString *)key { _cr_animate(_animatedObject, key, value); }
 

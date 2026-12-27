@@ -229,11 +229,84 @@ static void test_animation_ended_by_setting_the_value(void) {
     ASSERT_EQ(done, 2);
     _CRAnimationStep(1.8);
     ASSERT_DOUBLE_EQ(view.amount, 6, 1e-6);
-    /* a duration of nothing sets it at once, also when it is on its way */
+    /* a duration of nothing sets it at once, also when it is on its way; the completion comes later */
     group(1, ^{ view.animator.amount = 0; }, ^{ done++; });
     group(0, ^{ view.animator.amount = 3; }, ^{ done++; });
     ASSERT_TRUE(view.amount == 3);
+    ASSERT_EQ(done, 3);
+    _CRAnimationStep(2);
+    ASSERT_TRUE(view.amount == 3);
     ASSERT_EQ(done, 4);
+}
+
+/* The property has the value of the moment, the animator the one it goes to */
+static void test_animator_gives_the_target(void) {
+    AnimatedView *view = new_view();
+    group(1, ^{
+        AnimatedView *animator = view.animator;
+        animator.amount = 10;
+        ASSERT_TRUE(view.amount == 0 && animator.amount == 10);
+        animator.small = 4;
+        animator.place = NSMakePoint(2, 4);
+        animator.extent = NSMakeSize(20, 40);
+        animator.area = NSMakeRect(100, 110, 120, 130);
+    }, nil);
+    _CRAnimationStep(0);
+    _CRAnimationStep(0.5);
+    AnimatedView *animator = view.animator;
+    ASSERT_DOUBLE_EQ(view.amount, 5, 1e-6);
+    ASSERT_TRUE(animator.amount == 10 && animator.small == 4 && [[animator valueForKey:@"amount"] doubleValue] == 10);
+    ASSERT_TRUE(NSEqualPoints(animator.place, NSMakePoint(2, 4)) && NSEqualSizes(animator.extent, NSMakeSize(20, 40)));
+    ASSERT_TRUE(NSEqualRects(animator.area, NSMakeRect(100, 110, 120, 130)));
+    ASSERT_TRUE(NSEqualRects(animator.frame, view.frame) && animator.count == 0);
+    view.amount = 1;
+    ASSERT_TRUE(animator.amount == 1);
+    _CRAnimationStep(1);
+    ASSERT_TRUE(NSEqualRects(animator.area, view.area));
+}
+
+/* How far it is in the middle of the time */
+static double middle(AnimatedView *view, CAMediaTimingFunction *function) {
+    view.amount = 0;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 1;
+        context.timingFunction = function;
+        view.animator.amount = 1;
+    }];
+    _CRAnimationStep(0);
+    _CRAnimationStep(0.5);
+    return view.amount;
+}
+
+/* The function of the context, then that of the animation, then an even pace */
+static void test_animation_which_timing_function(void) {
+    AnimatedView *view = new_view();
+    CAMediaTimingFunction *slow = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+    ASSERT_DOUBLE_EQ(middle(view, nil), 0.5, 1e-6);
+    ASSERT_DOUBLE_EQ(middle(view, slow), 0.3154, 0.001);
+    CABasicAnimation *own = [CABasicAnimation animation];
+    own.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    view.animations = @{ @"amount": own };
+    ASSERT_DOUBLE_EQ(middle(view, nil), 0.6846, 0.001);
+    ASSERT_DOUBLE_EQ(middle(view, slow), 0.3154, 0.001);
+    view.amount = 0;
+    float first[2], second[2];
+    CAMediaTimingFunction *ofWindow = [[NSWindow defaultAnimationForKey:@"alphaValue"] timingFunction];
+    [ofWindow getControlPointAtIndex:1 values:first];
+    [ofWindow getControlPointAtIndex:2 values:second];
+    ASSERT_TRUE(first[0] == 0.25f && first[1] == 0.1f && second[0] == 0.25f && second[1] == 1);
+}
+
+static void test_animation_to_the_same_value_takes_its_time(void) {
+    AnimatedView *view = new_view();
+    view.amount = 7;
+    __block int done = 0;
+    group(1, ^{ view.animator.amount = 7; }, ^{ done++; });
+    _CRAnimationStep(0);
+    _CRAnimationStep(0.9);
+    ASSERT_TRUE(done == 0 && view.amount == 7);
+    _CRAnimationStep(1);
+    ASSERT_TRUE(done == 1 && view.amount == 7);
 }
 
 /* --- Groups --- */
@@ -323,7 +396,7 @@ static void test_animation_of_a_windows_opacity(void) {
     _CRAnimationStep(0);
     _CRAnimationStep(0.25);
     ASSERT_DOUBLE_EQ(window.alphaValue, 0.75, 1e-6);
-    ASSERT_DOUBLE_EQ(window.animator.alphaValue, 0.75, 1e-6);
+    ASSERT_TRUE(window.animator.alphaValue == 0);
     /* here also a value is seen which is the same as that of the moment */
     window.alphaValue = window.alphaValue;
     ASSERT_EQ(done, 1);
@@ -408,6 +481,9 @@ void run_animation_tests(void) {
     RUN_TEST(test_animations_of_an_object);
     RUN_TEST(test_animation_new_value_starts_from_the_present_one);
     RUN_TEST(test_animation_ended_by_setting_the_value);
+    RUN_TEST(test_animator_gives_the_target);
+    RUN_TEST(test_animation_which_timing_function);
+    RUN_TEST(test_animation_to_the_same_value_takes_its_time);
     RUN_TEST(test_animation_groups_nested);
     RUN_TEST(test_animation_completion_without_animations);
     RUN_TEST(test_animation_from_a_completion);

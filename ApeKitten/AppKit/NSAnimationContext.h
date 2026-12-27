@@ -16,7 +16,7 @@ typedef NSString *NSAnimatablePropertyKey;
 /* What NSView and NSWindow have. A property set through the animator goes there step by step, if there is an animation
    for its name (a CABasicAnimation) and it is a CGFloat, a float, a point, a size or a rectangle; everything else which
    is sent to the animator goes to the object itself, at once. While it is on the way the property has the value of the
-   moment. Setting it without the animator ends the animation.
+   moment, and that of the animator is the one it goes to. Setting it without the animator ends the animation.
    APEKITTEN STUB: an animation of its own has alphaValue of a window only, not the frames and not alphaValue of a view (which
    does not exist): for others see -animations and +defaultAnimationForKey:. */
 @protocol NSAnimatablePropertyContainer
@@ -31,11 +31,13 @@ typedef NSString *NSAnimatablePropertyKey;
    the group around it, and that one is complete only after it. For the main thread; what is set through an animator on
    another one is set at once. */
 @interface NSAnimationContext : NSObject
-/* Seconds, 0.25 at first. 0: the properties are set at once. */
+/* Seconds, 0.25 at first; for the animations which have none of their own. 0: the properties are set at once, and the
+   completion comes later. */
 @property (nonatomic, assign) NSTimeInterval duration;
-/* nil: kCAMediaTimingFunctionDefault */
+/* Goes before those which the animations have. nil: theirs, and an even pace for one without. */
 @property (nullable, nonatomic, strong) CAMediaTimingFunction *timingFunction;
-/* Called after the last animation of the group has ended, in whatever way; without one at the end of the group */
+/* Called after the last animation of the group has ended, in whatever way.
+   APEKITTEN STUB: without an animation it is called at the end of the group, before that returns (AppKit: later) */
 @property (nullable, nonatomic, copy) void (^completionHandler)(void);
 /* APEKITTEN STUB: is kept and does nothing: only what is set through an animator is animated */
 @property (nonatomic, assign) BOOL allowsImplicitAnimation;

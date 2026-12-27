@@ -113,10 +113,12 @@ on the screen while another program is the active one.
   rectangle.
 - By default only `alphaValue` of a window is animated (AppKit: also the frames of windows and views, and more). It shows
   where the window's peer has an opacity: a popup of a menu. Another window only keeps the number.
-  Everything else which is set through an animator is set at once, and a group in which nothing is animated calls its
-  completion at its end.
-- Setting a value without the animator ends its animation. The getter of an animated property gives the value of the
-  moment, also through the animator.
+  Everything else which is set through an animator is set at once.
+- A group in which nothing is animated calls its completion at its end, inside of `endGrouping` or `runAnimationGroup:`.
+  AppKit calls it later, from the run loop. (With a duration of 0 the completion of an animated property comes later here
+  too.)
+- The `animator` of a view for which no class and no program has an animation is the view itself; in AppKit it is always
+  another object.
 - `allowsImplicitAnimation` is only kept. Outside of a group `currentContext` is one object for the whole program, which
   keeps what is set to it (AppKit has one for each turn of the run loop).
 - `ApeKitten/QuartzCore/CAAnimation.h`: animations describe what an animator does. `-[CALayer addAnimation:forKey:]` does not

@@ -17,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)animation;
 /* Seconds. 0: that of the animation context. */
 @property CFTimeInterval duration;
-/* nil: that of the animation context */
+/* For an animation context which has none. nil: an even pace. */
 @property (nullable, strong) CAMediaTimingFunction *timingFunction;
 @end
 
