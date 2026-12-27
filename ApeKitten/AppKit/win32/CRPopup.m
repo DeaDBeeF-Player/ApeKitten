@@ -48,6 +48,7 @@
     NSRect shownPart;  /* points of the popup, Y down; empty: all of it */
     BYTE opacity;
     BOOL placed;
+    BOOL leaving;      /* only to be seen (_crb_popup_let_go) */
     BOOL over;         /* it lies over the others (_crb_popup_show_over), and only parts of it are there: */
     HRGN mouseRegion;  /* those with the mouse, in pixels of its client area; NULL: none */
 }
@@ -139,6 +140,7 @@ static RECT _cr_input_rect(_CRWin32Window *w) {
 
 static BOOL _cr_has_mouse_in_client(_CRWin32Window *w, POINT client) {
     _CRWin32PopupState *p = _cr_state(w);
+    if (p->leaving) return NO;
     if (p->over) return p->mouseRegion && PtInRegion(p->mouseRegion, client.x, client.y);
     RECT input = _cr_input_rect(w);
     return PtInRect(&input, client) != 0;
@@ -315,14 +317,29 @@ BOOL _crb_popup_resize(CRWindowPeer peer, NSSize size) {
     return YES;
 }
 
-static void _cr_forget(_CRWin32Window *w) {
+/* It has no part in the session any more */
+static void _cr_retire(_CRWin32Window *w) {
     if (g_press == w) g_press = nil;
     if (g_hover == w) g_hover = nil;
-    [g_popups removeObject:w];
     if (w->focus) {
         _cr_forget_drag();
         _cr_input_method_follows();
     }
+}
+
+static void _cr_forget(_CRWin32Window *w) {
+    [g_popups removeObject:w];
+    _cr_retire(w);
+}
+
+/* With WS_EX_TRANSPARENT a layered window leaves the mouse to what is below it, also to windows of other programs */
+BOOL _crb_popup_let_go(CRWindowPeer peer) {
+    _CRWin32Window *w = (__bridge _CRWin32Window *)peer;
+    if (!_cr_is_shown(w) || !w->hwnd || !w->layered || !_cr_state(w)->placed || !IsWindowVisible(w->hwnd)) return NO;
+    _cr_state(w)->leaving = YES;
+    _cr_retire(w);
+    SetWindowLongPtrW(w->hwnd, GWL_EXSTYLE, GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
+    return YES;
 }
 
 void _crb_popup_hide(CRWindowPeer peer) {
@@ -581,7 +598,7 @@ static void _cr_take_mouse(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
    takes it from none of them.) */
 static _CRWin32View *_cr_text_field(void) {
     for (NSUInteger i = g_popups.count; i > 0; i--) {
-        if (_cr_state(g_popups[i - 1])->over) continue;
+        if (_cr_state(g_popups[i - 1])->over || _cr_state(g_popups[i - 1])->leaving) continue;
         _CRWin32View *focus = g_popups[i - 1]->focus;
         if (focus && focus->hwnd && focus->editsText) return focus;
     }
@@ -1134,7 +1151,19 @@ static void _cr_look_for_end(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     }
 }
 
+/* The window is hidden: those which are only to be seen over it go too */
+static void _cr_hide_leaving(HWND owner) {
+    for (_CRWin32Window *popup in [g_popups copy]) {
+        if (_cr_state(popup)->leaving && popup->hwnd && GetWindow(popup->hwnd, GW_OWNER) == owner) {
+            _crb_popup_hide((__bridge CRWindowPeer)popup);
+        }
+    }
+}
+
 BOOL _cr_win32_popup_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result) {
+    if (message == WM_WINDOWPOSCHANGED && g_popups.count > 0 && (((const WINDOWPOS *)lparam)->flags & SWP_HIDEWINDOW)) {
+        _cr_hide_leaving(hwnd);
+    }
     if (!g.open) return NO;
     *result = 0;
     if (message >= WM_MOUSEMOVE && message <= WM_MOUSEHWHEEL) { /* the moves, the buttons and both wheels */

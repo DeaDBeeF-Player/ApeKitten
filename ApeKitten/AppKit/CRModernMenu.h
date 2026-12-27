@@ -16,6 +16,9 @@
  * Two environment variables of the user, each 1 (on) or 0 (off), win over the functions; any other value counts as not
  * set: APEKITTEN_MODERN_MENU and APEKITTEN_MODERN_MENU_TRANSPARENCY.
  *
+ * The menus slide open, and those with transparency fade away, unless the user has switched off animations in the system
+ * (Windows: the animation effects; GTK: gtk-enable-animations).
+ *
  * Call the functions on the main thread.
  */
 #ifndef APEKITTEN_APPKIT_CRMODERNMENU_H

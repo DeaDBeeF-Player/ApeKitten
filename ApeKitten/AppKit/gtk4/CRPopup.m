@@ -38,6 +38,11 @@ BOOL _crb_popup_resize(CRWindowPeer popup, NSSize size) {
 
 void _crb_popup_hide(CRWindowPeer popup) { (void)popup; }
 
+BOOL _crb_popup_let_go(CRWindowPeer popup) {
+    (void)popup;
+    return NO;
+}
+
 BOOL _crb_popup_has_opacity(CRWindowPeer popup) {
     (void)popup;
     return NO;

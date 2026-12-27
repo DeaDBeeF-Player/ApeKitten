@@ -18,6 +18,9 @@
 extern void *_Nonnull _crb_frames_start(CRWindowPeer _Nullable window, void *_Nonnull data);
 extern void _crb_frames_stop(void *_Nonnull frames);
 
+/* NO: the user has told the system that nothing is to move. It is asked every time: the user can change it. */
+extern BOOL _crb_animations_wanted(void);
+
 /* What the backend calls. time: seconds of CACurrentMediaTime(). */
 extern void _CRAnimationFrame(void *_Nonnull data, double time);
 

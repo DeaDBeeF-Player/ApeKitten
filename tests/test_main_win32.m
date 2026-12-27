@@ -9,6 +9,7 @@
 #import "test_harness.h"
 #import "win32/quiet_pump.h"
 #import "win32/test_layout.h"
+#import "../ApeKitten/AppKit/_CRAnimation.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #include <signal.h>
@@ -295,6 +296,7 @@ extern void run_search_index_tests(void);
 extern void run_modern_search_tests(void);
 extern void run_modern_popup_tests(void);
 extern void run_modern_open_tests(void);
+extern void run_modern_animation_tests(void);
 extern void run_modern_result_tests(void);
 extern void run_win32_popup_tests(void);
 extern void run_win32_menus_tests(void);
@@ -359,7 +361,7 @@ static const TestSuite g_suites[] = {
     SUITE(table_attributed), SUITE(tabs_text), SUITE(text_smoothing), SUITE(text_runs), SUITE(textlayout), SUITE(labelruns), SUITE(truncation), SUITE(fonttraits), SUITE(textutf16), SUITE(menu_shortcuts), SUITE(menu_literal), SUITE(modernmenu),SUITE(menus_toolbars), SUITE(search_index), SUITE(pasteboard), SUITE(view_layout), SUITE(progress), SUITE(scroll_notifications), SUITE(popover_fit), SUITE(undo), SUITE(localization), SUITE(text_signatures),
     SUITE(modern_search), SUITE(modern_popup), SUITE(modern_open), SUITE(modern_result), SUITE(win32_popup), SUITE(win32_menus),
     SUITE(tabsfit), SUITE(drag_image), SUITE(toolbarmetrics), SUITE(button_types), SUITE(copying),
-    SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel), SUITE(save_panel),SUITE(color_panel), SUITE(modern_layout), SUITE(modern_behaviour), SUITE(menu_access_keys), SUITE(menu_alternates), SUITE(animation), SUITE(win32_action), SUITE(win32_icon),SUITE(win32_dnd),
+    SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel), SUITE(save_panel),SUITE(color_panel), SUITE(modern_layout), SUITE(modern_behaviour), SUITE(menu_access_keys), SUITE(menu_alternates), SUITE(animation), SUITE(modern_animation), SUITE(win32_action), SUITE(win32_icon),SUITE(win32_dnd),
     SUITE(win32_appearance), SUITE(win32_dark),SUITE(win32_workspace), SUITE(win32_sidebar), SUITE(win32_combo_box),
     SUITE(win32_toolbar), SUITE(win32_session), SUITE(win32_status), SUITE(win32_sample), SUITE(win32_dll),
 };
@@ -436,6 +438,7 @@ int main(int argc, char **argv) {
     /* the pixels the tests look at do not depend on the font smoothing of the machine (tests/test_text_smoothing.m) */
     _cr_win32_text_smoothing_override(CR_TEXT_SMOOTH_GRAY);
     cr_test_use_us_layout(); /* whatever the computer's keyboard layout is */
+    _CRAnimationsSetWanted(0); /* the menus are open and closed at once; tests/test_modern_animation.m has its own clock */
     TestTime suite_times[SUITE_COUNT];
     size_t suite_count = 0;
     double run_start = wall_ms();

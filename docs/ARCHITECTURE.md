@@ -126,7 +126,8 @@ ApeKitten/
                           connects these menus: the menu bar as a view in its window (NSWindow.m puts it above the
                           toolbar), the popup windows, the input (that of the view of an item, NSMenuItem.view, goes to
                           the view), the timer and what is performed; also runs a menu
-                          without a bar; no toolkit header or type
+                          without a bar; when a menu slides open and fades away (the view animates its visibleHeight, the
+                          session the opacity of its windows); no toolkit header or type
     _CRModernMenuSearch.m the search field in the Help menu of these menus, the rows of that menu (its own or the results of
                           _CRMenuSearch.m), and which key is its shortcut; no toolkit header or type
     _CRModernMenuResult.m shows where the chosen result is: the menus down to its row, beside the menu with the field, and

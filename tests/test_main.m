@@ -6,6 +6,7 @@
 #define _GNU_SOURCE /* (nftw) */
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
+#import "../ApeKitten/AppKit/_CRAnimation.h"
 #include <ftw.h>
 #include <stdlib.h>
 #include <time.h>
@@ -239,6 +240,7 @@ extern void run_pasteboard_tests(void);
 extern void run_popover_fit_tests(void);
 extern void run_modern_popup_tests(void);
 extern void run_modern_open_tests(void);
+extern void run_modern_animation_tests(void);
 extern void run_modern_field_tests(void);
 extern void run_modern_result_tests(void);
 extern void run_modern_context_tests(void);
@@ -376,6 +378,7 @@ static const TestSuite g_suites[] = {
     { "popoverfit", 0, run_popover_fit_tests },
     { "modernpopup", 0, run_modern_popup_tests },
     { "modernopen", 0, run_modern_open_tests },
+    { "modernanimation", 0, run_modern_animation_tests },
     { "modernfield", 0, run_modern_field_tests },
     { "modernresult", 0, run_modern_result_tests },
     { "moderncontext", 0, run_modern_context_tests },
@@ -506,6 +509,8 @@ int main(int argc, const char *argv[]) {
         }
     }
 #endif
+
+    _CRAnimationsSetWanted(0); /* the menus are open and closed at once; tests/test_modern_animation.m has its own clock */
 
     /* --suite=a,b (the names of g_suites; "core" = the backend independent ones) */
     const char *suites = NULL;

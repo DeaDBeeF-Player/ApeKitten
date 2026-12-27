@@ -19,6 +19,7 @@
 
 #import "_CRPopupWindow.h"
 #import "_CRAppKitInternal.h"
+#import <QuartzCore/CAMediaTimingFunction.h>
 
 @interface _CRPopupWindow () {
 @public
@@ -262,24 +263,42 @@ void _CRPopupPlacedOver(void *window, NSRect frame, NSRect parent) {
     return popups;
 }
 
+/* They have been let go of: only the animation has them now */
+static void _cr_fade_out(NSArray<_CRPopupWindow *> *popups, NSTimeInterval duration) {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = duration;
+        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        for (_CRPopupWindow *popup in popups) popup.animator.alphaValue = 0.0;
+    } completionHandler:^{
+        for (_CRPopupWindow *popup in popups) {
+            CRWindowPeer peer = [popup _windowPeer];
+            if (peer) _crb_popup_hide(peer);
+        }
+    }];
+}
+
 /* Those from this one on; they are closed the last one first */
 - (void)_closePopupsFrom:(NSUInteger)first {
+    NSMutableArray<_CRPopupWindow *> *fading = [NSMutableArray array];
     while (_popups.count > first) {
         _CRPopupWindow *popup = _popups.lastObject;
         [_popups removeLastObject];
         popup->_session = nil;
+        BOOL fades = _fadeDuration > 0 && popup != _piecesPopup && popup.hasOpacity;
         if (popup == _piecesPopup) {
             _piecesPopup = nil;
             _pieces = nil;
             _piecesArea = _lastPopupRect = NSZeroRect;
         }
         CRWindowPeer peer = [popup _windowPeer];
-        if (peer) _crb_popup_hide(peer);
+        if (peer && fades && _crb_popup_let_go(peer)) [fading addObject:popup];
+        else if (peer) _crb_popup_hide(peer);
         /* an event of one of its views may be what closes it: it goes when that is over */
         _crb_app_perform_when_idle(^{
             (void)popup;
         });
     }
+    if (fading.count > 0) _cr_fade_out(fading, _fadeDuration);
 }
 
 - (_CRPopupWindow *)openPopupWithContentView:(NSView *)contentView
@@ -449,6 +468,7 @@ void _CRPopupPlacedOver(void *window, NSRect frame, NSRect parent) {
     if (_ended) return;
     _ended = YES;
     _CRPopupSession *kept = self; /* (g_session or g_fading may have had the last reference) */
+    if (reason == CRPopupEndOwnerGone || reason == CRPopupEndTerminated) _fadeDuration = 0.0;
     [self _closePopupsFrom:0];
     [self _giveInputBack:passOn];
     [g_fading removeObject:kept];

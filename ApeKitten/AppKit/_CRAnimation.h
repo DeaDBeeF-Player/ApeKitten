@@ -24,6 +24,11 @@ extern void _CRAnimationValueWasSet(id _Nonnull object, NSString *_Nonnull key);
 extern void _CRAnimationStop(id _Nonnull object, NSString *_Nonnull key);
 extern BOOL _CRAnimationIsRunning(id _Nonnull object, NSString *_Nonnull key);
 
+/* Whether ApeKitten's own controls and menus are to move: the setting of the system. (What a program sets through an
+   animator is animated in any case.) A test has it one way or the other: 0 or 1; below 0, as at first: the system's. */
+extern BOOL _CRAnimationsAreWanted(void);
+extern void _CRAnimationsSetWanted(int wanted);
+
 /* For tests: YES, and animations which begin from now on have no clock but -Step: one picture at this time (seconds, from
    any start) */
 extern void _CRAnimationSetTestClock(BOOL test);

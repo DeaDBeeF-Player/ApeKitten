@@ -132,6 +132,10 @@ NS_ASSUME_NONNULL_BEGIN
    popup which is shown: on Wayland one only gets smaller than it was opened, and only one which opened downwards
    and to the right. For one which unfolds shownPart does it everywhere, in every direction. */
 - (BOOL)resizePopup:(_CRPopupWindow *)popup toSize:(NSSize)size;
+/* How long a popup takes to fade away after it was closed, in seconds. 0 at first: it is gone at once, as is always one
+   without hasOpacity, and what shows the pieces. One which fades has no part in the session any more: it gets no input, and
+   neither the end of the session nor the next one waits for it. On Wayland it goes when another popup opens. */
+@property (nonatomic) NSTimeInterval fadeDuration;
 /* Closes it and those opened from it, the last one first. The session stays open, also without popups. */
 - (void)closePopup:(_CRPopupWindow *)popup;
 

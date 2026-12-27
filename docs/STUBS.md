@@ -136,6 +136,10 @@ and status items are modern ones. The menus in the system's own dialogs stay the
 
 The search field in a modern menu has no menu of its own with any backend: one menu is open at a time.
 
+A modern menu fades away only where its window can be transparent (not on X11 without a compositing manager). On Wayland one
+which fades is gone at once when another menu opens, as a new popup needs the topmost one as its parent there. The menus of a
+search result come and go at once everywhere.
+
 `_crb_popup_can_lie_over` answers NO with GTK 4: a chosen result of the search in the Help menu wouldn't open the menus it is
 in, and there would be no arrow at its row (`_CRModernMenuResult.h`). With GTK 3 and on Windows these menus and the arrow are
 shown in one popup over the others, which Wayland needs.

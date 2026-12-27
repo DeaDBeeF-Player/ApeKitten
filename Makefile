@@ -364,6 +364,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_popover_fit.o \
 	$(BUILD_DIR)/test_modern_popup.o \
 	$(BUILD_DIR)/test_modern_open.o \
+	$(BUILD_DIR)/test_modern_animation.o \
 	$(BUILD_DIR)/test_modern_field.o \
 	$(BUILD_DIR)/test_modern_result.o \
 	$(BUILD_DIR)/test_modern_context.o \
@@ -1144,6 +1145,9 @@ $(BUILD_DIR)/test_modern_result.o: tests/test_modern_result.m tests/test_harness
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_open.o: tests/test_modern_open.m tests/test_harness.h tests/menu_events.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_modern_animation.o: tests/test_modern_animation.m tests/test_harness.h tests/menu_events.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRAnimation.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_context.o: tests/test_modern_context.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

@@ -71,6 +71,10 @@ extern BOOL _crb_popup_show(CRWindowPeer _Nonnull popup, CRWindowPeer _Nonnull p
 extern BOOL _crb_popup_resize(CRWindowPeer _Nonnull popup, NSSize size);
 /* Takes it away. The popups which have it as their parent were hidden before. */
 extern void _crb_popup_hide(CRWindowPeer _Nonnull popup);
+/* The session has done with it, but it stays to be seen until _crb_popup_hide: it gets neither the mouse nor the keys any
+   more. Those which have it as their parent went before. The platform may take it away earlier: with its owner, or for a
+   popup which is shown next. NO: it cannot stay, and nothing has changed. */
+extern BOOL _crb_popup_let_go(CRWindowPeer _Nonnull popup);
 
 /* Whether _crb_popup_set_opacity does something for this popup */
 extern BOOL _crb_popup_has_opacity(CRWindowPeer _Nonnull popup);

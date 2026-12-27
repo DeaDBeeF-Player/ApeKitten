@@ -8,8 +8,9 @@
  *
  * An animator is a stand-in for the object: the messages it gets go to the object (-forwardingTargetForSelector:), but the
  * setter of a property which has an animation goes to a catcher, an object with just that method, which begins the
- * animation, and the getter of one which is on its way to another, which gives the value it goes to. An animation sets the property once for every picture (backend/_crb_animation.h says when), through its
- * setter, so the object needs to know nothing about it. Its time begins with the first picture.
+ * animation, and the getter of one which is on its way to another, which gives the value it goes to. An animation sets the
+ * property once for every picture (backend/_crb_animation.h says when), through its setter, so the object needs to know
+ * nothing about it. Its first step is never larger than that of one picture.
  */
 
 #import "_CRAnimation.h"
@@ -19,6 +20,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <ctype.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -180,7 +182,8 @@ static BOOL _cr_same_value(id a, id b) {
 @property (nonatomic, strong) id from, to;
 @property (nonatomic, strong) id last; /* the property after it was set last, as the object has it */
 @property (nonatomic, assign) double duration;
-@property (nonatomic, assign) double start; /* of the first picture, below 0 before it */
+@property (nonatomic, assign) double begun; /* when it was asked for; with the clock of a test INFINITY: at the first picture */
+@property (nonatomic, assign) double start; /* the time from which it runs, below 0 before the first picture */
 @property (nonatomic, strong) CAMediaTimingFunction *timing;
 @property (nonatomic, strong) _CRAnimationGroup *group;
 @property (nonatomic, assign) BOOL setting; /* the setter is called by the animation */
@@ -189,6 +192,8 @@ static BOOL _cr_same_value(id a, id b) {
 
 @implementation _CRRunningAnimation
 @end
+
+#define CR_USUAL_FRAME (1.0 / 60.0)
 
 /* The main thread only */
 static NSMutableArray<_CRRunningAnimation *> *g_running;
@@ -226,7 +231,8 @@ static void _cr_frame(_CRRunningAnimation *animation, double time) {
         _cr_finish(animation); /* it was set at the beginning */
         return;
     }
-    if (animation.start < 0) animation.start = time;
+    /* The time runs from the beginning, but whatever was drawn meanwhile, the first step is no larger than a usual one */
+    if (animation.start < 0) animation.start = fmin(fmax(animation.begun, time - CR_USUAL_FRAME), time);
     double part = (time - animation.start) / animation.duration;
     if (part < 0) part = 0; /* (the two clocks of a backend) */
     _cr_set(animation, part >= 1 ? animation.to : _cr_between(animation.from, animation.to, [animation.timing _valueAtTime:part]));
@@ -239,6 +245,16 @@ void _CRAnimationFrame(void *data, double time) {
         _CRRunningAnimation *animation = (__bridge _CRRunningAnimation *)data; /* (keeps it to the end) */
         _cr_frame(animation, time);
     }
+}
+
+static int g_wanted = -1;
+
+BOOL _CRAnimationsAreWanted(void) {
+    return g_wanted < 0 ? _crb_animations_wanted() : g_wanted > 0;
+}
+
+void _CRAnimationsSetWanted(int wanted) {
+    g_wanted = wanted;
 }
 
 void _CRAnimationSetTestClock(BOOL test) {
@@ -294,6 +310,7 @@ static void _cr_animate(NSObject *object, NSString *key, id value) {
     animation.from = from;
     animation.to = value;
     animation.duration = duration;
+    animation.begun = g_testClock ? INFINITY : CACurrentMediaTime();
     animation.start = -1;
     /* (as in AppKit: the duration of the animation goes before that of the context, but the curve of the context before
        that of the animation) */

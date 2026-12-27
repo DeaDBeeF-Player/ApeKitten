@@ -47,6 +47,7 @@ typedef struct {
     int width, height;     /* as opened, with the insets */
     BOOL placed;
     BOOL showing;          /* GTK picks a focus widget while it shows a window: not ours */
+    BOOL leaving;          /* only to be seen (_crb_popup_let_go) */
 } _CRPopup;
 
 static struct {
@@ -200,7 +201,7 @@ static void _cr_typing_update(void) {
     for (guint i = g.popups ? g.popups->len : 0; g.open && i > 0 && !popup; i--) {
         _CRPopup *p = g_ptr_array_index(g.popups, i - 1);
         GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(p->window));
-        if (!p->showing && !p->over && gtk_widget_get_visible(p->window) && _cr_is_text(focus)) {
+        if (!p->showing && !p->over && !p->leaving && gtk_widget_get_visible(p->window) && _cr_is_text(focus)) {
             popup = p->window;
             widget = focus;
         }
@@ -249,7 +250,7 @@ static GdkRectangle _cr_popup_input_rect(_CRPopup *p) {
     GdkRectangle visible = { (int)p->insets.left, (int)p->insets.top,
                              gtk_widget_get_allocated_width(p->window) - (int)(p->insets.left + p->insets.right),
                              gtk_widget_get_allocated_height(p->window) - (int)(p->insets.top + p->insets.bottom) };
-    if (visible.width > 0 && visible.height > 0) gdk_rectangle_intersect(&visible, &part, &input);
+    if (visible.width > 0 && visible.height > 0 && !p->leaving) gdk_rectangle_intersect(&visible, &part, &input);
     return input;
 }
 
@@ -428,11 +429,22 @@ static void _cr_popup_place_by_compositor(_CRPopup *p) {
     }
 }
 
+static void _cr_popup_hide(_CRPopup *p);
+
+/* Wayland: the parent of a new popup has to be the one which was shown last, so those which are only to be seen go */
+static void _cr_hide_leaving(void) {
+    for (guint i = g.popups ? g.popups->len : 0; i > 0; i--) {
+        _CRPopup *p = i <= g.popups->len ? g_ptr_array_index(g.popups, i - 1) : NULL;
+        if (p && p->leaving && _cr_gtk_is_wayland(p->window)) _cr_popup_hide(p);
+    }
+}
+
 BOOL _crb_popup_show(CRWindowPeer peer, CRWindowPeer parentPeer, CRViewPeer parentContent, NSRect rect, CRPopupSide side,
                      NSEdgeInsets insets) {
     _CRPopup *p = _cr_popup_data(peer);
     GtkWidget *parent = _cr_window_peer_widget(parentPeer), *content = (GtkWidget *)parentContent;
     if (!p || !parent || !gtk_widget_get_mapped(parent) || !g.open) return NO;
+    _cr_hide_leaving();
     GtkWidget *w = p->window;
     double x = rect.origin.x, y = (content ? _cr_gtk_height(content) : gtk_widget_get_allocated_height(parent)) - NSMaxY(rect);
     if (content && !_cr_gtk_translate_point(content, parent, x, y, &x, &y)) return NO;
@@ -532,6 +544,7 @@ BOOL _crb_popup_show_over(CRWindowPeer peer, CRWindowPeer parentPeer, CRWindowPe
     GtkWidget *owner = _cr_window_peer_widget(ownerPeer);
     int x = 0, y = 0;
     if (!p || !below || !below->placed || !owner || !g.open || !_cr_content_origin((GtkWidget *)ownerContent, &x, &y)) return NO;
+    _cr_hide_leaving();
     GtkWidget *w = p->window;
     p->over = YES;
     p->ownerContent = (GtkWidget *)ownerContent;
@@ -614,21 +627,63 @@ BOOL _crb_popup_resize(CRWindowPeer peer, NSSize size) {
     return YES;
 }
 
-void _crb_popup_hide(CRWindowPeer peer) {
-    _CRPopup *p = _cr_popup_data(peer);
-    if (!p || !g_ptr_array_find(_cr_popups(), p, NULL)) return;
+/* It has no part in the session any more */
+static void _cr_popup_retire(_CRPopup *p) {
     if (g.pressWindow && gdk_window_get_toplevel(g.pressWindow) == gtk_widget_get_window(p->window)) {
         _cr_clear_window(&g.pressWindow, NULL);
     }
     if (g.heldWindow && g.heldWindow == gtk_widget_get_window(p->window)) _cr_clear_window(&g.heldWindow, NULL);
-    g_ptr_array_remove(g.popups, p);
     _cr_typing_update();
     if (gtk_widget_get_window(p->window)) {
         g_signal_handlers_disconnect_by_func(gtk_widget_get_window(p->window), (gpointer)_cr_moved_to_rect_cb, p);
         g_signal_handlers_disconnect_by_func(gtk_widget_get_window(p->window), (gpointer)_cr_moved_over_cb, p);
     }
     if (gtk_widget_has_grab(p->window)) gtk_grab_remove(p->window);
+}
+
+static void _cr_popup_hide(_CRPopup *p) {
+    /* (Wayland: the last one first, also of those which are only to be seen) */
+    for (guint i = g.popups->len; i > 0; i--) {
+        _CRPopup *child = i <= g.popups->len ? g_ptr_array_index(g.popups, i - 1) : NULL;
+        if (child && child->leaving && gtk_window_get_transient_for(GTK_WINDOW(child->window)) == GTK_WINDOW(p->window)) {
+            _cr_popup_hide(child);
+        }
+    }
+    g_ptr_array_remove(g.popups, p);
+    _cr_popup_retire(p);
     gtk_widget_hide(p->window);
+}
+
+void _crb_popup_hide(CRWindowPeer peer) {
+    _CRPopup *p = _cr_popup_data(peer);
+    if (p && g_ptr_array_find(_cr_popups(), p, NULL)) _cr_popup_hide(p);
+}
+
+/* The window from which the popups were opened, this one and those below it */
+static GtkWidget *_cr_popup_root(_CRPopup *p) {
+    GtkWindow *window = GTK_WINDOW(p->window);
+    while (window && g_object_get_data(G_OBJECT(window), "cr-popup")) window = gtk_window_get_transient_for(window);
+    return (GtkWidget *)window;
+}
+
+static void _cr_leaving_root_unmap_cb(GtkWidget *popup, GtkWidget *root) {
+    (void)root;
+    _CRPopup *p = _cr_popup_of(popup);
+    if (p && p->leaving) _cr_popup_hide(p);
+}
+
+/* On Wayland it keeps the grab which it has from the compositor. The mouse goes to what is below, as nothing here takes it;
+   the keys may still come here, and _cr_popup_take_event gives them to the window. */
+BOOL _crb_popup_let_go(CRWindowPeer peer) {
+    _CRPopup *p = _cr_popup_data(peer);
+    if (!p || !_cr_popup_of(p->window) || !p->placed || !gtk_widget_get_mapped(p->window)) return NO;
+    GtkWidget *root = _cr_popup_root(p);
+    if (!root || !gtk_widget_get_mapped(root)) return NO;
+    p->leaving = YES;
+    _cr_popup_retire(p);
+    _cr_popup_update_shape(p);
+    g_signal_connect_object(root, "unmap", G_CALLBACK(_cr_leaving_root_unmap_cb), p->window, G_CONNECT_SWAPPED);
+    return YES;
 }
 
 /* --- The end from outside --- */
@@ -665,6 +720,11 @@ static void _cr_deliver_focus_out(void) {
 /* A moment after a window of ours has lost the focus: none of them has got it */
 static gboolean _cr_focus_timer_cb(gpointer data) {
     (void)data;
+    /* (Wayland: one which is only to be seen gives the focus back when it goes) */
+    for (guint i = 0; !g.open && g.popups && i < g.popups->len; i++) {
+        _CRPopup *p = g_ptr_array_index(g.popups, i);
+        if (p->leaving && _cr_gtk_is_wayland(p->window)) return G_SOURCE_CONTINUE;
+    }
     g.focusTimer = 0;
     if (g.focused) return G_SOURCE_REMOVE;
     if (g.open) _CRPopupSessionBroken(CRPopupEndDeactivated);
@@ -1154,8 +1214,23 @@ static void _cr_take_key(GdkEvent *event) {
     if (g.open) _cr_type_key(event);
 }
 
+/* Not by this program. That ends the session, unless the popup has no part in it any more. */
+static void _cr_popup_gone(_CRPopup *p) {
+    if (p->leaving) _cr_popup_hide(p);
+    else _CRPopupSessionBroken(CRPopupEndDismissed);
+}
+
 gboolean _cr_popup_take_event(GdkEvent *event) {
     if (!g.open) {
+        if (event->type == GDK_KEY_PRESS || event->type == GDK_KEY_RELEASE) {
+            _CRPopup *p = _cr_popup_of_event(event);
+            GdkWindow *root = p && p->leaving && _cr_popup_root(p) ? gtk_widget_get_window(_cr_popup_root(p)) : NULL;
+            if (root) {
+                g_object_unref(event->key.window);
+                event->key.window = g_object_ref(root);
+            }
+            return FALSE;
+        }
         if (event->type == GDK_BUTTON_PRESS) {
             g_lastButton = event->button.button;
             _cr_clear_window(&g_lastPressWindow, event->button.window);
@@ -1205,14 +1280,14 @@ gboolean _cr_popup_take_event(GdkEvent *event) {
             return FALSE;
         case GDK_UNMAP:
             /* (not by this program: the owner has a signal, and a popup is not in the list any more then) */
-            if (_cr_popup_of_event(event)) _CRPopupSessionBroken(CRPopupEndDismissed);
+            if (_cr_popup_of_event(event)) _cr_popup_gone(_cr_popup_of_event(event));
             else if (window == gtk_widget_get_window(g.owner)) _CRPopupSessionBroken(CRPopupEndOwnerGone);
             return FALSE;
         case GDK_WINDOW_STATE: {
             GdkWindowState changed = event->window_state.changed_mask, now = event->window_state.new_window_state;
             if (_cr_popup_of_event(event)) {
                 /* the compositor has closed it */
-                if (changed & now & GDK_WINDOW_STATE_WITHDRAWN) _CRPopupSessionBroken(CRPopupEndDismissed);
+                if (changed & now & GDK_WINDOW_STATE_WITHDRAWN) _cr_popup_gone(_cr_popup_of_event(event));
             } else if (window == gtk_widget_get_window(g.owner)) {
                 if (changed & now & (GDK_WINDOW_STATE_WITHDRAWN | GDK_WINDOW_STATE_ICONIFIED)) {
                     _CRPopupSessionBroken(CRPopupEndOwnerGone);

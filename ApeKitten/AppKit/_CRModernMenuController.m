@@ -4,6 +4,7 @@
  */
 
 #import "_CRModernMenuController.h"
+#import "_CRAnimation.h"
 #import "_CREvents.h"
 #import "_CRMenus.h"
 #import "_CRModernMenu.h"
@@ -84,6 +85,7 @@ static unsigned _cr_mc_button(NSEvent *event) {
     _CRModernMenuWindowBar *_bar;
     NSMutableArray<_CRModernMenuView *> *_views; /* of the open menus, the first one first */
     _CRModernMenuStyle _style;                   /* of the session */
+    BOOL _animates;                              /* the session: its menus slide open, and fade away */
     NSTimer *_timer;
     BOOL _widthIsDue;                            /* the bar gets another layout from the event loop */
     NSTimeInterval _trackerTime;                 /* when the tracker wants to be called, negative: not */
@@ -426,7 +428,10 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     [self _forgetSearch];
     NSArray<_CRModernMenuView *> *views = [_views copy];
     [_views removeAllObjects];
-    for (_CRModernMenuView *view in views) [view giveViewsBack];
+    for (_CRModernMenuView *view in views) {
+        [view stopOpening];
+        [view giveViewsBack];
+    }
     [_tracker endSession];
 }
 
@@ -435,8 +440,13 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     if (session != _session) return;
     NSUInteger level = [_views indexOfObject:(_CRModernMenuView *)popup.contentView];
     if (level == NSNotFound) return;
-    if ([self _isSearchView:_views[level]] && [self _searchPopupPlaced:popup level:(NSInteger)level]) return;
-    [_tracker menuPlacedAtLevel:(NSInteger)level left:popup.placement.left height:popup.placement.height];
+    _CRModernMenuView *view = _views[level];
+    if (![self _isSearchView:view] || ![self _searchPopupPlaced:popup level:(NSInteger)level]) {
+        [_tracker menuPlacedAtLevel:(NSInteger)level left:popup.placement.left height:popup.placement.height];
+    }
+    if (!_animates || ![_views containsObject:view]) return;
+    view.opensUpwards = popup.placement.above;
+    [view openFromHeight:_CRModernMenuOpeningHeight(view.menuLayout.size.height, view.level > 0, 0.0)];
 }
 
 /* --- What the tracker says: the session --- */
@@ -448,6 +458,8 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     [self _chooseStyle];
     _session = [_CRPopupSession sessionWithOwner:window delegate:self];
     if (_session) g_open = self;
+    _animates = _CRAnimationsAreWanted();
+    if (_animates && _style == _CRModernMenuStyleShadow) _session.fadeDuration = CR_MM_CLOSE_MS / 1000.0;
     return _session != nil;
 }
 
@@ -456,6 +468,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     _CRPopupSession *session = _session;
     _session = nil;
     [self _forgetSearch];
+    for (_CRModernMenuView *view in _views) [view stopOpening];
     [_views removeAllObjects];
     if (passPressOn) [session endAndPassEventOn];
     else [session end];
@@ -563,7 +576,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     if (level > 0) {
         _CRModernMenuView *owner = _views[(NSUInteger)level - 1];
         NSRect menu = owner.menuRect;
-        rect = [owner rectOfRow:menus[(NSUInteger)level - 1].openRow];
+        rect = [owner openRectOfRow:menus[(NSUInteger)level - 1].openRow];
         rect.origin.y -= aboveRows; /* its first row is in line with the row which opens it */
         /* The submenu lies a little over the menu, on either side */
         rect.origin.x = menu.origin.x + CR_MM_SUBMENU_OVERLAP;
@@ -625,6 +638,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
         _itemViewPopup = nil;
         _CRWindowPointerLeft(popup);
     }
+    [view stopOpening];
     if (popup) [_session closePopup:popup];
     [view giveViewsBack];
 }

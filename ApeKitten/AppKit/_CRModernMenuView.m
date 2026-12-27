@@ -7,11 +7,13 @@
 
 #import "_CRModernMenuView.h"
 #import "_CRModernMenuMetrics.h"
+#import "_CRAnimation.h"
 #import "_CRDrawing.h"
 #import "_CRImage.h"
 #import "backend/_crb_drawing.h"
 #import "backend/_crb_image.h"
 #import "backend/_crb_text.h"
+#import <QuartzCore/CAAnimation.h>
 #import <math.h>
 #import <string.h>
 
@@ -341,6 +343,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     _CRModernMenuLayout *_menuLayout;
     NSInteger _level;
     BOOL _dark, _pressed, _opensUpwards;
+    BOOL _drawn, _opens; /* _opens: from the next drawing on */
     NSInteger _highlightedRow, _openRow, _focusedRow;
     NSArray<NSString *> *_accessKeys;
     CGFloat _scrollOffset, _visibleHeight;
@@ -365,6 +368,8 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 
 - (void)setMenuLayout:(_CRModernMenuLayout *)layout {
     if (layout == _menuLayout) return;
+    _opens = NO;
+    self.visibleHeight = 0.0;
     _menuLayout = layout;
     _highlightedRow = _openRow = _focusedRow = -1;
     _accessKeys = nil;
@@ -445,6 +450,12 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     if (row < 0 || row >= (NSInteger)_menuLayout.rows.count) return NSZeroRect;
     NSPoint origin = [self _contentOrigin];
     return NSOffsetRect(_menuLayout.rows[(NSUInteger)row].frame, origin.x, origin.y);
+}
+
+- (NSRect)openRectOfRow:(NSInteger)row {
+    if (row < 0 || row >= (NSInteger)_menuLayout.rows.count) return NSZeroRect;
+    NSRect menu = self.menuRect;
+    return NSOffsetRect(_menuLayout.rows[(NSUInteger)row].frame, menu.origin.x, menu.origin.y - _scrollOffset);
 }
 
 - (NSInteger)rowAtPoint:(NSPoint)point {
@@ -538,9 +549,35 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 - (void)setVisibleHeight:(CGFloat)height {
     CGFloat before = [self _missingHeight];
     _visibleHeight = height;
-    if ([self _missingHeight] == before) return;
-    [self _placeViews];
-    [self setNeedsDisplay:YES];
+    if ([self _missingHeight] != before) {
+        [self _placeViews];
+        [self setNeedsDisplay:YES];
+    }
+    _CRAnimationValueWasSet(self, @"visibleHeight");
+}
+
++ (id)defaultAnimationForKey:(NSAnimatablePropertyKey)key {
+    return [key isEqualToString:@"visibleHeight"] ? [CABasicAnimation animation] : [super defaultAnimationForKey:key];
+}
+
+- (void)openFromHeight:(CGFloat)height {
+    if (_drawn) return;
+    self.visibleHeight = height;
+    _opens = YES;
+}
+
+- (void)stopOpening {
+    _opens = NO;
+    _CRAnimationStop(self, @"visibleHeight");
+}
+
+- (void)_beginOpening {
+    _opens = NO;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = CR_MM_OPEN_MS / 1000.0;
+        context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.0f :0.0f :0.0f :1.0f];
+        self.animator.visibleHeight = _menuLayout.size.height;
+    }];
 }
 
 - (BOOL)opensUpwards { return _opensUpwards; }
@@ -557,6 +594,8 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 - (void)drawRect:(NSRect)dirtyRect {
     CGContextRef c = [NSGraphicsContext currentContext].CGContext;
     if (c) [self drawInContext:c dirtyRect:dirtyRect];
+    _drawn = YES;
+    if (_opens) [self _beginOpening];
 }
 
 - (void)drawInContext:(CGContextRef)c dirtyRect:(NSRect)dirtyRect {

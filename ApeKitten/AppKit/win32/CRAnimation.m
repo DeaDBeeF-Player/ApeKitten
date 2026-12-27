@@ -106,6 +106,12 @@ void *_crb_frames_start(CRWindowPeer window, void *data) {
     return frames;
 }
 
+/* "Animation effects" in the accessibility settings */
+BOOL _crb_animations_wanted(void) {
+    WINBOOL wanted = TRUE;
+    return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &wanted, 0) || wanted;
+}
+
 void _crb_frames_stop(void *handle) {
     ((_CRFrames *)handle)->stopped = YES;
     if (!g_walking) _cr_free_stopped();

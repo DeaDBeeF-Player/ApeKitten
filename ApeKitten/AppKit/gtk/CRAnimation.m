@@ -42,6 +42,13 @@ void *_crb_frames_start(CRWindowPeer window, void *data) {
     return frames;
 }
 
+BOOL _crb_animations_wanted(void) {
+    GtkSettings *settings = gtk_settings_get_default();
+    gboolean wanted = TRUE;
+    if (settings) g_object_get(settings, "gtk-enable-animations", &wanted, NULL);
+    return wanted ? YES : NO;
+}
+
 void _crb_frames_stop(void *handle) {
     _CRFrames *frames = handle;
     g_source_remove(frames->timer);
