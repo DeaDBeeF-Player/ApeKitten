@@ -22,6 +22,9 @@ extern BOOL _CRModernMenusInUse(void);
 /* For tests: forgets the decision and what the functions of the program have set. available: whether the backend can
    show modern menus, 0 or 1; -1 asks the backend, as in a program. */
 extern void _CRModernMenuResetForTests(int available);
+/* For tests: what holds as long as the program sets nothing, YES in a program. The test programs begin with NO, since most
+   of their suites are about the menus of the system or the toolkit. */
+extern void _CRModernMenuSetDefaultForTests(BOOL enabled);
 
 NS_ASSUME_NONNULL_END
 

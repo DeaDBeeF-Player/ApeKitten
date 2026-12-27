@@ -10,6 +10,7 @@
 #import "win32/quiet_pump.h"
 #import "win32/test_layout.h"
 #import "../ApeKitten/AppKit/_CRAnimation.h"
+#import "../ApeKitten/AppKit/_CRModernMenu.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #include <signal.h>
@@ -386,6 +387,7 @@ static void print_suite_names(FILE *out) {
 int main(int argc, char **argv) {
     /* every line at once, so that the output of a crash is complete */
     setvbuf(stdout, NULL, _IONBF, 0);
+    _CRModernMenuSetDefaultForTests(NO);
     /* tests/test_foundation.m: one of several processes which save user defaults */
     if (argc > 1 && strncmp(argv[1], "--defaults-scenario=", 20) == 0) {
         @autoreleasepool {

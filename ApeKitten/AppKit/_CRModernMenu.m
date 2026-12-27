@@ -11,7 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static BOOL g_enabled = NO;          /* what the program has set */
+static BOOL g_default = YES;
+static BOOL g_enabled = YES;         /* what the program has set, before that the default */
 static BOOL g_transparency = YES;
 static BOOL g_decided = NO;          /* the first menu was built: the two below hold */
 static BOOL g_decidedEnabled = NO;
@@ -39,8 +40,8 @@ void CRSetModernMenusEnabled(BOOL enabled) {
 
 BOOL CRModernMenusEnabled(void) {
     if (g_decided) return g_decidedEnabled;
-    int env = _cr_env_switch("APEKITTEN_MODERN_MENU");
-    return env >= 0 ? env == 1 : g_enabled;
+    int system = _cr_env_switch("APEKITTEN_SYSTEM_MENU");
+    return system >= 0 ? system == 0 : g_enabled;
 }
 
 BOOL CRModernMenusInUse(void) {
@@ -66,8 +67,13 @@ BOOL _CRModernMenusInUse(void) {
     return g_decidedInUse;
 }
 
+void _CRModernMenuSetDefaultForTests(BOOL enabled) {
+    g_default = enabled;
+    g_enabled = enabled;
+}
+
 void _CRModernMenuResetForTests(int available) {
-    g_enabled = NO;
+    g_enabled = g_default;
     g_transparency = YES;
     g_decided = NO;
     g_decidedEnabled = NO;

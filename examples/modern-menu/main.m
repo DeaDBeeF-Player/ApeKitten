@@ -5,8 +5,7 @@
 
 /*
  * Menus of every kind in one window: the menu bar, a context menu, a popup button, a combo box, the menus of text fields, a
- * status item. With ApeKitten the program asks for the menus which ApeKitten draws itself, so that they can be compared with
- * those of the system. The File, Edit and View menus have the rows of Notepad on Windows 11. Two rows show another item
+ * status item. With ApeKitten these are the menus which it draws itself; they can be compared with those of the system. The File, Edit and View menus have the rows of Notepad on Windows 11. Two rows show another item
  * while Alt (Option) is held: "Close window" in the File menu and "Open" in the context menu.
  *
  *   --system-menus    the menus of the system
@@ -766,7 +765,7 @@ static BOOL hasArgument(int argc, const char *argv[], const char *name) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
 #if HAS_MODERN_MENUS
-        CRSetModernMenusEnabled(!hasArgument(argc, argv, "--system-menus"));
+        if (hasArgument(argc, argv, "--system-menus")) CRSetModernMenusEnabled(NO);
         CRSetModernMenuTransparencyEnabled(!hasArgument(argc, argv, "--opaque-menus"));
 #endif
         NSApplication *app = [NSApplication sharedApplication];

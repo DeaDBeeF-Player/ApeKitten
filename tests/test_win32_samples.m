@@ -445,7 +445,11 @@ static int picture_difference(CGImageRef a, CGImageRef b) {
 
 static void test_kitchen_sink(void) {
     Sample s;
-    ASSERT_TRUE(sample_start(&s, L"kitchen-sink.exe", L"ApeKittenWindow"));
+    /* with the menu bar of Windows, through which it is closed below (the modern one has tests of its own) */
+    SetEnvironmentVariableW(L"APEKITTEN_SYSTEM_MENU", L"1");
+    int started = sample_start(&s, L"kitchen-sink.exe", L"ApeKittenWindow");
+    SetEnvironmentVariableW(L"APEKITTEN_SYSTEM_MENU", NULL);
+    ASSERT_TRUE(started);
     BOOL buttons = NO, menu = NO;
     int columns = 0, clickedChange = 0, colorChange = 0;
     HWND alert = NULL, colors = NULL;

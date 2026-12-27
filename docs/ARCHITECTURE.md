@@ -59,9 +59,10 @@ ApeKitten/
     NSMenu.m NSToolbar.m  menus and toolbars: the menu model, which items are shown, their titles, where a context menu
                           opens (_CRMenus.h); toolbar items, the view which lays them out, the selection (_CRToolbar.h);
                           validation and key equivalents of items are in _CRKeyEquivalents.m; no toolkit header or type
-    _CRModernMenu.m       whether a program has menus which ApeKitten draws itself, and in which style: the functions of
-                          CRModernMenu.h (ApeKitten's own, not in AppKit.h) and the variables APEKITTEN_MODERN_MENU and
-                          APEKITTEN_MODERN_MENU_TRANSPARENCY (_CRModernMenu.h); no toolkit header or type
+    _CRModernMenu.m       whether a program has menus which ApeKitten draws itself (the default with GTK 3 and on Windows),
+                          and in which style: the functions of CRModernMenu.h (ApeKitten's own, not in AppKit.h) and the
+                          variables APEKITTEN_SYSTEM_MENU and APEKITTEN_MODERN_MENU_TRANSPARENCY (_CRModernMenu.h); no
+                          toolkit header or type
     _CRMenuSearch.m       the search for commands in the menus, without a user interface (_CRMenuSearch.h); no toolkit
                           header or type
     NSStatusBar.m         status items: the icon of the taskbar with its button and menu, over backend/_crb_status.h (a stub

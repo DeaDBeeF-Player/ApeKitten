@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
 #import "../ApeKitten/AppKit/_CRAnimation.h"
+#import "../ApeKitten/AppKit/_CRModernMenu.h"
 #include <ftw.h>
 #include <stdlib.h>
 #include <time.h>
@@ -449,6 +450,7 @@ int main(int argc, const char *argv[]) {
        there is no desktop session; this is the setting it recommends then. One which the caller gave is kept. */
     setenv("GTK_A11Y", "none", 0);
 #endif
+    _CRModernMenuSetDefaultForTests(NO);
     /* tests/test_foundation.m: one of several processes which save user defaults */
     if (argc > 1 && strncmp(argv[1], "--defaults-scenario=", 20) == 0) {
         @autoreleasepool {

@@ -13,8 +13,11 @@
  *   #import <AppKit/CRModernMenu.h>
  *   #endif
  *
- * Two environment variables of the user, each 1 (on) or 0 (off), win over the functions; any other value counts as not
- * set: APEKITTEN_MODERN_MENU and APEKITTEN_MODERN_MENU_TRANSPARENCY.
+ * Programs have them by default, where ApeKitten can show them (GTK 3 and Windows).
+ *
+ * Two environment variables of the user win over the functions; any other value than 1 and 0 counts as not set:
+ *   APEKITTEN_SYSTEM_MENU               1: the menus of the system or the toolkit, 0: the modern ones
+ *   APEKITTEN_MODERN_MENU_TRANSPARENCY  1: with transparency, 0: without
  *
  * The menus slide open, and those with transparency fade away, unless the user has switched off animations in the system
  * (Windows: the animation effects; GTK: gtk-enable-animations).
@@ -28,17 +31,17 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/* Asks for the modern menus. Off by default. Call it at the start of the program, before it sets a menu: the first menu
-   which is built decides for the whole run, and a later call changes nothing. */
+/* Switches the modern menus off or on. On by default. Call it at the start of the program, before it sets a menu: the first
+   menu which is built decides for the whole run, and a later call changes nothing. */
 extern void CRSetModernMenusEnabled(BOOL enabled);
 
-/* Are the modern menus asked for? Before the first menu is built: what would hold if it were built now, that is the
-   environment variable, else the last call of the function, else NO. Asking does not decide anything. Afterwards: what
+/* Are the modern menus wanted? Before the first menu is built: what would hold if it were built now, that is the
+   environment variable, else the last call of the function, else YES. Asking does not decide anything. Afterwards: what
    was decided then. It says what is wanted: where ApeKitten cannot show modern menus, the menus stay those of the system
    although this is YES. */
 extern BOOL CRModernMenusEnabled(void);
 
-/* Does the program really show the modern menus: are they asked for, and can ApeKitten show them here? Asking does not
+/* Does the program really show the modern menus: are they wanted, and can ApeKitten show them here? Asking does not
    decide anything either: before the first menu is built this is what would hold if it were built now, and a call of
    CRSetModernMenusEnabled can still change it; afterwards it is final. Ask once the application object exists, since
    the answer can depend on the display. */
