@@ -144,6 +144,23 @@ CRKey _crb_key_without_shift(CRKey key, unsigned keycode) {
     return n == 1 && text[0] > ' ' ? text[0] : key; /* (not a dead key) */
 }
 
+NSUInteger _crb_letters_in_layouts(unsigned keycode, uint32_t *letters, NSUInteger max) {
+    if (keycode & 0x100) return 0; /* (an extended key types no letter) */
+    HKL layouts[16];
+    int count = GetKeyboardLayoutList(16, layouts);
+    NSUInteger found = 0;
+    for (int i = 0; i < count && found < max; i++) {
+        UINT virtualKey = MapVirtualKeyExW(keycode, MAPVK_VSC_TO_VK, layouts[i]);
+        if (!virtualKey || !_cr_layout_key(virtualKey)) continue;
+        BYTE state[256] = { 0 };
+        WCHAR text[4] = { 0 };
+        if (ToUnicodeEx(virtualKey, keycode, state, text, 4, 4, layouts[i]) == 1 && text[0] > 0x24f) {
+            letters[found++] = text[0];
+        }
+    }
+    return found;
+}
+
 /* The hardware key code here is the scan code with the extended bit already (CRInput.m) */
 unsigned _crb_scan_code(unsigned keycode) {
     return keycode;

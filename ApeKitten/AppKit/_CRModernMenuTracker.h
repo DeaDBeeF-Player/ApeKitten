@@ -31,6 +31,7 @@
 
 #import <AppKit/AppKit.h>
 #import "_CRModernMenuLayout.h"
+#import "_CREvents.h"
 #include "backend/CRKey.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -148,7 +149,8 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
             row:(nullable _CRModernMenuRow *)row;
 
 /* F10, or Alt with the letter of an item of the bar, was pressed while no menu is open. If the program has an item with
-   this key equivalent, perform it and return YES (_CRPerformMenuKeyEquivalent does both): it goes first. */
+   this key equivalent, perform it and return YES (_CRPerformMenuKeyEquivalent does both): it goes first. Asked again
+   with the letter of the item when that is another one than the typed one. */
 - (BOOL)tracker:(_CRModernMenuTracker *)tracker performKeyEquivalent:(CRKey)key flags:(NSEventModifierFlags)flags;
 @end
 
@@ -199,8 +201,15 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
 
 /* The modifier keys come here too. flags: those held, with or without the key itself. */
 - (BOOL)keyPressed:(CRKey)key flags:(NSEventModifierFlags)flags isRepeat:(BOOL)isRepeat time:(NSTimeInterval)time;
+/* otherLetters: tried in their order as the letter of an item or a row when `key` is none, for a keyboard layout which is
+   not the one of the titles. The method above has none. */
+- (BOOL)keyPressed:(CRKey)key
+      otherLetters:(_CRKeyLetters)otherLetters
+             flags:(NSEventModifierFlags)flags
+          isRepeat:(BOOL)isRepeat
+              time:(NSTimeInterval)time;
 - (BOOL)keyReleased:(CRKey)key flags:(NSEventModifierFlags)flags time:(NSTimeInterval)time;
-/* The same from an event: NSEventTypeKeyDown, KeyUp or FlagsChanged */
+/* The same from an event: NSEventTypeKeyDown, KeyUp or FlagsChanged, with its other letters (_CROtherLettersOfKeyEvent) */
 - (BOOL)keyEvent:(NSEvent *)event time:(NSTimeInterval)time;
 
 - (void)timerFiredAtTime:(NSTimeInterval)time;

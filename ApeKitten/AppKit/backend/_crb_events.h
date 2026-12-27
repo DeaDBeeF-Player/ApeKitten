@@ -46,6 +46,10 @@ extern CRKey _crb_shortcut_key(CRKey key, unsigned keycode, NSEventModifierFlags
 /* What the hardware key which typed `key` with Shift types without it ("/" for "?" on a US keyboard); `key` itself if
    that is not known */
 extern CRKey _crb_key_without_shift(CRKey key, unsigned keycode);
+/* The letters of other scripts than Latin (code points) which the hardware key types without Shift in the keyboard
+   layouts which are installed, whichever is active: ф for the key of A with a Russian one. The number of them, at most
+   `max`, which is also 0 where the layouts are not known. */
+extern NSUInteger _crb_letters_in_layouts(unsigned keycode, uint32_t *letters, NSUInteger max);
 
 /* --- The widget with the keyboard focus ---
    `focus` is what the backend gave to _CRWindowKeyPressed, NULL if no widget has the focus. */

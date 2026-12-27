@@ -173,6 +173,7 @@ typedef struct {
     /* The keyboard */
     BOOL _altDown, _altAlone;
     CRKey _pressedKey;                 /* Enter or Space, which perform on their release */
+    _CRKeyLetters _otherLetters;       /* of the key which is dealt with */
 }
 @synthesize delegate = _delegate, submenuDelay = _submenuDelay, active = _active, viewHasText = _viewHasText;
 @synthesize highlightedBarItem = _highlightedBarItem, openBarItem = _openBarItem, focusedBarItem = _focusedBarItem;
@@ -839,8 +840,18 @@ typedef struct {
 }
 
 - (BOOL)keyPressed:(CRKey)key flags:(NSEventModifierFlags)flags isRepeat:(BOOL)isRepeat time:(NSTimeInterval)time {
+    _CRKeyLetters none = { 0, { 0 } };
+    return [self keyPressed:key otherLetters:none flags:flags isRepeat:isRepeat time:time];
+}
+
+- (BOOL)keyPressed:(CRKey)key
+      otherLetters:(_CRKeyLetters)otherLetters
+             flags:(NSEventModifierFlags)flags
+          isRepeat:(BOOL)isRepeat
+              time:(NSTimeInterval)time {
     return [self _handle:^BOOL {
         self->_now = time;
+        self->_otherLetters = otherLetters;
         NSEventModifierFlags held = flags & kModifiers;
         if (key == CRKeyOption) {
             if (!self->_altDown) {
@@ -895,6 +906,16 @@ typedef struct {
     }];
 }
 
+/* The item of the bar with this letter, else with one of the other letters of the key, which `letter` is then; -1 for none */
+- (NSInteger)_barItemOfLetter:(uint32_t *)letter {
+    NSInteger item = _CRMenuAccessKeyIndex(_barKeys, *letter);
+    for (NSUInteger i = 0; item < 0 && i < _otherLetters.count; i++) {
+        item = _CRMenuAccessKeyIndex(_barKeys, _otherLetters.letters[i]);
+        if (item >= 0) *letter = _otherLetters.letters[i];
+    }
+    return item;
+}
+
 - (BOOL)_keyWithoutSession:(CRKey)key flags:(NSEventModifierFlags)held isRepeat:(BOOL)isRepeat {
     if (!_barLayout || isRepeat) return NO;
     if (key == CRKeyF1 + 9 && !held) {
@@ -902,9 +923,11 @@ typedef struct {
         return [_delegate tracker:self performKeyEquivalent:key flags:held] || [self _enterBar];
     }
     if (held != NSEventModifierFlagOption) return NO;
-    NSInteger item = _CRMenuAccessKeyIndex(_barKeys, CRKeyUnicode(key));
+    uint32_t letter = CRKeyUnicode(key);
+    NSInteger item = [self _barItemOfLetter:&letter];
     if (item < 0) return NO;
     if ([_delegate tracker:self performKeyEquivalent:key flags:held]) return YES;
+    if (letter != CRKeyUnicode(key) && [_delegate tracker:self performKeyEquivalent:letter flags:held]) return YES;
     /* (the program may have changed the bar meanwhile: that waits, so the item is the same) */
     return [self _useBarItem:item];
 }
@@ -956,7 +979,7 @@ typedef struct {
             return YES;
         default: break;
     }
-    NSInteger item = _showsKeys || alt ? _CRMenuAccessKeyIndex(_barKeys, character) : -1;
+    NSInteger item = _showsKeys || alt ? [self _barItemOfLetter:&character] : -1;
     if (item >= 0) [self _useBarItem:item];
     return YES;
 }
@@ -1055,15 +1078,18 @@ typedef struct {
         default: break;
     }
     if (character <= ' ' || isRepeat) return YES;
-    if (alt && !_context) {
-        NSInteger item = _CRMenuAccessKeyIndex(_barKeys, character);
+    NSInteger row = -1;
+    /* the typed letter, on the bar and in the menu, before the others of the key */
+    for (NSUInteger i = 0; row < 0 && i <= _otherLetters.count; i++) {
+        uint32_t letter = i == 0 ? character : _otherLetters.letters[i - 1];
+        NSInteger item = alt && !_context ? _CRMenuAccessKeyIndex(_barKeys, letter) : -1;
         if (item >= 0) {
             if (item != _openBarItem) [self _useBarItem:item];
             return YES;
         }
+        /* Only while the keys are shown: they are not chosen by the program, so nobody can know them */
+        if (_showsKeys) row = _CRMenuAccessKeyIndex(state->_keys, letter);
     }
-    /* Only while the keys are shown: they are not chosen by the program, so nobody can know them */
-    NSInteger row = _showsKeys ? _CRMenuAccessKeyIndex(state->_keys, character) : -1;
     if (row < 0) return YES;
     if (_cr_mt_opens_submenu([state _rowAt:row])) [self _openSubmenuOfRow:row atLevel:level byKeyboard:YES];
     else [self _performRow:row atLevel:level];
@@ -1160,6 +1186,10 @@ typedef struct {
             break;
     }
     if (event.type == NSEventTypeKeyUp) return [self keyReleased:key flags:flags time:time];
-    return [self keyPressed:key flags:flags isRepeat:event.isARepeat time:time];
+    return [self keyPressed:key
+               otherLetters:_CROtherLettersOfKeyEvent(event)
+                      flags:flags
+                   isRepeat:event.isARepeat
+                       time:time];
 }
 @end

@@ -948,6 +948,71 @@ static void test_greek_letters_run_their_items(void) {
 }
 #endif
 
+/* Is `letter` one of those which the event's key may stand for besides the typed one? */
+static BOOL has_other_letter(NSEvent *event, uint32_t letter) {
+    _CRKeyLetters other = _CROtherLettersOfKeyEvent(event);
+    for (NSUInteger i = 0; i < other.count; i++) {
+        if (other.letters[i] == letter) return YES;
+    }
+    return NO;
+}
+
+/* For the access keys of menus: the event of a key which the backend gives knows the Latin letter of the place of the
+   key, also with Alt and with no modifier, and the letters of the layouts which are installed */
+static void test_the_event_of_a_key_knows_its_other_letters(void) {
+    KEView *view = shortcuts_begin();
+#ifdef _WIN32
+    cr_test_use_russian_layout();
+#endif
+    PRESS_EF(ALT);
+    NSEvent *alt = view.last;
+    view.last = nil;
+    PRESS_EF(0);
+    NSEvent *plain = view.last;
+#ifdef _WIN32
+    cr_test_use_us_layout();
+#endif
+    view.last = nil;
+    PRESS_A(ALT);
+    NSEvent *latin = view.last;
+    view.last = nil;
+    PRESS_TAB(CTRL);
+    NSEvent *tab = view.last;
+    shortcuts_end();
+    ASSERT_TRUE(alt != nil && plain != nil && latin != nil && tab != nil);
+    ASSERT_TRUE(check_string(alt.charactersIgnoringModifiers, 0x444));
+    ASSERT_EQ(_CROtherLettersOfKeyEvent(alt).letters[0], 'a');
+    ASSERT_EQ(_CROtherLettersOfKeyEvent(plain).letters[0], 'a');
+    ASSERT_TRUE(!has_other_letter(latin, 'a'));
+    ASSERT_EQ(_CROtherLettersOfKeyEvent(tab).count, 0);
+    ASSERT_EQ(_CROtherLettersOfKeyEvent(_CRMakeKeyEvent(NSEventTypeKeyDown, 0x444, 0, 0)).count, 0);
+    /* A Russian layout beside the active one: only where there is one */
+    BOOL russian = NO;
+#ifdef _WIN32
+    /* (Wine lists layouts which it has no tables for: they all type Latin letters) */
+    HKL layouts[16];
+    int count = GetKeyboardLayoutList(16, layouts);
+    BYTE state[256] = { 0 };
+    WCHAR text[4] = { 0 };
+    for (int i = 0; i < count; i++) {
+        if (ToUnicodeEx('A', 0x1E, state, text, 4, 4, layouts[i]) == 1 && text[0] == 0x444) russian = YES;
+    }
+#else
+    GdkKeymapKey *keys = NULL;
+    int count = 0;
+#if CR_GTK == 3
+    gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(gdk_display_get_default()), GDK_KEY_Cyrillic_ef, &keys,
+                                      &count);
+#else
+    gdk_display_map_keyval(gdk_display_get_default(), GDK_KEY_Cyrillic_ef, &keys, &count);
+#endif
+    russian = count > 0;
+    g_free(keys);
+#endif
+    fprintf(stderr, "  a Russian layout is %s\n", russian ? "installed" : "not installed");
+    ASSERT_EQ(has_other_letter(latin, 0x444), russian);
+}
+
 /* The keys above F12, up to F35 (Windows has key codes up to F24): the event, and the item which names them */
 static void test_function_keys_above_f12(void) {
     /* the codes a Mac has: F13 to F20 */
@@ -1022,5 +1087,6 @@ void run_key_events_tests(void) {
 #ifndef _WIN32
     RUN_TEST(test_greek_letters_run_their_items);
 #endif
+    RUN_TEST(test_the_event_of_a_key_knows_its_other_letters);
     RUN_TEST(test_function_keys_above_f12);
 }

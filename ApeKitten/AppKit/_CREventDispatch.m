@@ -746,6 +746,8 @@ NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventM
     ev.type = type;
     ev.ARepeat = type == NSEventTypeKeyDown && _CRKeyRepeats;
     ev.keyCode = _cr_mac_key_code(key, keycode);
+    ev->_key = key;
+    ev->_hardwareKeyCode = keycode;
     ev.modifierFlags = flags | _cr_key_kind_flags(key);
     /* the keys AppKit gives as private characters (NS...FunctionKey) or controls */
     unichar special = 0;
@@ -787,6 +789,17 @@ NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventM
         ev.characters = _cr_key_string(c);
     }
     return ev;
+}
+
+_CRKeyLetters _CROtherLettersOfKeyEvent(NSEvent *event) {
+    _CRKeyLetters other = { 0, { 0 } };
+    if (!event->_hardwareKeyCode || CRKeyUnicode(event->_key) <= ' ') return other;
+    /* (the backend looks for it only with Control or Command) */
+    CRKey latin = _crb_shortcut_key(event->_key, event->_hardwareKeyCode, NSEventModifierFlagControl);
+    if (latin != event->_key) other.letters[other.count++] = CRKeyUnicode(latin);
+    other.count += _crb_letters_in_layouts(event->_hardwareKeyCode, other.letters + other.count,
+                                           sizeof(other.letters) / sizeof(other.letters[0]) - other.count);
+    return other;
 }
 
 /* A key went down for the view which has the keyboard focus. As in AppKit, a keyDown: that does not hand the event on

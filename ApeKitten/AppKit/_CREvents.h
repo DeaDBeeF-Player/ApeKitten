@@ -70,6 +70,15 @@ extern BOOL _CRMenuIsOpen(void);
    coordinates, Y up (the content view's origin), buttons the CRButton numbers. Those which return YES say that a
    responder took the event (it did not go to the end of the chain). */
 extern NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventModifierFlags flags);
+/* What else than the typed letter a key may stand for where its layout is not the one of the text, in the order to try
+   them (code points, in either case): the Latin letter of its place (_crb_shortcut_key), then those of the other
+   installed layouts (_crb_letters_in_layouts) */
+typedef struct {
+    NSUInteger count;
+    uint32_t letters[8];
+} _CRKeyLetters;
+/* Of a key event of _CRMakeKeyEvent; none for one which was made without a hardware key code */
+extern _CRKeyLetters _CROtherLettersOfKeyEvent(NSEvent *event);
 extern NSEvent *_CRMakeScrollEvent(double dx, double dy);
 /* NSEventTypeFlagsChanged for a modifier key which goes down (press) or up; `flags` are the ones before the key. nil for
    another key, and for the release of Caps Lock. */
@@ -157,6 +166,13 @@ extern id _CRTargetForAction(SEL action, NSView *contextView);
 extern NSButton *_CRFindKeyButton(NSView *root, NSString *key);
 
 /* --- What the event code needs from the views and windows --- */
+
+@interface NSEvent () {
+@public
+    CRKey _key;                /* of a key event: as the backend gave it to _CRMakeKeyEvent */
+    unsigned _hardwareKeyCode; /* the same; 0 if not known */
+}
+@end
 
 @interface NSTrackingArea () {
 @public

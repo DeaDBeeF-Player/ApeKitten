@@ -104,6 +104,27 @@ CRKey _crb_key_without_shift(CRKey key, unsigned keycode) {
     return plain;
 }
 
+NSUInteger _crb_letters_in_layouts(unsigned keycode, uint32_t *letters, NSUInteger max) {
+    GdkDisplay *display = gdk_display_get_default();
+    guint *keyvals = NULL;
+    GdkKeymapKey *keys = NULL;
+    gint count = 0;
+#if CR_GTK == 3
+    if (!gdk_keymap_get_entries_for_keycode(gdk_keymap_get_for_display(display), keycode, &keys, &keyvals, &count)) return 0;
+#else
+    if (!gdk_display_map_keycode(display, keycode, &keys, &keyvals, &count)) return 0;
+#endif
+    /* the groups are the layouts, level 0 is the key alone */
+    NSUInteger found = 0;
+    for (gint i = 0; i < count && found < max; i++) {
+        guint32 c = keys[i].level == 0 ? gdk_keyval_to_unicode(keyvals[i]) : 0;
+        if (c > 0x24f) letters[found++] = c;
+    }
+    g_free(keys);
+    g_free(keyvals);
+    return found;
+}
+
 CRKey _CRKeyFromGdk(guint keyval) {
     for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {
         if (g_namedKeys[i].keyval == keyval) return g_namedKeys[i].key;

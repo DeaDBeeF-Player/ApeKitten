@@ -112,7 +112,7 @@ static const _CRModernMenuOptions kOptions = { _CRModernMenuStyleShadow, 0, 0, 0
 }
 - (BOOL)tracker:(_CRModernMenuTracker *)tracker performKeyEquivalent:(CRKey)key flags:(NSEventModifierFlags)flags {
     (void)tracker; (void)flags;
-    [self add:key == KEY_F10 ? @"equivalent F10" : [NSString stringWithFormat:@"equivalent %c", (char)key]];
+    [self add:key == KEY_F10 ? @"equivalent F10" : [NSString stringWithFormat:@"equivalent %C", (unichar)key]];
     return self.takesKeys;
 }
 @end
@@ -1639,6 +1639,138 @@ static void test_the_events_of_a_window_are_understood(void) {
     TOLD(f, "close 0, end menukey");
 }
 
+/* --- Letters of another keyboard layout: the events of a key as the backend makes them, with its place --- */
+
+/* The hardware key code of a scan code (set 1): what _crb_scan_code gives back */
+#ifdef _WIN32
+#define KEYCODE(scan) (scan)
+#else
+#define KEYCODE(scan) ((scan) + 8)
+#endif
+enum { PLACE_Q = 0x10, PLACE_E = 0x12, PLACE_R = 0x13, PLACE_O = 0x18, PLACE_A = 0x1E, PLACE_F = 0x21, PLACE_V = 0x2F,
+       PLACE_B = 0x30 };
+
+/* The key at this place of the keyboard, which types `letter` */
+static BOOL type_at(BehaviourLog *f, unsigned place, unichar letter, NSEventModifierFlags flags) {
+    BOOL used = [f.tracker keyEvent:_CRMakeKeyEvent(NSEventTypeKeyDown, letter, KEYCODE(place), flags) time:0];
+    [f.tracker keyEvent:_CRMakeKeyEvent(NSEventTypeKeyUp, letter, KEYCODE(place), flags) time:0];
+    return used;
+}
+
+static void test_alt_and_a_cyrillic_letter_finds_the_latin_key_of_its_place(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_TRUE(type_at(f, PLACE_F, u'а', ALT));
+    /* the program is asked for both letters */
+    TOLD(f, "equivalent а, equivalent f, begin, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    /* and on to another menu */
+    ASSERT_TRUE(type_at(f, PLACE_V, u'м', ALT));
+    TOLD(f, "close 0, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 2);
+
+    f = with_bar();
+    f.takesKeys = YES;
+    ASSERT_TRUE(type_at(f, PLACE_F, u'а', ALT));
+    TOLD(f, "equivalent а");
+    ASSERT_TRUE(!f.tracker.active);
+}
+
+static void test_cyrillic_letters_while_the_keys_are_shown(void) {
+    BehaviourLog *f = with_bar();
+    type(f, KEY_F10);
+    told(f);
+    ASSERT_TRUE(type_at(f, PLACE_F, u'а', 0));
+    TOLD(f, "open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    ASSERT_TRUE(type_at(f, PLACE_R, u'К', NSEventModifierFlagShift));
+    TOLD(f, "open 1");
+    ASSERT_TRUE(type_at(f, PLACE_B, u'и', 0));
+    TOLD(f, "close 1, close 0, end performed, perform b.txt");
+    /* not shown: nothing */
+    f = with_bar();
+    click(f, item_at(f, 0, 0));
+    told(f);
+    ASSERT_TRUE(type_at(f, PLACE_R, u'к', 0));
+    TOLD(f, "");
+}
+
+static void test_the_typed_letter_goes_before_the_latin_one(void) {
+    /* ф is at the place of A */
+    BehaviourLog *f = fixture();
+    set_bar(f, @[ menu_of(@"About", @[ @"One", @"Фон" ], f), menu_of(@"Фото", @[ @"About", @"Фильтр" ], f) ]);
+    type_at(f, PLACE_A, u'ф', ALT);
+    TOLD(f, "equivalent ф, begin, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    type_at(f, PLACE_A, u'ф', 0);
+    TOLD(f, "close 0, end performed, perform Фильтр");
+    /* a row which has it goes before an item of the bar with the Latin one */
+    f = fixture();
+    set_bar(f, @[ menu_of(@"About", @[ @"One", @"Фон" ], f), menu_of(@"View", @[ @"Фильтр" ], f) ]);
+    type_at(f, PLACE_V, 'v', ALT);
+    told(f);
+    type_at(f, PLACE_A, u'ф', ALT);
+    TOLD(f, "close 0, end performed, perform Фильтр");
+}
+
+static void test_a_letter_which_is_no_key_in_any_layout_does_nothing(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_TRUE(!type_at(f, PLACE_Q, u'й', ALT)); /* it is the window's */
+    ASSERT_TRUE(!type_at(f, PLACE_F, u'а', 0));
+    ASSERT_TRUE(!type_at(f, PLACE_F, u'а', ALT | CTRL));
+    TOLD(f, "");
+    type(f, KEY_F10);
+    told(f);
+    ASSERT_TRUE(type_at(f, PLACE_Q, u'й', 0));
+    TOLD(f, "");
+    ASSERT_EQ(f.tracker.focusedBarItem, 0);
+    /* a Latin letter at the place of another one is only itself (Q of the French keyboard is where A is) */
+    f = fixture();
+    set_bar(f, @[ menu_of(@"About", @[ @"One" ], f) ]);
+    ASSERT_TRUE(!type_at(f, PLACE_A, 'q', ALT));
+    TOLD(f, "");
+}
+
+/* A Latin layout is active and the titles are Cyrillic: the letters come from the other installed layouts */
+static void test_the_letters_of_the_other_layouts_are_tried_in_their_order(void) {
+    BehaviourLog *f = fixture();
+    NSArray<NSMenu *> *cyrillic = @[ menu_of(@"Файл", @[ @"Один", @"Фон" ], f), menu_of(@"Вид", @[ @"Два" ], f) ];
+    set_bar(f, cyrillic);
+    _CRKeyLetters ofA = { 2, { u'в', u'ф' } };
+    ASSERT_TRUE(![f.tracker keyPressed:'a' flags:ALT isRepeat:NO time:0]);
+    ASSERT_TRUE([f.tracker keyPressed:'a' otherLetters:ofA flags:ALT isRepeat:NO time:0]);
+    TOLD(f, "equivalent a, equivalent в, begin, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    [f.tracker endSession];
+    told(f);
+    ofA = (_CRKeyLetters){ 2, { u'ы', u'Ф' } };
+    ASSERT_TRUE([f.tracker keyPressed:'a' otherLetters:ofA flags:ALT isRepeat:NO time:0]);
+    TOLD(f, "equivalent a, equivalent Ф, begin, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    /* a key without them has none of the key before */
+    type(f, 'a');
+    TOLD(f, "");
+    [f.tracker keyPressed:'a' otherLetters:ofA flags:0 isRepeat:NO time:0];
+    TOLD(f, "close 0, end performed, perform Фон");
+}
+
+static void test_the_field_gets_cyrillic_letters_too(void) {
+    BehaviourLog *f = with_bar();
+    type_alt(f, 'f');
+    [f.tracker replaceLayout:search_layout(@[ @"One", @"Two" ]) atLevel:0 time:0];
+    told(f);
+    ASSERT_TRUE(f.tracker.barAccessKeys != nil);
+    ASSERT_TRUE(!type_at(f, PLACE_O, u'щ', 0));
+    ASSERT_TRUE(!type_at(f, PLACE_E, u'у', 0));
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+    /* with Alt it is no text; the rows of such a menu have no keys, the bar has */
+    ASSERT_TRUE(type_at(f, PLACE_O, u'щ', ALT));
+    TOLD(f, "");
+    ASSERT_TRUE(type_at(f, PLACE_E, u'у', ALT));
+    TOLD(f, "close 0, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+}
+
 /* The last test: each menu of all the tests before which was told to open was told to close too */
 static void test_no_menu_counts_as_open_after_all_sessions(void) {
     end_last();
@@ -1741,5 +1873,11 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_the_views_hear_only_of_changes);
     RUN_TEST(test_a_new_layout_of_the_bar_keeps_the_open_menu);
     RUN_TEST(test_the_events_of_a_window_are_understood);
+    RUN_TEST(test_alt_and_a_cyrillic_letter_finds_the_latin_key_of_its_place);
+    RUN_TEST(test_cyrillic_letters_while_the_keys_are_shown);
+    RUN_TEST(test_the_typed_letter_goes_before_the_latin_one);
+    RUN_TEST(test_a_letter_which_is_no_key_in_any_layout_does_nothing);
+    RUN_TEST(test_the_letters_of_the_other_layouts_are_tried_in_their_order);
+    RUN_TEST(test_the_field_gets_cyrillic_letters_too);
     RUN_TEST(test_no_menu_counts_as_open_after_all_sessions);
 }
