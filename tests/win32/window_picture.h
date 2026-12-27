@@ -11,8 +11,7 @@
 #import "test_png.h"
 #include <stdio.h>
 
-static inline void write_picture(NSWindow *window, const char *path) {
-    HWND hwnd = _cr_win32_window_hwnd(window);
+static inline void write_hwnd_picture(HWND hwnd, const char *path) {
     RECT client, outer;
     POINT origin = { 0, 0 };
     GetClientRect(hwnd, &client);
@@ -41,6 +40,10 @@ static inline void write_picture(NSWindow *window, const char *path) {
     }
     CGImageRelease(image);
     CGContextRelease(shot);
+}
+
+static inline void write_picture(NSWindow *window, const char *path) {
+    write_hwnd_picture(_cr_win32_window_hwnd(window), path);
 }
 
 #endif /* APEKITTEN_WINDOW_PICTURE_H */

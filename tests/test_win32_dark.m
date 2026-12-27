@@ -9,8 +9,8 @@
  */
 #ifdef _WIN32
 
-#import <Cocoa/Cocoa.h>
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
+#import <Cocoa/Cocoa.h>
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "test_harness.h"
 #import "win32/window_picture.h"
@@ -172,25 +172,36 @@ typedef struct {
     uint64_t hash;
 } Look;
 
-static Look look_of(NSView *view) {
-    HWND hwnd = native_of(view);
-    RECT r;
-    GetWindowRect(hwnd, &r);
-    int width = r.right - r.left, height = r.bottom - r.top, light = 0;
-    int closed = (int)(view.frame.size.height * view.window.backingScaleFactor) + 8;
-    if ([view isKindOfClass:[NSTabView class]] == NO && height > closed) height = closed; /* (not the list of a combo box) */
+/* Of a part of a window, in pixels from its top left corner with the frame */
+static Look look_of_part(HWND hwnd, RECT part) {
+    int light = 0;
     Look look = { 0, 1469598103934665603ull };
     HDC dc = GetWindowDC(hwnd);
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++) {
+    for (int y = part.top; y < part.bottom; y++) {
+        for (int x = part.left; x < part.right; x++) {
             COLORREF c = GetPixel(dc, x, y);
             light += (GetRValue(c) * 3 + GetGValue(c) * 6 + GetBValue(c)) / 10 > 160;
             look.hash = (look.hash ^ c) * 1099511628211ull;
         }
     }
     ReleaseDC(hwnd, dc);
-    look.light = (double)light / (width * height);
+    look.light = (double)light / ((part.right - part.left) * (part.bottom - part.top));
     return look;
+}
+
+static Look look_of(NSView *view) {
+    HWND hwnd = native_of(view);
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    int width = r.right - r.left, height = r.bottom - r.top;
+    int closed = (int)(view.frame.size.height * view.window.backingScaleFactor) + 8;
+    if ([view isKindOfClass:[NSTabView class]] == NO && height > closed) height = closed; /* (not the list of a combo box) */
+    return look_of_part(hwnd, (RECT){ 0, 0, width, height });
+}
+
+static void picture_of(HWND hwnd, const char *name) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (folder) write_hwnd_picture(hwnd, [NSString stringWithFormat:@"%s/%s.png", folder, name].UTF8String);
 }
 
 @interface CRDarkScene : NSObject {
@@ -501,6 +512,65 @@ static void test_scroll_bars_have_the_look_of_the_explorer(void) {
     end_settings();
 }
 
+/* --- The About panel --- */
+
+/* The rows of a line of the panel over all its width: above the credits, or below them */
+static Look line_look(HWND panel, BOOL below) {
+    RECT outer, credits, client;
+    GetWindowRect(panel, &outer);
+    GetClientRect(panel, &client);
+    MapWindowPoints(panel, NULL, (POINT *)&client, 2);
+    GetWindowRect(GetDlgItem(panel, CRAboutCreditsID), &credits);
+    int height = MulDiv(2, (int)GetDpiForWindow(panel), 96);
+    int top = below ? credits.bottom : credits.top - height;
+    RECT rows = { client.left - outer.left, top - outer.top, client.right - outer.left, top - outer.top + height };
+    return look_of_part(panel, rows);
+}
+
+static void check_about_lines(void) {
+    NSWindow *window = new_window(200, 100);
+    [window orderFront:nil];
+    NSAttributedString *credits = [[NSAttributedString alloc] initWithString:@"Somebody" attributes:@{}];
+    [NSApp orderFrontStandardAboutPanelWithOptions:@{ @"ApplicationName" : @"Example", @"ApplicationVersion" : @"1.0",
+                                                      @"Credits" : credits, @"Copyright" : @"Copyright © 2000 Example" }];
+    _CRPlatformPumpMainLoop(200);
+    HWND panel = FindWindowW(CR_ABOUT_WINDOW_CLASS, NULL);
+    picture_of(panel, "about-light");
+    Look light[] = { line_look(panel, NO), line_look(panel, YES) };
+    ASSERT_TRUE(light[0].light > 0.4 && light[1].light > 0.4);
+    user_chooses(window, YES);
+    picture_of(panel, "about-dark");
+    COLORREF background = pixel(panel, 20, 60);
+    ASSERT_TRUE(near_colour(background, _crb_theme()->windowBackground));
+    RECT outer, credit;
+    GetWindowRect(panel, &outer);
+    GetWindowRect(GetDlgItem(panel, CRAboutCreditsID), &credit);
+    int above = credit.top - outer.top - MulDiv(2, (int)GetDpiForWindow(panel), 96), below = credit.bottom - outer.top;
+    for (int i = 0; i < 2; i++) {
+        ASSERT_TRUE(line_look(panel, i).light == 0);
+        ASSERT_TRUE(GetRValue(pixel(panel, 40, i ? below : above)) > GetRValue(background) + 15); /* there is a line */
+    }
+    user_chooses(window, NO);
+    for (int i = 0; i < 2; i++) ASSERT_TRUE(line_look(panel, i).hash == light[i].hash);
+    /* a high contrast scheme goes first */
+    write_setting(YES);
+    _cr_system_high_contrast = contrast_is_on;
+    _CRWin32ThemeChanged();
+    _CRPlatformPumpMainLoop(100);
+    for (int i = 0; i < 2; i++) ASSERT_TRUE(line_look(panel, i).hash == light[i].hash);
+    [window orderOut:nil];
+}
+
+static void test_lines_of_the_about_panel_follow_the_setting(void) {
+    ASSERT_TRUE(begin_settings(NO));
+    int (*contrast)(void) = _cr_system_high_contrast;
+    check_about_lines();
+    HWND about = FindWindowW(CR_ABOUT_WINDOW_CLASS, NULL);
+    if (about) SendMessageW(about, WM_CLOSE, 0, 0);
+    _cr_system_high_contrast = contrast;
+    end_settings();
+}
+
 void run_win32_dark_tests(void) {
     printf("Win32 dark mode tests\n");
     RUN_TEST(test_title_bar_follows_the_setting_at_once);
@@ -510,6 +580,7 @@ void run_win32_dark_tests(void) {
     RUN_TEST(test_high_contrast_keeps_the_controls_of_the_system);
     RUN_TEST(test_text_views_follow_the_setting);
     RUN_TEST(test_scroll_bars_have_the_look_of_the_explorer);
+    RUN_TEST(test_lines_of_the_about_panel_follow_the_setting);
 }
 
 #endif /* _WIN32 */

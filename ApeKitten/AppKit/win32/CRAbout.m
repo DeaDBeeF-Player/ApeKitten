@@ -14,6 +14,7 @@
 #import "../backend/_crb_theme.h"
 #import "../_CRAboutCredits.h"
 #import "../../Foundation/_CRLocalization.h"
+#import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -221,6 +222,37 @@ static LRESULT CALLBACK _cr_about_credits_proc(HWND hwnd, UINT message, WPARAM w
     return DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
+/* The lines above and below the credits: the system's etched line has a white part, which is too bright in the dark theme.
+   There it is one line in the colour of separators. (The system's one is the frame of the control.) */
+static LRESULT CALLBACK _cr_about_line_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id,
+                                            DWORD_PTR data) {
+    (void)id;
+    (void)data;
+    if ((message != WM_PAINT && message != WM_NCPAINT) || !_cr_win32_dark_controls()) {
+        return DefSubclassProc(hwnd, message, wparam, lparam);
+    }
+    if (message == WM_PAINT) ValidateRect(hwnd, NULL);
+    CGFloat r, g, b, a;
+    [NSColor.separatorColor getRed:&r green:&g blue:&b alpha:&a];
+    RECT line;
+    GetWindowRect(hwnd, &line);
+    OffsetRect(&line, -line.left, -line.top);
+    HDC dc = GetWindowDC(hwnd);
+    FillRect(dc, &line, g_about.background);
+    line.bottom = MulDiv(1, (int)GetDpiForWindow(hwnd), 96);
+    HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
+    SetDCBrushColor(dc, _cr_about_color((CRThemeRGB){ r, g, b }));
+    FillRect(dc, &line, brush);
+    ReleaseDC(hwnd, dc);
+    return 0;
+}
+
+static HWND _cr_about_line(void) {
+    HWND line = _cr_about_child(L"STATIC", nil, SS_ETCHEDHORZ, 0);
+    SetWindowSubclass(line, _cr_about_line_proc, 1, 0);
+    return line;
+}
+
 static LRESULT CALLBACK _cr_about_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
         case WM_CLOSE:
@@ -352,7 +384,7 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     }
     g_credits = _CRAboutCredits(options);
     if (g_credits.length > 0) {
-        g_about.topLine = _cr_about_child(L"STATIC", nil, SS_ETCHEDHORZ, 0);
+        g_about.topLine = _cr_about_line();
         g_about.credits = _cr_about_child(MSFTEDIT_CLASS, nil,
                                           WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                                           CRAboutCreditsID);
@@ -362,7 +394,7 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     }
     NSString *copyright = options[@"Copyright"];
     if (copyright.length > 0) {
-        g_about.bottomLine = _cr_about_child(L"STATIC", nil, SS_ETCHEDHORZ, 0);
+        g_about.bottomLine = _cr_about_line();
         g_about.copyright = _cr_about_child(L"STATIC", copyright, label, CRAboutCopyrightID);
     }
 
