@@ -101,8 +101,8 @@ static CKFixture fixture(void) {
 }
 
 static void press(CKFixture f, guint keyval, guint state) {
-    _cr_gtk_test_window_key([f.window _gtkWindowWidget], keyval, keyval == GDK_KEY_Tab ? 23 : keyval == GDK_KEY_Return ? 36 : 9,
-                            state);
+    BOOL tab = keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab;
+    _cr_gtk_test_window_key([f.window _gtkWindowWidget], keyval, tab ? 23 : keyval == GDK_KEY_Return ? 36 : 9, state);
     pump(40);
 }
 
