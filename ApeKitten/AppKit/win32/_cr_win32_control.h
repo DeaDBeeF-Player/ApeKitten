@@ -56,6 +56,8 @@ typedef enum {
 - (BOOL)nativeKey:(WPARAM)key;
 /* A message of the native control, before it gets it. YES: handled, with *result. */
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result;
+/* The same, before that, for messages which are not for a part of the control (the edit of a combo box) */
+- (BOOL)ownMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result;
 /* The native control (or `part` of it) has painted its client area into `dc`: what the peer draws over it */
 - (void)nativePart:(HWND)part paintedInto:(HDC)dc;
 /* The window of the peer's native control, in pixels, for the frame of the peer in pixels */
@@ -85,6 +87,8 @@ typedef enum {
 - (BOOL)isChosen;
 - (void)choose;
 @end
+
+#define CR_WM_SHOW_LIST (WM_APP + 46) /* to a combo box: its modern list opens */
 
 /* --- CRFocus.m --- */
 

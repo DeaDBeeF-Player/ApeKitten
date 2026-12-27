@@ -4,8 +4,8 @@
  */
 
 /*
- * The menus without a menu bar which ApeKitten draws on Windows in the place of the system's: the lists of pop-up buttons,
- * the menus of text fields and text views, those of status items; and the search field in the Help menu, as far as the
+ * The menus without a menu bar which ApeKitten draws on Windows in the place of the system's: the lists of pop-up buttons
+ * and combo boxes, the menus of text fields and text views, those of status items; and the search field in the Help menu, as far as the
  * native control does not do it by itself: the mouse, what is behind its text, its shortcut. Suite "win32_menus"; the
  * parts which all backends share are tested in test_modern_context.m and test_modern_field.m.
  *
@@ -32,7 +32,8 @@
 
 static NSMutableArray<NSString *> *g_told;
 
-@interface CRWinMenusTarget : NSObject <NSMenuDelegate>
+@interface CRWinMenusTarget : NSObject <NSMenuDelegate, NSComboBoxDelegate>
+@property (nonatomic, copy) void (^willOpen)(void); /* the list of a combo box */
 @end
 @implementation CRWinMenusTarget
 - (void)act:(NSMenuItem *)sender {
@@ -42,6 +43,19 @@ static NSMutableArray<NSString *> *g_told;
 - (void)choose:(NSPopUpButton *)sender {
     [g_told addObject:[@"chose " stringByAppendingString:sender.titleOfSelectedItem ?: @"nothing"]];
     if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
+}
+- (void)pick:(NSComboBox *)sender {
+    [g_told addObject:[NSString stringWithFormat:@"picked %@, %d", sender.stringValue, (int)sender.indexOfSelectedItem]];
+    if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
+}
+- (void)comboBoxWillPopUp:(NSNotification *)n {
+    (void)n;
+    [g_told addObject:@"will open"];
+    if (self.willOpen) self.willOpen();
+}
+- (void)comboBoxWillDismiss:(NSNotification *)n { (void)n; [g_told addObject:@"will close"]; }
+- (void)comboBoxSelectionDidChange:(NSNotification *)n {
+    [g_told addObject:[NSString stringWithFormat:@"selection %d", (int)((NSComboBox *)n.object).indexOfSelectedItem]];
 }
 - (void)menuNeedsUpdate:(NSMenu *)menu { [g_told addObject:[@"update " stringByAppendingString:menu.title]]; }
 - (void)menuWillOpen:(NSMenu *)menu { [g_told addObject:[@"open " stringByAppendingString:menu.title]]; }
@@ -358,13 +372,241 @@ static void test_win32_menus_pull_down_button(void) {
     end_program(p);
 }
 
-/* --- Text --- */
-
 static DWORD selection_of(HWND edit) {
     DWORD from = 0, to = 0;
     SendMessageW(edit, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
     return MAKELONG(from, to);
 }
+
+/* --- Combo boxes. What they tell and when is the same as with the system's list: test_win32_combo_box.m. --- */
+
+/* "1" to "20", of which 5 show at once, and the text "x"; the field of the program keeps the focus */
+static NSComboBox *add_combo(Program p) {
+    NSComboBox *combo = [[NSComboBox alloc] initWithFrame:NSMakeRect(20, 222, 240, 26)];
+    for (int i = 1; i <= 20; i++) [combo addItemWithObjectValue:@(i)];
+    combo.stringValue = @"x";
+    combo.target = p.target;
+    combo.action = @selector(pick:);
+    combo.delegate = p.target;
+    [p.window.contentView addSubview:combo];
+    menu_pump();
+    [g_told removeAllObjects];
+    return combo;
+}
+
+static COMBOBOXINFO parts_of(NSComboBox *combo) {
+    COMBOBOXINFO info = { .cbSize = sizeof(info) };
+    GetComboBoxInfo(control_of(combo), &info);
+    return info;
+}
+
+static void arrow(NSComboBox *combo, UINT message) {
+    RECT r = parts_of(combo).rcButton;
+    control_mouse(control_of(combo), (r.left + r.right) / 2, (r.top + r.bottom) / 2, message,
+                  message == WM_LBUTTONUP ? 0 : MK_LBUTTON);
+}
+
+static BOOL dropped(NSComboBox *combo) { return SendMessageW(control_of(combo), CB_GETDROPPEDSTATE, 0, 0) != 0; }
+
+static void test_win32_menus_combo_box(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    combo.stringValue = @"12";
+    HWND edit = parts_of(combo).hwndItem;
+    __block NSString *rows = nil;
+    __block int highlighted = -2, focused = -2, stays = 0;
+    __block double row = 0;
+    __block RECT menu;
+    __block BOOL native = YES;
+    user(^{
+        rows = rows_of(0);
+        highlighted = (int)menu_view(0).highlightedRow;
+        focused = (int)menu_view(0).focusedRow;
+        row = [menu_view(0) rectOfRow:0].size.height;
+        menu = menu_rect(0);
+        native = dropped(combo);
+        arrow(combo, WM_LBUTTONUP);
+        stays = open_menus();
+        click_row(0, 10);
+    });
+    arrow(combo, WM_LBUTTONDOWN);
+    ASSERT_STR_EQ(rows.UTF8String ?: "none", "1,2,3,4,5,6,7,8,9,10,11,*12,13,14,15,16,17,18,19,20");
+    ASSERT_EQ(highlighted, 11);
+    ASSERT_EQ(focused, -1);
+    ASSERT_EQ(stays, 1);
+    ASSERT_TRUE(!native && !dropped(combo));
+    /* below the field, as wide, 5 rows high */
+    int x, y;
+    window_origin(p.window, &x, &y);
+    ASSERT_EQ((int)menu.left, x + 20);
+    ASSERT_EQ((int)(menu.right - menu.left), 240);
+    ASSERT_EQ((int)(menu.bottom - menu.top), (int)(5 * row) + 6);
+    ASSERT_TRUE(abs((int)menu.top - (int)screen_rect(edit).bottom) <= 6);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"selection 10", @"picked 11, 10" ]));
+    ASSERT_STR_EQ(combo.stringValue.UTF8String, "11");
+    menu_pump();
+    ASSERT_TRUE(logged(@[]));
+    /* the press gave the field the focus; the text which was chosen is selected, and the system's list knows the choice */
+    ASSERT_TRUE(GetFocus() == edit && p.window.firstResponder == combo);
+    ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(0, 2));
+    ASSERT_EQ((int)SendMessageW(control_of(combo), CB_GETCURSEL, 0, 0), 10);
+    /* the same one again is only the action, and a dismissed list nothing */
+    user(^{ arrow(combo, WM_LBUTTONUP); click_row(0, 10); });
+    arrow(combo, WM_LBUTTONDOWN);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"picked 11, 10" ]));
+    menu_pump();
+    user(^{ arrow(combo, WM_LBUTTONUP); user_key(p.window, UserKeyEscape, 0); });
+    arrow(combo, WM_LBUTTONDBLCLK); /* (soon after the last one) */
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    ASSERT_STR_EQ(combo.stringValue.UTF8String, "11");
+    /* a press on the arrow closes it */
+    __block int left = -1;
+    user(^{
+        arrow(combo, WM_LBUTTONUP);
+        arrow(combo, WM_LBUTTONDOWN);
+        arrow(combo, WM_LBUTTONUP);
+        left = open_menus();
+    });
+    arrow(combo, WM_LBUTTONDOWN);
+    menu_pump();
+    ASSERT_EQ(left, 0);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    ASSERT_TRUE(open_menus() == 0 && !dropped(combo) && GetCapture() == NULL && GetFocus() == edit);
+    end_program(p);
+}
+
+static void test_win32_menus_combo_box_press_drag_release(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    user(^{
+        NSRect r = [menu_view(0) rectOfRow:0];
+        NSPoint at = NSMakePoint(floor(NSMidX(r)), floor(NSMidY(r)));
+        user_act(menu_view(0), NSMakePoint(at.x, at.y + 30), MOVE, 1);
+        user_act(menu_view(0), at, MOVE, 1);
+        user_act(menu_view(0), at, UP, 1);
+    });
+    arrow(combo, WM_LBUTTONDOWN);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"selection 0", @"picked 1, 0" ]));
+    end_program(p);
+}
+
+/* The arrow keys, also with Alt, and F4; so does a program which reads the screen, by the message of the system's control */
+static void test_win32_menus_combo_box_by_a_key(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    [p.window makeFirstResponder:combo];
+    menu_pump();
+    HWND edit = parts_of(combo).hwndItem;
+    ASSERT_TRUE(GetFocus() == edit);
+    for (int how = 0; how < 6; how++) {
+        combo.stringValue = how == 5 ? @"4" : @"x";
+        __block int focused = -2, after = -2;
+        __block BOOL native = YES;
+        user(^{
+            focused = (int)menu_view(0).focusedRow;
+            native = dropped(combo);
+            if (how == 2 || how == 3) user_alt(p.window, NO); /* it is let go after the arrow */
+            user_type(p.window, '6'); /* the list has the keys: its row 6 */
+            user_key(p.window, UserKeyDown, 0);
+            after = (int)menu_view(0).focusedRow;
+            user_key(p.window, UserKeyEscape, 0);
+        });
+        if (how == 0 || how == 5) user_key(p.window, UserKeyDown, 0);
+        if (how == 1) user_key(p.window, UserKeyUp, 0);
+        if (how == 2 || how == 3) {
+            user_alt(p.window, YES);
+            user_key(p.window, how == 2 ? UserKeyDown : UserKeyUp, NSEventModifierFlagOption);
+        }
+        if (how == 4) user_send_key(p.window, VK_F4, YES, NO);
+        menu_pump();
+        ASSERT_EQ(focused, how == 5 ? 3 : -1); /* no item has the text "x" */
+        ASSERT_EQ(after, 6);
+        ASSERT_TRUE(!native && !dropped(combo));
+        ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+        ASSERT_STR_EQ(combo.stringValue.UTF8String, how == 5 ? "4" : "x");
+        ASSERT_TRUE(GetFocus() == edit && p.window.firstResponder == combo);
+    }
+    user(^{ user_key(p.window, UserKeyEnd, 0); user_key(p.window, UserKeyReturn, 0); });
+    ASSERT_TRUE(SendMessageW(control_of(combo), CB_SHOWDROPDOWN, TRUE, 0) != 0);
+    menu_pump();
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"selection 19", @"picked 20, 19" ]));
+    /* the field goes on: what is typed takes the place of the chosen text */
+    SendMessageW(edit, WM_CHAR, '7', 1);
+    ASSERT_STR_EQ(combo.stringValue.UTF8String, "7");
+    /* Alt with F4 is the window's */
+    user_hold(NSEventModifierFlagOption);
+    ASSERT_TRUE(![(_CRWin32Control *)_cr_win32_view([combo _peer]) keyBeforeWindow:VK_F4]);
+    user_hold(0);
+    end_program(p);
+}
+
+static void test_win32_menus_combo_box_whose_items_change(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    /* the delegate fills it */
+    [combo removeAllItems];
+    p.target.willOpen = ^{ [combo addItemsWithObjectValues:@[ @"One", @"Two", @"Three" ]]; };
+    __block NSString *rows = nil;
+    user(^{
+        rows = rows_of(0);
+        /* they move while the list is open */
+        [combo insertItemWithObjectValue:@"Zero" atIndex:0];
+        arrow(combo, WM_LBUTTONUP);
+        click_row(0, 2);
+    });
+    arrow(combo, WM_LBUTTONDOWN);
+    ASSERT_STR_EQ(rows.UTF8String ?: "none", "One,Two,Three");
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"selection 3", @"picked Three, 3" ]));
+    menu_pump();
+    p.target.willOpen = nil;
+    /* there are none: no list */
+    [combo removeAllItems];
+    arrow(combo, WM_LBUTTONDOWN);
+    arrow(combo, WM_LBUTTONUP);
+    menu_pump();
+    ASSERT_TRUE(open_menus() == 0 && !dropped(combo));
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    /* it goes away with its list open */
+    [combo addItemWithObjectValue:@"One"];
+    user(^{ arrow(combo, WM_LBUTTONUP); [combo removeFromSuperview]; });
+    arrow(combo, WM_LBUTTONDOWN);
+    menu_pump();
+    ASSERT_EQ(open_menus(), 0);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    end_program(p);
+}
+
+/* A press in the text is the field's, and so is its menu */
+static void test_win32_menus_combo_box_text(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    HWND edit = parts_of(combo).hwndItem;
+    control_mouse(edit, 200, 5, WM_LBUTTONDOWN, MK_LBUTTON);
+    control_mouse(edit, 200, 5, WM_LBUTTONUP, 0);
+    menu_pump();
+    ASSERT_TRUE(open_menus() == 0 && !dropped(combo) && GetFocus() == edit);
+    ASSERT_TRUE(logged(@[]));
+    __block NSString *rows = nil;
+    user(^{ rows = rows_of(0); });
+    control_mouse(edit, 5, 5, WM_RBUTTONDOWN, MK_RBUTTON);
+    control_mouse(edit, 5, 5, WM_RBUTTONUP, 0);
+    ASSERT_TRUE([rows hasSuffix:@"Select All"]);
+    end_program(p);
+}
+
+static void test_win32_menus_combo_box_switched_off(void) {
+    Program p = make_program(NO);
+    NSComboBox *combo = add_combo(p);
+    arrow(combo, WM_LBUTTONDOWN);
+    arrow(combo, WM_LBUTTONUP);
+    ASSERT_TRUE(dropped(combo) && open_menus() == 0);
+    SendMessageW(control_of(combo), CB_SHOWDROPDOWN, FALSE, 0);
+    menu_pump();
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    end_program(p);
+}
+
+/* --- Text --- */
 
 static void right_click(HWND control) {
     control_mouse(control, 20, 8, WM_RBUTTONDOWN, MK_RBUTTON);
@@ -922,6 +1164,12 @@ void run_win32_menus_tests(void) {
     RUN_TEST(test_win32_menus_popup_button_press_drag_release);
     RUN_TEST(test_win32_menus_popup_button_by_a_key);
     RUN_TEST(test_win32_menus_pull_down_button);
+    RUN_TEST(test_win32_menus_combo_box);
+    RUN_TEST(test_win32_menus_combo_box_press_drag_release);
+    RUN_TEST(test_win32_menus_combo_box_by_a_key);
+    RUN_TEST(test_win32_menus_combo_box_whose_items_change);
+    RUN_TEST(test_win32_menus_combo_box_text);
+    RUN_TEST(test_win32_menus_combo_box_switched_off);
     RUN_TEST(test_win32_menus_text_field);
     RUN_TEST(test_win32_menus_text_view);
     RUN_TEST(test_win32_menus_own_menu_of_a_text);

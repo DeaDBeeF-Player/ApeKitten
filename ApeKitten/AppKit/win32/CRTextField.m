@@ -676,8 +676,8 @@ static _CRWin32Entry *_cr_new_entry(void *field, BOOL search) {
 
 /* --- Combo boxes --- */
 
-/* An entry whose native control is a combo box. The list is the system's: Down and Up open it, as they do on macOS;
-   Return and Escape are its own while it is open. */
+/* An entry whose native control is a combo box. The list is the system's, or a modern menu where those are in use. Down
+   and Up open it, as they do on macOS; Return and Escape are the system's list's own while it is open. */
 @interface _CRWin32Combo : _CRWin32Entry {
 @public
     BOOL chosen, cancelled; /* what became of the open list */
@@ -758,9 +758,50 @@ static _CRWin32Entry *_cr_new_entry(void *field, BOOL search) {
     return [self dropped];
 }
 
+/* The list as a modern menu; NO: the system's is to open. button: the one which is down, 0: a key opens it. This returns
+   when the list has closed. */
+- (BOOL)showModernList:(unsigned)button {
+    NSComboBox *combo = [self comboBox]; /* (its action may let it go) */
+    NSString *before = combo.stringValue;
+    if (![combo _showModernList:button]) return NO;
+    /* as with the system's list, the chosen text is selected */
+    if ([self field] && [self hasKeyboardFocus] && ![combo.stringValue isEqualToString:before]) {
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+    }
+    return YES;
+}
+
+/* A press on the arrow, and another program which reads the screen (it does not wait for the choice) */
+- (BOOL)ownMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    if (!_CRModernMenusInUse()) return NO;
+    *result = 0;
+    switch (message) {
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK: {
+            COMBOBOXINFO info = { .cbSize = sizeof(info) };
+            POINT p = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+            if (!GetComboBoxInfo(hwnd, &info) || !PtInRect(&info.rcButton, p)) return NO;
+            if (![self hasKeyboardFocus]) SetFocus(hwnd); /* (which gives it to the edit) */
+            return [self showModernList:CRButtonPrimary];
+        }
+        case CB_SHOWDROPDOWN:
+            if (!wparam || !PostMessageW(hwnd, CR_WM_SHOW_LIST, 0, 0)) return NO;
+            *result = TRUE;
+            return YES;
+        case CR_WM_SHOW_LIST:
+            [self showModernList:0];
+            return YES;
+        default:
+            return NO;
+    }
+}
+
 - (BOOL)keyBeforeWindow:(WPARAM)key {
+    /* (the system's combo box opens its list with F4 by itself) */
+    if (key == VK_F4 && GetKeyState(VK_MENU) >= 0 && GetKeyState(VK_CONTROL) >= 0 && [self showModernList:0]) return YES;
     if ((key == VK_DOWN || key == VK_UP) && ![self dropped] && GetKeyState(VK_CONTROL) >= 0 &&
         GetKeyState(VK_SHIFT) >= 0) {
+        if ([self showModernList:0]) return YES;
         SendMessageW(hwnd, CB_SHOWDROPDOWN, TRUE, 0);
         return YES;
     }

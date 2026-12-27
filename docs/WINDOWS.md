@@ -226,10 +226,10 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   composed is drawn in the field, without the marks of its clauses, and the windows of the input method are told the place
   of the caret. It cannot convert text again which is in the field already. In a menu without a field the input method is
   off, so that letters choose rows.
-- The modern list of a pop-up button opens instead of that of its combo box, which still has the items and the choice. The
-  menu of a text has ApeKitten's own names of the commands: Windows gives a program no names for those of an `EDIT`. The
-  menu of a status item belongs to a window which is not to be seen and is the active one meanwhile, as the system asks for
-  with such menus; it opens beside the icon (`Shell_NotifyIconGetRect`), not at the pointer.
+- The modern list of a pop-up button or of an `NSComboBox` opens instead of that of the system's combo box, which still has
+  the items and the choice. The menu of a text has ApeKitten's own names of the commands: Windows gives a program no names
+  for those of an `EDIT`. The menu of a status item belongs to a window which is not to be seen and is the active one
+  meanwhile, as the system asks for with such menus; it opens beside the icon (`Shell_NotifyIconGetRect`), not at the pointer.
 - Modifiers are not mapped: Control is Ctrl, Command is the Windows key, and key equivalents are matched literally (a
   program that wants Ctrl+W gives its item the Control mask; the menus show Ctrl+ and Win+). Key equivalents go through the dispatch which Linux uses too (no accelerator table); the menus
   show them. With Control held, a layout of another script (Cyrillic, Greek) gives the item with its own letter, else

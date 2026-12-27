@@ -1458,7 +1458,9 @@ NSString *const NSComboBoxWillDismissNotification = @"NSComboBoxWillDismissNotif
     if (index >= _items.count || _items[index] != row.representedObject) { /* (the program has changed the items) */
         for (index = 0; index < _items.count && _items[index] != row.representedObject; index++) {}
     }
-    [self _peerChoseItemAtIndex:(NSInteger)index]; /* (nothing if it has gone) */
+    if (index >= _items.count) return; /* (it has gone) */
+    if (_peer) _crb_combo_box_select(_peer, (NSInteger)index); /* (the toolkit's own list knows it too) */
+    [self _peerChoseItemAtIndex:(NSInteger)index];
 }
 
 - (BOOL)_showModernList:(unsigned)button {

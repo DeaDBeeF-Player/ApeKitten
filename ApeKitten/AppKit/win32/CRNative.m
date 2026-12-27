@@ -121,6 +121,7 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             if (_cr_peer_of(hwnd) != peer) return 0; /* what a view did took the control away */
         }
     }
+    if (hwnd == peer->hwnd && [peer ownMessage:message wparam:wparam lparam:lparam result:&result]) return result;
     if ([peer nativeMessage:message wparam:wparam lparam:lparam result:&result]) return result;
     if (hwnd == peer->hwnd && _cr_win32_dark_message(peer, message, wparam, lparam, &result)) return result;
     /* a combo box answers for its edit and its list, not always by asking its own parent */
@@ -643,6 +644,13 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
 }
 - (BOOL)nativeKey:(WPARAM)key {
     (void)key;
+    return NO;
+}
+- (BOOL)ownMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    (void)message;
+    (void)wparam;
+    (void)lparam;
+    (void)result;
     return NO;
 }
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {

@@ -744,7 +744,6 @@ void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
 /* --- Popup button: a drop down list --- */
 
 #define CR_POPUP_ROWS 12
-#define CR_WM_SHOW_LIST (WM_APP + 46) /* to the combo box: its modern list opens */
 
 @interface _CRWin32Popup : _CRWin32Control
 @end

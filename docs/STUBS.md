@@ -111,8 +111,8 @@ The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GT
 `+[_CRPopupSession isAvailable]` answers NO, and no session can be begun. So there `CRModernMenusInUse()` of
 `CRModernMenu.h` answers NO, and a program shows the menus of the toolkit.
 
-On Windows the menu bar, context menus, the lists of pop-up buttons and the menus of text fields, text views and status
-items are modern ones. The list of a combo box and the menus in the system's own dialogs stay the system's.
+On Windows the menu bar, context menus, the lists of pop-up buttons and combo boxes and the menus of text fields, text views
+and status items are modern ones. The menus in the system's own dialogs stay the system's.
 
 The search field in a modern menu has no menu of its own with any backend: one menu is open at a time.
 
@@ -120,10 +120,12 @@ The search field in a modern menu has no menu of its own with any backend: one m
 in, and there would be no arrow at its row (`_CRModernMenuResult.h`). With GTK 3 and on Windows these menus and the arrow are
 shown in one popup over the others, which Wayland needs.
 
+With any backend the modern list of a combo box doesn't follow items which the program changes while it is open.
+
 With GTK 3 the menu bar, context menus, the lists of pop-up buttons and combo boxes and the menus of text fields and text
-views are modern ones. The list of a combo box doesn't follow items which the program changes while it is open.
-The toolkit's own dialogs (file panels, the About panel) keep its menus, and so does a window which waits for a sheet or a
-modal session, if the program opens a menu over it. The lists of pop-up buttons don't show submenus, as before.
+views are modern ones. The toolkit's own dialogs (file panels, the About panel) keep its menus, and so does a window which
+waits for a sheet or a modal session, if the program opens a menu over it. The lists of pop-up buttons don't show submenus,
+as before.
 
 ### `ApeKitten/AppKit/NSMenu.h`, `ApeKitten/AppKit/NSMenu.m`: `NSMenuItem.view`, `highlighted`, `cancelTracking`
 
