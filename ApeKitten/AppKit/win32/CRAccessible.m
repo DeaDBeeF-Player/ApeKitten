@@ -20,7 +20,7 @@
 
 /* (its events are wanted by whoever follows the focus; the setting is for those who don't use events) */
 BOOL _crb_accessible_has_reader(void) {
-    int reader = 0; /* (the BOOL of Windows: that of Objective-C is one byte, and the system writes four) */
+    WINBOOL reader = FALSE; /* (BOOL of Objective-C is one byte, the system writes four) */
     if (IsWinEventHookInstalled(EVENT_OBJECT_FOCUS)) return YES;
     return SystemParametersInfoW(SPI_GETSCREENREADER, 0, &reader, 0) && reader;
 }

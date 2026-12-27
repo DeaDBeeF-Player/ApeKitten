@@ -302,7 +302,7 @@ static void test_text_smoothing_change_redraws_the_window(void) {
     ASSERT_TRUE(before > 0);
 #ifdef _WIN32
     _cr_win32_text_smoothing_override(-1);
-    BOOL was = FALSE;
+    WINBOOL was = FALSE;
     SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &was, 0);
     SystemParametersInfoW(SPI_SETFONTSMOOTHING, FALSE, NULL, 0);
     SendMessageW(_cr_win32_window_hwnd(window), WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
@@ -365,7 +365,7 @@ static void test_text_smoothing_of_a_label(void) {
    backend reads it again when the system says it changed (WM_SETTINGCHANGE) */
 static void test_text_smoothing_reads_the_system_setting(void) {
     BOOL follow = pixels_follow();
-    BOOL was = FALSE;
+    WINBOOL was = FALSE;
     UINT type = 0;
     SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &was, 0);
     SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &type, 0);
