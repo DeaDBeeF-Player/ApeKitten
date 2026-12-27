@@ -361,6 +361,11 @@ NSArray<NSMenuItem *> *_CRMenuSearchOwners(_CRMenuSearchResult *result) {
     return [row _isReachable] ? row->_owners : nil;
 }
 
+BOOL _CRMenuTitleBeginsWith(NSString *title, NSString *typed) {
+    _CRFoldedText *text = _cr_fold(title), *begin = _cr_fold(typed);
+    return text->_count > 0 && begin->_count > 0 && _cr_folded_match_at(text, 0, begin->_units, begin->_count);
+}
+
 NSString *_CRMenuSearchPlaceholder(void) {
     return _CRLocalized(@"Search");
 }

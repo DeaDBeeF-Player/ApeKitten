@@ -33,6 +33,7 @@ static const _CRModernMenuOptions kOptions = { _CRModernMenuStyleShadow, 0, 0, 0
 @property (nonatomic, assign) BOOL refusesInput, refusesWindows, takesKeys;
 @property (nonatomic, assign) int stateChanges, barChanges, ends;
 @property (nonatomic, assign) CGFloat room;             /* places each menu with at most this height; 0: tells no place */
+@property (nonatomic, strong) NSMenuItem *shortcutItem; /* of any shortcut which is looked for */
 @property (nonatomic, copy) void (^whenOpening)(void);
 @property (nonatomic, copy) void (^whenPerforming)(void);
 @end
@@ -114,6 +115,12 @@ static const _CRModernMenuOptions kOptions = { _CRModernMenuStyleShadow, 0, 0, 0
     (void)tracker; (void)flags;
     [self add:key == KEY_F10 ? @"equivalent F10" : [NSString stringWithFormat:@"equivalent %C", (unichar)key]];
     return self.takesKeys;
+}
+- (NSMenuItem *)tracker:(_CRModernMenuTracker *)tracker itemOfKeyEquivalent:(CRKey)key flags:(NSEventModifierFlags)flags {
+    (void)tracker; (void)flags;
+    [self add:key & CRKeyNamed ? [NSString stringWithFormat:@"shortcut F%d", (int)(key - CRKeyF1) + 1]
+                               : [NSString stringWithFormat:@"shortcut %C", (unichar)key]];
+    return self.shortcutItem;
 }
 @end
 
@@ -985,26 +992,31 @@ static void test_a_key_stops_the_timers(void) {
     ASSERT_EQ(focused(f, 0), 2);
 }
 
-static void test_tab_and_unknown_keys_are_used_up(void) {
+static void test_unknown_keys_and_tab_without_a_bar_are_used_up(void) {
     BehaviourLog *f = with_context(0, YES);
     told(f);
     ASSERT_TRUE(type(f, CRKeyTab));
     ASSERT_TRUE(type(f, 'x'));
+    ASSERT_TRUE(type(f, CRKeyInsert));
     ASSERT_TRUE(type(f, CRKeyF1));
-    ASSERT_TRUE(down_with(f, 's', CTRL));
-    ASSERT_TRUE(!down_with(f, CRKeyF1 + 3, ALT)); /* Alt+F4 is the system's */
-    TOLD(f, "");
+    ASSERT_TRUE(!down_with(f, CRKeyF1 + 3, ALT)); /* Alt+F4 and Alt+Space are the system's */
+    ASSERT_TRUE(!down_with(f, ' ', ALT));
+    ASSERT_EQ(depth(f), 1);
     ASSERT_EQ(focused(f, 0), 0);
 }
 
-static void test_home_and_end_in_a_menu_which_has_room(void) {
-    BehaviourLog *f = with_context(0, YES);
-    type(f, CRKeyEnd);
-    ASSERT_EQ(focused(f, 0), 5);
-    type(f, CRKeyHome);
-    ASSERT_EQ(focused(f, 0), 0);
-    type(f, CRKeyPageDown);
-    ASSERT_EQ(focused(f, 0), 0);
+static void test_home_end_and_the_page_keys_go_to_the_first_and_last_row(void) {
+    /* the first and the last row can't be chosen */
+    BehaviourLog *f = fixture();
+    open_context(f, menu_of(@"Ends", @[ @"!Off", @"One", @"Two", @"Three", @"-", @"!Off too" ], f), 0, NO);
+    CRKey keys[] = { CRKeyEnd, CRKeyHome, CRKeyPageDown, CRKeyPageUp };
+    int rows[] = { 3, 1, 3, 1 };
+    for (int i = 0; i < 4; i++) {
+        ASSERT_TRUE(type(f, keys[i]));
+        ASSERT_EQ(focused(f, 0), rows[i]);
+        type(f, keys[i]); /* and it stays there */
+        ASSERT_EQ(focused(f, 0), rows[i]);
+    }
 }
 
 /* 40 rows of 32 points, of which about 6 show */
@@ -1039,21 +1051,206 @@ static void test_a_menu_without_room_scrolls(void) {
     TOLD(f, "");
 }
 
-static void test_page_keys_scroll_a_long_menu_and_keep_the_chosen_row(void) {
+static void test_home_end_and_the_page_keys_scroll_a_long_menu_to_the_row(void) {
     BehaviourLog *f = with_long_menu();
-    type(f, CRKeyPageDown);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 192, 0);
+    CRKey keys[] = { CRKeyEnd, CRKeyHome, CRKeyPageDown, CRKeyPageUp };
+    for (int i = 0; i < 4; i++) {
+        type(f, keys[i]);
+        ASSERT_EQ(focused(f, 0), i % 2 ? 0 : 39);
+        ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, i % 2 ? 0 : 40 * 32 - 192, 0);
+    }
+    /* a submenu which the pointer has opened closes: its row is not the chosen one any more */
+    hover(f, 0, 1);
+    fire(f, 400);
+    ASSERT_EQ(depth(f), 2);
+    hover(f, 0, 0);
     type(f, CRKeyEnd);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 40 * 32 - 192, 0);
-    type(f, CRKeyPageUp);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 40 * 32 - 2 * 192, 0);
+    ASSERT_EQ(depth(f), 1);
+    ASSERT_EQ(focused(f, 0), 39);
+}
+
+/* --- Letters without Alt --- */
+
+/* 0 Back, 1 !Best (disabled), 2 Bench, 3 Bear, 4 Éclair, 5 Straße > (0 One) */
+static BehaviourLog *with_words(void) {
+    BehaviourLog *f = fixture();
+    NSMenu *menu = menu_of(@"Words", @[ @"Back", @"!Best", @"Bench", @"Bear", @"\u00c9clair", @"Stra\u00dfe" ], f);
+    /* the exclamation mark is only the sign for disabled */
+    [menu itemAtIndex:1].title = @"Best";
+    set_submenu(menu, 5, menu_of(@"Sub", @[ @"One" ], f));
+    open_context(f, menu, 0, NO);
+    told(f);
+    return f;
+}
+
+static void test_a_letter_chooses_the_first_row_which_begins_with_it(void) {
+    BehaviourLog *f = with_words();
+    ASSERT_TRUE(type(f, 'b'));
     ASSERT_EQ(focused(f, 0), 0);
-    type(f, CRKeyDown); /* it comes back into sight */
-    ASSERT_EQ(focused(f, 0), 1);
-    ASSERT_TRUE(f.tracker.menus[0].scrollOffset <= 32);
+    f.now = 5000;
+    type(f, 's'); /* a row with a submenu: chosen, not opened */
+    ASSERT_EQ(focused(f, 0), 5);
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_quick_letters_add_up_and_begin_anew_after_a_pause(void) {
+    BehaviourLog *f = with_words();
+    type(f, 'b');
+    f.now = 900;
+    type(f, 'e'); /* "be"; Best is disabled */
+    ASSERT_EQ(focused(f, 0), 2);
+    f.now = 1800; /* the pause counts from the last letter */
+    type(f, 'a');
+    ASSERT_EQ(focused(f, 0), 3);
+    f.now = 2900;
+    type(f, 'b');
+    ASSERT_EQ(focused(f, 0), 0);
+    /* another key ends the word too */
     type(f, CRKeyEnd);
-    type(f, CRKeyHome);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 0, 0);
+    type(f, 'b');
+    ASSERT_EQ(focused(f, 0), 0);
+}
+
+static void test_letters_which_no_row_begins_with_change_nothing(void) {
+    BehaviourLog *f = with_words();
+    ASSERT_TRUE(type(f, 'x'));
+    ASSERT_EQ(focused(f, 0), -1);
+    f.now = 5000;
+    hover(f, 0, 3);
+    type(f, 'e');
+    type(f, 'x'); /* (Éclair stays) */
+    ASSERT_EQ(focused(f, 0), 4);
+    f.now = 10000;
+    type(f, 'l'); /* in the middle of a title */
+    ASSERT_EQ(focused(f, 0), 4);
+    TOLD(f, "");
+}
+
+static void test_case_and_accents_do_not_count_for_the_letters(void) {
+    BehaviourLog *f = with_words();
+    [f.tracker keyPressed:'E' flags:NSEventModifierFlagShift isRepeat:NO time:0];
+    ASSERT_EQ(focused(f, 0), 4);
+    f.now = 5000;
+    for (const char *c = "strasse"; *c; c++) type(f, (CRKey)*c);
+    ASSERT_EQ(focused(f, 0), 5);
+    type(f, 'x');
+    f.now = 10000;
+    type(f, 0xE9); /* é */
+    ASSERT_EQ(focused(f, 0), 4);
+}
+
+static void test_space_performs_while_letters_add_up(void) {
+    BehaviourLog *f = with_words();
+    type(f, 'b');
+    type(f, ' ');
+    TOLD(f, "close 0, end performed, perform Back");
+}
+
+static void test_a_letter_chooses_in_the_menu_with_the_keys(void) {
+    BehaviourLog *f = with_context(0, YES);
+    type(f, CRKeyDown);
+    type(f, CRKeyDown);
+    type(f, CRKeyRight);
+    told(f);
+    type(f, 'm');
+    ASSERT_EQ(focused(f, 1), 2);
+    type(f, 'n'); /* not New of the menu before */
+    ASSERT_EQ(focused(f, 1), 2);
+    TOLD(f, "");
+}
+
+static void test_a_letter_scrolls_to_its_row(void) {
+    BehaviourLog *f = with_long_menu();
+    for (const char *c = "row"; *c; c++) type(f, (CRKey)*c);
+    ASSERT_EQ(focused(f, 0), 0);
+    [f.tracker replaceLayout:[f layoutOf:menu_of(@"Long", @[ @"A", @"B", @"C", @"D", @"E", @"F", @"G", @"H", @"I" ], f)]
+                     atLevel:0
+                        time:0];
+    [f.tracker menuPlacedAtLevel:0 left:NO height:198];
+    f.now = 5000;
+    type(f, 'i');
+    ASSERT_EQ(focused(f, 0), 8);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 3 * 32, 0);
+}
+
+static void test_a_letter_on_the_bar_without_the_keys_goes_to_the_title(void) {
+    BehaviourLog *f = with_bar();
+    type(f, KEY_F10);
+    type(f, CRKeyRight); /* hides the keys */
+    told(f);
+    type(f, 'v');
+    ASSERT_EQ(f.tracker.focusedBarItem, 2);
+    type(f, 'x');
+    ASSERT_EQ(f.tracker.focusedBarItem, 2);
+    f.now = 5000;
+    type(f, 'f');
+    ASSERT_EQ(f.tracker.focusedBarItem, 0);
+    TOLD(f, ""); /* nothing opens */
+}
+
+/* --- Tab --- */
+
+static void test_tab_goes_along_the_bar(void) {
+    BehaviourLog *f = with_bar();
+    type_alt(f, 'f');
+    told(f);
+    ASSERT_TRUE(type(f, CRKeyTab));
+    TOLD(f, "close 0, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    ASSERT_EQ(focused(f, 0), 0);
+    /* Shift+Tab, by either of its keys, and around the end */
+    down_with(f, CRKeyTab, NSEventModifierFlagShift);
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    down_with(f, CRKeyBackTab, NSEventModifierFlagShift);
+    ASSERT_EQ(f.tracker.openBarItem, 2);
+    /* on a row with a submenu, and in a submenu, too */
+    told(f);
+    type(f, CRKeyRight);
+    type(f, CRKeyTab);
+    TOLD(f, "open 1, close 1, close 0, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    type(f, CRKeyDown);
+    type(f, CRKeyDown);
+    type(f, CRKeyTab);
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    ASSERT_EQ(depth(f), 1);
+}
+
+/* --- The shortcuts of the program --- */
+
+static void test_a_shortcut_closes_the_menus_and_performs_its_item(void) {
+    BehaviourLog *f = with_submenu();
+    NSMenuItem *save = [[NSMenuItem alloc] initWithTitle:@"Save" action:@selector(description) keyEquivalent:@"s"];
+    f.shortcutItem = save;
+    ASSERT_TRUE(down_with(f, 's', CTRL));
+    TOLD(f, "shortcut s, close 1, close 0, end performed, perform Save");
+    up(f, 's');
+    TOLD(f, "");
+    ASSERT_TRUE(!f.tracker.active);
+    /* a key without a modifier too, and in a context menu */
+    f = with_context(0, YES);
+    f.shortcutItem = save;
+    told(f);
+    down_with(f, CRKeyF1 + 4, 0);
+    TOLD(f, "shortcut F5, close 0, end performed, perform Save");
+}
+
+static void test_a_shortcut_of_no_item_does_nothing(void) {
+    BehaviourLog *f = with_context(0, YES);
+    told(f);
+    ASSERT_TRUE(down_with(f, 's', CTRL));
+    TOLD(f, "shortcut s");
+    ASSERT_EQ(depth(f), 1);
+    ASSERT_EQ(focused(f, 0), 0);
+}
+
+static void test_a_repeated_key_is_no_shortcut(void) {
+    BehaviourLog *f = with_context(0, YES);
+    f.shortcutItem = [[NSMenuItem alloc] initWithTitle:@"Save" action:@selector(description) keyEquivalent:@"s"];
+    told(f);
+    [f.tracker keyPressed:'s' flags:CTRL isRepeat:YES time:0];
+    TOLD(f, "");
 }
 
 static void test_the_wheel_scrolls_and_highlights_what_comes_under_the_pointer(void) {
@@ -1228,7 +1425,7 @@ static void test_the_arrows_and_the_mouse_hide_the_keys(void) {
     ASSERT_TRUE(f.tracker.menus[0].accessKeys == nil);
     ASSERT_TRUE(f.tracker.barAccessKeys == nil);
     told(f);
-    type(f, 'n'); /* and then the letters do nothing */
+    type(f, 'n'); /* and then the letters perform nothing */
     TOLD(f, "");
     f = with_bar();
     type_alt(f, 'f');
@@ -1574,6 +1771,47 @@ static void test_the_field_gets_what_is_typed(void) {
     ASSERT_EQ(focused(f, 0), -1);
 }
 
+static void test_tab_does_nothing_in_the_menu_with_the_field(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    [f.tracker replaceLayout:search_layout(@[ @"One" ]) atLevel:0 time:0];
+    told(f);
+    ASSERT_TRUE(type(f, CRKeyTab));
+    TOLD(f, "");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+}
+
+static void test_the_field_keeps_the_shortcuts_of_a_text(void) {
+    BehaviourLog *f = with_search();
+    f.shortcutItem = [[NSMenuItem alloc] initWithTitle:@"Other" action:@selector(description) keyEquivalent:@"s"];
+    told(f);
+    for (const char *c = "acvxz"; *c; c++) ASSERT_TRUE(!down_with(f, (CRKey)*c, CTRL));
+    ASSERT_TRUE(!down_with(f, CRKeyDelete, 0));
+    /* with another layout: the key of C */
+    _CRKeyLetters latin = { 1, { 'c' } };
+    ASSERT_TRUE(![f.tracker keyPressed:0x441 otherLetters:latin flags:CTRL isRepeat:NO time:0]);
+    TOLD(f, "");
+    ASSERT_TRUE(down_with(f, 's', CTRL));
+    TOLD(f, "shortcut s, close 0, end performed, perform Other");
+    /* one which no item has may be the field's */
+    f = with_search();
+    ASSERT_TRUE(!down_with(f, CRKeyBackspace, CTRL));
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_the_other_letters_of_the_key_choose_a_row_after_the_typed_one(void) {
+    BehaviourLog *f = fixture();
+    open_context(f, menu_of(@"Two scripts", @[ @"Bench", @"Bear", @"\u0418\u043c\u044f" ], f), 0, NO); /* Имя */
+    _CRKeyLetters b = { 1, { 'b' } }, e = { 1, { 'e' } }, a = { 1, { 'a' } };
+    /* the key of B types и */
+    [f.tracker keyPressed:0x438 otherLetters:b flags:0 isRepeat:NO time:0];
+    ASSERT_EQ(focused(f, 0), 2);
+    [f.tracker keyPressed:0x443 otherLetters:e flags:0 isRepeat:NO time:0.1];
+    ASSERT_EQ(focused(f, 0), 0);
+    [f.tracker keyPressed:0x444 otherLetters:a flags:0 isRepeat:NO time:0.2];
+    ASSERT_EQ(focused(f, 0), 1);
+}
+
 static void test_left_and_right_are_the_fields_while_it_has_text(void) {
     BehaviourLog *f = with_bar();
     click(f, item_at(f, 0, 0));
@@ -1904,7 +2142,7 @@ static void test_the_field_gets_cyrillic_letters_too(void) {
     ASSERT_EQ(depth(f), 1);
     /* with Alt it is no text; the rows of such a menu have no keys, the bar has */
     ASSERT_TRUE(type_at(f, PLACE_O, u'щ', ALT));
-    TOLD(f, "");
+    TOLD(f, "shortcut щ"); /* (a shortcut of the program it could be) */
     ASSERT_TRUE(type_at(f, PLACE_E, u'у', ALT));
     TOLD(f, "close 0, open 0");
     ASSERT_EQ(f.tracker.openBarItem, 1);
@@ -1969,10 +2207,25 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_the_keys_are_the_same_when_a_submenu_opened_to_the_left);
     RUN_TEST(test_right_in_a_submenu_opened_by_the_pointer_chooses_its_first_row);
     RUN_TEST(test_a_key_stops_the_timers);
-    RUN_TEST(test_tab_and_unknown_keys_are_used_up);
-    RUN_TEST(test_home_and_end_in_a_menu_which_has_room);
+    RUN_TEST(test_unknown_keys_and_tab_without_a_bar_are_used_up);
+    RUN_TEST(test_home_end_and_the_page_keys_go_to_the_first_and_last_row);
     RUN_TEST(test_a_menu_without_room_scrolls);
-    RUN_TEST(test_page_keys_scroll_a_long_menu_and_keep_the_chosen_row);
+    RUN_TEST(test_home_end_and_the_page_keys_scroll_a_long_menu_to_the_row);
+    RUN_TEST(test_a_letter_chooses_the_first_row_which_begins_with_it);
+    RUN_TEST(test_quick_letters_add_up_and_begin_anew_after_a_pause);
+    RUN_TEST(test_letters_which_no_row_begins_with_change_nothing);
+    RUN_TEST(test_case_and_accents_do_not_count_for_the_letters);
+    RUN_TEST(test_space_performs_while_letters_add_up);
+    RUN_TEST(test_a_letter_chooses_in_the_menu_with_the_keys);
+    RUN_TEST(test_a_letter_scrolls_to_its_row);
+    RUN_TEST(test_a_letter_on_the_bar_without_the_keys_goes_to_the_title);
+    RUN_TEST(test_the_other_letters_of_the_key_choose_a_row_after_the_typed_one);
+    RUN_TEST(test_tab_goes_along_the_bar);
+    RUN_TEST(test_tab_does_nothing_in_the_menu_with_the_field);
+    RUN_TEST(test_a_shortcut_closes_the_menus_and_performs_its_item);
+    RUN_TEST(test_a_shortcut_of_no_item_does_nothing);
+    RUN_TEST(test_a_repeated_key_is_no_shortcut);
+    RUN_TEST(test_the_field_keeps_the_shortcuts_of_a_text);
     RUN_TEST(test_the_wheel_scrolls_and_highlights_what_comes_under_the_pointer);
     RUN_TEST(test_alt_alone_goes_to_the_bar_and_shows_the_keys);
     RUN_TEST(test_f10_does_the_same_as_alt);

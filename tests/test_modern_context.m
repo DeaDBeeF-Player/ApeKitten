@@ -296,6 +296,31 @@ static void test_context_press_drag_release(void) {
     end_program(p);
 }
 
+/* An item of the menu bar, which has nothing to do with the view of the context menu */
+static void test_context_key_equivalent_of_the_main_menu(void) {
+    Program p = make_program(YES);
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *file = [main addItemWithTitle:@"File" action:NULL keyEquivalent:@""];
+    file.submenu = [[NSMenu alloc] initWithTitle:@"File"];
+    NSMenuItem *save = add(file.submenu, @"Save", p.target);
+    save.keyEquivalent = @"s";
+    save.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    NSApp.mainMenu = main;
+    pump();
+    [g_told removeAllObjects];
+    __block int left = -1;
+    user(^{
+        act_at(p.area, NSMakePoint(60, 30), UP, 3);
+        _cr_gtk_test_window_key([p.window _gtkWindowWidget], GDK_KEY_s, 0, GDK_CONTROL_MASK);
+        left = open_menus();
+    });
+    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+    ASSERT_EQ(left, 0);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do Save" ]));
+    NSApp.mainMenu = nil;
+    end_program(p);
+}
+
 static void test_context_submenu(void) {
     Program p = make_program(YES);
     __block int count = 0;
@@ -918,6 +943,7 @@ void run_modern_context_tests(void) {
     alarm(60); /* a menu which does not close would keep the program for ever */
     RUN_TEST(test_context_opens_at_the_pointer);
     RUN_TEST(test_context_press_drag_release);
+    RUN_TEST(test_context_key_equivalent_of_the_main_menu);
     RUN_TEST(test_context_submenu);
     RUN_TEST(test_context_submenu_is_in_line);
     RUN_TEST(test_context_is_dismissed);

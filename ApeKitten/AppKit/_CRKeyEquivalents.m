@@ -206,10 +206,10 @@ static BOOL _cr_item_works_in_modal_session(NSMenuItem *item) {
 }
 
 /* `typed` is the key of the layout, `key` the one to look for shortcuts (_crb_shortcut_key): the same, unless the layout
-   types another script. keycode: of the hardware, 0 if not known. NO: the window handles the key itself. */
-static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+   types another script. keycode: of the hardware, 0 if not known. nil: no item has it, or it is not available. */
+static NSMenuItem *_cr_available_key_item(CRKey typed, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSMenu *main = NSApp.mainMenu;
-    if (!main) return NO;
+    if (!main) return nil;
     NSEventModifierFlags want = flags & (NSEventModifierFlagControl | NSEventModifierFlagOption |
                                          NSEventModifierFlagShift | NSEventModifierFlagCommand);
     /* (as in AppKit an item may name Shift+Tab by either character: _CRMenuItemKey has one key for both) */
@@ -227,12 +227,24 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, unsigned keycode, NSEve
     /* A Mac menu's Delete item has the Delete key (Backspace) for its key equivalent; on a keyboard with a Delete key
        of its own, that one deletes too, unless an item has it */
     if (!item && key == CRKeyDelete) item = _cr_find_key_item(main, CRKeyBackspace, want);
-    if (!item) return NO;
-    if (!_cr_item_works_in_modal_session(item)) return NO;
+    if (!item || !_cr_item_works_in_modal_session(item)) return nil;
     _CRMenuItemValidate(item, nil);
-    if (!item.isEnabled) return NO;
+    return item.isEnabled ? item : nil;
+}
+
+/* NO: the window handles the key itself */
+static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+    NSMenuItem *item = _cr_available_key_item(typed, key, keycode, flags);
+    if (!item) return NO;
     _CRMenuItemPerform(item, nil);
     return YES;
+}
+
+NSMenuItem *_CRMenuItemOfKeyEvent(NSEvent *event) {
+    CRKey typed = event->_key;
+    NSEventModifierFlags flags = event.modifierFlags;
+    return _cr_available_key_item(typed, _crb_shortcut_key(typed, event->_hardwareKeyCode, flags), event->_hardwareKeyCode,
+                                  flags);
 }
 
 /* An item of the program has Control+Shift+/, or the "?" which that is on many layouts */

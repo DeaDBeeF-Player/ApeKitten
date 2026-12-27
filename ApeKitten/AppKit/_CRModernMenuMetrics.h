@@ -163,6 +163,10 @@
 #define CR_MM_OPEN_MISSING 0.5        /* the part of the height which is missing at the start */
 #define CR_MM_OPEN_MISSING_SUBMENU 0.67
 
+/* --- The keyboard, in seconds --- */
+
+#define CR_MM_TYPE_PAUSE 1.0          /* own: after this long, what is typed to choose a row begins anew */
+
 /* --- Colours: 0xAARRGGBB, not premultiplied --- */
 
 typedef struct {

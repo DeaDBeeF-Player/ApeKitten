@@ -87,6 +87,9 @@ extern NSMenu *_Nullable _CRMenuSearchSubmenu(_CRMenuSearchResult *result);
    of result.item. nil when the user can't get to it any more (see above); the result itself may be disabled. */
 extern NSArray<NSMenuItem *> *_Nullable _CRMenuSearchOwners(_CRMenuSearchResult *result);
 
+/* Whether a title begins with what was typed, compared as the search compares: without case and accents. NO for no text. */
+extern BOOL _CRMenuTitleBeginsWith(NSString *title, NSString *typed);
+
 /* What the empty field shows, and what is shown when nothing was found, in the language of the program */
 extern NSString *_CRMenuSearchPlaceholder(void);
 extern NSString *_CRMenuSearchNoResultsText(void);

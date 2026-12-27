@@ -141,9 +141,9 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
 /* Call -timerFiredAtTime: at this time, and not at the one said before. Negative: no timer any more. */
 - (void)tracker:(_CRModernMenuTracker *)tracker setTimer:(NSTimeInterval)time;
 
-/* Perform the item (_CRMenuItemPerform) or the search result which the row stands for. row: nil for an item of the bar.
-   item: nil for a row without one. Told after the end of the session, so that the action may do anything, also run a
-   loop of its own or open a menu. */
+/* Perform the item (_CRMenuItemPerform) or the search result which the row stands for. row: nil for an item of the bar and
+   for one of -itemOfKeyEquivalent:. item: nil for a row without one. Told after the end of the session, so that the action
+   may do anything, also run a loop of its own or open a menu. */
 - (void)tracker:(_CRModernMenuTracker *)tracker
     performItem:(nullable NSMenuItem *)item
             row:(nullable _CRModernMenuRow *)row;
@@ -152,6 +152,12 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
    this key equivalent, perform it and return YES (_CRPerformMenuKeyEquivalent does both): it goes first. Asked again
    with the letter of the item when that is another one than the typed one. */
 - (BOOL)tracker:(_CRModernMenuTracker *)tracker performKeyEquivalent:(CRKey)key flags:(NSEventModifierFlags)flags;
+/* A key was pressed while a menu is open which may be a shortcut of the program: with Control or Command, with Alt if it is
+   no access key, or one like F5 and Delete. The item which it would perform without a menu, if that is available now; it is
+   performed after the menus have closed. nil: the key does nothing, or is the view's. */
+- (nullable NSMenuItem *)tracker:(_CRModernMenuTracker *)tracker
+             itemOfKeyEquivalent:(CRKey)key
+                           flags:(NSEventModifierFlags)flags;
 @end
 
 @interface _CRModernMenuTracker : NSObject

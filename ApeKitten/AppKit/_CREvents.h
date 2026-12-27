@@ -153,6 +153,9 @@ extern BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags
 extern NSString *_CRMenuItemShortcutText(NSMenuItem *item);
 /* A key press: performs the main menu item that has that key equivalent. NO if there is none or it is not available. */
 extern BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags);
+/* The item which a key-down event would perform in the main menu, validated and enabled; nil for none. Nothing is
+   performed. */
+extern NSMenuItem *_CRMenuItemOfKeyEvent(NSEvent *event);
 /* Sends an item's action; contextView is the view a context menu was opened on, or nil */
 extern void _CRMenuItemPerform(NSMenuItem *item, NSView *contextView);
 /* Asks the item's target whether it is available (validateMenuItem:) */

@@ -99,6 +99,8 @@ static unsigned _cr_mc_button(NSEvent *event) {
     CRPopupSide _contextSide;
     BOOL _contextByKeyboard;
     NSMenuItem *_chosen; /* to be performed when the loop has ended */
+    BOOL _chosenByKeyEquivalent; /* it is one of the main menu */
+    NSEvent *_keyEvent;          /* which the tracker has just got */
 
     /* The pointer is on the view of an item in this menu (NSMenuItem.view), and was there last */
     __weak _CRPopupWindow *_itemViewPopup;
@@ -298,7 +300,11 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 
 - (BOOL)_keyEvent:(NSEvent *)event {
     CR_MC_KEEP_SELF;
-    return [_tracker keyEvent:event time:_cr_mc_now()];
+    NSEvent *before = _keyEvent;
+    _keyEvent = event;
+    BOOL used = [_tracker keyEvent:event time:_cr_mc_now()];
+    _keyEvent = before;
+    return used;
 }
 
 /* --- Input of the session --- */
@@ -936,8 +942,17 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
         return;
     }
     if (!item) return;
-    if (_contextMenu) _chosen = item; /* the loop of the menu is still running */
-    else _CRMenuItemPerform(item, nil);
+    if (_contextMenu) { /* the loop of the menu is still running */
+        _chosen = item;
+        _chosenByKeyEquivalent = !row;
+    } else {
+        _CRMenuItemPerform(item, nil);
+    }
+}
+
+- (NSMenuItem *)tracker:(_CRModernMenuTracker *)tracker itemOfKeyEquivalent:(CRKey)key flags:(NSEventModifierFlags)flags {
+    (void)tracker; (void)key; (void)flags; /* (the event says more: the place of the key) */
+    return _keyEvent ? _CRMenuItemOfKeyEvent(_keyEvent) : nil;
 }
 
 - (BOOL)tracker:(_CRModernMenuTracker *)tracker performKeyEquivalent:(CRKey)key flags:(NSEventModifierFlags)flags {
@@ -979,7 +994,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     _chosen = nil;
     if (!chosen) return YES;
     _CRContextMenuDidClose(); /* (before the action, also when there is no view) */
-    _CRMenuItemPerform(chosen, actionView);
+    _CRMenuItemPerform(chosen, _chosenByKeyEquivalent ? nil : actionView);
     return YES;
 }
 

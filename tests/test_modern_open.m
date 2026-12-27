@@ -478,6 +478,29 @@ static void test_open_key_equivalents_work(void) {
     end_program(p);
 }
 
+static void test_open_key_equivalent_with_a_menu_open(void) {
+    Program p = make_program(YES);
+    NSMenuItem *copy = p.edit.itemArray[0];
+    copy.keyEquivalent = @"k";
+    copy.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    pump();
+    /* of another menu than the open one, once, after that has closed */
+    click_bar(p, 0);
+    [g_told removeAllObjects];
+    user_key(p.window, 'k', NSEventModifierFlagControl);
+    ASSERT_TRUE(logged(@[ @"close File", @"do Copy" ]));
+    ASSERT_EQ(open_menus(p), 0);
+    ASSERT_TRUE(menu_of(p).session == nil);
+    /* a disabled one does nothing, and the menu stays */
+    copy.enabled = NO;
+    click_bar(p, 0);
+    [g_told removeAllObjects];
+    user_key(p.window, 'k', NSEventModifierFlagControl);
+    ASSERT_TRUE(logged(@[]));
+    ASSERT_EQ(open_menus(p), 1);
+    end_program(p);
+}
+
 /* --- Ends which come from outside, and changes --- */
 
 static void test_open_ends_with_the_activation(void) {
@@ -760,6 +783,7 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_by_f10_and_arrows);
     RUN_TEST(test_open_by_alt);
     RUN_TEST(test_open_key_equivalents_work);
+    RUN_TEST(test_open_key_equivalent_with_a_menu_open);
     RUN_TEST(test_open_ends_with_the_activation);
     RUN_TEST(test_open_ends_with_the_window);
     RUN_TEST(test_open_action_closes_the_window);

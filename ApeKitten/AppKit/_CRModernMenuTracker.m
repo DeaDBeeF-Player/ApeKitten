@@ -11,6 +11,8 @@
 
 #import "_CRModernMenuTracker.h"
 #import "_CRMenuAccessKeys.h"
+#import "_CRMenuSearch.h"
+#import "_CRModernMenuMetrics.h"
 #import "_CREvents.h"
 #import <math.h>
 
@@ -175,6 +177,8 @@ typedef struct {
     BOOL _altDown, _altAlone;
     CRKey _pressedKey;                 /* Enter or Space, which perform on their release */
     _CRKeyLetters _otherLetters;       /* of the key which is dealt with */
+    NSArray<NSString *> *_typed;       /* to choose a row by the beginning of its title; nil for nothing yet */
+    NSTimeInterval _typedTime;         /* of its last letter */
 }
 @synthesize delegate = _delegate, submenuDelay = _submenuDelay, active = _active, viewHasText = _viewHasText;
 @synthesize highlightedBarItem = _highlightedBarItem, openBarItem = _openBarItem, focusedBarItem = _focusedBarItem;
@@ -323,6 +327,7 @@ typedef struct {
     _showsKeys = NO;
     _focusedBarItem = _pressedBarItem = -1;
     _pressedKey = CRKeyNone;
+    [self _forgetTyped];
     _openButton = _pressedButton = _viewButton = 0;
     _itemViewHasPress = NO;
     _viewHasText = NO;
@@ -351,6 +356,7 @@ typedef struct {
 /* A menu after the last one, whose owner is set already. NO: it could not be shown. */
 - (BOOL)_push:(_CRModernMenuLayout *)layout menu:(NSMenu *)menu byKeyboard:(BOOL)byKeyboard {
     NSInteger level = (NSInteger)_open.count;
+    [self _forgetTyped];
     _CRModernMenuState *state = [[_CRModernMenuState alloc] _initWithLayout:layout menu:menu];
     state->_showsKeys = _showsKeys;
     if (state->_viewRow >= 0) {
@@ -917,6 +923,7 @@ typedef struct {
         self->_altAlone = NO;
         if (_CRKeyModifierFlag(key)) return self->_active;
         if (self->_pressedKey != key) self->_pressedKey = CRKeyNone;
+        if (CRKeyUnicode(key) <= ' ' || (held & ~(NSEventModifierFlags)NSEventModifierFlagShift)) [self _forgetTyped];
         if (!self->_active) return [self _keyWithoutSession:key flags:held isRepeat:isRepeat];
         if (key == CRKeyF1 + 9 && !held) {
             if (!isRepeat) [self _end:_CRModernMenuEndMenuKey passPressOn:NO];
@@ -1033,7 +1040,17 @@ typedef struct {
             return YES;
         default: break;
     }
-    NSInteger item = _showsKeys || alt ? [self _barItemOfLetter:&character] : -1;
+    if (!_showsKeys && !alt) {
+        if (character <= ' ' || isRepeat) return YES;
+        [self _addTyped:character];
+        NSArray<_CRModernMenuBarItem *> *items = _barLayout.items;
+        NSInteger typed = [self _typedAmong:items.count title:^NSString *(NSUInteger i) {
+            return items[i].enabled ? items[i].title : nil;
+        }];
+        if (typed >= 0) [self _focusBarItem:typed];
+        return YES;
+    }
+    NSInteger item = [self _barItemOfLetter:&character];
     if (item >= 0) [self _useBarItem:item];
     return YES;
 }
@@ -1053,9 +1070,19 @@ typedef struct {
     NSInteger viewLevel = (NSInteger)_open.count - 1;
     while (viewLevel >= 0 && _open[(NSUInteger)viewLevel]->_viewRow < 0) viewLevel--;
 
-    if (held & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) return viewLevel < 0;
+    if (held & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) {
+        if (!isRepeat && !(viewLevel >= 0 && [self _isKeyOfText:key flags:held]) &&
+            [self _performShortcut:key flags:held]) {
+            return YES;
+        }
+        return viewLevel < 0;
+    }
     BOOL alt = (held & NSEventModifierFlagOption) != 0;
-    if (alt && character <= ' ') return NO; /* the system's: Alt+F4, Alt+Space */
+    if (alt && character <= ' ') {
+        /* the system's: Alt+F4, Alt+Space */
+        if (isRepeat || key == ' ' || key == CRKeyF1 + 3) return NO;
+        return [self _performShortcut:key flags:held];
+    }
     if (!alt && viewLevel >= 0 &&
         (character >= ' ' || key == CRKeyBackspace || key == CRKeyDelete || key == CRKeyInsert)) {
         /* What is typed is for the field, wherever the highlight is */
@@ -1123,15 +1150,39 @@ typedef struct {
         case CRKeyEscape:
             [self _escape];
             return YES;
+        /* As in AppKit. In WinUI these keys only scroll. */
         case CRKeyHome:
-        case CRKeyEnd:
         case CRKeyPageUp:
+            [self _focusRow:[state->_layout rowAfter:-1 down:YES] atLevel:level];
+            return YES;
+        case CRKeyEnd:
         case CRKeyPageDown:
-            [self _pageKey:key atLevel:level];
+            [self _focusRow:[state->_layout rowAfter:-1 down:NO] atLevel:level];
+            return YES;
+        case CRKeyTab:
+        case CRKeyBackTab:
+            /* As in AppKit, in a submenu too; not where a text can be typed */
+            if (viewLevel < 0) [self _goAlongBar:key == CRKeyTab && !(held & NSEventModifierFlagShift)];
             return YES;
         default: break;
     }
-    if (character <= ' ' || isRepeat) return YES;
+    if (isRepeat) return YES;
+    if (character <= ' ') {
+        /* a shortcut without Control or Alt: F5, Delete */
+        if (viewLevel < 0) [self _performShortcut:key flags:held];
+        return YES;
+    }
+    if (!alt && !_showsKeys) {
+        [self _addTyped:character];
+        NSArray<_CRModernMenuRow *> *rows = state->_layout.rows;
+        NSInteger typed = [self _typedAmong:rows.count title:^NSString *(NSUInteger i) {
+            return rows[i].selectable ? rows[i].title : nil;
+        }];
+        if (typed < 0) return YES;
+        [self _cancelOpening];
+        [self _focusRow:typed atLevel:level];
+        return YES;
+    }
     NSInteger row = -1;
     /* the typed letter, on the bar and in the menu, before the others of the key */
     for (NSUInteger i = 0; row < 0 && i <= _otherLetters.count; i++) {
@@ -1144,7 +1195,10 @@ typedef struct {
         /* Only while the keys are shown: they are not chosen by the program, so nobody can know them */
         if (_showsKeys) row = _CRMenuAccessKeyIndex(state->_keys, letter);
     }
-    if (row < 0) return YES;
+    if (row < 0) {
+        if (alt) [self _performShortcut:key flags:held];
+        return YES;
+    }
     if (_cr_mt_opens_submenu([state _rowAt:row])) [self _openSubmenuOfRow:row atLevel:level byKeyboard:YES];
     else [self _performRow:row atLevel:level];
     return YES;
@@ -1168,29 +1222,74 @@ typedef struct {
     }
 }
 
-/* A menu which scrolls does that and keeps its chosen row, as the scroll view of WinUI. In one which has room these keys do
-   nothing in WinUI; here Home and End go to the first and the last row. */
-- (void)_pageKey:(CRKey)key atLevel:(NSInteger)level {
-    _CRModernMenuState *state = _open[(NSUInteger)level];
-    CGFloat maximum = state->_layout.maximumScrollOffset;
-    if (maximum > 0.0) {
-        CGFloat page = state->_layout.visibleRowsRect.size.height;
-        CGFloat offset = state->_scrollOffset;
-        if (key == CRKeyHome) offset = 0.0;
-        else if (key == CRKeyEnd) offset = maximum;
-        else offset += key == CRKeyPageDown ? page : -page;
-        offset = [state->_layout clampedScrollOffset:offset];
-        if (offset == state->_scrollOffset) return;
-        [self _closeDownTo:level + 1]; /* its row is somewhere else now */
-        state->_scrollOffset = offset;
-        return;
-    }
-    if (key != CRKeyHome && key != CRKeyEnd) return;
-    NSInteger row = [state->_layout rowAfter:-1 down:key == CRKeyHome];
+/* The keyboard chooses a row, and nothing opens */
+- (void)_focusRow:(NSInteger)row atLevel:(NSInteger)level {
     if (row < 0) return;
+    _CRModernMenuState *state = _open[(NSUInteger)level];
     [self _closeDownTo:level + 1];
     [self _clearRows];
     state->_focusedRow = row;
+    [state _scrollToRow:row];
+}
+
+/* --- What is typed without Alt while no access keys are shown: as in the menus of macOS (WinUI does nothing with it) --- */
+
+- (void)_forgetTyped {
+    _typed = nil;
+}
+
+/* The words which the keys may have typed: the first of the typed letters, each other one of the other letters of the keys */
+- (void)_addTyped:(uint32_t)character {
+    if (_now - _typedTime > CR_MM_TYPE_PAUSE) _typed = nil;
+    _typedTime = _now;
+    NSString *before = _typed.firstObject ?: @"";
+    NSMutableArray<NSString *> *words = [NSMutableArray array];
+    NSUInteger count = MAX(_typed.count, _otherLetters.count + 1);
+    for (NSUInteger i = 0; i < count; i++) {
+        uint32_t c = i > 0 && i <= _otherLetters.count ? _otherLetters.letters[i - 1] : character;
+        unichar units[2] = { (unichar)c, 0 };
+        if (c > 0xffff) {
+            units[0] = (unichar)(0xD800 + ((c - 0x10000) >> 10));
+            units[1] = (unichar)(0xDC00 + ((c - 0x10000) & 0x3FF));
+        }
+        NSString *letter = [NSString stringWithCharacters:units length:c > 0xffff ? 2 : 1];
+        [words addObject:[i < _typed.count ? _typed[i] : before stringByAppendingString:letter]];
+    }
+    _typed = words;
+}
+
+/* The first of the titles which begins with what was typed, -1 for none. title: nil for one which can't be chosen. */
+- (NSInteger)_typedAmong:(NSUInteger)count title:(NSString *(^)(NSUInteger index))title {
+    for (NSString *word in _typed) {
+        for (NSUInteger i = 0; i < count; i++) {
+            NSString *each = title(i);
+            if (each && _CRMenuTitleBeginsWith(each, word)) return (NSInteger)i;
+        }
+    }
+    return -1;
+}
+
+/* --- The shortcuts of the program while a menu is open --- */
+
+/* Those which a text field does itself */
+- (BOOL)_isKeyOfText:(CRKey)key flags:(NSEventModifierFlags)held {
+    if ((held & ~(NSEventModifierFlags)NSEventModifierFlagShift) != NSEventModifierFlagControl) return NO;
+    uint32_t letter = CRKeyUnicode(key);
+    if (letter >= 0x80 && _otherLetters.count > 0) letter = _otherLetters.letters[0]; /* the Latin one of its place */
+    switch (letter | 0x20) {
+        case 'a': case 'c': case 'v': case 'x': case 'y': case 'z': return YES;
+        default: return NO;
+    }
+}
+
+/* NO: no item has it, or it is not available */
+- (BOOL)_performShortcut:(CRKey)key flags:(NSEventModifierFlags)held {
+    NSMenuItem *item = [_delegate tracker:self itemOfKeyEquivalent:key flags:held];
+    if (!item) return NO;
+    [self _end:_CRModernMenuEndPerformed passPressOn:NO];
+    _performs = YES;
+    _performItem = item;
+    return YES;
 }
 
 - (BOOL)keyEvent:(NSEvent *)event time:(NSTimeInterval)time {
