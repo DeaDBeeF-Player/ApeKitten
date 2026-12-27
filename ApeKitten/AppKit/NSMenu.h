@@ -22,6 +22,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)menuDidClose:(NSMenu *)menu;
 @end
 
+typedef NS_ENUM(NSInteger, NSMenuItemImageVisibility) {
+    NSMenuItemImageVisibilityAutomatic = 0,
+    NSMenuItemImageVisibilityVisible = 1,
+    NSMenuItemImageVisibilityHidden = 2 /* and no room is kept for it */
+};
+
 @interface NSMenuItem : NSObject <NSCopying>
 
 @property (nonatomic, copy) NSString *title;
@@ -34,7 +40,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSControlStateValue state;
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;
+/* The menus of CRModernMenu.h show it: a template in the colour of the text, any other in its own colours, also on a disabled
+   row. Those of the system and of the toolkits show none. */
 @property (nullable, nonatomic, strong) NSImage *image;
+/* Automatic, the default, shows the image here, where a menu usually has icons. (macOS 27 hides nearly all of them then: a
+   program which wants its images there too says Visible.) */
+@property (nonatomic, assign) NSMenuItemImageVisibility preferredImageVisibility;
 @property (nullable, nonatomic, strong) NSMenu *submenu;
 @property (nonatomic, weak) NSMenu *menu;
 @property (nullable, nonatomic, strong) id representedObject;

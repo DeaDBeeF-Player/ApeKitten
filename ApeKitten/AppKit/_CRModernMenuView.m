@@ -295,7 +295,7 @@ static void _cr_mm_draw_shadow(CGContextRef c, NSRect frame, NSInteger level, BO
 
 /* --- Icons --- */
 
-static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint32_t argb, double opacity, double scale) {
+static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint32_t argb, double scale) {
     NSSize size = image.size;
     if (size.width <= 0.0 || size.height <= 0.0) return;
     double factor = fmin(square.size.width / size.width, square.size.height / size.height);
@@ -306,6 +306,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     if (width < 1 || height < 1) return;
     CGImageRef picture = [image _copySurfaceForPixelWidth:width height:height tint:nil];
     if (!picture) return;
+    double opacity = 1.0; /* (as on macOS: colours of its own are not dimmed in a disabled row) */
     if (image.isTemplate) {
         /* the form in the colour of the text */
         CGFloat rgba[4];
@@ -643,7 +644,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     if (row.image) {
         double size = [_menuLayout scaled:CR_MM_ICON_SIZE];
         NSRect square = NSMakeRect(origin.x + _menuLayout.iconX, middle - size / 2, size, size);
-        _cr_mm_draw_icon(c, row.image, square, text, row.enabled ? 1.0 : colors->iconDisabled, scale);
+        _cr_mm_draw_icon(c, row.image, square, text, scale);
     }
 
     double x = origin.x + _menuLayout.titleX, end = origin.x + [_menuLayout titleEndOfRow:index];

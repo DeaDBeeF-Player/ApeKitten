@@ -114,6 +114,7 @@ static void _cr_main_menu_changed(NSMenu *menu) {
     copy->_enabled = _enabled;
     copy->_hidden = _hidden;
     copy->_image = [_image copy];
+    copy->_preferredImageVisibility = _preferredImageVisibility;
     copy->_submenu = [_submenu copy];
     copy->_representedObject = _representedObject;
     return copy;

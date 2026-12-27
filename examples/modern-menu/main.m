@@ -65,6 +65,20 @@ static NSMenu *newMenu(NSString *title) {
     return menu;
 }
 
+/* macOS 27 hides the images of menu items unless they ask to be shown */
+static void showImages(NSMenu *menu) {
+#if defined(__MAC_27_0)
+    if (@available(macOS 27.0, *)) {
+        for (NSMenuItem *item in menu.itemArray) {
+            item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+            if (item.submenu) showImages(item.submenu);
+        }
+    }
+#else
+    (void)menu;
+#endif
+}
+
 /* Where the context menu opens: the lower part of the window, up to its edges */
 @interface ContextArea : NSView
 @end
@@ -495,6 +509,7 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     [self addSubmenusMenuTo:bar];
     [self addAppearanceMenuTo:bar];
     [self addHelpMenuTo:bar];
+    showImages(bar);
     NSApp.mainMenu = bar;
 }
 
@@ -519,6 +534,7 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     NSMenuItem *remove = [self add:@"Delete" to:menu path:path];
     remove.image = symbol(@"trash");
     remove.enabled = NO;
+    showImages(menu);
     return menu;
 }
 

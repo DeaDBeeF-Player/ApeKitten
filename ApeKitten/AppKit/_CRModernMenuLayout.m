@@ -253,7 +253,7 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
     row->_title = _cr_mm_one_line(row->_hasSubmenu ? _CRMenuSubmenuTitle(menu, item) : item.title);
     row->_state = row->_hasSubmenu ? NSControlStateValueOff : item.state;
     row->_shortcut = row->_hasSubmenu ? nil : _CRMenuItemShortcutText(item);
-    row->_image = item.image;
+    if (item.preferredImageVisibility != NSMenuItemImageVisibilityHidden) row->_image = item.image;
     return row;
 }
 

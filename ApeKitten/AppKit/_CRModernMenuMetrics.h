@@ -170,7 +170,6 @@ typedef struct {
     uint32_t keyBackground, keyText; /* the label with an access key */
     uint32_t scrollBar;
     uint32_t fieldBackground, fieldBorder; /* the search field, which has the focus */
-    double iconDisabled;         /* the opacity of the icon of a disabled row */
     double shadowOpacity;        /* one layer */
     double shadowOpacityFirst;   /* the first of two */
     double shadowOpacitySecond;
@@ -196,7 +195,6 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .scrollBar = 0x72000000,      /* WinUI */
         .fieldBackground = 0xFFFFFFFF, /* WinUI */
         .fieldBorder = 0x1F000000,    /* own (WinUI: 0x0F, which is hard to see on the menu) */
-        .iconDisabled = 0.36,         /* WinUI: as the text */
         .shadowOpacity = 0.14,        /* WinUI */
         .shadowOpacityFirst = 0.19,   /* WinUI */
         .shadowOpacitySecond = 0.15,  /* WinUI */
@@ -220,7 +218,6 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .scrollBar = 0x8BFFFFFF,      /* WinUI */
         .fieldBackground = 0xB31E1E1E, /* WinUI */
         .fieldBorder = 0x1FFFFFFF,    /* own (WinUI: 0x12) */
-        .iconDisabled = 0.36,         /* WinUI */
         .shadowOpacity = 0.26,        /* WinUI */
         .shadowOpacityFirst = 0.37,   /* WinUI */
         .shadowOpacitySecond = 0.37,  /* WinUI */

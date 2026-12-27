@@ -298,6 +298,22 @@ static void test_rows_which_are_not_from_the_menu(void) {
     ASSERT_TRUE(around.superview == nil);
 }
 
+static void test_visibility_of_the_image(void) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem *item = add(menu, @"Icon", @"", 0);
+    double without = layout_of(menu, kShadow).titleX;
+    item.image = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+    ASSERT_EQ(item.preferredImageVisibility, NSMenuItemImageVisibilityAutomatic);
+    double with = layout_of(menu, kShadow).titleX;
+    ASSERT_TRUE(with > without);
+    item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+    ASSERT_DOUBLE_EQ(layout_of(menu, kShadow).titleX, with, 0);
+    item.preferredImageVisibility = NSMenuItemImageVisibilityHidden;
+    ASSERT_DOUBLE_EQ(layout_of(menu, kShadow).titleX, without, 0);
+    ASSERT_TRUE(layout_of(menu, kShadow).rows[0].image == nil);
+    ASSERT_EQ(((NSMenuItem *)[item copy]).preferredImageVisibility, NSMenuItemImageVisibilityHidden);
+}
+
 /* The view of an item: nothing else of the item is in the menu */
 static void test_view_of_an_item(void) {
     [NSApplication sharedApplication];
@@ -959,6 +975,39 @@ static void test_template_icons_have_the_colour_of_the_text(void) {
     free(shot.pixels);
 }
 
+/* An icon with colours of its own keeps them on every row, also on a disabled one; a template follows the text */
+static void test_icons_on_highlighted_and_disabled_rows(void) {
+    [NSApplication sharedApplication];
+    for (int template = 0; template < 2; template++) {
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+        menu.autoenablesItems = NO;
+        for (int i = 0; i < 2; i++) {
+            NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+                [[NSColor redColor] set];
+                NSRectFill(rect);
+                return YES;
+            }];
+            image.template = template;
+            NSMenuItem *item = add(menu, @"", @"", 0);
+            item.image = image;
+            item.enabled = i == 0;
+        }
+        _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(menu, kShadow) level:0];
+        view.highlightedRow = 0;
+        Shot shot = shot_of(view, 2);
+        uint32_t lit = menu_pixel(shot, view, 24, 18), disabled = menu_pixel(shot, view, 24, 18 + 32);
+        free(shot.pixels);
+        if (template) {
+            ASSERT_TRUE(((lit >> 16) & 0xFF) < 0x40);
+            ASSERT_TRUE(((disabled >> 16) & 0xFF) > 0x60 && ((disabled >> 16) & 0xFF) < 0xE0);
+            ASSERT_EQ((disabled >> 16) & 0xFF, disabled & 0xFF);
+        } else {
+            ASSERT_PIXEL(lit, 0xFFFF0000, 1);
+            ASSERT_PIXEL(disabled, 0xFFFF0000, 1);
+        }
+    }
+}
+
 /* --- The size of the menu's font --- */
 
 static NSMenu *context_menu(void) {
@@ -1426,6 +1475,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_rows_follow_the_menu);
     RUN_TEST(test_texts_of_shortcuts);
     RUN_TEST(test_rows_which_are_not_from_the_menu);
+    RUN_TEST(test_visibility_of_the_image);
     RUN_TEST(test_view_of_an_item);
     RUN_TEST(test_row_at_a_point);
     RUN_TEST(test_next_and_previous_row);
@@ -1449,6 +1499,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_lines_and_ends_of_texts);
     RUN_TEST(test_long_titles_are_cut);
     RUN_TEST(test_template_icons_have_the_colour_of_the_text);
+    RUN_TEST(test_icons_on_highlighted_and_disabled_rows);
     RUN_TEST(test_a_small_font);
     RUN_TEST(test_a_large_font);
     RUN_TEST(test_a_tiny_font_has_limits);
