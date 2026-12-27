@@ -304,6 +304,8 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
    which a press there would reach */
 NSPoint _cr_win32_input_window_point(_CRWin32Window *w, int px, int py);
 NSView *_cr_win32_input_view_at(_CRWin32Window *w, int px, int py, _CRWin32View *__strong *peer);
+/* A press on a native control, which is to get it: the window sees every press first (-sendEvent:). YES: it took it. */
+BOOL _cr_win32_input_window_takes_press(_CRWin32Window *w, unsigned button, int px, int py);
 /* The pointer moved over a native control of the window, or left it (hwnd: the control's window; lparam: of the message).
    The control has the messages, but the tracking areas of the views around it go on there. */
 void _cr_win32_input_native_motion(_CRWin32Window *w, HWND hwnd, WPARAM wparam, LPARAM lparam);

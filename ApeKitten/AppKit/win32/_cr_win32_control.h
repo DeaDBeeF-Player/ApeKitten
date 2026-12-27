@@ -38,6 +38,7 @@ typedef enum {
     BOOL enabled;
     BOOL inert; /* the native control is not shown: the peer paints what there is itself, takes no focus */
     BOOL ownerDrawn;
+    BOOL pressTaken; /* the window took the last secondary press on it: the release isn't for the native control */
     NSString *fontFamily; /* nil: the system's */
     double fontSize;      /* points */
     BOOL fontBold;

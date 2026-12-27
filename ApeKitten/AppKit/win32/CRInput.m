@@ -336,6 +336,13 @@ static void _cr_pointer_left(_CRWin32Window *w) {
     _cr_win32_window_set_cursor(w, nil);
 }
 
+BOOL _cr_win32_input_window_takes_press(_CRWin32Window *w, unsigned button, int px, int py) {
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
+    if (!window) return NO;
+    int count = _cr_win32_click_count(w, button, px, py);
+    return !_CRWindowSendMouseDown(window, button, count, _cr_win32_modifiers(), _cr_window_point(w, px, py));
+}
+
 void _cr_win32_input_native_motion(_CRWin32Window *w, HWND hwnd, WPARAM wparam, LPARAM lparam) {
     /* (with a button down it is the control's drag) */
     if (w->pressActive || (wparam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2))) return;

@@ -69,13 +69,18 @@ static BOOL _cr_native_key(_CRWin32Control *peer, WPARAM wparam, LPARAM lparam) 
 /* --- Secondary clicks --- */
 
 /* A native control has no use for a secondary click: it is the window's, which gives it to the view (its context menu). Only
-   a text whose view has no answer of its own keeps it, for its menu (cut, copy, paste). */
+   a text whose view has no answer of its own keeps it, for its menu (cut, copy, paste), unless the window takes it. */
 static BOOL _cr_native_secondary_press(_CRWin32Control *peer, HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    peer->pressTaken = NO;
     _CRWin32Window *w = _cr_win32_view_window(peer);
     if (!w || !w->hwnd) return NO;
-    if (peer->editsText && !_CRViewAnswersSecondaryClick(_cr_win32_view_nsview(peer))) return NO;
     POINT p = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
     MapWindowPoints(hwnd, w->hwnd, &p, 1);
+    if (peer->editsText && !_CRViewAnswersSecondaryClick(_cr_win32_view_nsview(peer))) {
+        /* (the text opens its menu when the button is released: it isn't to get that either) */
+        peer->pressTaken = _cr_win32_input_window_takes_press(w, CRButtonSecondary, p.x, p.y);
+        return peer->pressTaken;
+    }
     SendMessageW(w->hwnd, message, wparam, MAKELPARAM(p.x, p.y));
     return YES;
 }
@@ -152,6 +157,10 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
         case WM_RBUTTONDBLCLK:
             if (_cr_native_secondary_press(peer, hwnd, message, wparam, lparam)) return 0;
             break;
+        case WM_RBUTTONUP:
+            if (!peer->pressTaken) break;
+            peer->pressTaken = NO;
+            return 0;
         case WM_GETDLGCODE:
             return DefSubclassProc(hwnd, message, wparam, lparam) | DLGC_WANTTAB;
         case WM_PRINTCLIENT:

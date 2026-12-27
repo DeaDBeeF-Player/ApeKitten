@@ -716,6 +716,59 @@ static void test_win32_menus_own_menu_of_a_text(void) {
     end_program(p);
 }
 
+/* A window which takes every secondary click, whatever is under the pointer: for a menu of its own, or for nothing */
+@interface CRWinMenusTakingWindow : NSWindow
+@property (nonatomic, strong) NSMenu *ownMenu;
+@property (nonatomic, assign) int taken;
+@end
+@implementation CRWinMenusTakingWindow
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type != NSEventTypeRightMouseDown) {
+        [super sendEvent:event];
+        return;
+    }
+    self.taken++;
+    if (self.ownMenu) [NSMenu popUpContextMenu:self.ownMenu withEvent:event forView:self.contentView];
+}
+@end
+
+static void test_win32_menus_window_takes_the_click_on_a_text(void) {
+    Program p = make_program(YES);
+    CRWinMenusTakingWindow *window =
+        [[CRWinMenusTakingWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    window.releasedWhenClosed = NO;
+    [p.field removeFromSuperview];
+    [p.text removeFromSuperview];
+    [window.contentView addSubview:p.field];
+    [window.contentView addSubview:p.text];
+    render_make_key(window);
+    menu_pump();
+    NSMenu *own = [[NSMenu alloc] initWithTitle:@"Own"];
+    add(own, @"Of the window", p.target);
+    int taken = 0;
+    for (NSView *view in @[ p.field, p.text ]) {
+        for (NSMenu *menu in @[ own, NSNull.null ]) {
+            window.ownMenu = (id)menu == NSNull.null ? nil : menu;
+            __block NSString *atPress = nil, *atRelease = nil;
+            user(^{ atPress = rows_of(0); });
+            control_mouse(control_of(view), 20, 8, WM_RBUTTONDOWN, MK_RBUTTON);
+            menu_pump();
+            ASSERT_EQ(window.taken, ++taken);
+            ASSERT_STR_EQ(atPress.UTF8String ?: "none", window.ownMenu ? "Of the window" : "");
+            /* the text doesn't open its menu at the release either */
+            user(^{ atRelease = rows_of(0); });
+            control_mouse(control_of(view), 20, 8, WM_RBUTTONUP, 0);
+            menu_pump();
+            ASSERT_STR_EQ(atRelease.UTF8String ?: "none", "");
+        }
+    }
+    [window close];
+    end_program(p);
+}
+
 /* --- Status items --- */
 
 static struct {
@@ -1265,6 +1318,7 @@ void run_win32_menus_tests(void) {
     RUN_TEST(test_win32_menus_text_field);
     RUN_TEST(test_win32_menus_text_view);
     RUN_TEST(test_win32_menus_own_menu_of_a_text);
+    RUN_TEST(test_win32_menus_window_takes_the_click_on_a_text);
     RUN_TEST(test_win32_menus_status_item);
     RUN_TEST(test_win32_menus_search_shortcut);
     RUN_TEST(test_win32_menus_search_field_is_see_through);
