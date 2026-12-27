@@ -746,7 +746,7 @@ static void test_result_only_the_menus_are_there(void) {
         } else {
             ASSERT_TRUE(PtInRegion(region, (int)NSMidX(menu), (int)NSMinY(menu) + 3));
             ASSERT_TRUE(PtInRegion(region, (int)NSMidX(arrow), (int)NSMidY(arrow)));
-            ASSERT_TRUE(!PtInRegion(region, (int)NSMaxX(arrow) - 2, (int)NSMinY(arrow) + 1));
+            ASSERT_TRUE(!PtInRegion(region, (int)NSMaxX(arrow) - 2, (int)NSMidY(arrow))); /* (between its lines) */
             ASSERT_TRUE(!PtInRegion(region, 1, (int)low));
         }
         DeleteObject(region);
@@ -777,7 +777,7 @@ static void test_result_only_the_menus_are_there(void) {
         NSRect menu = shown(p)[0].frame, arrow = marker(p).frame;
         ASSERT_TRUE(cairo_region_contains_point(region, (int)NSMidX(menu), (int)NSMinY(menu) + 3));
         ASSERT_TRUE(cairo_region_contains_point(region, (int)NSMidX(arrow), (int)NSMidY(arrow)));
-        ASSERT_TRUE(!cairo_region_contains_point(region, (int)NSMaxX(arrow) - 2, (int)NSMinY(arrow) + 1));
+        ASSERT_TRUE(!cairo_region_contains_point(region, (int)NSMaxX(arrow) - 2, (int)NSMidY(arrow))); /* (between its lines) */
         ASSERT_TRUE(!cairo_region_contains_point(region, 1, (int)window.contentView.frame.size.height - 2));
         cairo_region_destroy(region);
     }

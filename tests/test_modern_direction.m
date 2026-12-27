@@ -528,7 +528,7 @@ static void test_direction_of_a_search_result(void) {
     ASSERT_DOUBLE_EQ(NSMaxX(arrow), NSMinX(last) + CR_MM_MARKER_OVERLAP, 1);
     Shot shot = shot_of(marker);
     int middleRow = shot.height / 2;
-    uint32_t tip = shot.pixels[middleRow * shot.width + shot.width - 3], corner = shot.pixels[2 * shot.width + 2];
+    uint32_t tip = shot.pixels[middleRow * shot.width + shot.width - 3], corner = shot.pixels[3 * shot.width - 3];
     free(shot.pixels);
     ASSERT_TRUE((tip >> 24) > 200);
     ASSERT_EQ((int)(corner >> 24), 0);

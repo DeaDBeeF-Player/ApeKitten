@@ -89,11 +89,16 @@
 /* --- The menus which show where a search result is (_CRModernMenuResult.h), all own --- */
 
 #define CR_MM_RESULT_INDENT 24.0      /* a submenu which lies over its menu begins that far to the right of it */
-#define CR_MM_MARKER_WIDTH 44.0       /* the arrow which points at the row, with its border */
-#define CR_MM_MARKER_HEIGHT 24.0
-#define CR_MM_MARKER_HEAD 16.0        /* the length of its head */
-#define CR_MM_MARKER_SHAFT 10.0       /* the thickness of the rest */
+/* What points at the row: two arrowheads behind each other, each of them two lines with round ends and a border */
+#define CR_MM_MARKER_ARM_X 9.0        /* from the point of an arrowhead to the end of a line, in the middle of the line */
+#define CR_MM_MARKER_ARM_Y 10.0
+#define CR_MM_MARKER_LINE 8.0         /* the thickness of a line, with the border at both sides */
+#define CR_MM_MARKER_STEP 13.0        /* from the first arrowhead to the second */
 #define CR_MM_MARKER_BORDER 1.5
+#define CR_MM_MARKER_BORDER_CONTRAST 1.25 /* the border and what is around it, so that enough is left of the line */
+#define CR_MM_MARKER_SECOND 0.45      /* so much white is in the colour of the second one */
+#define CR_MM_MARKER_WIDTH (CR_MM_MARKER_LINE + CR_MM_MARKER_ARM_X + CR_MM_MARKER_STEP)
+#define CR_MM_MARKER_HEIGHT (CR_MM_MARKER_LINE + 2 * CR_MM_MARKER_ARM_Y)
 #define CR_MM_MARKER_OVERLAP 8.0      /* its tip lies that far over the menu */
 
 /* --- Text --- */
@@ -198,7 +203,8 @@ typedef struct {
     uint32_t fieldBackground, fieldBorder; /* the search field, which has the focus */
     uint32_t fieldLine;          /* its lower edge; 0: the accent colour of the system */
     uint32_t fieldText, fieldSymbol, fieldPlaceholder;
-    uint32_t marker;             /* the arrow at a search result; 0: the accent colour of the system */
+    /* The arrow at a search result. 0: the accent colour of the system, and a lighter one for its second arrowhead. */
+    uint32_t marker;
     uint32_t markerBorder;
     uint32_t markerOutline;      /* around the border, as wide as it; 0: none */
     double shadowOpacity;        /* one layer */

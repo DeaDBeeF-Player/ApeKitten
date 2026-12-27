@@ -83,17 +83,46 @@ BOOL _CRModernMenuPlaceResult(_CRModernMenuResultRoom room, const NSSize *sizes,
 
 /* --- The arrow --- */
 
+/* Points of a circle from one angle to a larger one, in degrees (90: down), with both ends */
+static void _cr_mr_add_arc(NSMutableArray<NSValue *> *corners, NSPoint center, CGFloat radius, double from, double to) {
+    const double step = 7.5;
+    double angle = from;
+    while (YES) {
+        double radians = angle * M_PI / 180.0;
+        [corners addObject:[NSValue valueWithPoint:NSMakePoint(center.x + radius * cos(radians), center.y + radius * sin(radians))]];
+        if (angle >= to) return;
+        angle = MIN((floor(angle / step + 0.001) + 1.0) * step, to); /* (whole steps, so that the outermost points are there) */
+    }
+}
+
+/* One of the arrowheads (0, 1), with lines which are twice the radius thick; begins with its tip */
+static NSArray<NSValue *> *_cr_mr_arrowhead(int which, CGFloat radius) {
+    const CGFloat middle = CR_MM_MARKER_HEIGHT / 2;
+    const NSPoint point = NSMakePoint(CR_MM_MARKER_LINE / 2 + which * CR_MM_MARKER_STEP, middle);
+    const NSPoint end = NSMakePoint(point.x + CR_MM_MARKER_ARM_X, point.y - CR_MM_MARKER_ARM_Y);
+    const double length = hypot(CR_MM_MARKER_ARM_X, CR_MM_MARKER_ARM_Y);
+    const double angle = -atan2(CR_MM_MARKER_ARM_Y, CR_MM_MARKER_ARM_X) * 180.0 / M_PI; /* of the upper line */
+    NSMutableArray<NSValue *> *corners = [NSMutableArray array];
+    [corners addObject:[NSValue valueWithPoint:NSMakePoint(point.x - radius, middle)]];
+    _cr_mr_add_arc(corners, point, radius, -172.5, angle - 90.0);
+    _cr_mr_add_arc(corners, end, radius, angle - 90.0, angle + 90.0);
+    NSUInteger upper = corners.count;
+    [corners addObject:[NSValue valueWithPoint:NSMakePoint(point.x + radius * length / CR_MM_MARKER_ARM_Y, middle)]];
+    for (NSUInteger i = upper - 1; i > 0; i--) {
+        NSPoint above = corners[i].pointValue;
+        [corners addObject:[NSValue valueWithPoint:NSMakePoint(above.x, 2 * middle - above.y)]];
+    }
+    return corners;
+}
+
 NSArray<NSValue *> *_CRModernMenuMarkerOutline(void) {
-    const CGFloat middle = CR_MM_MARKER_HEIGHT / 2, half = CR_MM_MARKER_SHAFT / 2;
-    return @[
-        [NSValue valueWithPoint:NSMakePoint(0.0, middle)],
-        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_HEAD, 0.0)],
-        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_HEAD, middle - half)],
-        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_WIDTH, middle - half)],
-        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_WIDTH, middle + half)],
-        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_HEAD, middle + half)],
-        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_HEAD, CR_MM_MARKER_HEIGHT)],
-    ];
+    NSArray<NSValue *> *first = _cr_mr_arrowhead(0, CR_MM_MARKER_LINE / 2);
+    NSArray<NSValue *> *second = _cr_mr_arrowhead(1, CR_MM_MARKER_LINE / 2);
+    NSMutableArray<NSValue *> *corners = [NSMutableArray arrayWithArray:first];
+    [corners addObject:first[0]];
+    [corners addObjectsFromArray:second];
+    [corners addObject:second[0]];
+    return corners;
 }
 
 static NSColor *_cr_mr_color(uint32_t argb) {
@@ -103,26 +132,36 @@ static NSColor *_cr_mr_color(uint32_t argb) {
                            alpha:(argb >> 24) / 255.0];
 }
 
-void _CRModernMenuDrawMarker(void) {
-    const _CRModernMenuColors *colors = _CRModernMenuColorsFor(NO); /* (the same in the dark) */
-    NSArray<NSValue *> *corners = _CRModernMenuMarkerOutline();
+static void _cr_mr_fill_arrowhead(int which, CGFloat radius, NSColor *color) {
+    NSArray<NSValue *> *corners = _cr_mr_arrowhead(which, radius);
     NSBezierPath *path = [NSBezierPath bezierPath];
     [path moveToPoint:corners.lastObject.pointValue];
     for (NSValue *corner in corners) [path lineToPoint:corner.pointValue];
-    [path lineToPoint:corners.firstObject.pointValue]; /* (this edge twice: every corner is a joint) */
-    [NSGraphicsContext saveGraphicsState];
-    [path setClip]; /* the inner half of the line is the border */
-    [colors->marker ? _cr_mr_color(colors->marker) : [NSColor controlAccentColor] setFill];
+    [color setFill];
     [path fill];
-    [_cr_mr_color(colors->markerBorder) setStroke];
-    path.lineWidth = (colors->markerOutline ? 4 : 2) * CR_MM_MARKER_BORDER;
-    [path stroke];
-    if (colors->markerOutline) {
-        [_cr_mr_color(colors->markerOutline) setStroke];
-        path.lineWidth = 2 * CR_MM_MARKER_BORDER;
-        [path stroke];
+}
+
+/* A colour with some white in it */
+static NSColor *_cr_mr_lighter(NSColor *color) {
+    CGFloat c[3] = { 0.0, 0.0, 0.0 }, alpha = 1.0;
+    [color getRed:&c[0] green:&c[1] blue:&c[2] alpha:&alpha];
+    for (int i = 0; i < 3; i++) c[i] += (1.0 - c[i]) * CR_MM_MARKER_SECOND;
+    return [NSColor colorWithRed:c[0] green:c[1] blue:c[2] alpha:alpha];
+}
+
+void _CRModernMenuDrawMarker(void) {
+    const _CRModernMenuColors *colors = _CRModernMenuColorsFor(NO); /* (the same in the dark) */
+    NSColor *color = colors->marker ? _cr_mr_color(colors->marker) : [NSColor controlAccentColor];
+    for (int which = 0; which < 2; which++) {
+        CGFloat radius = CR_MM_MARKER_LINE / 2;
+        CGFloat border = colors->markerOutline ? CR_MM_MARKER_BORDER_CONTRAST : CR_MM_MARKER_BORDER;
+        if (colors->markerOutline) {
+            _cr_mr_fill_arrowhead(which, radius, _cr_mr_color(colors->markerOutline));
+            radius -= border;
+        }
+        _cr_mr_fill_arrowhead(which, radius, _cr_mr_color(colors->markerBorder));
+        _cr_mr_fill_arrowhead(which, radius - border, which == 0 || colors->marker ? color : _cr_mr_lighter(color));
     }
-    [NSGraphicsContext restoreGraphicsState];
 }
 
 /* The same pointing to the right */

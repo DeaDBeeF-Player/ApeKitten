@@ -1680,8 +1680,8 @@ static void test_pictures_of_sizes(void) {
 
 /* --- The menus which show where a search result is --- */
 
-#define CR_TEST_ARROW_WIDTH 44
-#define CR_TEST_ARROW_HEIGHT 24
+#define CR_TEST_ARROW_WIDTH 30
+#define CR_TEST_ARROW_HEIGHT 28
 
 #define ASSERT_PLACE(frame, left, top) \
     do { \
@@ -2020,9 +2020,66 @@ static void check_contrast_search(void) {
 
     CRMarkerTestView *marker = [[CRMarkerTestView alloc] initWithFrame:NSMakeRect(0, 0, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT)];
     Shot shot = shot_of(marker, 2);
-    ASSERT_PIXEL(pixel(shot, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT), HIGHLIGHT, 0);
-    ASSERT_PIXEL(pixel(shot, 2 * CR_TEST_ARROW_WIDTH - 1, CR_TEST_ARROW_HEIGHT), BACKGROUND, 1);
-    ASSERT_PIXEL(pixel(shot, 2 * CR_TEST_ARROW_WIDTH - 5, CR_TEST_ARROW_HEIGHT), DETAIL, 1);
+    for (int x = 0; x <= 26; x += 26) { /* both arrowheads */
+        ASSERT_PIXEL(pixel(shot, x + 8, CR_TEST_ARROW_HEIGHT), HIGHLIGHT, 0);
+        ASSERT_PIXEL(pixel(shot, x + 1, CR_TEST_ARROW_HEIGHT), BACKGROUND, 1);
+        ASSERT_PIXEL(pixel(shot, x + 3, CR_TEST_ARROW_HEIGHT), DETAIL, 1);
+    }
+    free(shot.pixels);
+}
+
+static uint32_t with_white(uint32_t color, double part) {
+    uint32_t result = 0xFF000000u;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        double c = (color >> shift) & 255;
+        result |= (uint32_t)lround(c + (255 - c) * part) << shift;
+    }
+    return result;
+}
+
+static void test_colours_of_the_arrow(void) {
+    [NSApplication sharedApplication];
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    [[NSColor controlAccentColor] getRed:&r green:&g blue:&b alpha:&a];
+    uint32_t accent = 0xFF000000u | (uint32_t)lround(r * 255) << 16 | (uint32_t)lround(g * 255) << 8 | (uint32_t)lround(b * 255);
+    CRMarkerTestView *marker = [[CRMarkerTestView alloc] initWithFrame:NSMakeRect(0, 0, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT)];
+    Shot shot = shot_of(marker, 2);
+    ASSERT_PIXEL(pixel(shot, 8, CR_TEST_ARROW_HEIGHT), accent, 1);
+    ASSERT_PIXEL(pixel(shot, 26 + 8, CR_TEST_ARROW_HEIGHT), with_white(accent, 0.45), 2);
+    ASSERT_PIXEL(pixel(shot, 1, CR_TEST_ARROW_HEIGHT), 0xFFFFFFFFu, 1);
+    ASSERT_PIXEL(pixel(shot, 26 + 1, CR_TEST_ARROW_HEIGHT), 0xFFFFFFFFu, 1);
+    ASSERT_EQ(pixel(shot, 22, CR_TEST_ARROW_HEIGHT) >> 24, 0); /* between them */
+    free(shot.pixels);
+}
+
+/* How often the polygon goes around the point */
+static int windings(NSArray<NSValue *> *corners, NSPoint p) {
+    int count = 0;
+    for (NSUInteger i = 0; i < corners.count; i++) {
+        NSPoint a = corners[i].pointValue, b = corners[(i + 1) % corners.count].pointValue;
+        if ((a.y <= p.y) == (b.y <= p.y)) continue;
+        if (a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) > p.x) count += b.y > a.y ? 1 : -1;
+    }
+    return count;
+}
+
+/* Without transparency the window is cut to the outline: nothing which is drawn may be missing, and nothing else be there */
+static void test_the_outline_of_the_arrow_is_what_is_drawn(void) {
+    [NSApplication sharedApplication];
+    CRMarkerTestView *marker = [[CRMarkerTestView alloc] initWithFrame:NSMakeRect(0, 0, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT)];
+    NSArray<NSValue *> *outline = _CRModernMenuMarkerOutline();
+    Shot shot = shot_of(marker, 1);
+    int inside = 0;
+    for (int y = 0; y < CR_TEST_ARROW_HEIGHT; y++) {
+        for (int x = 0; x < CR_TEST_ARROW_WIDTH; x++) {
+            uint32_t alpha = pixel(shot, x, y) >> 24;
+            BOOL there = windings(outline, NSMakePoint(x + 0.5, y + 0.52)) != 0; /* (not on the line which joins the arrowheads) */
+            inside += there;
+            if (there ? alpha < 64 : alpha > 191) fprintf(stderr, "  %d, %d: %s, alpha %u\n", x, y, there ? "in" : "out", alpha);
+            ASSERT_TRUE(there ? alpha >= 64 : alpha <= 191);
+        }
+    }
+    ASSERT_TRUE(inside > 300 && inside < 550);
     free(shot.pixels);
 }
 
@@ -2089,8 +2146,8 @@ static void check_arrow_is_seen(void) {
         { { 0xFDFDFC, 0x272C2E, 0x272C2E, 0x929595, 0x877B6E, 0x272C2E, 0xFDFDFC, 0xFFFFFF, 0x000000 } },
         { { 0x303030, 0xF3F3F1, 0xF3F3F1, 0x919190, 0xF3F3F1, 0xF3F3F1, 0x303030, 0x2D2D2D, 0xFFFFFF } },
     };
-    const NSRect tip = NSMakeRect(0, 8, 9, 8), head = NSMakeRect(8, 0, 8, 12), shaft = NSMakeRect(24, 7, 12, 4);
-    const NSRect parts[] = { tip, head, shaft };
+    const NSRect tip = NSMakeRect(0, 10, 9, 8), end = NSMakeRect(8, 0, 8, 10), second = NSMakeRect(13, 10, 9, 8);
+    const NSRect parts[] = { tip, end, second };
     CRMarkerTestView *marker = [[CRMarkerTestView alloc] initWithFrame:NSMakeRect(0, 0, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT)];
     const int themes = sizeof(kWindowsThemes) / sizeof(kWindowsThemes[0]);
     for (int t = 0; t < themes + 2; t++) {
@@ -2121,6 +2178,8 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_places_of_the_menus_of_a_result);
     RUN_TEST(test_place_of_a_high_submenu_of_a_result);
     RUN_TEST(test_the_arrow_of_a_result);
+    RUN_TEST(test_colours_of_the_arrow);
+    RUN_TEST(test_the_outline_of_the_arrow_is_what_is_drawn);
     RUN_TEST(test_heights_of_the_file_menu);
     RUN_TEST(test_heights_of_a_menu_without_shortcuts);
     RUN_TEST(test_columns);

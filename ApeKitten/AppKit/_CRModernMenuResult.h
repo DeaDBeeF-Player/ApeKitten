@@ -39,7 +39,8 @@ extern BOOL _CRModernMenuPlaceResult(_CRModernMenuResultRoom room, const NSSize 
 
 /* --- The arrow --- */
 
-/* Its corners in a rectangle of CR_MM_MARKER_WIDTH x CR_MM_MARKER_HEIGHT; it points to the left */
+/* Its corners in a rectangle of CR_MM_MARKER_WIDTH x CR_MM_MARKER_HEIGHT; it points to the left. The first one is the tip.
+   They are one polygon, although there is a gap between the two arrowheads: a line there and back joins them. */
 extern NSArray<NSValue *> *_CRModernMenuMarkerOutline(void);
 /* All of its look, into the current context */
 extern void _CRModernMenuDrawMarker(void);
