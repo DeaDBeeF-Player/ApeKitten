@@ -90,6 +90,10 @@ extern void _crb_window_set_chrome(CRWindowPeer _Nonnull peer, NSMenu *_Nullable
 extern void _crb_window_set_content(CRWindowPeer _Nonnull peer, CRViewPeer _Nullable content);
 /* Replaces only the menu bar */
 extern void _crb_window_set_menu(CRWindowPeer _Nonnull peer, NSMenu *_Nullable menu);
+/* Puts a view above the toolbar, in the place of the menu bar; NULL: takes it away. It has the width of the window, and
+   the height it asks for, which is part of the chrome's. _crb_window_set_chrome and _crb_window_set_menu take it away
+   too. Only called where there are popup windows (_crb_popup.h). */
+extern void _crb_window_set_menu_view(CRWindowPeer _Nonnull peer, CRViewPeer _Nullable view);
 extern void _crb_window_set_toolbar_visible(CRWindowPeer _Nonnull peer, BOOL visible);
 /* The height the chrome takes above the content */
 extern CGFloat _crb_window_chrome_height(CRWindowPeer _Nonnull peer);

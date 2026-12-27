@@ -900,6 +900,10 @@ void _crb_window_set_menu(CRWindowPeer peer, NSMenu *menu) {
     }
 }
 
+/* APEKITTEN STUB: a menu bar which is a view, on Windows (docs/STUBS.md). Not called: there are no popup windows for its
+   menus yet (CRPopup.m). */
+void _crb_window_set_menu_view(CRWindowPeer peer, CRViewPeer view) { (void)peer; (void)view; }
+
 void _crb_window_set_toolbar_visible(CRWindowPeer peer, BOOL visible) {
     _CRWin32Window *w = _cr_peer(peer);
     if (!w->toolbar) return;

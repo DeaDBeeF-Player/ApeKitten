@@ -8,6 +8,8 @@
 
 #import "_CRWindow.h"
 #import "_CRControls.h"
+#import "_CRModernMenu.h"
+#import "_CRModernMenuController.h"
 #import "backend/_crb_app.h"
 #import "backend/_crb_popover.h"
 #import "../Foundation/_CRLocalization.h"
@@ -90,6 +92,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSUndoManager *_undoManager; /* the window's own, made when it is first asked for and the delegate gives none */
     NSMutableArray *_toolbarItems;
     __weak NSView *_toolbarBar; /* the view with the items; _toolbarItems keeps it */
+    _CRModernMenuController *_modernMenu; /* its bar is above the toolbar; nil: no menu bar, or one of the toolkit */
     __weak NSResponder *_firstResponderView;
     NSSize _minSize, _maxSize;           /* as the program gave them last: of the frame, or of the content */
     BOOL _minIsContent, _maxIsContent;   /* ... of the content (-contentMinSize, -contentMaxSize) */
@@ -322,6 +325,7 @@ void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
     if (active == win->_keyNotified) return; /* GTK notifies on every change of the property: tell only what changed */
     win->_keyNotified = active;
     if (!active) {
+        [win->_modernMenu endSession]; /* (also without one: the release of Alt will not be seen) */
         _CRToolbarsNeedValidation(); /* the responder chain changed */
         _cr_window_tell(win, NSWindowDidResignKeyNotification, @selector(windowDidResignKey:));
         _CRApplicationLostKeyWindow();
@@ -570,6 +574,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
 - (void)dealloc {
     _deallocating = YES;
+    [_modernMenu invalidate];
     for (_CRSheetEntry *entry in _sheets) {
         if (entry.window->_peer && entry == _sheets.firstObject) [self _detachSheet:entry.window];
     }
@@ -617,7 +622,48 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 /* Replaces only the menu bar, after the main menu changed */
 - (void)_rebuildMenuBar {
     if (!_peer) return;
-    _crb_window_set_menu(_peer, [self _menuBarMenu]);
+    NSMenu *menu = [self _menuBarMenu], *modern = [self _modernBarMenu];
+    if (!modern) {
+        BOOL had = _modernMenu != nil;
+        [self _showModernMenuBar:nil];
+        _crb_window_set_menu(_peer, menu);
+        if (had) [self _applyWantedContentSize];
+    } else if (_modernMenu) {
+        _modernMenu.barMenu = modern; /* (the bar stays where it is) */
+    } else {
+        _crb_window_set_menu(_peer, nil);
+        [self _showModernMenuBar:modern];
+        [self _applyWantedContentSize];
+    }
+}
+
+/* The menu for a bar which ApeKitten draws, nil if there is none, or the toolkit shows it */
+- (NSMenu *)_modernBarMenu {
+    NSMenu *menu = [self _menuBarMenu];
+    return menu && _CRModernMenusInUse() ? menu : nil;
+}
+
+- (_CRModernMenuController *)_modernMenu { return _modernMenu; }
+
+/* Puts the bar above the toolbar, also again after the chrome was made anew; nil: takes it away */
+- (void)_showModernMenuBar:(NSMenu *)menu {
+    if (!menu && !_modernMenu) return;
+    BOOL wasChanging = _changingChrome;
+    _changingChrome = YES;
+    if (menu) {
+        if (!_modernMenu) _modernMenu = [[_CRModernMenuController alloc] initWithWindow:self];
+        _modernMenu.barMenu = menu;
+        NSView *bar = _modernMenu.bar;
+        _crb_window_set_menu_view(_peer, [bar _peer]);
+        if (bar->_hostWindow != self) [bar _setHostWindow:self];
+    } else {
+        _CRModernMenuController *old = _modernMenu;
+        _modernMenu = nil;
+        [old invalidate];
+        _crb_window_set_menu_view(_peer, NULL);
+        [old.bar _setHostWindow:nil];
+    }
+    _changingChrome = wasChanging;
 }
 
 /* The height of what is above the content inside the window: the menu bar and the toolbar */
@@ -649,8 +695,11 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     NSView *oldBar = _toolbarBar;
     NSWindow *before = oldBar ? oldBar->_hostWindow : nil; /* where its views are: in the window, or in none while it is hidden */
     NSArray<NSView *> *toolbarViews = [self _keepToolbarViews];
-    _crb_window_set_chrome(_peer, [self _menuBarMenu], _toolbar, _toolbarItems,
+    NSMenu *modern = [self _modernBarMenu];
+    if (!modern) [self _showModernMenuBar:nil];
+    _crb_window_set_chrome(_peer, modern ? nil : [self _menuBarMenu], _toolbar, _toolbarItems,
                            _contentView ? [_contentView _peer] : NULL);
+    if (modern) [self _showModernMenuBar:modern];
     _changingChrome = NO;
     _chromeBuilt = YES;
     [self _applyWantedContentSize];

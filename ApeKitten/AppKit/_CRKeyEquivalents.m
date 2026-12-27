@@ -10,6 +10,7 @@
 
 #import "_CREvents.h"
 #import "_CRMenus.h"
+#import "_CRModernMenuController.h"
 #import "_CRWindow.h"
 #import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
@@ -394,6 +395,8 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
     if (!modifierOnly && _CRRunLocalKeyMonitors(event)) {
         return YES;
     }
+    /* F10, and Alt with the letter of a menu (after the key equivalents, which the menu bar asks for itself) */
+    if (!modifierOnly && _CRModernMenuWindowKeyEvent(window, event)) return YES;
     if (flags & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand)) {
         /* Key equivalents of the main menu (matched literally). The editing keys stay with a text field or
            text view that has the focus: they do their own cut, copy, paste, select all and undo. */

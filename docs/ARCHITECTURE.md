@@ -110,6 +110,10 @@ ApeKitten/
                           how these menus behave: the input of the pointer and of the keyboard goes in with its time, and
                           a delegate is told what to open, close and perform; the access keys, chosen from the titles.
                           No windows, no clock; no toolkit header or type
+    _CRModernMenuController.m
+                          connects these menus: the menu bar as a view in its window (NSWindow.m puts it above the
+                          toolbar), the popup windows, the input, the timer and what is performed; also runs a menu
+                          without a bar; no toolkit header or type
     _CRAboutCredits.m     the credits of the About panel, which the panels of the backends share, and the reader of
                           Credits.rtf; no toolkit header or type
     backend/              what shared code and a toolkit say to each other without toolkit types:

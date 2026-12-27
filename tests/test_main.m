@@ -236,6 +236,7 @@ extern void run_textutf16_tests(void);
 extern void run_pasteboard_tests(void);
 extern void run_popover_fit_tests(void);
 extern void run_modern_popup_tests(void);
+extern void run_modern_open_tests(void);
 #if CR_GTK == 3
 extern int run_styling_scenario(const char *name);
 #endif
@@ -366,6 +367,7 @@ static const TestSuite g_suites[] = {
     { "pasteboard", 0, run_pasteboard_tests },
     { "popoverfit", 0, run_popover_fit_tests },
     { "modernpopup", 0, run_modern_popup_tests },
+    { "modernopen", 0, run_modern_open_tests },
     { "hidpi", 0, run_hidpi_tests },
     { "pdf", 1, run_pdf_tests },
     { "utf", 1, run_utf_tests },

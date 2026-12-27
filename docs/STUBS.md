@@ -89,11 +89,6 @@ Status items are the icons of the taskbar on Windows (`docs/WINDOWS.md`). On Lin
 is ever shown: `visible` answers NO (`gtk/CRStatus.m`). On both, `length`, the title of the button (but as the tool tip)
 and the button's other looks have no effect, and `behavior` and `autosaveName` are not declared.
 
-### `ApeKitten/AppKit/_CRModernMenu.m`: the modern menus of `CRModernMenu.h`
-
-The switch and the choice of the style can be set and read, but no backend has the window for a modern menu yet, so
-every program shows the menus of the system or the toolkit.
-
 ### `ApeKitten/AppKit/NSWindow.h`, `gtk/CRWindow.m`: `maxSize`, `contentMaxSize` with GTK 4
 
 GTK 4 has no largest size of a window, and gives a program no way to tell the window manager one. The user can make such a
@@ -113,7 +108,12 @@ on the screen while another program is the active one.
 ### `gtk4/CRPopup.m`, `win32/CRPopup.m`: popup windows
 
 The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GTK 3 only. With GTK 4 and on Windows
-`+[_CRPopupSession isAvailable]` answers NO, and no session can be begun.
+`+[_CRPopupSession isAvailable]` answers NO, and no session can be begun. So the modern menus of `CRModernMenu.h` exist
+with GTK 3 only: elsewhere `CRModernMenusInUse()` answers NO, and a program shows the menus of the system or the toolkit.
+On Windows `_crb_window_set_menu_view` (`win32/CRWindow.m`), which puts their menu bar into the window, does nothing and
+is not called.
+
+With GTK 3 the context menus and the menus of pop-up buttons are still those of the toolkit.
 
 ## Drawing
 

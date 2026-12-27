@@ -9,6 +9,7 @@
  */
 
 #import "_CREvents.h"
+#import "_CRModernMenuController.h"
 #import "_CRWindow.h"
 #import <objc/runtime.h>
 #import <stdlib.h>
@@ -735,7 +736,10 @@ void _CRWindowFlagsChanged(NSWindow *window, CRKey key, unsigned keycode, NSEven
     if (!ev) return;
     ev.window = window;
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    if (!_CRRunLocalKeyMonitors(ev)) [window.firstResponder flagsChanged:ev];
+    if (!_CRRunLocalKeyMonitors(ev)) {
+        [window.firstResponder flagsChanged:ev];
+        _CRModernMenuWindowKeyEvent(window, ev); /* (Alt alone) */
+    }
     _CRSetCurrentEvent(prevEvent);
 }
 
@@ -843,6 +847,7 @@ BOOL _CRWindowSendMouseDown(NSWindow *win, unsigned btn, int nPress, NSEventModi
     ev.locationInWindow = point;
 
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    _CRModernMenuWindowPressed(win, btn, point);
     BOOL forwarded = [win _crSendEvent:ev];
     _CRSetCurrentEvent(prevEvent);
     return forwarded;

@@ -7,6 +7,7 @@
  * The modern menus: whether a program has them, and in which style (CRModernMenu.h, _CRModernMenu.h).
  */
 #import "_CRModernMenu.h"
+#import "backend/_crb_popup.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,9 +30,7 @@ static int _cr_env_switch(const char *name) {
 /* Can the backend show modern menus? */
 static BOOL _cr_backend_has_modern_menus(void) {
     if (g_availableForTests >= 0) return g_availableForTests == 1;
-    /* APEKITTEN STUB: no backend has the window for a modern menu yet. The answer of the backend belongs here, and only
-       here: return _crb_popup_available(); */
-    return NO;
+    return _crb_popup_available(); /* what they need of the backend are the windows */
 }
 
 void CRSetModernMenusEnabled(BOOL enabled) {

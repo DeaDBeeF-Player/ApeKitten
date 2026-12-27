@@ -47,7 +47,7 @@ No C++ runtime is needed: the few C++ files use no standard library. See [docs/W
    - `build/gtk3/sine-wave` — `NSWindow` + `NSStackView` + two continuous `NSSlider`s + 100px Cairo-drawn sine wave (`NSGraphicsContext` / `NSBezierPath` / `NSColor`)
    - `build/gtk3/image-loader` — pure Auto Layout `NSWindow` with `NSTextField`, `NSBoxSeparator`, `NSProgressIndicator` spinner, `NSImageView` (fit-in-bounds), and `NSURLSession` (`libcurl`) + `dispatch_async`
    - `build/gtk3/kitchen-sink` — the widget showcase
-   - `build/gtk3/modern-menu` — menus of every kind (menu bar, context menus, popup button). It asks for the menus which ApeKitten draws itself (`ApeKitten/AppKit/CRModernMenu.h`; no backend shows them yet); `--system-menus` starts it with those of the system
+   - `build/gtk3/modern-menu` — menus of every kind (menu bar, context menus, popup button). It asks for the menus which ApeKitten draws itself (`ApeKitten/AppKit/CRModernMenu.h`; GTK 3 has them, for the menu bar); `--system-menus` starts it with those of the system
 
 3. **Run the apps** (from a graphical desktop session in Ubuntu):
 

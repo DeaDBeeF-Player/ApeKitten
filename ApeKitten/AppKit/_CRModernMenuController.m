@@ -1,0 +1,600 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+#import "_CRModernMenuController.h"
+#import "_CREvents.h"
+#import "_CRMenus.h"
+#import "_CRModernMenu.h"
+#import "_CRModernMenuMetrics.h"
+#import "_CRWindow.h"
+#import <AppKit/CRModernMenu.h>
+#import <QuartzCore/QuartzCore.h>
+
+NSTimeInterval (*_CRModernMenuClock)(void) = NULL;
+
+static NSTimeInterval _cr_mc_now(void) {
+    return _CRModernMenuClock ? _CRModernMenuClock() : CACurrentMediaTime();
+}
+
+/* An action may close the window, which lets go of its controller, while a method of that runs */
+#define CR_MC_KEEP_SELF __attribute__((objc_precise_lifetime, unused)) _CRModernMenuController *kept = self
+
+static unsigned _cr_mc_button(NSEvent *event) {
+    switch (event.buttonNumber) {
+        case 0: return CRButtonPrimary;
+        case 1: return CRButtonSecondary;
+        case 2: return CRButtonMiddle;
+        default: return (unsigned)event.buttonNumber + 5; /* (see _CRButtonNumber) */
+    }
+}
+
+/* --- The bar in its window --- */
+
+@interface _CRModernMenuController (Bar)
+- (void)_barGotEvent:(NSEvent *)event;
+- (void)_barGotWidth:(CGFloat)width;
+@end
+
+@interface _CRModernMenuWindowBar : _CRModernMenuBarView
+@property (nonatomic, weak) _CRModernMenuController *controller;
+@end
+
+@implementation _CRModernMenuWindowBar {
+    NSTrackingArea *_area;
+}
+
+- (NSSize)intrinsicContentSize { return NSMakeSize(NSViewNoIntrinsicMetric, CR_MM_BAR_HEIGHT); }
+
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    [_controller _barGotWidth:size.width];
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_area) return;
+    _area = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                         options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
+                                                 NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                           owner:self
+                                        userInfo:nil];
+    [self addTrackingArea:_area];
+}
+
+- (void)mouseEntered:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)mouseMoved:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)mouseExited:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)mouseDown:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)mouseDragged:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)mouseUp:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)rightMouseDown:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)rightMouseDragged:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)rightMouseUp:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)otherMouseDown:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)otherMouseDragged:(NSEvent *)event { [_controller _barGotEvent:event]; }
+- (void)otherMouseUp:(NSEvent *)event { [_controller _barGotEvent:event]; }
+@end
+
+/* --- The controller --- */
+
+@implementation _CRModernMenuController {
+    _CRModernMenuWindowBar *_bar;
+    NSMutableArray<_CRModernMenuView *> *_views; /* of the open menus, the first one first */
+    _CRModernMenuStyle _style;                   /* of the session */
+    NSTimer *_timer;
+    BOOL _widthIsDue;                            /* the bar gets another layout from the event loop */
+
+    /* A menu without a bar */
+    NSMenu *_contextMenu;
+    NSView *_contextView;
+    NSRect _contextRect;
+    CRPopupSide _contextSide;
+    NSMenuItem *_chosen; /* to be performed when the loop has ended */
+}
+
+- (instancetype)initWithWindow:(NSWindow *)window {
+    self = [super init];
+    if (!self) return nil;
+    _window = window;
+    _views = [NSMutableArray array];
+    _timerTime = -1.0;
+    _tracker = [[_CRModernMenuTracker alloc] initWithDelegate:self];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(_coloursChanged:)
+                                                 name:@"NSSystemColorsDidChangeNotification"
+                                               object:nil];
+    return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_timer invalidate];
+}
+
+- (_CRModernMenuBarView *)bar { return _bar; }
+- (NSArray<_CRModernMenuView *> *)menuViews { return [_views copy]; }
+
+- (void)endSession {
+    CR_MC_KEEP_SELF;
+    [_tracker endSession];
+}
+
+- (void)invalidate {
+    CR_MC_KEEP_SELF;
+    [_tracker endSession];
+    _bar.controller = nil;
+    [self tracker:_tracker setTimer:-1.0];
+}
+
+/* --- Light and dark --- */
+
+- (BOOL)_isDark {
+    NSAppearance *appearance = _bar ? _bar.effectiveAppearance : _contextView.effectiveAppearance;
+    NSString *name = [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [name isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+- (void)_coloursChanged:(NSNotification *)note {
+    (void)note;
+    BOOL dark = [self _isDark];
+    _bar.dark = dark;
+    for (_CRModernMenuView *view in _views) view.dark = dark;
+}
+
+/* --- The bar --- */
+
+- (void)setBarMenu:(NSMenu *)menu {
+    CR_MC_KEEP_SELF;
+    _barMenu = menu;
+    if (!menu) {
+        _tracker.barLayout = nil;
+        return;
+    }
+    CGFloat width = _bar ? _bar.frame.size.width : 0.0;
+    _CRModernMenuBarLayout *layout = [[_CRModernMenuBarLayout alloc] initWithMenu:menu width:width askDelegate:YES];
+    if (!_bar) {
+        _bar = [[_CRModernMenuWindowBar alloc] initWithBarLayout:layout];
+        _bar.controller = self;
+        _bar.dark = [self _isDark];
+    }
+    [self _setBarLayout:layout];
+    [self _updateOpenMenus];
+}
+
+- (void)_setBarLayout:(_CRModernMenuBarLayout *)layout {
+    _bar.barLayout = layout;
+    _tracker.barLayout = layout;
+    [self trackerBarStateChanged:_tracker];
+}
+
+- (void)_barGotWidth:(CGFloat)width {
+    _CRModernMenuBarLayout *layout = _bar.barLayout;
+    if (!layout || width < 1.0 || layout.size.width == width) return;
+    if (!_tracker.active) {
+        [self _setBarLayout:[layout layoutWithWidth:width]];
+        return;
+    }
+    /* This is in the middle of the layout of the window, and a menu whose item doesn't fit any more is closed */
+    if (_widthIsDue) return;
+    _widthIsDue = YES;
+    __weak _CRModernMenuController *weakSelf = self;
+    _crb_app_perform_when_idle(^{
+        [weakSelf _takeWidth];
+    });
+}
+
+- (void)_takeWidth {
+    CR_MC_KEEP_SELF;
+    _widthIsDue = NO;
+    [self _setBarLayout:[_bar.barLayout layoutWithWidth:_bar.frame.size.width]];
+}
+
+static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMenuRow *> *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) {
+        _CRModernMenuRow *x = a[i], *y = b[i];
+        if (x.kind != y.kind || x.item != y.item || x.enabled != y.enabled || x.state != y.state ||
+            x.hasSubmenu != y.hasSubmenu || x.image != y.image) return NO;
+        if (x.title != y.title && ![x.title isEqualToString:y.title]) return NO;
+        if (x.shortcut != y.shortcut && ![x.shortcut isEqualToString:y.shortcut]) return NO;
+    }
+    return YES;
+}
+
+/* The program has changed a menu which may be open: it shows what is in it now, as in AppKit */
+- (void)_updateOpenMenus {
+    for (NSUInteger level = 0; level < _tracker.menus.count; level++) {
+        _CRModernMenuState *state = _tracker.menus[level];
+        if (!state.menu) continue;
+        _CRModernMenuLayout *layout = [self _layoutOfMenu:state.menu askDelegate:NO];
+        if (_cr_mc_same_rows(state.layout.rows, layout.rows)) continue;
+        if (layout.rows.count == 0) {
+            [_tracker endSession];
+            return;
+        }
+        [_tracker replaceLayout:layout atLevel:(NSInteger)level time:_cr_mc_now()]; /* (its submenus close) */
+    }
+}
+
+/* --- Input without a session --- */
+
+/* The place of a point of the window, which is in none of the menus */
+- (_CRModernMenuPlace)_placeInWindow:(NSPoint)point {
+    if (_bar) {
+        NSPoint inBar = [_bar convertPoint:point fromView:nil];
+        if (NSPointInRect(inBar, _bar.bounds)) return _CRModernMenuPlaceMake(_CRModernMenuPlaceBar, 0, inBar);
+    }
+    return _CRModernMenuPlaceMake(_CRModernMenuPlaceWindow, 0, point);
+}
+
+static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window, NSPoint point) {
+    CRWindowPeer peer = [window _windowPeer];
+    NSView *content = window.contentView;
+    NSPoint origin;
+    if (!peer || !_crb_window_screen_origin(peer, content ? [content _peer] : NULL, &origin)) return;
+    place->hasScreenPoint = YES;
+    place->screenPoint = NSMakePoint(origin.x + point.x, origin.y + point.y);
+}
+
+- (void)_tellTracker:(NSEvent *)event at:(_CRModernMenuPlace)place taken:(BOOL *)taken {
+    NSTimeInterval now = _cr_mc_now();
+    BOOL used = NO;
+    switch (event.type) {
+        case NSEventTypeLeftMouseDown:
+        case NSEventTypeRightMouseDown:
+        case NSEventTypeOtherMouseDown:
+            used = [_tracker buttonPressed:_cr_mc_button(event) at:place time:now];
+            break;
+        case NSEventTypeLeftMouseUp:
+        case NSEventTypeRightMouseUp:
+        case NSEventTypeOtherMouseUp:
+            used = [_tracker buttonReleased:_cr_mc_button(event) at:place time:now];
+            break;
+        case NSEventTypeScrollWheel:
+            used = [_tracker wheelTurnedBy:-event.scrollingDeltaY at:place time:now];
+            break;
+        default:
+            used = [_tracker pointerMovedTo:place time:now];
+            break;
+    }
+    if (taken) *taken = used;
+}
+
+- (void)_barGotEvent:(NSEvent *)event {
+    CR_MC_KEEP_SELF;
+    if (_session) return; /* (the release of the press which opened the menu: the session gets it as well) */
+    _CRModernMenuPlace place = [self _placeInWindow:event.locationInWindow];
+    if (event.type == NSEventTypeMouseExited) place = _CRModernMenuPlaceMake(_CRModernMenuPlaceWindow, 0, event.locationInWindow);
+    _cr_mc_add_screen_point(&place, event.window, event.locationInWindow);
+    [self _tellTracker:event at:place taken:NULL];
+}
+
+- (void)_windowPressed:(unsigned)button at:(NSPoint)point {
+    CR_MC_KEEP_SELF;
+    _CRModernMenuPlace place = [self _placeInWindow:point];
+    if (_session || place.kind == _CRModernMenuPlaceBar) return; /* (the bar gets it itself) */
+    [_tracker buttonPressed:button at:place time:_cr_mc_now()];
+}
+
+- (BOOL)_keyEvent:(NSEvent *)event {
+    CR_MC_KEEP_SELF;
+    return [_tracker keyEvent:event time:_cr_mc_now()];
+}
+
+/* --- Input of the session --- */
+
+- (BOOL)popupSession:(_CRPopupSession *)session
+          mouseEvent:(NSEvent *)event
+             atPlace:(CRPopupPlace)where
+               popup:(_CRPopupWindow *)popup {
+    CR_MC_KEEP_SELF;
+    if (session != _session) return YES;
+    NSPoint point = event.locationInWindow;
+    _CRModernMenuPlace place = _CRModernMenuPlaceMake(_CRModernMenuPlaceOutside, 0, point);
+    if (where == CRPopupPlaceOwner) {
+        place = [self _placeInWindow:point];
+    } else if (where == CRPopupPlacePopup) {
+        NSUInteger level = [_views indexOfObject:(_CRModernMenuView *)popup.contentView];
+        if (level == NSNotFound) return YES; /* (it is closed) */
+        _CRModernMenuView *view = _views[level];
+        NSPoint inView = [view convertPoint:point fromView:nil];
+        NSRect menu = view.menuRect;
+        place = _CRModernMenuPlaceMake(_CRModernMenuPlaceMenu, (NSInteger)level,
+                                       NSMakePoint(inView.x - menu.origin.x, inView.y - menu.origin.y));
+    }
+    _cr_mc_add_screen_point(&place, event.window, point);
+    BOOL taken = YES;
+    [self _tellTracker:event at:place taken:&taken];
+    return taken;
+}
+
+- (BOOL)popupSession:(_CRPopupSession *)session keyEvent:(NSEvent *)event {
+    (void)session;
+    return [self _keyEvent:event];
+}
+
+- (void)popupSession:(_CRPopupSession *)session didEnd:(CRPopupEnd)reason {
+    (void)reason;
+    CR_MC_KEEP_SELF;
+    if (session != _session) return; /* (the tracker has ended it) */
+    _session = nil;
+    [_views removeAllObjects];
+    [_tracker endSession];
+}
+
+- (void)popupSession:(_CRPopupSession *)session didPlacePopup:(_CRPopupWindow *)popup {
+    CR_MC_KEEP_SELF;
+    if (session != _session) return;
+    NSUInteger level = [_views indexOfObject:(_CRModernMenuView *)popup.contentView];
+    if (level == NSNotFound) return;
+    [_tracker menuPlacedAtLevel:(NSInteger)level left:popup.placement.left height:popup.placement.height];
+}
+
+/* --- What the tracker says: the session --- */
+
+- (BOOL)trackerWillBegin:(_CRModernMenuTracker *)tracker {
+    (void)tracker;
+    NSWindow *window = _window;
+    if (!window || [window _isBlockedByModal] || window.attachedSheet) return NO;
+    [self _chooseStyle];
+    _session = [_CRPopupSession sessionWithOwner:window delegate:self];
+    return _session != nil;
+}
+
+- (void)tracker:(_CRModernMenuTracker *)tracker didEnd:(_CRModernMenuEnd)reason passPressOn:(BOOL)passPressOn {
+    (void)tracker; (void)reason;
+    _CRPopupSession *session = _session;
+    _session = nil;
+    [_views removeAllObjects];
+    if (passPressOn) [session endAndPassEventOn];
+    else [session end];
+}
+
+/* --- The menus --- */
+
+/* All menus of a session have the same one, even if the compositing manager comes or goes meanwhile */
+- (void)_chooseStyle {
+    _style = CRModernMenuTransparencyEnabled() && [_CRPopupSession canBeTransparentInWindow:_window]
+                 ? _CRModernMenuStyleShadow
+                 : _CRModernMenuStylePlain;
+}
+
+- (_CRModernMenuLayout *)_layoutOfRows:(NSArray<_CRModernMenuRow *> *)rows minimumWidth:(CGFloat)minimumWidth {
+    if (!_session) [self _chooseStyle]; /* (the first menu is laid out before the session begins) */
+    _CRModernMenuOptions options = { _style, minimumWidth, 0.0, 0.0 };
+    NSScreen *screen = _window.screen;
+    if (screen) options.maximumWidth = screen.visibleFrame.size.width;
+    return [[_CRModernMenuLayout alloc] initWithRows:rows options:options];
+}
+
+- (_CRModernMenuLayout *)_layoutOfMenu:(NSMenu *)menu askDelegate:(BOOL)askDelegate {
+    if (!menu) return nil;
+    return [self _layoutOfRows:[_CRModernMenuRow rowsOfMenu:menu contextView:_contextView askDelegate:askDelegate]
+                  minimumWidth:0.0];
+}
+
+- (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfBarItem:(NSInteger)index {
+    _CRModernMenuBarLayout *bar = tracker.barLayout;
+    if (index < 0 || index >= (NSInteger)bar.items.count) return nil;
+    _CRModernMenuBarItem *item = bar.items[(NSUInteger)index];
+    if (item.item) return [self _layoutOfMenu:item.item.submenu askDelegate:YES];
+    return [self _layoutOfRows:[bar overflowRows] minimumWidth:0.0];
+}
+
+- (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfSubmenuOfRow:(NSInteger)row atLevel:(NSInteger)level {
+    return [self _layoutOfMenu:tracker.menus[(NSUInteger)level].layout.rows[(NSUInteger)row].item.submenu askDelegate:YES];
+}
+
+- (void)tracker:(_CRModernMenuTracker *)tracker menuWillOpen:(NSMenu *)menu {
+    if (!_contextMenu) {
+        _CRMenuWillOpen(menu);
+        return;
+    }
+    NSMutableArray<NSMenu *> *chain = [NSMutableArray array];
+    for (_CRModernMenuState *state in tracker.menus) {
+        if (state.menu && state != tracker.menus.firstObject) [chain addObject:state.menu];
+    }
+    if (chain.count > 0) _CRContextSubmenusAreOpen(chain);
+}
+
+- (void)tracker:(_CRModernMenuTracker *)tracker menuDidClose:(NSMenu *)menu {
+    (void)tracker;
+    if (!_contextMenu) _CRMenuDidClose(menu);
+    else if (menu != _contextMenu) _CRContextSubmenuClosed(menu);
+}
+
+- (BOOL)tracker:(_CRModernMenuTracker *)tracker openMenuAtLevel:(NSInteger)level {
+    NSArray<_CRModernMenuState *> *menus = tracker.menus;
+    if (!_session || level != (NSInteger)_views.count || level >= (NSInteger)menus.count) return NO;
+    NSView *beside;
+    NSRect rect;
+    CRPopupSide side = CRPopupSideRight;
+    if (level > 0) {
+        _CRModernMenuView *owner = _views[(NSUInteger)level - 1];
+        NSRect menu = owner.menuRect;
+        rect = [owner rectOfRow:menus[(NSUInteger)level - 1].openRow];
+        /* The submenu lies a little over the menu, on either side */
+        rect.origin.x = menu.origin.x + CR_MM_SUBMENU_OVERLAP;
+        rect.size.width = menu.size.width - 2 * CR_MM_SUBMENU_OVERLAP;
+        beside = owner;
+    } else if (_contextMenu) {
+        beside = _contextView;
+        rect = _contextRect;
+        side = _contextSide;
+    } else {
+        NSInteger index = tracker.openBarItem;
+        if (index < 0 || index >= (NSInteger)_bar.barLayout.items.count) return NO;
+        beside = _bar;
+        rect = _bar.barLayout.items[(NSUInteger)index].frame;
+        rect.origin.y = 0.0;
+        rect.size.height = CR_MM_BAR_HEIGHT;
+        side = CRPopupSideBelow;
+    }
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:menus[(NSUInteger)level].layout level:level];
+    view.dark = [self _isDark];
+    [_views addObject:view]; /* (it may be placed, or the session may end, before the next method returns) */
+    if ([_session openPopupWithContentView:view
+                                    insets:view.insets
+                               transparent:_style == _CRModernMenuStyleShadow
+                                besideRect:rect
+                                    ofView:beside
+                                      side:side]) {
+        return YES;
+    }
+    [_views removeObject:view];
+    return NO;
+}
+
+- (_CRPopupWindow *)_popupAtLevel:(NSInteger)level {
+    if (level < 0 || level >= (NSInteger)_views.count) return nil;
+    _CRModernMenuView *view = _views[(NSUInteger)level];
+    for (_CRPopupWindow *popup in _session.popups) {
+        if (popup.contentView == view) return popup;
+    }
+    return nil;
+}
+
+- (void)tracker:(_CRModernMenuTracker *)tracker closeMenuAtLevel:(NSInteger)level {
+    (void)tracker;
+    _CRPopupWindow *popup = [self _popupAtLevel:level];
+    if (level >= 0 && level < (NSInteger)_views.count) [_views removeObjectAtIndex:(NSUInteger)level];
+    if (popup) [_session closePopup:popup];
+}
+
+- (void)tracker:(_CRModernMenuTracker *)tracker stateChangedAtLevel:(NSInteger)level {
+    if (level < 0 || level >= (NSInteger)_views.count || level >= (NSInteger)tracker.menus.count) return;
+    _CRModernMenuState *state = tracker.menus[(NSUInteger)level];
+    _CRModernMenuView *view = _views[(NSUInteger)level];
+    view.highlightedRow = state.highlightedRow;
+    view.focusedRow = state.focusedRow;
+    view.openRow = state.openRow;
+    view.pressed = state.pressed;
+    view.accessKeys = state.accessKeys;
+    view.scrollOffset = state.scrollOffset;
+}
+
+- (void)trackerBarStateChanged:(_CRModernMenuTracker *)tracker {
+    _bar.highlightedItem = tracker.highlightedBarItem;
+    _bar.openItem = tracker.openBarItem;
+    _bar.focusedItem = tracker.focusedBarItem;
+    _bar.pressed = tracker.barPressed;
+    _bar.accessKeys = tracker.barAccessKeys;
+}
+
+- (void)tracker:(_CRModernMenuTracker *)tracker layoutChangedAtLevel:(NSInteger)level resize:(BOOL)resize {
+    if (level < 0 || level >= (NSInteger)_views.count || level >= (NSInteger)tracker.menus.count) return;
+    _CRModernMenuView *view = _views[(NSUInteger)level];
+    view.menuLayout = tracker.menus[(NSUInteger)level].layout;
+    _CRPopupWindow *popup = [self _popupAtLevel:level];
+    if (!resize || !popup) return;
+    if (![_session resizePopup:popup toSize:view.frame.size]) {
+        [_tracker menuPlacedAtLevel:level left:popup.placement.left height:popup.placement.height];
+    }
+}
+
+/* --- Views in rows --- */
+
+- (NSView *)_viewOfRow:(NSInteger)row atLevel:(NSInteger)level {
+    if (level < 0 || level >= (NSInteger)_views.count) return nil;
+    NSArray<_CRModernMenuRow *> *rows = _views[(NSUInteger)level].menuLayout.rows;
+    return row >= 0 && row < (NSInteger)rows.count ? rows[(NSUInteger)row].view : nil;
+}
+
+- (void)tracker:(_CRModernMenuTracker *)tracker focusViewOfRow:(NSInteger)row atLevel:(NSInteger)level {
+    (void)tracker;
+    NSView *view = [self _viewOfRow:row atLevel:level];
+    if (view) [view.window makeFirstResponder:view];
+}
+
+- (void)tracker:(_CRModernMenuTracker *)tracker clearViewOfRow:(NSInteger)row atLevel:(NSInteger)level {
+    NSView *view = [self _viewOfRow:row atLevel:level];
+    if ([view isKindOfClass:[NSTextField class]]) ((NSTextField *)view).stringValue = @"";
+    tracker.viewHasText = NO;
+}
+
+/* --- The timer --- */
+
+- (void)tracker:(_CRModernMenuTracker *)tracker setTimer:(NSTimeInterval)time {
+    (void)tracker;
+    [_timer invalidate];
+    _timer = nil;
+    _timerTime = time;
+    if (time < 0.0 || _CRModernMenuClock) return;
+    __weak _CRModernMenuController *weakSelf = self;
+    _timer = [NSTimer timerWithTimeInterval:MAX(time - _cr_mc_now(), 0.0) repeats:NO block:^(NSTimer *timer) {
+        (void)timer;
+        [weakSelf timerFired];
+    }];
+    /* (with a menu open the timers of the default mode wait) */
+    [[NSRunLoop currentRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+}
+
+- (void)timerFired {
+    CR_MC_KEEP_SELF;
+    NSTimeInterval due = _timerTime;
+    if (due < 0.0) return;
+    _timer = nil;
+    _timerTime = -1.0;
+    [_tracker timerFiredAtTime:MAX(_cr_mc_now(), due)]; /* (the two clocks differ by a little) */
+}
+
+/* --- Performing --- */
+
+- (void)tracker:(_CRModernMenuTracker *)tracker performItem:(NSMenuItem *)item row:(_CRModernMenuRow *)row {
+    (void)tracker; (void)row;
+    if (!item) return;
+    if (_contextMenu) _chosen = item; /* the loop of the menu is still running */
+    else _CRMenuItemPerform(item, nil);
+}
+
+- (BOOL)tracker:(_CRModernMenuTracker *)tracker performKeyEquivalent:(CRKey)key flags:(NSEventModifierFlags)flags {
+    (void)tracker;
+    return _CRPerformMenuKeyEquivalent(key, flags);
+}
+
+/* --- A menu without a bar --- */
+
+- (BOOL)_runMenu:(NSMenu *)menu view:(NSView *)view rect:(NSRect)rect opening:(_CRModernMenuOpening)opening {
+    CR_MC_KEEP_SELF;
+    _contextMenu = menu;
+    _contextView = view;
+    _contextRect = rect;
+    _contextSide = opening.side;
+    NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:view askDelegate:YES];
+    if (rows.count == 0) return NO;
+    if (![_tracker openContextMenu:menu
+                            layout:[self _layoutOfRows:rows minimumWidth:opening.minimumWidth]
+                            button:opening.button
+                        byKeyboard:opening.byKeyboard
+                              time:_cr_mc_now()]) {
+        return NO;
+    }
+    [_session runUntilEnd];
+    [_tracker endSession];
+    NSMenuItem *chosen = _chosen;
+    _chosen = nil;
+    if (chosen) _CRMenuItemPerform(chosen, view);
+    return YES;
+}
+
+@end
+
+BOOL _CRModernMenuRun(NSMenu *menu, NSView *view, NSRect rect, _CRModernMenuOpening opening) {
+    NSWindow *window = view.window;
+    if (!menu || !window || [window isKindOfClass:[_CRPopupWindow class]]) return NO;
+    _CRModernMenuController *controller = [[_CRModernMenuController alloc] initWithWindow:window];
+    return [controller _runMenu:menu view:view rect:rect opening:opening];
+}
+
+/* --- What the window gets --- */
+
+BOOL _CRModernMenuWindowKeyEvent(NSWindow *window, NSEvent *event) {
+    _CRModernMenuController *controller = [window _modernMenu];
+    return controller && [controller _keyEvent:event];
+}
+
+void _CRModernMenuWindowPressed(NSWindow *window, unsigned button, NSPoint point) {
+    [[window _modernMenu] _windowPressed:button at:point];
+}

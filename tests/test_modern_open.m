@@ -1,0 +1,684 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The menu bar which ApeKitten draws, in its window, and its menus (_CRModernMenuController.h): the room it takes, opening
+ * with the pointer and with the keyboard, submenus, what is performed and when, all the ways a menu is closed, changes of
+ * the menus while they are open, and a menu without a bar. The events are those of GTK, the clock is the test's. Suite
+ * "modernopen". Without popup windows only that there is no such bar.
+ */
+#import <Cocoa/Cocoa.h>
+#import <AppKit/CRModernMenu.h>
+#import "test_harness.h"
+#include "render_view.h"
+#import "../ApeKitten/AppKit/_CRAppKitInternal.h"
+#import "../ApeKitten/AppKit/_CRMenus.h"
+#import "../ApeKitten/AppKit/_CRModernMenu.h"
+#import "../ApeKitten/AppKit/_CRModernMenuController.h"
+#import "../ApeKitten/AppKit/_CRModernMenuMetrics.h"
+
+static void pump(void) {
+    for (int i = 0; i < 20; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+/* --- The program --- */
+
+static NSMutableArray<NSString *> *g_told;
+
+@interface CROpenTestTarget : NSObject <NSMenuDelegate>
+@property (nonatomic, copy) void (^onAction)(void);
+@end
+@implementation CROpenTestTarget
+- (void)act:(NSMenuItem *)sender {
+    [g_told addObject:[@"do " stringByAppendingString:sender.title]];
+    if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
+    if (self.onAction) self.onAction();
+}
+- (void)menuNeedsUpdate:(NSMenu *)menu { [g_told addObject:[@"update " stringByAppendingString:menu.title]]; }
+- (void)menuWillOpen:(NSMenu *)menu { [g_told addObject:[@"open " stringByAppendingString:menu.title]]; }
+- (void)menuDidClose:(NSMenu *)menu { [g_told addObject:[@"close " stringByAppendingString:menu.title]]; }
+@end
+
+typedef struct {
+    NSWindow *window;
+    NSMenu *file, *edit, *with, *deep;
+    CROpenTestTarget *target;
+} Program;
+
+static NSTimeInterval g_now;
+static NSTimeInterval test_clock(void) { return g_now; }
+
+static void begin(BOOL modern) {
+    render_prepare_colours();
+    g_told = [NSMutableArray array];
+    g_now = 100.0;
+    _CRModernMenuResetForTests(modern ? -1 : 0);
+    CRSetModernMenusEnabled(YES);
+    _CRModernMenuClock = test_clock;
+}
+
+static NSMenuItem *add(NSMenu *menu, NSString *title, id target) {
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(act:) keyEquivalent:@""];
+    item.target = target;
+    return item;
+}
+
+static NSMenu *add_menu(NSMenu *menu, NSString *title, id delegate) {
+    NSMenuItem *item = [menu addItemWithTitle:title action:NULL keyEquivalent:@""];
+    NSMenu *submenu = [[NSMenu alloc] initWithTitle:title];
+    submenu.delegate = delegate;
+    item.submenu = submenu;
+    return submenu;
+}
+
+/* File: New, With > (One, Deep > (End), Two), -, Close;  Edit: Copy */
+static NSMenu *make_menu(Program *p) {
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    p->file = add_menu(main, @"File", p->target);
+    add(p->file, @"New", p->target);
+    p->with = add_menu(p->file, @"With", p->target);
+    add(p->with, @"One", p->target);
+    p->deep = add_menu(p->with, @"Deep", p->target);
+    add(p->deep, @"End", p->target);
+    add(p->with, @"Two", p->target);
+    [p->file addItem:[NSMenuItem separatorItem]];
+    add(p->file, @"Close", p->target);
+    p->edit = add_menu(main, @"Edit", p->target);
+    add(p->edit, @"Copy", p->target);
+    return main;
+}
+
+static Program make_program(BOOL modern) {
+    begin(modern);
+    Program p;
+    p.target = [[CROpenTestTarget alloc] init];
+    NSApp.mainMenu = make_menu(&p);
+    p.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 200)
+                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                     NSWindowStyleMaskResizable
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+    p.window.releasedWhenClosed = NO;
+    render_make_key(p.window);
+    pump();
+    [g_told removeAllObjects];
+    return p;
+}
+
+static void end_program(Program p) {
+    p.target.onAction = nil;
+    [p.window close];
+    NSApp.mainMenu = nil;
+    pump();
+    _CRModernMenuClock = NULL;
+    _CRModernMenuResetForTests(-1);
+}
+
+static void test_open_switched_off(void) {
+    Program p = make_program(NO);
+    ASSERT_TRUE([p.window _modernMenu] == nil);
+    GtkWidget *w = [p.window _gtkWindowWidget];
+    ASSERT_TRUE(_cr_gtk_test_find(w, _CR_TEST_MENU_BAR) != NULL);
+    end_program(p);
+}
+
+#if CR_GTK == 3
+
+static _CRModernMenuController *menu_of(Program p) { return [p.window _modernMenu]; }
+static int open_menus(Program p) { return (int)menu_of(p).menuViews.count; }
+
+static BOOL logged(NSArray<NSString *> *wanted) {
+    BOOL same = [g_told isEqual:wanted];
+    if (!same) fprintf(stderr, "  got: %s\n", [g_told componentsJoinedByString:@", "].UTF8String);
+    [g_told removeAllObjects];
+    return same;
+}
+
+/* --- The user --- */
+
+typedef enum { MOVE, DOWN, UP } Act;
+
+static void act_at(NSView *view, NSPoint at, Act act, guint button) {
+    GtkWidget *w = [view _gtkWidget];
+    if (act == MOVE) _cr_gtk_test_motion(w, at.x, at.y, button ? GDK_BUTTON1_MASK : 0);
+    else if (act == DOWN) _cr_gtk_test_press(w, at.x, at.y, button, 1, 0);
+    else _cr_gtk_test_release(w, at.x, at.y, button, 0);
+}
+
+static NSPoint middle(NSRect r) { return NSMakePoint(floor(NSMidX(r)), floor(NSMidY(r))); }
+
+static void on_bar(Program p, int item, Act act) {
+    _CRModernMenuBarView *bar = menu_of(p).bar;
+    act_at(bar, middle(bar.barLayout.items[(NSUInteger)item].frame), act, act == MOVE ? 0 : 1);
+}
+
+static void click_bar(Program p, int item) {
+    on_bar(p, item, DOWN);
+    on_bar(p, item, UP);
+}
+
+static void on_row(Program p, int level, int row, Act act) {
+    NSArray<_CRModernMenuView *> *views = menu_of(p).menuViews;
+    if (level >= (int)views.count) return;
+    act_at(views[(NSUInteger)level], middle([views[(NSUInteger)level] rectOfRow:row]), act, act == MOVE ? 0 : 1);
+}
+
+/* The first move in a menu which has just opened may be none */
+static void go_to_row(Program p, int level, int row) {
+    on_row(p, level, 0, MOVE);
+    on_row(p, level, row, MOVE);
+}
+
+static void click_row(Program p, int level, int row) {
+    on_row(p, level, row, DOWN);
+    on_row(p, level, row, UP);
+}
+
+static void key(Program p, guint keyval) {
+    _cr_gtk_test_window_key([p.window _gtkWindowWidget], keyval, 0, 0);
+}
+
+static void alt(Program p, GdkEventType type) {
+    _cr_gtk_test_send_key([p.window _gtkWindowWidget], type, GDK_KEY_Alt_L, type == GDK_KEY_RELEASE ? GDK_MOD1_MASK : 0);
+}
+
+/* The clock goes on; the timer runs if it is due */
+static void wait_for(Program p, NSTimeInterval seconds) {
+    g_now += seconds;
+    _CRModernMenuController *m = menu_of(p);
+    if (m.timerTime >= 0.0 && m.timerTime <= g_now) [m timerFired];
+}
+
+/* --- The bar --- */
+
+static void test_open_bar_in_the_window(void) {
+    Program p = make_program(YES);
+    _CRModernMenuController *m = menu_of(p);
+    ASSERT_TRUE(m != nil && m.bar != nil);
+    GtkWidget *w = [p.window _gtkWindowWidget];
+    ASSERT_TRUE(_cr_gtk_test_find(w, _CR_TEST_MENU_BAR) == NULL); /* none of GTK */
+    ASSERT_TRUE(m.bar.window == p.window);
+    ASSERT_EQ((int)m.bar.barLayout.items.count, 2);
+    ASSERT_EQ((int)m.bar.frame.size.height, (int)CR_MM_BAR_HEIGHT);
+    ASSERT_EQ((int)m.bar.frame.size.width, 400);
+    /* above the content, whose size is what the program asked for */
+    NSSize content = p.window.contentView.frame.size;
+    ASSERT_EQ((int)content.width, 400);
+    ASSERT_EQ((int)content.height, 200);
+    ASSERT_EQ((int)p.window.frame.size.height, 200 + (int)CR_MM_BAR_HEIGHT);
+    NSRect inWindow = [m.bar convertRect:m.bar.bounds toView:nil];
+    ASSERT_EQ((int)NSMinY(inWindow), 200);
+    [p.window setContentSize:NSMakeSize(500, 260)];
+    pump();
+    ASSERT_EQ((int)p.window.contentView.frame.size.height, 260);
+    ASSERT_EQ((int)m.bar.frame.size.width, 500);
+    ASSERT_TRUE(m.bar.barLayout.size.width == 500.0);
+    end_program(p);
+}
+
+static void test_open_bar_comes_and_goes(void) {
+    Program p = make_program(YES);
+    NSMenu *menu = NSApp.mainMenu;
+    NSApp.mainMenu = nil;
+    pump();
+    ASSERT_TRUE(menu_of(p) == nil);
+    ASSERT_EQ((int)p.window.contentView.frame.size.height, 200);
+    ASSERT_EQ((int)p.window.frame.size.height, 200);
+    NSApp.mainMenu = menu;
+    pump();
+    ASSERT_TRUE(menu_of(p) != nil);
+    ASSERT_EQ((int)p.window.contentView.frame.size.height, 200);
+    ASSERT_EQ((int)p.window.frame.size.height, 200 + (int)CR_MM_BAR_HEIGHT);
+    /* new titles and items */
+    NSMenuItem *edit = menu.itemArray[1];
+    edit.title = @"Change";
+    edit.submenu.title = @"Change";
+    add_menu(menu, @"Help", p.target);
+    pump();
+    NSArray<_CRModernMenuBarItem *> *items = menu_of(p).bar.barLayout.items;
+    ASSERT_EQ((int)items.count, 3);
+    ASSERT_STR_EQ(items[1].title.UTF8String, "Change");
+    /* another menu */
+    NSMenu *other = [[NSMenu alloc] initWithTitle:@"Other"];
+    add_menu(other, @"Only", p.target);
+    NSApp.mainMenu = other;
+    pump();
+    ASSERT_EQ((int)menu_of(p).bar.barLayout.items.count, 1);
+    end_program(p);
+}
+
+static void test_open_bar_keeps_the_toolbar_and_a_new_content(void) {
+    Program p = make_program(YES);
+    p.window.toolbar = [[NSToolbar alloc] initWithIdentifier:@"modernopen"];
+    pump();
+    _CRModernMenuBarView *bar = menu_of(p).bar;
+    ASSERT_TRUE(bar != nil && bar.window == p.window);
+    ASSERT_EQ((int)p.window.contentView.frame.size.height, 200);
+    ASSERT_EQ((int)NSMaxY([bar convertRect:bar.bounds toView:nil]), (int)p.window.frame.size.height);
+    p.window.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+    pump();
+    ASSERT_TRUE(menu_of(p).bar == bar);
+    ASSERT_EQ((int)p.window.contentView.frame.size.height, 200);
+    click_bar(p, 0);
+    ASSERT_EQ(open_menus(p), 1);
+    end_program(p);
+}
+
+/* --- The pointer --- */
+
+static void test_open_by_a_press(void) {
+    Program p = make_program(YES);
+    on_bar(p, 0, MOVE);
+    ASSERT_EQ((int)menu_of(p).bar.highlightedItem, 0);
+    on_bar(p, 0, DOWN);
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_EQ((int)menu_of(p).bar.openItem, 0);
+    on_bar(p, 0, UP);
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_TRUE(logged(@[ @"update File", @"open File" ]));
+    ASSERT_EQ((int)menu_of(p).menuViews[0].menuLayout.rows.count, 4);
+    ASSERT_TRUE(p.window.isKeyWindow);
+    /* directly below the bar, at the left edge of its item */
+    pump();
+    _CRModernMenuView *view = menu_of(p).menuViews[0];
+    int wx, wy, mx, my;
+    gdk_window_get_origin(gtk_widget_get_window([p.window _gtkWindowWidget]), &wx, &wy);
+    gdk_window_get_origin(gtk_widget_get_window([(_CRPopupWindow *)view.window _gtkWindowWidget]), &mx, &my);
+    ASSERT_EQ(mx + (int)view.menuRect.origin.x, wx + (int)menu_of(p).bar.barLayout.items[0].frame.origin.x);
+    ASSERT_EQ(my + (int)view.menuRect.origin.y, wy + (int)CR_MM_BAR_HEIGHT);
+    /* the same item again closes it */
+    click_bar(p, 0);
+    ASSERT_EQ(open_menus(p), 0);
+    ASSERT_TRUE(menu_of(p).session == nil && [_CRPopupSession currentSession] == nil);
+    ASSERT_TRUE(logged(@[ @"close File" ]));
+    end_program(p);
+}
+
+static void test_open_changes_to_the_next_item(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    on_bar(p, 1, MOVE);
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_EQ((int)menu_of(p).bar.openItem, 1);
+    ASSERT_TRUE(logged(@[ @"update File", @"open File", @"update Edit", @"close File", @"open Edit" ]));
+    /* in the menu the item has no highlight of the pointer */
+    go_to_row(p, 0, 0);
+    ASSERT_EQ((int)menu_of(p).bar.highlightedItem, -1);
+    end_program(p);
+    ASSERT_TRUE(logged(@[ @"close Edit" ]));
+}
+
+static void test_open_performs_after_closing(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    go_to_row(p, 0, 3);
+    ASSERT_EQ((int)menu_of(p).menuViews[0].highlightedRow, 3);
+    click_row(p, 0, 3);
+    ASSERT_EQ(open_menus(p), 0);
+    ASSERT_TRUE(logged(@[ @"update File", @"open File", @"close File", @"do Close" ]));
+    pump();
+    ASSERT_TRUE(logged(@[]));
+    end_program(p);
+}
+
+static void test_open_submenu_after_the_delay(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    go_to_row(p, 0, 1);
+    wait_for(p, 0.39);
+    ASSERT_EQ(open_menus(p), 1);
+    wait_for(p, 0.02);
+    ASSERT_EQ(open_menus(p), 2);
+    ASSERT_EQ((int)menu_of(p).menuViews[0].openRow, 1);
+    ASSERT_TRUE(logged(@[ @"update File", @"open File", @"update With", @"open With" ]));
+    pump();
+    /* right of the menu, a little over it */
+    _CRModernMenuView *first = menu_of(p).menuViews[0], *second = menu_of(p).menuViews[1];
+    int ax, ay, bx, by;
+    gdk_window_get_origin(gtk_widget_get_window([(_CRPopupWindow *)first.window _gtkWindowWidget]), &ax, &ay);
+    gdk_window_get_origin(gtk_widget_get_window([(_CRPopupWindow *)second.window _gtkWindowWidget]), &bx, &by);
+    ASSERT_EQ(bx + (int)second.menuRect.origin.x, ax + (int)(NSMaxX(first.menuRect) - CR_MM_SUBMENU_OVERLAP));
+    ASSERT_EQ(by + (int)second.menuRect.origin.y, ay + (int)[first rectOfRow:1].origin.y);
+    /* a click opens the next one at once */
+    go_to_row(p, 1, 1);
+    click_row(p, 1, 1);
+    ASSERT_EQ(open_menus(p), 3);
+    go_to_row(p, 2, 0);
+    click_row(p, 2, 0);
+    ASSERT_TRUE(logged(@[ @"update Deep", @"open Deep", @"close Deep", @"close With", @"close File", @"do End" ]));
+    end_program(p);
+}
+
+static void test_open_press_outside(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    act_at(p.window.contentView, NSMakePoint(390, 190), DOWN, 1);
+    act_at(p.window.contentView, NSMakePoint(390, 190), UP, 1);
+    ASSERT_EQ(open_menus(p), 0);
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    ASSERT_TRUE(logged(@[ @"update File", @"open File", @"close File" ]));
+    end_program(p);
+}
+
+/* --- The keyboard --- */
+
+static void test_open_by_f10_and_arrows(void) {
+    Program p = make_program(YES);
+    key(p, GDK_KEY_F10);
+    ASSERT_EQ((int)menu_of(p).bar.focusedItem, 0);
+    ASSERT_TRUE(menu_of(p).bar.accessKeys != nil);
+    ASSERT_EQ(open_menus(p), 0);
+    key(p, GDK_KEY_Right);
+    ASSERT_EQ((int)menu_of(p).bar.focusedItem, 1);
+    key(p, GDK_KEY_Left);
+    key(p, GDK_KEY_Down);
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_EQ((int)menu_of(p).menuViews[0].focusedRow, 0);
+    key(p, GDK_KEY_Down);
+    key(p, GDK_KEY_Right);
+    ASSERT_EQ(open_menus(p), 2);
+    ASSERT_EQ((int)menu_of(p).menuViews[1].focusedRow, 0);
+    key(p, GDK_KEY_Escape);
+    ASSERT_EQ(open_menus(p), 1);
+    key(p, GDK_KEY_Down);
+    ASSERT_EQ((int)menu_of(p).menuViews[0].focusedRow, 3);
+    [g_told removeAllObjects];
+    key(p, GDK_KEY_Return);
+    ASSERT_EQ(open_menus(p), 0);
+    ASSERT_TRUE(logged(@[ @"close File", @"do Close" ]));
+    ASSERT_TRUE(menu_of(p).session == nil);
+    end_program(p);
+}
+
+static void test_open_by_alt(void) {
+    Program p = make_program(YES);
+    alt(p, GDK_KEY_PRESS);
+    alt(p, GDK_KEY_RELEASE);
+    ASSERT_EQ((int)menu_of(p).bar.focusedItem, 0);
+    alt(p, GDK_KEY_PRESS);
+    alt(p, GDK_KEY_RELEASE);
+    ASSERT_EQ((int)menu_of(p).bar.focusedItem, -1);
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    /* a press in the window between: it was not Alt alone */
+    alt(p, GDK_KEY_PRESS);
+    act_at(p.window.contentView, NSMakePoint(200, 100), DOWN, 1);
+    act_at(p.window.contentView, NSMakePoint(200, 100), UP, 1);
+    alt(p, GDK_KEY_RELEASE);
+    ASSERT_EQ((int)menu_of(p).bar.focusedItem, -1);
+    /* with a letter */
+    alt(p, GDK_KEY_PRESS);
+    _cr_gtk_test_window_key([p.window _gtkWindowWidget], GDK_KEY_e, 0, GDK_MOD1_MASK);
+    alt(p, GDK_KEY_RELEASE);
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_EQ((int)menu_of(p).bar.openItem, 1);
+    ASSERT_EQ((int)menu_of(p).menuViews[0].focusedRow, 0);
+    key(p, GDK_KEY_Escape);
+    ASSERT_EQ(open_menus(p), 0);
+    ASSERT_EQ((int)menu_of(p).bar.focusedItem, 1);
+    key(p, GDK_KEY_Escape);
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    end_program(p);
+}
+
+static void test_open_key_equivalents_work(void) {
+    Program p = make_program(YES);
+    NSMenuItem *copy = p.edit.itemArray[0];
+    copy.keyEquivalent = @"k";
+    copy.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    NSMenuItem *new = p.file.itemArray[0];
+    new.keyEquivalent = @"e"; /* Alt+E is the menu Edit too: the item goes first */
+    new.keyEquivalentModifierMask = NSEventModifierFlagOption;
+    pump();
+    [g_told removeAllObjects];
+    _cr_gtk_test_window_key([p.window _gtkWindowWidget], GDK_KEY_k, 0, GDK_CONTROL_MASK);
+    ASSERT_TRUE([g_told containsObject:@"do Copy"]);
+    [g_told removeAllObjects];
+    _cr_gtk_test_window_key([p.window _gtkWindowWidget], GDK_KEY_e, 0, GDK_MOD1_MASK);
+    ASSERT_TRUE([g_told containsObject:@"do New"]);
+    ASSERT_EQ(open_menus(p), 0);
+    end_program(p);
+}
+
+/* --- Ends which come from outside, and changes --- */
+
+static void test_open_ends_with_the_activation(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    go_to_row(p, 0, 1);
+    wait_for(p, 0.5);
+    ASSERT_EQ(open_menus(p), 2);
+    [g_told removeAllObjects];
+    _CRWindowKeyStateChanged(p.window, NO);
+    ASSERT_EQ(open_menus(p), 0);
+    ASSERT_TRUE(logged(@[ @"close With", @"close File" ]));
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    ASSERT_TRUE(menu_of(p).timerTime < 0.0);
+    /* Alt+Tab: the release of Alt is not seen here */
+    _CRWindowKeyStateChanged(p.window, YES);
+    alt(p, GDK_KEY_PRESS);
+    _CRWindowKeyStateChanged(p.window, NO);
+    _CRWindowKeyStateChanged(p.window, YES);
+    alt(p, GDK_KEY_RELEASE);
+    ASSERT_EQ((int)menu_of(p).bar.focusedItem, -1);
+    end_program(p);
+}
+
+static void test_open_ends_with_the_window(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    [g_told removeAllObjects];
+    [p.window close];
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    ASSERT_TRUE(logged(@[ @"close File" ]));
+    end_program(p);
+    /* and the window may go for good while it is open */
+    @autoreleasepool {
+        p = make_program(YES);
+        click_bar(p, 0);
+        p.window.releasedWhenClosed = YES;
+        [p.window close];
+        p.window = nil;
+    }
+    pump();
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    end_program(p);
+}
+
+static void test_open_action_closes_the_window(void) {
+    Program p = make_program(YES);
+    __weak NSWindow *window = p.window;
+    p.target.onAction = ^{
+        [window close];
+        NSApp.mainMenu = nil;
+        pump(); /* a loop of the action's own: the popup goes for good in it */
+    };
+    click_bar(p, 0);
+    go_to_row(p, 0, 0);
+    click_row(p, 0, 0);
+    ASSERT_TRUE(logged(@[ @"update File", @"open File", @"close File", @"do New" ]));
+    ASSERT_TRUE(!p.window.isVisible);
+    end_program(p);
+}
+
+static void test_open_menu_changes(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    CGFloat height = menu_of(p).menuViews[0].menuRect.size.height;
+    add(p.file, @"Late", p.target);
+    pump();
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_EQ((int)menu_of(p).menuViews[0].menuLayout.rows.count, 5);
+    ASSERT_TRUE(menu_of(p).menuViews[0].menuRect.size.height > height);
+    [g_told removeAllObjects];
+    go_to_row(p, 0, 4);
+    click_row(p, 0, 4);
+    ASSERT_TRUE(logged(@[ @"close File", @"do Late" ]));
+    /* the open menu leaves the bar */
+    click_bar(p, 1);
+    ASSERT_EQ(open_menus(p), 1);
+    [NSApp.mainMenu removeItemAtIndex:1];
+    pump();
+    ASSERT_EQ(open_menus(p), 0);
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    /* another menu, or none */
+    click_bar(p, 0);
+    ASSERT_EQ(open_menus(p), 1);
+    [g_told removeAllObjects];
+    NSApp.mainMenu = nil;
+    pump();
+    ASSERT_TRUE(menu_of(p) == nil);
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    ASSERT_TRUE(logged(@[ @"close File" ]));
+    end_program(p);
+}
+
+static void test_open_what_does_not_fit(void) {
+    Program p = make_program(YES);
+    for (int i = 0; i < 12; i++) {
+        NSMenu *menu = add_menu(NSApp.mainMenu, [NSString stringWithFormat:@"Number %d", i], p.target);
+        add(menu, @"Inside", p.target);
+    }
+    pump();
+    NSArray<_CRModernMenuBarItem *> *items = menu_of(p).bar.barLayout.items;
+    ASSERT_EQ((int)p.window.contentView.frame.size.width, 400); /* (the bar asks for no width) */
+    ASSERT_TRUE(items.count < 14 && items.lastObject.item == nil);
+    click_bar(p, (int)items.count - 1);
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_EQ((int)menu_of(p).menuViews[0].menuLayout.rows.count, 14 - ((int)items.count - 1));
+    key(p, GDK_KEY_Down);
+    key(p, GDK_KEY_Right);
+    ASSERT_EQ(open_menus(p), 2);
+    [g_told removeAllObjects];
+    key(p, GDK_KEY_Return);
+    ASSERT_TRUE([g_told containsObject:@"do Inside"]);
+    end_program(p);
+}
+
+static void test_open_taller_than_the_screen(void) {
+    Program p = make_program(YES);
+    for (int i = 0; i < 100; i++) add(p.edit, [NSString stringWithFormat:@"Row %d", i], p.target);
+    pump();
+    click_bar(p, 1);
+    pump();
+    _CRModernMenuView *view = menu_of(p).menuViews[0];
+    ASSERT_TRUE(view.menuLayout.maximumScrollOffset > 0.0);
+    ASSERT_TRUE(view.menuRect.size.height <= NSScreen.mainScreen.frame.size.height);
+    ASSERT_EQ((int)view.frame.size.height, (int)view.window.contentView.frame.size.height);
+    go_to_row(p, 0, 2);
+    NSPoint at = middle([view rectOfRow:2]);
+    _cr_gtk_test_scroll([view _gtkWidget], at.x, at.y, 0, 1);
+    ASSERT_TRUE(view.scrollOffset > 0.0);
+    key(p, GDK_KEY_Up); /* from the row with the pointer */
+    key(p, GDK_KEY_End);
+    key(p, GDK_KEY_Escape);
+    key(p, GDK_KEY_Escape);
+    end_program(p);
+}
+
+static void test_open_follows_the_appearance(void) {
+    Program p = make_program(YES);
+    ASSERT_TRUE(!menu_of(p).bar.dark);
+    click_bar(p, 0);
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    BOOL bar = menu_of(p).bar.dark, menu = menu_of(p).menuViews.firstObject.dark;
+    NSApp.appearance = nil;
+    ASSERT_TRUE(bar && menu);
+    ASSERT_TRUE(!menu_of(p).bar.dark);
+    end_program(p);
+}
+
+static void test_open_style(void) {
+    Program p = make_program(YES);
+    BOOL can = [_CRPopupSession canBeTransparentInWindow:p.window];
+    click_bar(p, 0);
+    ASSERT_TRUE(menu_of(p).menuViews[0].menuLayout.style == (can ? _CRModernMenuStyleShadow : _CRModernMenuStylePlain));
+    click_bar(p, 0);
+    CRSetModernMenuTransparencyEnabled(NO);
+    click_bar(p, 0);
+    ASSERT_TRUE(menu_of(p).menuViews[0].menuLayout.style == _CRModernMenuStylePlain);
+    ASSERT_TRUE(!menu_of(p).session.popups[0].transparent);
+    end_program(p);
+}
+
+/* --- A menu without a bar --- */
+
+static BOOL g_ran;
+static int g_runDepth;
+
+static void test_open_run_a_menu(void) {
+    Program p = make_program(YES);
+    NSView *view = p.window.contentView;
+    __block int inside = 0;
+    /* the user, once the loop runs */
+    dispatch_async(dispatch_get_main_queue(), ^{
+        _CRPopupSession *session = [_CRPopupSession currentSession];
+        inside = (int)session.popups.count;
+        GtkWidget *w = [p.window _gtkWindowWidget];
+        guint keys[] = { GDK_KEY_Down, GDK_KEY_Right, GDK_KEY_Down, GDK_KEY_Down, GDK_KEY_Return };
+        for (int i = 0; i < 5; i++) _cr_gtk_test_window_key(w, keys[i], 0, 0);
+    });
+    p.target.onAction = ^{ g_runDepth = [_CRPopupSession currentSession] ? 1 : 0; };
+    g_runDepth = -1;
+    _CRContextMenuRun(p.file, ^{
+        _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, YES, 0.0 };
+        g_ran = _CRModernMenuRun(p.file, view, NSMakeRect(50, 50, 0, 0), opening);
+    });
+    ASSERT_TRUE(g_ran);
+    ASSERT_EQ(inside, 1);
+    ASSERT_EQ(g_runDepth, 0);
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    ASSERT_TRUE([g_told containsObject:@"open With"] && [g_told containsObject:@"close With"]);
+    ASSERT_STR_EQ(g_told.lastObject.UTF8String, "do Two");
+    ASSERT_STR_EQ(g_told[g_told.count - 2].UTF8String, "close File");
+    NSUInteger opened = 0;
+    for (NSString *line in g_told) opened += [line isEqualToString:@"open File"];
+    ASSERT_EQ((int)opened, 1);
+    /* an empty one */
+    _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, NO, 0.0 };
+    ASSERT_TRUE(!_CRModernMenuRun([[NSMenu alloc] initWithTitle:@""], view, NSZeroRect, opening));
+    end_program(p);
+}
+
+#else
+
+static void test_open_without_popup_windows(void) {
+    Program p = make_program(YES);
+    ASSERT_TRUE(!_CRModernMenusInUse());
+    ASSERT_TRUE([p.window _modernMenu] == nil);
+    end_program(p);
+}
+
+#endif /* CR_GTK == 3 */
+
+void run_modern_open_tests(void) {
+    RUN_TEST(test_open_switched_off);
+#if CR_GTK == 3
+    RUN_TEST(test_open_bar_in_the_window);
+    RUN_TEST(test_open_bar_comes_and_goes);
+    RUN_TEST(test_open_bar_keeps_the_toolbar_and_a_new_content);
+    RUN_TEST(test_open_by_a_press);
+    RUN_TEST(test_open_changes_to_the_next_item);
+    RUN_TEST(test_open_performs_after_closing);
+    RUN_TEST(test_open_submenu_after_the_delay);
+    RUN_TEST(test_open_press_outside);
+    RUN_TEST(test_open_by_f10_and_arrows);
+    RUN_TEST(test_open_by_alt);
+    RUN_TEST(test_open_key_equivalents_work);
+    RUN_TEST(test_open_ends_with_the_activation);
+    RUN_TEST(test_open_ends_with_the_window);
+    RUN_TEST(test_open_action_closes_the_window);
+    RUN_TEST(test_open_menu_changes);
+    RUN_TEST(test_open_what_does_not_fit);
+    RUN_TEST(test_open_taller_than_the_screen);
+    RUN_TEST(test_open_follows_the_appearance);
+    RUN_TEST(test_open_style);
+    RUN_TEST(test_open_run_a_menu);
+#else
+    RUN_TEST(test_open_without_popup_windows);
+#endif
+}

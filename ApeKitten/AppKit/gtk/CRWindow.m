@@ -1082,7 +1082,7 @@ void _crb_window_destroy(CRWindowPeer peer, void *window) {
 #if CR_GTK == 3
     /* a menu of the bar that is still open when the window goes (SIGTERM, the program quits) must be closed
        first, else GTK 3 reaches for the window of a menu that is already gone: "GTK_IS_WINDOW (window)" CRITICAL */
-    if (s->menuBarWidget) gtk_menu_shell_cancel(GTK_MENU_SHELL(s->menuBarWidget));
+    if (GTK_IS_MENU_SHELL(s->menuBarWidget)) gtk_menu_shell_cancel(GTK_MENU_SHELL(s->menuBarWidget));
 #endif
     _cr_gtk_window_destroy(w);
 }
@@ -1381,6 +1381,17 @@ void _crb_window_set_menu(CRWindowPeer peer, NSMenu *menu) {
         s->menuBarWidget = _CRMenuCreateMenuBarWidget(menu, s->window);
         if (s->menuBarWidget) _cr_gtk_box_prepend(s->rootBox, s->menuBarWidget);
     }
+}
+
+void _crb_window_set_menu_view(CRWindowPeer peer, CRViewPeer view) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    if (!s->rootBox || s->menuBarWidget == (GtkWidget *)view) return;
+    _cr_remove_menu(s);
+    s->menuBarWidget = (GtkWidget *)view;
+    if (!view) return;
+    gtk_widget_set_hexpand(s->menuBarWidget, TRUE);
+    gtk_widget_set_vexpand(s->menuBarWidget, FALSE);
+    _cr_gtk_box_prepend(s->rootBox, s->menuBarWidget);
 }
 
 void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar, NSMutableArray *toolbarItems,
