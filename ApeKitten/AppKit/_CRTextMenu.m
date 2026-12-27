@@ -51,8 +51,16 @@ static NSMenu *_cr_tm_menu(NSView *view) {
     add(@selector(delete:), nil);
     [menu addItem:[NSMenuItem separatorItem]];
     add(@selector(selectAll:), _CRLocalized(@"Select &All"));
+    if (_crb_edit_validate([view _peer], @selector(_insertEmoji:))) add(@selector(_insertEmoji:), nil);
     return menu;
 }
+
+@implementation NSView (CRTextMenu)
+- (void)_insertEmoji:(id)sender {
+    (void)sender;
+    _crb_edit_perform([self _peer], @selector(_insertEmoji:));
+}
+@end
 
 BOOL _CRTextMenuShow(NSView *view, NSRect rect, CRPopupSide side, unsigned button) {
     if (!view || !_CRModernMenusInUse()) return NO;

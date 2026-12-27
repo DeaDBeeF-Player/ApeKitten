@@ -566,6 +566,7 @@ static void _cr_window_set_focus_cb(GtkWindow *window, GtkWidget *widget, gpoint
         gtk_window_set_focus(window, NULL);
         return;
     }
+    if (_cr_text_keeps_responder(win, gtk_window_get_focus(window))) return;
     _CRWindowFocusChanged(win, gtk_window_get_focus(window));
 }
 #endif

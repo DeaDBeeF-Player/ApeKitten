@@ -1279,7 +1279,7 @@ static void test_context_menu_of_a_text_field(void) {
         click_row(0, 5);
     });
     act_at(p.field, at, DOWN, 3);
-    ASSERT_STR_EQ(rows.UTF8String, "!Cut,!Copy,Paste,!Delete,-,Select All");
+    ASSERT_STR_EQ(rows.UTF8String, "!Cut,!Copy,Paste,!Delete,-,Select All,Insert Emoji");
     ASSERT_TRUE(!native);
     pump();
     ASSERT_TRUE(native_menu() == NULL);
@@ -1291,7 +1291,7 @@ static void test_context_menu_of_a_text_field(void) {
         click_row(0, 0);
     });
     act_at(p.field, at, DOWN, 3);
-    ASSERT_STR_EQ(rows.UTF8String, "Cut,Copy,Paste,Delete,-,Select All");
+    ASSERT_STR_EQ(rows.UTF8String, "Cut,Copy,Paste,Delete,-,Select All,Insert Emoji");
     pump();
     ASSERT_STR_EQ(p.field.stringValue.UTF8String, "");
     ASSERT_STR_EQ([board stringForType:NSPasteboardTypeString].UTF8String, "some words");
@@ -1315,19 +1315,18 @@ static void test_context_menu_of_a_text_view(void) {
         click_row(0, 5);
     });
     act_at(p.text, NSMakePoint(200, 60), DOWN, 3);
-    ASSERT_STR_EQ(rows.UTF8String, "!Cut,!Copy,Paste,!Delete,-,Select All");
+    ASSERT_STR_EQ(rows.UTF8String, "!Cut,!Copy,Paste,!Delete,-,Select All,Insert Emoji");
     ASSERT_EQ((int)p.text.selectedRange.length, 10);
     /* the keys for it: at the caret, the first command which is possible has the focus frame */
     __block int focused = -2;
     user(^{
         rows = rows_of(0);
         focused = (int)menu_view(0).focusedRow;
-        key(p.window, GDK_KEY_Up);
-        key(p.window, GDK_KEY_Up);
+        for (int i = 0; i < 3; i++) key(p.window, GDK_KEY_Up);
         key(p.window, GDK_KEY_Return);
     });
     _cr_gtk_test_window_key([p.window _gtkWindowWidget], GDK_KEY_F10, 0, GDK_SHIFT_MASK);
-    ASSERT_STR_EQ(rows.UTF8String, "Cut,Copy,Paste,Delete,-,Select All");
+    ASSERT_STR_EQ(rows.UTF8String, "Cut,Copy,Paste,Delete,-,Select All,Insert Emoji");
     ASSERT_EQ(focused, 0);
     ASSERT_STR_EQ(p.text.string.UTF8String, "");
     pump();
@@ -1355,6 +1354,48 @@ static void test_context_menu_of_other_text(void) {
     click(secret, NSMakePoint(20, 10), 3);
     pump();
     ASSERT_STR_EQ(rows.UTF8String, "!Cut,!Copy,Paste,Delete,-,Select All");
+    end_program(p);
+}
+
+/* In the place of the picker of GTK */
+static void emoji_cb(GtkWidget *text, gpointer data) {
+    [g_told addObject:(__bridge NSString *)data];
+    if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
+    g_signal_stop_emission_by_name(text, "insert-emoji");
+}
+
+/* The last command opens GTK's picker at the text, once the menu is gone. Not in a text which wants no emoji. */
+static void test_context_insert_emoji(void) {
+    Program p = make_program(YES);
+    GtkWidget *entry = [p.field _gtkWidget], *text = [p.text _gtkWidget];
+    g_signal_connect(entry, "insert-emoji", G_CALLBACK(emoji_cb), (__bridge void *)@"field");
+    g_signal_connect(text, "insert-emoji", G_CALLBACK(emoji_cb), (__bridge void *)@"text");
+    user(^{
+        act_at(p.field, NSMakePoint(20, 10), UP, 3);
+        click_row(0, 6);
+    });
+    act_at(p.field, NSMakePoint(20, 10), DOWN, 3);
+    pump();
+    ASSERT_TRUE(logged(@[ @"field" ]));
+    user(^{
+        act_at(p.text, NSMakePoint(200, 60), UP, 3);
+        click_row(0, 6);
+    });
+    act_at(p.text, NSMakePoint(200, 60), DOWN, 3);
+    pump();
+    ASSERT_TRUE(logged(@[ @"text" ]));
+
+    __block NSString *rows = nil;
+    gtk_entry_set_input_hints(GTK_ENTRY(entry), GTK_INPUT_HINT_NO_EMOJI);
+    user(^{ rows = rows_of(0); });
+    click(p.field, NSMakePoint(20, 10), 3);
+    pump();
+    ASSERT_TRUE([rows hasSuffix:@"Select All"]);
+    gtk_text_view_set_input_hints(GTK_TEXT_VIEW(text), GTK_INPUT_HINT_NO_EMOJI);
+    user(^{ rows = rows_of(0); });
+    click(p.text, NSMakePoint(200, 60), 3);
+    pump();
+    ASSERT_TRUE([rows hasSuffix:@"Select All"]);
     end_program(p);
 }
 
@@ -1406,12 +1447,76 @@ static void test_context_stays_native(void) {
     _CRModernMenuResetForTests(-1);
 }
 
+static int labels_shown(GtkWidget *w, const char *title) {
+    if (!gtk_widget_get_visible(w)) return 0;
+    int n = GTK_IS_LABEL(w) && strcmp(gtk_label_get_text(GTK_LABEL(w)), title) == 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) n += labels_shown(c, title);
+    return n;
+}
+
+/* How often GTK's own menu of a text has "Insert Emoji"; -1: the menu did not open */
+static int emoji_items(NSView *view) {
+    GtkWidget *text = _cr_gtk_edit_target([view _gtkWidget]);
+    gtk_widget_activate_action(text, "menu.popup", NULL);
+    pump();
+    int n = -1;
+    for (GtkWidget *c = gtk_widget_get_first_child(text); c; c = gtk_widget_get_next_sibling(c)) {
+        if (!GTK_IS_POPOVER_MENU(c) || !gtk_widget_get_visible(c)) continue;
+        n = labels_shown(c, "Select All") == 1 ? labels_shown(c, "Insert Emoji") : -1;
+        gtk_popover_popdown(GTK_POPOVER(c));
+    }
+    pump();
+    return n;
+}
+
+/* Whether the command opens GTK's picker at the text (which is closed again) */
+static BOOL opens_picker(NSView *view) {
+    BOOL open = NO;
+    _crb_edit_perform([view _peer], @selector(_insertEmoji:));
+    pump();
+    GtkWidget *text = _cr_gtk_edit_target([view _gtkWidget]);
+    for (GtkWidget *c = gtk_widget_get_first_child(text); c; c = gtk_widget_get_next_sibling(c)) {
+        if (!GTK_IS_EMOJI_CHOOSER(c) || !gtk_widget_get_visible(c)) continue;
+        open = YES;
+        gtk_popover_popdown(GTK_POPOVER(c));
+    }
+    pump();
+    return open;
+}
+
+/* GTK's menu has the command itself, where the text can take an emoji */
+static void test_context_insert_emoji(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 250, 200, 30)];
+    NSSecureTextField *secret = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(20, 210, 200, 30)];
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(20, 20, 300, 100)];
+    for (NSView *view in @[ field, secret, text ]) [window.contentView addSubview:view];
+    render_make_key(window);
+    pump();
+    ASSERT_EQ(emoji_items(field), 1);
+    ASSERT_EQ(emoji_items(text), 1);
+    ASSERT_EQ(emoji_items(secret), 0);
+    text.editable = NO;
+    ASSERT_EQ(emoji_items(text), 0);
+    text.editable = YES;
+    ASSERT_TRUE(opens_picker(field));
+    ASSERT_TRUE(opens_picker(text));
+    ASSERT_TRUE(!opens_picker(secret));
+    [window close];
+    pump();
+}
+
 #endif /* CR_GTK == 3 */
 
 /* What the toolkit calls the commands of a text, with the access key */
 static void test_context_titles_of_the_text_commands(void) {
     ASSERT_STR_EQ(_crb_edit_title(@selector(cut:)).UTF8String, "Cu&t");
     ASSERT_STR_EQ(_crb_edit_title(@selector(selectAll:)).UTF8String, "Select &All");
+    ASSERT_STR_EQ(_crb_edit_title(@selector(_insertEmoji:)).UTF8String, "Insert &Emoji");
     ASSERT_TRUE(_crb_edit_title(@selector(undo:)) == nil);
 }
 
@@ -1453,9 +1558,11 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_menu_of_a_text_field);
     RUN_TEST(test_context_menu_of_a_text_view);
     RUN_TEST(test_context_menu_of_other_text);
+    RUN_TEST(test_context_insert_emoji);
     RUN_TEST(test_context_switched_off);
     alarm(0);
 #else
     RUN_TEST(test_context_stays_native);
+    RUN_TEST(test_context_insert_emoji);
 #endif
 }

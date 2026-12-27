@@ -1280,6 +1280,29 @@ static inline void _cr_gtk_edit_delete_selection(GtkWidget *target) {
     }
 }
 
+/* The text can be changed, wants emoji, and GTK has its picker of them (GTK 3 since 3.22.27) */
+static inline gboolean _cr_gtk_edit_takes_emoji(GtkWidget *target) {
+    GtkInputHints hints;
+    if (GTK_IS_TEXT_VIEW(target)) hints = gtk_text_view_get_input_hints(GTK_TEXT_VIEW(target));
+#if CR_GTK == 3
+    else if (GTK_IS_ENTRY(target)) hints = gtk_entry_get_input_hints(GTK_ENTRY(target));
+#else
+    else if (GTK_IS_TEXT(target)) hints = gtk_text_get_input_hints(GTK_TEXT(target));
+#endif
+    else return FALSE;
+    return _cr_gtk_edit_is_editable(target) && !(hints & GTK_INPUT_HINT_NO_EMOJI) &&
+           g_signal_lookup("insert-emoji", G_OBJECT_TYPE(target)) != 0;
+}
+
+/* Opens the picker at the text */
+static inline void _cr_gtk_edit_insert_emoji(GtkWidget *target) {
+#if CR_GTK == 3
+    g_signal_emit_by_name(target, "insert-emoji");
+#else
+    gtk_widget_activate_action(target, "misc.insert-emoji", NULL);
+#endif
+}
+
 /* GTK 4's entries keep an undo history of their own, GTK 3's do not: a field's changes are undone with its window's
    undo manager instead (NSTextField.m), so the entry's own is turned off */
 static inline void _cr_gtk_entry_disable_own_undo(GtkWidget *entry) {

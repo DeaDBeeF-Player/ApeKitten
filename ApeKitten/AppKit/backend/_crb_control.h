@@ -160,8 +160,10 @@ extern void _crb_field_set_selection(CRViewPeer peer, NSRange range);
 /* Whether the action is available now */
 extern BOOL _crb_edit_validate(CRViewPeer _Nullable peer, SEL action);
 extern void _crb_edit_perform(CRViewPeer _Nullable peer, SEL action);
-/* What undo:, cut:, copy:, paste:, delete: or selectAll: is called in the menu of a text of the toolkit, in the user's
-   language, with "&" before the access key. nil: the shared code's name for it, or the menu goes without undo:, delete: */
+/* What undo:, cut:, copy:, paste:, delete:, selectAll: or _insertEmoji: is called in the menu of a text of the toolkit, in the
+   user's language, with "&" before the access key. nil: the shared code's name for it, or the menu goes without undo:,
+   delete:, _insertEmoji: (which the two functions above know too where it has a name: the toolkit's picker of emoji. Not
+   available on Windows.) */
 extern NSString *_Nullable _crb_edit_title(SEL action);
 
 /* --- A text field as the cell of a table. The table and the field keep the state (_CRTableRows.m, NSTextField.m): a

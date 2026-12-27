@@ -267,8 +267,83 @@ static void test_the_delegate_keeps_a_changed_edit_going_with_tab_and_return(voi
     [f.window orderOut:nil];
 }
 
+#if CR_GTK == 3
+/* GTK's picker of emoji for a text: it has the focus of the window while it is open */
+static GtkWidget *open_picker(NSWindow *window, NSView *view) {
+    _crb_edit_perform([view _gtkWidget], @selector(_insertEmoji:));
+    pump(60);
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW([window _gtkWindowWidget]));
+    GtkWidget *picker = focus ? gtk_widget_get_ancestor(focus, GTK_TYPE_POPOVER) : NULL;
+    return picker && gtk_popover_get_relative_to(GTK_POPOVER(picker)) == [view _gtkWidget] ? picker : NULL;
+}
+
+/* A click on one of them closes it first */
+static void pick(GtkWidget *picker, const char *emoji) {
+    gtk_popover_popdown(GTK_POPOVER(picker));
+    if (emoji) g_signal_emit_by_name(picker, "emoji-picked", emoji);
+    pump(400);
+}
+
+/* The edit goes on while the picker is open, so the emoji comes to the caret, in the place of what is selected */
+static void test_picked_emoji_goes_to_the_caret_of_a_field(void) {
+    CKFixture f = fixture();
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 8, 120, 24)];
+    field.stringValue = @"some words";
+    field.delegate = (id)f.rows;
+    [f.window.contentView addSubview:field];
+    pump(30);
+    [f.window makeFirstResponder:field];
+    GtkEditable *entry = GTK_EDITABLE([field _gtkWidget]);
+    gtk_editable_set_position(entry, 4);
+    GtkWidget *picker = open_picker(f.window, field);
+    ASSERT_TRUE(picker != NULL);
+    ASSERT_TRUE(f.window.firstResponder == field);
+    pick(picker, "\U0001F600");
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "some\U0001F600 words");
+    ASSERT_TRUE(gtk_widget_has_focus(GTK_WIDGET(entry)));
+    ASSERT_EQ(gtk_editable_get_position(entry), 5);
+    ASSERT_TRUE(!gtk_editable_get_selection_bounds(entry, NULL, NULL));
+    gtk_editable_select_region(entry, 0, 5);
+    picker = open_picker(f.window, field);
+    ASSERT_TRUE(picker != NULL);
+    pick(picker, "\U0001F600");
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "\U0001F600 words");
+    ASSERT_CK_LOG(f, "");
+    /* closed without a choice; then the focus leaves the field as ever */
+    picker = open_picker(f.window, field);
+    ASSERT_TRUE(picker != NULL);
+    pick(picker, NULL);
+    ASSERT_TRUE(f.window.firstResponder == field);
+    [f.window makeFirstResponder:f.table];
+    pump(30);
+    ASSERT_TRUE(f.window.firstResponder == f.table);
+    ASSERT_CK_LOG(f, "should, end ? 0");
+    [f.window orderOut:nil];
+}
+
+static void test_picked_emoji_goes_into_the_edited_cell(void) {
+    CKFixture f = fixture();
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    pump(30);
+    NSTextField *cell = editor(f);
+    ASSERT_TRUE(cell != nil);
+    gtk_editable_set_position(GTK_EDITABLE([cell _gtkWidget]), -1);
+    GtkWidget *picker = open_picker(f.window, cell);
+    ASSERT_TRUE(picker != NULL);
+    ASSERT_EQ(f.table.editedRow, 1);
+    pick(picker, "\U0001F600");
+    ASSERT_EQ(f.table.editedRow, 1);
+    ASSERT_TRUE(editor(f) == cell);
+    press_return(f);
+    ASSERT_CK_LOG(f, "should, end table 16, set a1\U0001F600");
+    [f.window orderOut:nil];
+}
+#endif
+
 void run_cell_keys_tests(void) {
 #if CR_GTK == 3
+    RUN_TEST(test_picked_emoji_goes_to_the_caret_of_a_field);
+    RUN_TEST(test_picked_emoji_goes_into_the_edited_cell);
     RUN_TEST(test_tab_on_the_table_goes_to_the_next_control);
 #endif
     RUN_TEST(test_return_on_the_table_edits_and_does_not_press_the_default_button);

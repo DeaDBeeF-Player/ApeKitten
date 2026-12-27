@@ -121,18 +121,25 @@ static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
     [(__bridge NSTextField *)ud _peerFocused];
 }
 #else
+/* Object data of a text widget at which GTK's picker of emoji is open (_cr_text_open_picker) */
+#define CR_PICKER_KEY "cr-emoji-picker"
+
+static BOOL _cr_entry_lends_focus(GtkWidget *entry) {
+    return g_object_get_data(G_OBJECT(entry), CR_FOCUS_LENT_KEY) || g_object_get_data(G_OBJECT(entry), CR_PICKER_KEY);
+}
+
 /* losing the keyboard focus ends editing, as the focus controller's "leave" does on GTK 4. Not while a field of a popup
-   has borrowed the caret: this one is still the first responder of its window. */
+   has borrowed the caret, or the picker of emoji is open: this one is still the first responder of its window. */
 static gboolean _cr_entry_focus_out_cb(GtkWidget *entry, GdkEvent *event, gpointer ud) {
     (void)event;
-    if (g_object_get_data(G_OBJECT(entry), CR_FOCUS_LENT_KEY)) return FALSE;
+    if (_cr_entry_lends_focus(entry)) return FALSE;
     [(__bridge NSTextField *)ud _peerUnfocused];
     return FALSE;
 }
 
 static gboolean _cr_entry_focus_in_cb(GtkWidget *entry, GdkEvent *event, gpointer ud) {
     (void)event;
-    if (g_object_get_data(G_OBJECT(entry), CR_FOCUS_LENT_KEY)) return FALSE;
+    if (_cr_entry_lends_focus(entry)) return FALSE;
     [(__bridge NSTextField *)ud _peerFocused];
     return FALSE;
 }
@@ -478,6 +485,59 @@ static gboolean _cr_text_popup_menu_cb(GtkWidget *text, gpointer data) {
 void _cr_text_connect_menu_keys(GtkWidget *text) {
     g_signal_connect(text, "popup-menu", G_CALLBACK(_cr_text_popup_menu_cb), NULL);
 }
+
+/* --- GTK's picker of emoji ---
+   It is a popover in the window of the text and has the focus while it is open; what is picked goes to the caret of the text.
+   Until it is closed the text stays the first responder: the end of its edit would move the caret, and give a cell of a
+   table back to the table before it has the emoji. */
+
+static BOOL _cr_focus_is_in_picker_of(GtkWidget *focus, GtkWidget *text) {
+    GtkWidget *popover = focus ? gtk_widget_get_ancestor(focus, GTK_TYPE_POPOVER) : NULL;
+    return popover && gtk_popover_get_relative_to(GTK_POPOVER(popover)) == text;
+}
+
+BOOL _cr_text_keeps_responder(NSWindow *window, GtkWidget *focus) {
+    NSResponder *responder = window.firstResponder;
+    GtkWidget *text = [responder isKindOfClass:[NSView class]] ? [(NSView *)responder _peer] : NULL;
+    if (!text || !g_object_get_data(G_OBJECT(text), CR_PICKER_KEY)) return NO;
+    return !focus || _cr_focus_is_in_picker_of(focus, text); /* (there is no focus for a moment when it closes) */
+}
+
+/* The picker is gone: usually the text has the focus again. If something else has it, the text has lost it now. */
+static gboolean _cr_picker_gone_idle(gpointer text) {
+    GtkWidget *top = _cr_gtk_toplevel(text);
+    GtkWidget *focus = top ? gtk_window_get_focus(GTK_WINDOW(top)) : NULL;
+    if (_cr_focus_is_in_picker_of(focus, text)) return G_SOURCE_REMOVE; /* (open again) */
+    g_object_set_data(text, CR_PICKER_KEY, NULL);
+    if (focus == text) return G_SOURCE_REMOVE;
+    NSView *view = (__bridge NSView *)g_object_get_data(text, "cr-nsview");
+    if ([view isKindOfClass:[NSTextField class]]) [(NSTextField *)view _peerUnfocused];
+    NSWindow *window = view.window;
+    if (window && window.firstResponder == view) _CRWindowFocusChanged(window, focus);
+    return G_SOURCE_REMOVE;
+}
+
+static void _cr_picker_unmap_cb(GtkWidget *picker, gpointer text) {
+    g_signal_handlers_disconnect_by_func(picker, (gpointer)_cr_picker_unmap_cb, text);
+    /* (GTK moves the focus after this) */
+    g_idle_add_full(G_PRIORITY_DEFAULT, _cr_picker_gone_idle, g_object_ref(text), g_object_unref);
+}
+
+static void _cr_text_open_picker(GtkWidget *text) {
+    if (g_object_get_data(G_OBJECT(text), CR_PICKER_KEY)) return;
+    _cr_popups_make_way(NULL); /* (the window gets no keys while a menu fades away over it) */
+    g_object_ref(text);
+    g_object_set_data(G_OBJECT(text), CR_PICKER_KEY, GINT_TO_POINTER(1));
+    _cr_gtk_edit_insert_emoji(text);
+    GtkWidget *top = _cr_gtk_toplevel(text), *focus = top ? gtk_window_get_focus(GTK_WINDOW(top)) : NULL;
+    if (_cr_focus_is_in_picker_of(focus, text)) {
+        g_signal_connect_object(gtk_widget_get_ancestor(focus, GTK_TYPE_POPOVER), "unmap", G_CALLBACK(_cr_picker_unmap_cb),
+                                text, 0);
+    } else {
+        g_object_set_data(G_OBJECT(text), CR_PICKER_KEY, NULL); /* none has opened */
+    }
+    g_object_unref(text);
+}
 #endif
 
 CRViewPeer _crb_field_create(void *field) {
@@ -530,6 +590,8 @@ CRViewPeer _crb_search_field_create(void *field) {
 void _crb_field_set_secure(CRViewPeer peer) {
     if (GTK_IS_ENTRY(peer)) {
         gtk_entry_set_visibility(GTK_ENTRY(peer), FALSE);
+        /* (GTK offers its emoji in a password too) */
+        gtk_entry_set_input_hints(GTK_ENTRY(peer), gtk_entry_get_input_hints(GTK_ENTRY(peer)) | GTK_INPUT_HINT_NO_EMOJI);
     }
 }
 
@@ -800,6 +862,7 @@ BOOL _crb_edit_validate(CRViewPeer peer, SEL action) {
         return editable && _cr_text_view_can_undo(target, strcmp(name, "redo:") == 0);
     }
     if (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0) return NO;
+    if (strcmp(name, "_insertEmoji:") == 0) return _cr_gtk_edit_takes_emoji(target);
     return YES;
 }
 
@@ -814,6 +877,12 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
     else if (strcmp(name, "delete:") == 0) _cr_gtk_edit_delete_selection(target);
     else if (GTK_IS_TEXT_VIEW(target) && (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0)) {
         _cr_text_view_undo(target, strcmp(name, "redo:") == 0);
+    } else if (strcmp(name, "_insertEmoji:") == 0) {
+#if CR_GTK == 3
+        _cr_text_open_picker(target);
+#else
+        _cr_gtk_edit_insert_emoji(target);
+#endif
     }
 }
 
@@ -821,7 +890,7 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
 NSString *_crb_edit_title(SEL action) {
     static const char *const titles[][2] = {
         { "cut:", "Cu_t" }, { "copy:", "_Copy" }, { "paste:", "_Paste" }, { "delete:", "_Delete" },
-        { "selectAll:", "Select _All" },
+        { "selectAll:", "Select _All" }, { "_insertEmoji:", "Insert _Emoji" },
     };
     for (size_t i = 0; i < sizeof(titles) / sizeof(titles[0]); i++) {
         if (strcmp(sel_getName(action), titles[i][0]) != 0) continue;

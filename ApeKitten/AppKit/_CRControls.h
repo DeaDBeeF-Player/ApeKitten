@@ -50,6 +50,11 @@
    menu opened by the mouse, another one for the keyboard. button: the one which is held, 0: none. (_CRTextMenu.m) */
 extern BOOL _CRTextMenuShow(NSView *view, NSRect rect, CRPopupSide side, unsigned button);
 
+@interface NSView (CRTextMenu)
+/* The last command of that menu: the toolkit's picker of emoji opens at the text */
+- (void)_insertEmoji:(id)sender;
+@end
+
 @interface NSSlider (CRPeerEvents)
 - (void)_peerValueChanged;
 @end
