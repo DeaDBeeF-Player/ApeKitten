@@ -1193,6 +1193,10 @@ static gboolean _cr_take_mouse_event(GdkEvent *event) {
     GdkWindow *pressWindow = ofPress ? g_object_ref(g.pressWindow) : NULL;
     if (event->type == GDK_BUTTON_RELEASE && button == g.pressButton) _cr_clear_window(&g.pressWindow, NULL);
 
+    /* The secondary button may open a menu of another window: the press goes on to that one if it ends the session */
+    BOOL forOther = event->type == GDK_BUTTON_PRESS && button == GDK_BUTTON_SECONDARY &&
+                    !_cr_is_session_window(event->any.window);
+
     GdkEvent *outer = g.current;
     BOOL located = _cr_locate(event->any.window, x, y, &mouse);
     GdkEvent *ofOwner = located && mouse.place == CRPopupPlaceOwner ? _cr_press_for_owner(event) : NULL;
@@ -1200,6 +1204,10 @@ static gboolean _cr_take_mouse_event(GdkEvent *event) {
     BOOL taken = !located || _CRPopupMouseInput(&mouse);
     g.current = outer;
     if (ofOwner) gdk_event_free(ofOwner);
+    if (forOther && !g.open) {
+        _cr_put_event_first(event);
+        return TRUE;
+    }
 
     /* (the release goes to the widget which has the press in any case: it would wait for it) */
     if (pressWindow) {

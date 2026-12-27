@@ -522,6 +522,53 @@ static void test_context_opens_again_elsewhere(void) {
     end_program(p);
 }
 
+/* ... also when that is a view of another window. The primary button only closes the menu there. */
+static void test_context_opens_again_in_another_window(void) {
+    for (guint button = 1; button <= 3; button += 2) {
+        Program p = make_program(YES);
+        NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(600, 100, 200, 100)
+                                                      styleMask:NSWindowStyleMaskTitled
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
+        other.releasedWhenClosed = NO;
+        CRContextTestView *view = [[CRContextTestView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+        view.menu = make_menu(@"Other", p.target);
+        view.buttons = [NSMutableString string];
+        [other.contentView addSubview:view];
+        [other orderFront:nil];
+        render_make_key(p.window);
+        pump();
+        [g_told removeAllObjects];
+        __block int left = -1, again = 0;
+        user(^{
+            act_at(p.area, NSMakePoint(300, 60), UP, 3);
+            act_at(view, NSMakePoint(10, 10), DOWN, button);
+            left = open_menus();
+        });
+        act_at(p.area, NSMakePoint(300, 60), DOWN, 3);
+        dispatch_source_t wait = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_timer(wait, DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC, 0);
+        dispatch_source_set_event_handler(wait, ^{
+            if (open_menus() == 0) return;
+            again = open_menus();
+            act_at(view, NSMakePoint(10, 10), UP, button);
+            click_row(0, 0);
+        });
+        dispatch_resume(wait);
+        for (int i = 0; i < (button == 3 ? 20 : 3) && !again; i++) pump();
+        dispatch_source_cancel(wait);
+        pump();
+        [other close];
+        BOOL opens = button == 3;
+        ASSERT_EQ(left, 0);
+        ASSERT_EQ(again, opens);
+        ASSERT_TRUE(logged(opens ? @[ @"update Area", @"open Area", @"close Area", @"update Other", @"open Other",
+                                      @"close Other", @"do One" ]
+                                 : @[ @"update Area", @"open Area", @"close Area" ]));
+        end_program(p);
+    }
+}
+
 /* As the display does it: it waits for its turn */
 static void queue_button(NSView *view, GdkEventType type, NSPoint at, guint button) {
     GtkWidget *w = [view _gtkWidget];
@@ -1382,6 +1429,7 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_submenu_is_in_line);
     RUN_TEST(test_context_is_dismissed);
     RUN_TEST(test_context_opens_again_elsewhere);
+    RUN_TEST(test_context_opens_again_in_another_window);
     RUN_TEST(test_context_again_by_a_quick_click);
     RUN_TEST(test_context_by_a_key);
     RUN_TEST(test_context_near_the_edges);
