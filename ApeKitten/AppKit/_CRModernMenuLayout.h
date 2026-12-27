@@ -83,6 +83,9 @@ typedef NS_ENUM(NSInteger, _CRModernMenuRowKind) {
 /* Up and Down stop at it, and the pointer highlights it: an enabled item or text. As in WinUI, where only what can have
    the focus counts, disabled rows are skipped, but not those of rowWithResult: (as on macOS). */
 @property (nonatomic, readonly) BOOL selectable;
+/* The keyboard stops at it: selectable, and the view of an item (hasItemView) or a view in it can use the keys. macOS never
+   stops at an item with a view. */
+@property (nonatomic, readonly) BOOL takesKeyboard;
 /* YES: its submenu opens with a click or a key only, not because the pointer stays on it */
 @property (nonatomic, assign) BOOL opensOnRequest;
 /* Whatever the row stands for, for whoever made it */
@@ -155,7 +158,7 @@ typedef struct {
 
 /* The row at a point of the menu, disabled ones too; -1 for a separator, the border and everywhere else */
 - (NSInteger)rowAtPoint:(NSPoint)point scrollOffset:(CGFloat)offset;
-/* The next row for Down (or Up), around the ends; row -1: the first one (the last one). -1 if none is selectable. */
+/* The next row for Down (or Up), around the ends; row -1: the first one (the last one). -1 if none takesKeyboard. */
 - (NSInteger)rowAfter:(NSInteger)row down:(BOOL)down;
 
 /* Scrolling. The offset is how far the rows are moved up: from 0 to maximumScrollOffset, which is 0 for a menu which has
@@ -165,7 +168,7 @@ typedef struct {
 - (CGFloat)clampedScrollOffset:(CGFloat)offset;
 /* The offset after turning the wheel by this many notches (parts of one are fine), positive is down */
 - (CGFloat)scrollOffset:(CGFloat)offset byNotches:(CGFloat)notches;
-/* The nearest offset at which the whole row shows; at the first and the last selectable row also what is beyond it */
+/* The nearest offset at which the whole row shows; at the first and the last one of rowAfter: also what is beyond it */
 - (CGFloat)scrollOffset:(CGFloat)offset toShowRow:(NSInteger)row;
 /* The mark at the right edge which shows what part of the menu is visible; empty when the menu doesn't scroll */
 - (NSRect)scrollBarAtOffset:(CGFloat)offset;

@@ -121,14 +121,14 @@ typedef struct {
     _pressed = NO;
 }
 
-/* The next stop for Down or Up: the selectable rows and the row with a view, which is where no row is chosen */
+/* The next stop for Down or Up: the rows which take the keyboard and the row with a view, which is where no row is chosen */
 - (NSInteger)_stopAfter:(NSInteger)row down:(BOOL)down {
     NSInteger count = (NSInteger)_layout.rows.count;
     if (row < 0) row = _viewRow;
     if (row < 0) return [_layout rowAfter:-1 down:down];
     for (NSInteger i = 0; i < count; i++) {
         row = (row + (down ? 1 : count - 1)) % count;
-        if (row == _viewRow || _layout.rows[(NSUInteger)row].selectable) return row;
+        if (row == _viewRow || _layout.rows[(NSUInteger)row].takesKeyboard) return row;
     }
     return -1;
 }

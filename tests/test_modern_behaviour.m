@@ -1619,11 +1619,21 @@ static void test_the_item_for_what_does_not_fit_opens_its_rows(void) {
 
 /* --- The view of an item --- */
 
+/* A view which can use the keys */
+@interface BehaviourKeyView : NSView {
+@public
+    BOOL refuses;
+}
+@end
+@implementation BehaviourKeyView
+- (BOOL)acceptsFirstResponder { return !refuses; }
+@end
+
 /* 0 One, 1 the view, 2 Two; with a height of 24 */
 static NSMenu *menu_with_view(BehaviourLog *f, SEL action) {
     NSMenu *menu = menu_of(@"Views", @[ @"One", @"Tags", @"Two" ], f);
     NSMenuItem *item = [menu itemAtIndex:1];
-    item.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 60, 24)];
+    item.view = [[BehaviourKeyView alloc] initWithFrame:NSMakeRect(0, 0, 60, 24)];
     item.action = action;
     item.enabled = YES;
     menu.autoenablesItems = NO;
@@ -1702,6 +1712,66 @@ static void test_the_keyboard_goes_through_the_view_of_an_item(void) {
     type(f, CRKeyDown);
     type(f, CRKeyReturn);
     TOLD(f, "close 0, end performed, perform Tags");
+}
+
+/* Where Down goes from the row One of a menu with this view in the row after it */
+static NSInteger down_to(NSView *view) {
+    BehaviourLog *f = fixture();
+    NSMenu *menu = menu_with_view(f, @selector(description));
+    [menu itemAtIndex:1].view = view;
+    open_context(f, menu, 0, YES);
+    type(f, CRKeyDown);
+    NSInteger row = focused(f, 0);
+    type(f, CRKeyEscape);
+    return row;
+}
+
+static void test_the_keyboard_skips_a_view_which_cannot_use_it(void) {
+    NSRect frame = NSMakeRect(0, 0, 60, 24);
+    NSView *plain = [[NSView alloc] initWithFrame:frame];
+    BehaviourKeyView *keys = [[BehaviourKeyView alloc] initWithFrame:frame];
+    ASSERT_EQ(down_to(plain), 2);
+    ASSERT_EQ(down_to(keys), 1);
+    keys->refuses = YES;
+    ASSERT_EQ(down_to(keys), 2);
+    /* a view in it counts, if it shows and does something */
+    [plain addSubview:keys];
+    ASSERT_EQ(down_to(plain), 2);
+    keys->refuses = NO;
+    ASSERT_EQ(down_to(plain), 1);
+    keys.hidden = YES;
+    ASSERT_EQ(down_to(plain), 2);
+    NSTextField *label = [NSTextField labelWithString:@"Tags"];
+    [plain addSubview:label];
+    ASSERT_EQ(down_to(plain), 2);
+    NSSlider *slider = [[NSSlider alloc] initWithFrame:frame];
+    [plain addSubview:slider];
+    ASSERT_EQ(down_to(plain), 1);
+    slider.enabled = NO;
+    ASSERT_EQ(down_to(plain), 2);
+
+    /* the other ways of the keyboard to the first and to the last row; the pointer still highlights it */
+    BehaviourLog *f = fixture();
+    NSMenu *menu = menu_with_view(f, @selector(description));
+    [menu itemAtIndex:1].view = plain;
+    NSMenuItem *one = [menu itemAtIndex:0], *two = [menu itemAtIndex:2];
+    [menu removeItem:one];
+    [menu removeItem:two];
+    [menu addItem:one];
+    [menu addItem:two]; /* the view, One, Two */
+    open_context(f, menu, 0, YES);
+    ASSERT_EQ(focused(f, 0), 1);
+    type(f, CRKeyEnd);
+    ASSERT_EQ(focused(f, 0), 2);
+    type(f, CRKeyHome);
+    ASSERT_EQ(focused(f, 0), 1);
+    type(f, CRKeyUp);
+    ASSERT_EQ(focused(f, 0), 2);
+    moves_to(f, row_at(f, 0, 1, 0));
+    moves_to(f, row_at(f, 0, 0, 0));
+    ASSERT_EQ(highlighted(f, 0), 0);
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 1);
 }
 
 static void test_the_view_of_a_disabled_item(void) {
@@ -2533,6 +2603,7 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_the_view_of_an_item_gets_the_pointer);
     RUN_TEST(test_a_release_on_the_view_of_an_item_is_the_views);
     RUN_TEST(test_the_keyboard_goes_through_the_view_of_an_item);
+    RUN_TEST(test_the_keyboard_skips_a_view_which_cannot_use_it);
     RUN_TEST(test_the_view_of_a_disabled_item);
     RUN_TEST(test_the_view_of_an_item_is_no_search_field);
     RUN_TEST(test_the_field_has_the_focus_when_its_menu_opens);

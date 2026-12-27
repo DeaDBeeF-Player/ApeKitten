@@ -63,6 +63,7 @@ typedef NS_ENUM(NSInteger, NSMenuItemImageVisibility) {
    elsewhere, and if it makes itself the first responder of its window (in -viewDidMoveToWindow) the keys, but not Escape.
    What it does not do with a key the menu does. A click does not close the menu: the view calls -cancelTracking of
    enclosingMenuItem.menu. It is in a window only while the menu is open. A copy of the item has no view.
+   Up and Down stop at it only when it, or a view in it, accepts the first responder; macOS never stops there.
    APEKITTEN STUB: only the menus of CRModernMenu.h show it, those of the system and of the toolkits show the title of the
    item (docs/STUBS.md) */
 @property (nullable, nonatomic, strong) NSView *view;

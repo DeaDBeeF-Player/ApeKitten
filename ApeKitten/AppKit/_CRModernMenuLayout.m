@@ -11,6 +11,7 @@
 #import "_CREvents.h"
 #import "_CRMenuAlternates.h"
 #import "_CRMenus.h"
+#import "_CRView.h"
 #import "_CRViewLayout.h"
 #import "backend/_crb_text.h"
 #import <math.h>
@@ -347,6 +348,21 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
 
 - (BOOL)hasItemView { return _view && _item; }
 
+/* A view which accepts the first responder, or a control which does something, in it or itself */
+static BOOL _cr_mm_uses_keys(NSView *view) {
+    if (view.hidden) return NO;
+    if (_CRViewIsKeyViewCandidate(view)) return YES;
+    if (_CRViewIsPushControl(view) && ((NSControl *)view).enabled && !_CRViewIsKeptFromTab(view)) return YES;
+    for (NSView *subview in view.subviews) {
+        if (_cr_mm_uses_keys(subview)) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)takesKeyboard {
+    return self.selectable && (!self.hasItemView || _cr_mm_uses_keys(_view));
+}
+
 - (NSRect)viewFrame {
     if (!self.hasItemView) return NSMakeRect(0.0, 0.0, _frame.size.width, _viewHeight);
     NSSize size = NSMakeSize(_viewWidth, _viewHeight);
@@ -524,7 +540,7 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
         index += down ? 1 : -1;
         if (index >= count) index = 0;
         if (index < 0) index = count - 1;
-        if ([self _rowAt:index].selectable) return index;
+        if ([self _rowAt:index].takesKeyboard) return index;
     }
     return -1;
 }
