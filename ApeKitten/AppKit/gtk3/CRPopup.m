@@ -66,7 +66,7 @@ static struct {
     GtkWidget *typingWidget; /* its text widget */
     BOOL composing;          /* an input method has text in it which is not finished */
     GtkWidget *lender;       /* the focus widget of the owner whose caret is taken away meanwhile */
-    GdkWindow *focused;      /* Wayland: the window of ours which has the keyboard focus */
+    GdkWindow *focused;      /* the window of ours which has the keyboard focus (X11: the owner, or none) */
     GdkEvent *keptFocusOut;  /* Wayland: of the owner, which has not been told */
     guint focusTimer, activeTimer, leaveIdle;
     GdkWindow *active;       /* X11: the active window when the session began */
@@ -694,7 +694,10 @@ static gboolean _cr_take_focus_change(GdkEvent *event) {
     BOOL in = event->focus_change.in != 0;
     if (!_cr_gtk_is_wayland(g.owner)) {
         if (!owner) return TRUE; /* what a popup has of the focus is said by _cr_typing_update */
-        if (!in && g.open) _CRPopupSessionBroken(CRPopupEndDeactivated);
+        /* A grab and its end are told as changes of the focus too: that the one of the session before has ended comes when
+           this one is open already, and right after it that the focus is here again */
+        _cr_clear_window(&g.focused, in ? window : NULL);
+        if (!in && g.open && !g.focusTimer) g.focusTimer = g_timeout_add(80, _cr_focus_timer_cb, NULL);
         return FALSE;
     }
     if (in) {
@@ -825,6 +828,32 @@ static GdkEvent *_cr_event_for_window(GdkEvent *event, GdkWindow *window) {
         copy->button.x += dx;
         copy->button.y += dy;
     }
+    return copy;
+}
+
+/* X11 gives a press in the insets of a popup to the window of the popup, although it is for the owner under them. This is
+   the press as the owner gets it when it is passed on, in its innermost window there. NULL: it is one of the owner's. */
+static GdkEvent *_cr_press_for_owner(GdkEvent *event) {
+    GdkWindow *window = gtk_widget_get_window(g.owner);
+    if (event->type != GDK_BUTTON_PRESS || gdk_window_get_toplevel(event->any.window) == window) return NULL;
+    GdkEvent *copy = _cr_event_for_window(event, window);
+    GList *child = gdk_window_peek_children(window); /* (the one in front is the first) */
+    while (child) {
+        int x = 0, y = 0;
+        gdk_window_get_position(child->data, &x, &y);
+        double cx = copy->button.x - x, cy = copy->button.y - y;
+        if (!gdk_window_is_visible(child->data) || gdk_window_get_pass_through(child->data) || cx < 0 || cy < 0 ||
+            cx >= gdk_window_get_width(child->data) || cy >= gdk_window_get_height(child->data)) {
+            child = child->next;
+            continue;
+        }
+        window = child->data;
+        copy->button.x = cx;
+        copy->button.y = cy;
+        child = gdk_window_peek_children(window);
+    }
+    g_object_unref(copy->any.window);
+    copy->any.window = g_object_ref(window);
     return copy;
 }
 
@@ -1063,9 +1092,12 @@ static gboolean _cr_take_mouse_event(GdkEvent *event) {
     if (event->type == GDK_BUTTON_RELEASE && button == g.pressButton) _cr_clear_window(&g.pressWindow, NULL);
 
     GdkEvent *outer = g.current;
-    g.current = event;
-    BOOL taken = !_cr_locate(event->any.window, x, y, &mouse) || _CRPopupMouseInput(&mouse);
+    BOOL located = _cr_locate(event->any.window, x, y, &mouse);
+    GdkEvent *ofOwner = located && mouse.place == CRPopupPlaceOwner ? _cr_press_for_owner(event) : NULL;
+    g.current = ofOwner ?: event;
+    BOOL taken = !located || _CRPopupMouseInput(&mouse);
     g.current = outer;
+    if (ofOwner) gdk_event_free(ofOwner);
 
     /* (the release goes to the widget which has the press in any case: it would wait for it) */
     if (pressWindow) {

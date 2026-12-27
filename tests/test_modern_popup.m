@@ -502,6 +502,7 @@ static void test_popup_session_ends_from_outside(void) {
         if (how == 0) [o.window orderOut:nil];
         else if (how == 1) [o.window close];
         else _cr_gtk_test_window_focus_change([o.window _gtkWindowWidget], FALSE);
+        for (int i = 0; i < 100 && how == 2 && d.ends == 0; i++) pump(); /* (it waits whether the focus comes back) */
         ASSERT_EQ(d.ends, 1);
         ASSERT_TRUE(d.reason == (how == 2 ? CRPopupEndDeactivated : CRPopupEndOwnerGone));
         ASSERT_TRUE(!s.open && p.session == nil);
@@ -514,6 +515,29 @@ static void test_popup_session_ends_from_outside(void) {
         pump();
         ASSERT_TRUE([_CRPopupSession sessionWithOwner:o.window delegate:d] == nil); /* it is not shown */
     }
+}
+
+/* X11 tells of a grab and of its end as of a change of the focus. What it tells of the end of one session comes when the
+   next one is open already, and does not end that. */
+static void test_popup_session_right_after_another(void) {
+    Owner o = make_owner();
+    CRPopupTestDelegate *d = o.delegate;
+    _CRPopupSession *first = [_CRPopupSession sessionWithOwner:o.window delegate:d];
+    open_popup(first, make_view(100, 100, NO), NO, o.anchor, CRPopupSideBelow);
+    [first end];
+    ASSERT_EQ(d.ends, 1);
+    _CRPopupSession *second = [_CRPopupSession sessionWithOwner:o.window delegate:d];
+    open_popup(second, make_view(100, 100, NO), NO, o.anchor, CRPopupSideBelow);
+    /* (the server tells nothing when the window has the focus already) */
+    _cr_gtk_test_window_focus_change([o.window _gtkWindowWidget], FALSE);
+    _cr_gtk_test_window_focus_change([o.window _gtkWindowWidget], TRUE);
+    gint64 end = g_get_monotonic_time() + 300 * G_TIME_SPAN_MILLISECOND;
+    while (g_get_monotonic_time() < end) pump();
+    ASSERT_EQ(d.ends, 1);
+    ASSERT_TRUE(second.open);
+    [second end];
+    [o.window close];
+    pump();
 }
 
 static void test_popup_place_at_the_edges(void) {
@@ -726,6 +750,33 @@ static void test_popup_press_passed_on_to_the_owner(void) {
     }
 }
 
+/* X11 gives a press in the margin of a popup (its shadow) to the window of the popup, which is gone when the press is
+   passed on: the view of the owner under it gets it */
+static void test_popup_press_in_the_margin_passed_on(void) {
+    Owner o = make_owner();
+    CRPopupTestDelegate *d = o.delegate;
+    CRPopupTestView *anchor = (CRPopupTestView *)o.anchor;
+    _CRPopupSession *s = [_CRPopupSession sessionWithOwner:o.window delegate:d];
+    _CRPopupWindow *p = open_popup(s, make_view(100, 100, YES), YES, o.anchor, CRPopupSideBelow);
+    pump();
+    __block int inOwner = 0;
+    d.onMouse = ^(_CRPopupSession *session, NSEvent *event, CRPopupPlace where) {
+        if (event.type != NSEventTypeLeftMouseDown) return;
+        inOwner = where == CRPopupPlaceOwner;
+        [session endAndPassEventOn];
+    };
+    /* the visible part is below the anchor: the last row of the margin is the last one of the anchor */
+    _cr_gtk_test_press([p _gtkWindowWidget], kInsets.left + 5, kInsets.top - 1, 1, 1, 0);
+    ASSERT_EQ(d.ends, 1);
+    ASSERT_EQ(inOwner, 1);
+    pump();
+    _cr_gtk_test_release([o.anchor _gtkWidget], 5, 19, 1, 0);
+    ASSERT_EQ(anchor.presses, 1);
+    d.onMouse = nil;
+    [o.window close];
+    pump();
+}
+
 static gboolean end_session_cb(gpointer data) {
     [(__bridge _CRPopupSession *)data end];
     return G_SOURCE_REMOVE;
@@ -854,12 +905,14 @@ void run_modern_popup_tests(void) {
     RUN_TEST(test_popup_gets_the_keys);
     RUN_TEST(test_popup_children);
     RUN_TEST(test_popup_session_ends_from_outside);
+    RUN_TEST(test_popup_session_right_after_another);
     RUN_TEST(test_popup_place_at_the_edges);
     RUN_TEST(test_popup_grows_and_unfolds);
     RUN_TEST(test_popup_opacity);
     RUN_TEST(test_popup_opacity_without_transparency);
     RUN_TEST(test_popup_opened_by_a_press_which_goes_on);
     RUN_TEST(test_popup_press_passed_on_to_the_owner);
+    RUN_TEST(test_popup_press_in_the_margin_passed_on);
     RUN_TEST(test_popup_run_until_the_end);
     RUN_TEST(test_popup_text_field);
 #endif
