@@ -1748,6 +1748,21 @@ static void test_the_program_can_open_a_menu_as_with_the_keyboard(void) {
     ASSERT_TRUE(![f.tracker openBarItem:7 time:0]);
 }
 
+/* A row of the first menu, whatever else is open */
+static void test_the_program_can_open_a_submenu_with_another_one_open(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_TRUE(![f.tracker openSubmenuOfRow:0 time:0]);
+    [f.tracker openBarItem:2 time:0];
+    ASSERT_TRUE([f.tracker openSubmenuOfRow:0 time:0]);
+    told(f);
+    ASSERT_TRUE([f.tracker openSubmenuOfRow:2 time:0]);
+    TOLD(f, "close 1, open 1");
+    ASSERT_EQ(f.tracker.menus[0].openRow, 2);
+    ASSERT_TRUE([f.tracker openSubmenuOfRow:2 time:0]);
+    TOLD(f, "");
+    ASSERT_TRUE(![f.tracker openSubmenuOfRow:1 time:0]);
+}
+
 /* --- Menus with nothing in them --- */
 
 static void test_a_menu_with_only_disabled_rows(void) {
@@ -2870,6 +2885,7 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_a_press_ends_the_mode_of_the_bar_and_is_passed_on);
     RUN_TEST(test_the_focus_frame_needs_the_keyboard);
     RUN_TEST(test_the_program_can_open_a_menu_as_with_the_keyboard);
+    RUN_TEST(test_the_program_can_open_a_submenu_with_another_one_open);
     RUN_TEST(test_a_menu_with_only_disabled_rows);
     RUN_TEST(test_an_empty_menu_does_not_open);
     RUN_TEST(test_an_empty_submenu_does_not_open);

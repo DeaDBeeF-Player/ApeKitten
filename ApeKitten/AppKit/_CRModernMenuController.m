@@ -315,8 +315,6 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 
 - (BOOL)_keyEvent:(NSEvent *)event {
     CR_MC_KEEP_SELF;
-    /* (the keyboard is in the bar: without a session the window looks for this key itself) */
-    if (_tracker.active && _CRKeyEventOpensMenuSearch(event) && [self _openSearch]) return YES;
     NSEvent *before = _keyEvent;
     _keyEvent = event;
     BOOL used = [_tracker keyEvent:event time:_cr_mc_now()];
@@ -398,6 +396,8 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 - (BOOL)popupSession:(_CRPopupSession *)session keyEvent:(NSEvent *)event {
     CR_MC_KEEP_SELF;
     if (session != _session) return YES;
+    /* (without a session the window looks for this key itself) */
+    if (_CRKeyEventOpensMenuSearch(event) && [self _openSearch]) return YES;
     NSView *view = event.type == NSEventTypeFlagsChanged ? nil : [self _itemViewWithKeys];
     NSString *characters = view ? event.charactersIgnoringModifiers : nil;
     unichar key = characters.length > 0 ? [characters characterAtIndex:0] : 0;
@@ -922,10 +922,14 @@ static BOOL _cr_mc_reads_left(NSMenu *menu) {
     return YES;
 }
 
+/* Another menu of the bar closes. YES also when the search is open already: it stays as it is. */
 - (BOOL)_openSearch {
     CR_MC_KEEP_SELF;
     NSMenu *menu = _CRModernMenuSearchMenu();
-    if (!menu || !_bar || _tracker.menus.count > 0) return NO;
+    if (!menu || !_bar) return NO;
+    for (_CRModernMenuState *state in _tracker.menus) {
+        if (state.menu == menu) return YES;
+    }
     NSArray<_CRModernMenuBarItem *> *items = _tracker.barLayout.items;
     for (NSUInteger i = 0; i < items.count; i++) {
         if (items[i].item.submenu == menu) return [_tracker openBarItem:(NSInteger)i time:_cr_mc_now()];

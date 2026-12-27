@@ -566,6 +566,30 @@ static void test_field_shortcut(void) {
     end_program(p);
 }
 
+/* It is open: the text stays, and so does the keyboard, also when a result is chosen */
+static void test_field_shortcut_with_the_search_open(void) {
+    Program p = make_program(YES);
+    slash_key(p, GDK_KEY_question);
+    type(p, "qu");
+    for (int chosen = 0; chosen < 2; chosen++) {
+        if (chosen) key(p, GDK_KEY_Down);
+        pump();
+        int row = (int)view_of(p).focusedRow, results = (int)menu_of(p).shownResult.menuViews.count;
+        ASSERT_EQ(row >= 0, chosen);
+        [g_told removeAllObjects];
+        slash_key(p, GDK_KEY_question);
+        pump();
+        ASSERT_TRUE(logged(@[]));
+        ASSERT_EQ(open_menus(p), 1);
+        ASSERT_STR_EQ(field_of(p).stringValue.UTF8String, "qu");
+        ASSERT_EQ((int)view_of(p).focusedRow, row);
+        ASSERT_EQ((int)menu_of(p).shownResult.menuViews.count, results);
+    }
+    type(p, "i");
+    ASSERT_STR_EQ(field_of(p).stringValue.UTF8String, "qui");
+    end_program(p);
+}
+
 static void test_field_shortcut_of_the_program(void) {
     Program p = make_program(YES);
     NSMenuItem *item = p.file.itemArray[0];
@@ -609,6 +633,24 @@ static void test_field_shortcut_when_the_menu_does_not_fit_into_the_bar(void) {
     ASSERT_EQ((int)menu_of(p).shownResult.menuViews.count, 1);
     key(p, GDK_KEY_Return);
     ASSERT_TRUE([g_told containsObject:@"do Quick"]);
+    /* with that menu open, and another one in it */
+    for (int deep = 0; deep < 2; deep++) {
+        pump();
+        click_bar(p, (int)menu_of(p).bar.barLayout.items.count - 1);
+        key(p, GDK_KEY_Down);
+        if (deep) key(p, GDK_KEY_Right);
+        ASSERT_EQ(open_menus(p), 1 + deep);
+        slash_key(p, GDK_KEY_question);
+        pump();
+        ASSERT_EQ(open_menus(p), 2);
+        ASSERT_TRUE(menu_of(p).menuViews[1].menuLayout.rows[0].view == menu_of(p).search.bar);
+        type(p, "q");
+        slash_key(p, GDK_KEY_question);
+        ASSERT_EQ(open_menus(p), 2);
+        ASSERT_STR_EQ(field_of(p).stringValue.UTF8String, "q");
+        for (int i = 0; i < 4; i++) key(p, GDK_KEY_Escape);
+        ASSERT_TRUE(menu_of(p).session == nil);
+    }
     end_program(p);
 }
 
@@ -653,6 +695,7 @@ void run_modern_field_tests(void) {
     RUN_TEST(test_field_more_text_than_fits);
     RUN_TEST(test_field_follows_the_appearance);
     RUN_TEST(test_field_shortcut);
+    RUN_TEST(test_field_shortcut_with_the_search_open);
     RUN_TEST(test_field_shortcut_of_the_program);
     RUN_TEST(test_field_shortcut_when_the_menu_does_not_fit_into_the_bar);
     RUN_TEST(test_field_shortcut_with_a_russian_layout);

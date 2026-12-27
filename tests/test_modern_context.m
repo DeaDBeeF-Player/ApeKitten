@@ -981,6 +981,42 @@ static int shown_row(int row) {
     return NSMinY(r) >= NSMinY(menu) && NSMaxY(r) <= NSMaxY(menu) ? row : -1;
 }
 
+/* It is for the menus of the bar: a context menu and the lists of a pop-up button and a combo box stay */
+static void test_context_shortcut_of_the_search(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"], *help = [[NSMenu alloc] initWithTitle:@"Help"];
+    [main addItemWithTitle:@"Help" action:NULL keyEquivalent:@""].submenu = help;
+    add(help, @"Contents", p.target);
+    NSApp.mainMenu = main;
+    NSApp.helpMenu = help;
+    pump();
+    for (int which = 0; which < 3; which++) {
+        __block NSString *before = nil, *after = nil;
+        __block int left = -1;
+        user(^{
+            if (which == 0) act_at(p.area, NSMakePoint(60, 30), UP, 3);
+            else if (which == 1) press_popup(p, UP);
+            else press_arrow(combo, UP);
+            before = rows_of(0);
+            _cr_gtk_test_window_key([p.window _gtkWindowWidget], GDK_KEY_question, 61, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+            after = rows_of(0);
+            left = open_menus();
+        });
+        if (which == 0) act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+        else if (which == 1) press_popup(p, DOWN);
+        else press_arrow(combo, DOWN);
+        ASSERT_TRUE(before.length > 0);
+        ASSERT_STR_EQ(after.UTF8String, before.UTF8String);
+        ASSERT_EQ(left, 1);
+        pump();
+        ASSERT_EQ(open_menus(), 0);
+    }
+    NSApp.helpMenu = nil;
+    NSApp.mainMenu = nil;
+    end_program(p);
+}
+
 static void test_context_combo_box(void) {
     Program p = make_program(YES);
     NSComboBox *combo = add_combo(p);
@@ -1360,6 +1396,7 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_popup_button_press_drag_release);
     RUN_TEST(test_context_popup_button_by_a_key);
     RUN_TEST(test_context_pull_down_button);
+    RUN_TEST(test_context_shortcut_of_the_search);
     RUN_TEST(test_context_combo_box);
     RUN_TEST(test_context_combo_box_by_the_keys);
     RUN_TEST(test_context_combo_box_whose_items_change);

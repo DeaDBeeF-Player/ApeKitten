@@ -557,6 +557,60 @@ static void test_open_key_equivalents_in_the_bar(void) {
     end_program(p);
 }
 
+/* The shortcut of the search, with a menu of the bar open: by the pointer or the keyboard, with submenus and without */
+static void test_open_search_with_a_menu_open(void) {
+    const NSEventModifierFlags controlShift = NSEventModifierFlagControl | NSEventModifierFlagShift;
+    Program p = make_program(YES);
+    NSMenu *help = add_menu(NSApp.mainMenu, @"Help", p.target);
+    add(help, @"Contents", p.target);
+    NSApp.helpMenu = help;
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 20, 200, 24)];
+    [p.window.contentView addSubview:field];
+    pump();
+    [p.window makeFirstResponder:field];
+    NSResponder *before = p.window.firstResponder;
+    for (int how = 0; how < 4; how++) {
+        BOOL keyboard = how & 1, deep = how & 2;
+        if (keyboard) {
+            user_key(p.window, 'f', NSEventModifierFlagOption);
+            for (int i = 0; deep && i < 4; i++) key(p, i & 1 ? UserKeyRight : UserKeyDown);
+        } else {
+            click_bar(p, 0);
+            if (deep) {
+                go_to_row(p, 0, 1);
+                wait_for(p, 0.5);
+            }
+        }
+        ASSERT_EQ(open_menus(p), !deep ? 1 : keyboard ? 3 : 2);
+        ASSERT_EQ((int)menu_of(p).bar.openItem, 0);
+        [g_told removeAllObjects];
+        user_key(p.window, KEY_SLASH, controlShift);
+        ASSERT_TRUE([g_told containsObject:@"close File"] && [g_told containsObject:@"open Help"]);
+        ASSERT_EQ(open_menus(p), 1);
+        ASSERT_EQ((int)menu_of(p).bar.openItem, 2);
+        NSTextField *search = menu_of(p).search.bar.field;
+        user_type(p.window, 'c');
+        pump();
+        ASSERT_STR_EQ(search.stringValue.UTF8String, "c");
+        for (int i = 0; i < 3; i++) key(p, UserKeyEscape); /* the text, the menu, the bar */
+        ASSERT_TRUE(menu_of(p).session == nil);
+        pump();
+        ASSERT_TRUE(p.window.firstResponder == before);
+    }
+    /* an item of the program has the shortcut */
+    NSMenuItem *copy = p.edit.itemArray[0];
+    copy.keyEquivalent = @"/";
+    copy.keyEquivalentModifierMask = controlShift;
+    pump();
+    click_bar(p, 0);
+    [g_told removeAllObjects];
+    user_key(p.window, KEY_SLASH, controlShift);
+    ASSERT_TRUE(logged(@[ @"close File", @"do Copy" ]));
+    ASSERT_EQ(open_menus(p), 0);
+    NSApp.helpMenu = nil;
+    end_program(p);
+}
+
 static void test_open_alternate_item(void) {
     Program p = make_program(YES);
     p.file.itemArray.lastObject.keyEquivalent = @"w";
@@ -989,6 +1043,7 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_key_equivalents_work);
     RUN_TEST(test_open_key_equivalent_with_a_menu_open);
     RUN_TEST(test_open_key_equivalents_in_the_bar);
+    RUN_TEST(test_open_search_with_a_menu_open);
     RUN_TEST(test_open_alternate_item);
     RUN_TEST(test_open_ends_with_the_activation);
     RUN_TEST(test_open_ends_with_the_window);

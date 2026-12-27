@@ -591,14 +591,13 @@ typedef struct {
 }
 
 - (BOOL)openSubmenuOfRow:(NSInteger)row time:(NSTimeInterval)time {
-    NSInteger level = (NSInteger)_open.count - 1;
-    if (level < 0) return NO;
+    if (_open.count == 0) return NO;
     [self _handle:^BOOL {
         self->_now = time;
-        [self _openSubmenuOfRow:row atLevel:level byKeyboard:YES];
+        [self _openSubmenuOfRow:row atLevel:0 byKeyboard:YES];
         return YES;
     }];
-    return (NSInteger)_open.count == level + 2 && _open[(NSUInteger)level]->_openRow == row;
+    return _open.count > 1 && _open[0]->_openRow == row;
 }
 
 - (void)endSession {
