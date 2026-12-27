@@ -104,6 +104,23 @@ static _CRPopup *_cr_popup_of(GtkWidget *window) {
     return NULL;
 }
 
+/* Where a window is on the screen. On Wayland GDK leaves the insets out of the place of a popup, and so out of that of the
+   popups which are placed at it: the surface begins before it. */
+static void _cr_window_origin(GdkWindow *window, int *x, int *y) {
+    gdk_window_get_origin(window, x, y);
+    GdkWindow *top = gdk_window_get_toplevel(window);
+    for (guint i = 0; top && g.popups && i < g.popups->len; i++) {
+        _CRPopup *p = g_ptr_array_index(g.popups, i);
+        if (gtk_widget_get_window(p->window) != top) continue;
+        if (!_cr_gtk_is_wayland(p->window)) return;
+        for (; p; p = _cr_popup_of((GtkWidget *)gtk_window_get_transient_for(GTK_WINDOW(p->window)))) {
+            *x -= (int)p->insets.left;
+            *y -= (int)p->insets.top;
+        }
+        return;
+    }
+}
+
 /* A popup which is not shown yet has its values with its widget */
 static _CRPopup *_cr_popup_data(CRWindowPeer peer) {
     GtkWidget *window = _cr_window_peer_widget(peer);
@@ -618,8 +635,8 @@ static _CRPopup *_cr_popup_of_event(GdkEvent *event) {
 /* A copy of a mouse event for another window; the point stays where it is on the screen */
 static GdkEvent *_cr_event_for_window(GdkEvent *event, GdkWindow *window) {
     int fromX = 0, fromY = 0, toX = 0, toY = 0;
-    gdk_window_get_origin(event->any.window, &fromX, &fromY);
-    gdk_window_get_origin(window, &toX, &toY);
+    _cr_window_origin(event->any.window, &fromX, &fromY);
+    _cr_window_origin(window, &toX, &toY);
     GdkEvent *copy = gdk_event_copy(event);
     g_object_unref(copy->any.window);
     copy->any.window = g_object_ref(window);
@@ -657,7 +674,7 @@ static void _cr_give_to_window(GdkEvent *event, GdkWindow *window) {
 /* Where the point of an event is: in which popup, in the owner, or outside, with the point in window coordinates */
 static BOOL _cr_locate(GdkWindow *window, double x, double y, CRPopupMouse *mouse) {
     int ox = 0, oy = 0;
-    gdk_window_get_origin(window, &ox, &oy);
+    _cr_window_origin(window, &ox, &oy);
     x += ox;
     y += oy;
     GtkWidget *found = NULL;
@@ -666,7 +683,7 @@ static BOOL _cr_locate(GdkWindow *window, double x, double y, CRPopupMouse *mous
         _CRPopup *p = g_ptr_array_index(g.popups, i - 1);
         GdkWindow *gdk = gtk_widget_get_window(p->window);
         if (!gdk || !p->placed || !gtk_widget_get_mapped(p->window)) continue; /* (it is not there yet) */
-        gdk_window_get_origin(gdk, &ox, &oy);
+        _cr_window_origin(gdk, &ox, &oy);
         GdkRectangle r = _cr_popup_input_rect(p);
         if (x >= ox + r.x && y >= oy + r.y && x < ox + r.x + r.width && y < oy + r.y + r.height) {
             found = p->window;
@@ -735,7 +752,7 @@ static void _cr_take_leave(GdkEvent *event) {
 /* Whether the pointer is at another point than at the last event (NO also when none is known) */
 static BOOL _cr_pointer_moved(GdkWindow *window, double x, double y) {
     int ox = 0, oy = 0;
-    gdk_window_get_origin(window, &ox, &oy);
+    _cr_window_origin(window, &ox, &oy);
     BOOL moved = g.pointerKnown && (fabs(x + ox - g.pointerX) >= 1 || fabs(y + oy - g.pointerY) >= 1);
     g.pointerX = x + ox;
     g.pointerY = y + oy;
