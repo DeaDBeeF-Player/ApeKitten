@@ -16,10 +16,13 @@
  *   drag-motion   draggingEntered: when the view under the pointer is another one (draggingExited: for the old one),
  *                 draggingUpdated: otherwise; the operation it returns is the gdk_drag_status;
  *   drag-leave    draggingExited:, but GTK sends it before drag-drop too, so it waits for the main loop: a drop which
- *                 follows takes the pending exit back;
- *   drag-drop     asks for the data (gtk_drag_get_data), which arrives in
+ *                 follows takes the pending exit back. On Wayland a second one comes after drag-drop, because the
+ *                 compositor ends every drop with a leave: it says nothing, the drop has the view until its data comes;
+ *   drag-drop     asks for the data (gtk_drag_get_data), which arrives, from another program some turns of the main loop
+ *                 later, in
  *   drag-data-received   the drag pasteboard is filled (files and text of other programs), then
- *                 prepareForDragOperation:, performDragOperation:, concludeDragOperation:, gtk_drag_finish.
+ *                 prepareForDragOperation:, performDragOperation:, concludeDragOperation:, gtk_drag_finish. Data which
+ *                 can't be read is draggingExited: and gtk_drag_finish, and so is a new drag before the data.
  * The draggingInfo is an NSDraggingSession (as on GTK 4): the location in window coordinates, the pasteboard, the
  * source operation mask (copy when Control or Alt is held or the destination last answered copy, the generic operation
  * alone when Shift or Command is held, else what the drag offers) and the source object of a drag of this process.
@@ -80,6 +83,7 @@ static _CRDndSource *g_dragSource;
     BOOL internal;                /* the drag is one of this process */
     guint leaveIdle;              /* a draggingExited: which waits for the main loop */
     BOOL dropping;                /* the data of a drop was asked for */
+    GdkDragContext *dropContext;  /* the drag of that drop (owned), until gtk_drag_finish */
     NSView *dropView;
     NSPoint dropPoint;
     guint dropTime;
@@ -88,6 +92,10 @@ static _CRDndSource *g_dragSource;
 @implementation _CRDndSite
 - (void)dealloc {
     if (leaveIdle) g_source_remove(leaveIdle);
+    if (dropContext) { /* the window went away before the data came */
+        gtk_drag_finish(dropContext, FALSE, FALSE, dropTime);
+        g_object_unref(dropContext);
+    }
 }
 @end
 
@@ -270,6 +278,21 @@ static void _cr_dnd_begin_tracking(_CRDndSite *site, GdkDragContext *ctx) {
     if (!site->internal) _cr_dnd_declare_external_types(ctx);
 }
 
+/* Another drag has begun while the data of a drop was awaited: that drop is over, for the view and for the source. On
+   Wayland all drags have the same context, and to finish it would end the new drag; the compositor has told the source of
+   the old one. */
+static void _cr_dnd_abandon_drop(_CRDndSite *site, GdkDragContext *next) {
+    if (!site->dropping) return;
+    GdkDragContext *ctx = site->dropContext;
+    site->dropContext = NULL;
+    site->dropping = NO;
+    site->dropView = nil;
+    site->context = NULL;
+    _cr_dnd_send_exited(site);
+    if (ctx != next) gtk_drag_finish(ctx, FALSE, FALSE, site->dropTime);
+    g_object_unref(ctx);
+}
+
 /* --- Destination signals --- */
 
 /* A window which a modal session or a sheet of its own blocks takes no drop, as in AppKit (the pointer events GTK 3
@@ -283,6 +306,7 @@ static gboolean _cr_dnd_motion_cb(GtkWidget *widget, GdkDragContext *ctx, gint x
     (void)widget;
     _CRDndSite *site = _cr_dnd_site_of(data);
     if (!site) return FALSE;
+    _cr_dnd_abandon_drop(site, ctx);
     if (_cr_dnd_window_blocked(site)) {
         if (site->leaveIdle) {
             g_source_remove(site->leaveIdle);
@@ -340,7 +364,7 @@ static gboolean _cr_dnd_motion_cb(GtkWidget *widget, GdkDragContext *ctx, gint x
 static gboolean _cr_dnd_leave_idle_cb(gpointer data) {
     _CRDndSite *site = (__bridge _CRDndSite *)data;
     site->leaveIdle = 0;
-    if (!site->dropping) _cr_dnd_send_exited(site);
+    _cr_dnd_send_exited(site);
     site->context = NULL;
     return G_SOURCE_REMOVE;
 }
@@ -349,22 +373,27 @@ static void _cr_dnd_leave_cb(GtkWidget *widget, GdkDragContext *ctx, guint time,
     (void)widget; (void)ctx; (void)time;
     _CRDndSite *site = _cr_dnd_site_of(data);
     if (!site || site->leaveIdle || !site->target) return;
+    if (site->dropping) return; /* the leave which follows a drop on Wayland: the data is still to come */
     /* a drop comes after this signal: wait to see whether it does */
     site->leaveIdle = g_idle_add(_cr_dnd_leave_idle_cb, (__bridge void *)site);
 }
 
 static void _cr_dnd_finish(_CRDndSite *site, GdkDragContext *ctx, BOOL ok, guint time) {
+    GdkDragContext *owned = site->dropContext;
+    site->dropContext = NULL;
     site->dropping = NO;
     site->dropView = nil;
     site->target = nil;
     site->context = NULL;
     site->lastAction = (GdkDragAction)0;
     gtk_drag_finish(ctx, ok ? TRUE : FALSE, FALSE, time);
+    if (owned) g_object_unref(owned);
 }
 
 static gboolean _cr_dnd_drop_cb(GtkWidget *widget, GdkDragContext *ctx, gint x, gint y, guint time, gpointer data) {
     _CRDndSite *site = _cr_dnd_site_of(data);
     if (!site) return FALSE;
+    _cr_dnd_abandon_drop(site, ctx);
     if (site->leaveIdle) {
         g_source_remove(site->leaveIdle);
         site->leaveIdle = 0;
@@ -414,7 +443,11 @@ static gboolean _cr_dnd_drop_cb(GtkWidget *widget, GdkDragContext *ctx, gint x, 
         _cr_dnd_finish(site, ctx, NO, time);
         return TRUE;
     }
+    /* GTK gives the data (or that there is none) only for a target of the widget's list, which hasn't all names of text */
+    GtkTargetList *list = gtk_drag_dest_get_target_list(widget);
+    if (list && !gtk_target_list_find(list, target, NULL)) gtk_target_list_add(list, target, 0, 3);
     site->dropping = YES;
+    site->dropContext = g_object_ref(ctx);
     site->dropView = view;
     site->dropPoint = _cr_input_window_point(site->toplevel, x, y);
     site->dropTime = time;
@@ -428,7 +461,7 @@ static void _cr_dnd_data_received_cb(GtkWidget *widget, GdkDragContext *ctx, gin
                                      guint info, guint time, gpointer data) {
     (void)widget; (void)info;
     _CRDndSite *site = _cr_dnd_site_of(data);
-    if (!site || !site->dropping || site->context != ctx) return;
+    if (!site || !site->dropping || site->dropContext != ctx) return;
     NSView *view = site->dropView;
     BOOL ok = NO;
     BOOL have = site->internal ? YES : _cr_dnd_fill_external(sel);
@@ -438,6 +471,9 @@ static void _cr_dnd_data_received_cb(GtkWidget *widget, GdkDragContext *ctx, gin
         id<NSDraggingInfo> sender = (id<NSDraggingInfo>)info2;
         id<NSDraggingDestination> dest = (id<NSDraggingDestination>)view;
         BOOL go = YES;
+        /* the view has the drop now, whatever GTK sends if it runs the main loop (an alert) */
+        site->dropping = NO;
+        site->target = nil;
         if ([view respondsToSelector:@selector(prepareForDragOperation:)]) {
             go = [dest prepareForDragOperation:sender];
         }
@@ -449,6 +485,8 @@ static void _cr_dnd_data_received_cb(GtkWidget *widget, GdkDragContext *ctx, gin
         }
         /* the drag is over for the destination, whatever came of it */
         if ([view respondsToSelector:@selector(draggingEnded:)]) [dest draggingEnded:sender];
+    } else {
+        _cr_dnd_send_exited(site); /* no data: no drop */
     }
     if (site->internal && g_dragSource) {
         g_dragSource->internalOp = !ok ? NSDragOperationNone :

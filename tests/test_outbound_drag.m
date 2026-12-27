@@ -18,6 +18,8 @@
  *    drag left it;
  *  - text only: offered as text, with what the source allows outside of the application;
  *  - a source which allows nothing outside of the application: nothing is offered to the other program.
+ * And the other way round, a drag from the window of the other program onto a view: the files arrive, also when GTK sends
+ * drag-leave between the drop and its data; a drop which comes to nothing leaves the view and ends the drag.
  * GTK 4 has no real pointer in the tests (a drag of GTK 4 is a grab): the content the drag offers is checked
  * (_CRDragContentProvider): the formats, the file list and the string it gives, the actions.
  */
@@ -90,6 +92,8 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 @property (nonatomic, assign) BOOL performOnly; /* it has neither draggingEntered: nor draggingUpdated: */
 @property (nonatomic, assign) NSDragOperation lastMask;
 @property (nonatomic, copy) NSString *listData;
+@property (nonatomic, copy) NSArray<NSString *> *paths; /* the files and the text of another program's drag */
+@property (nonatomic, copy) NSString *text;
 @property (nonatomic, assign) BOOL tabStyle; /* as a tab which takes rows: a copy, a move only when the mask is the generic one */
 @end
 
@@ -113,6 +117,8 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
     _lastMask = sender.draggingSourceOperationMask;
     NSData *d = [sender.draggingPasteboard dataForType:kItemsType];
     _listData = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
+    _paths = [sender.draggingPasteboard propertyListForType:NSFilenamesPboardType];
+    _text = [sender.draggingPasteboard stringForType:NSPasteboardTypeString];
     return YES;
 }
 - (void)draggingExited:(id<NSDraggingInfo>)sender { (void)sender; _exited++; }
@@ -593,6 +599,149 @@ static void test_drop_after_a_refusal_is_not_performed(void) {
     ob_teardown(s);
 }
 
+/* --- Drops of another program: its window (OBTarget's) is the source, a plain GTK drag which is no dragging session --- */
+
+typedef NS_ENUM(int, OBWhile) { /* what happens between the drop and its data, with turns of the main loop */
+    OBWhileNothing,
+    OBWhileLeave,    /* drag-leave, as GTK sends it on Wayland, where the compositor ends every drop with a leave */
+    OBWhileNewDrag,  /* the motion of another drag */
+};
+
+typedef struct {
+    GtkWidget *dest;
+    OBWhile during;
+    BOOL unreadable;     /* the source has no data after all */
+    int asked, ended, failed;
+} OBForeign;
+
+static void ob_foreign_get_cb(GtkWidget *w, GdkDragContext *ctx, GtkSelectionData *sel, guint info, guint time, gpointer data) {
+    (void)w; (void)ctx; (void)info;
+    OBForeign *f = data;
+    f->asked++;
+    if (f->during == OBWhileLeave) {
+        g_signal_emit_by_name(f->dest, "drag-leave", g_ob_context, time);
+    } else if (f->during == OBWhileNewDrag) {
+        GdkDragContext *other = gdk_drag_begin(gtk_widget_get_window(w), NULL);
+        gboolean taken = FALSE;
+        g_signal_emit_by_name(f->dest, "drag-motion", other, 1, 1, time, &taken);
+        g_object_unref(other);
+    }
+    pump(5);
+    if (f->unreadable) return;
+    gchar *uris[] = { (gchar *)"file:///tmp/ob%20one.mp3", (gchar *)"file:///tmp/ob%20two.flac", NULL };
+    if (!gtk_selection_data_set_uris(sel, uris)) gtk_selection_data_set_text(sel, "foreign text", -1);
+}
+
+static void ob_foreign_end_cb(GtkWidget *w, GdkDragContext *ctx, gpointer data) {
+    (void)w; (void)ctx;
+    ((OBForeign *)data)->ended++;
+}
+
+static gboolean ob_foreign_failed_cb(GtkWidget *w, GdkDragContext *ctx, GtkDragResult result, gpointer data) {
+    (void)w; (void)ctx; (void)result;
+    ((OBForeign *)data)->failed++;
+    return TRUE; /* no animation */
+}
+
+/* Drags from the other program's window over the view, and leaves the button down there */
+static BOOL ob_foreign_drag(OBSetup *s, OBForeign *f, const char *target) {
+    f->dest = s.top;
+    [s.dest registerForDraggedTypes:@[ NSFilenamesPboardType, NSPasteboardTypeString ]];
+    GtkTargetEntry entry = { (gchar *)target, 0, 1 };
+    gtk_drag_source_set(s.target.window, GDK_BUTTON1_MASK, &entry, 1, GDK_ACTION_COPY);
+    g_signal_connect(s.target.window, "drag-data-get", G_CALLBACK(ob_foreign_get_cb), f);
+    g_signal_connect(s.target.window, "drag-end", G_CALLBACK(ob_foreign_end_cb), f);
+    g_signal_connect(s.target.window, "drag-failed", G_CALLBACK(ob_foreign_failed_cb), f);
+    guint signal = g_signal_lookup("drag-motion", GTK_TYPE_WIDGET);
+    g_ob_context = NULL;
+    gulong hook = g_signal_add_emission_hook(signal, 0, ob_context_hook, NULL, NULL);
+    _cr_gtk_test_real_move(s.top, s.tx, s.ty);
+    pump(5);
+    if (!_cr_gtk_test_real_button(s.top, TRUE)) return NO;
+    pump(10);
+    ob_move_over(s, s.tx + 20, s.ty + 20);
+    ob_move_over(s, s.dx, s.dy);
+    g_signal_remove_emission_hook(signal, hook);
+    return s.dest.entered == 1 && g_ob_context != NULL;
+}
+
+static void ob_foreign_drop(OBSetup *s, OBForeign *f) {
+    _cr_gtk_test_real_button(s.top, FALSE);
+    pump_until(^BOOL { return f->ended > 0; });
+    pump(10);
+    g_ob_context = NULL;
+}
+
+static void ob_check_foreign_files(OBWhile during) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    OBForeign f = { .during = during };
+    ASSERT_TRUE(ob_foreign_drag(s, &f, "text/uri-list"));
+    ob_foreign_drop(s, &f);
+    ASSERT_EQ(f.asked, 1);
+    ASSERT_EQ(s.dest.performed, 1);
+    ASSERT_TRUE(same_strings(s.dest.paths, @[ @"/tmp/ob one.mp3", @"/tmp/ob two.flac" ]));
+    ASSERT_EQ(s.dest.exited, 0);
+    ASSERT_EQ(s.dest.ended, 1);
+    ASSERT_EQ(f.ended, 1);  /* the source was told that the drop is finished, */
+    ASSERT_EQ(f.failed, 0); /* and that it was taken */
+    ob_teardown(s);
+}
+
+/* GTK sends drag-leave before drag-drop: the view isn't left, it gets the files */
+static void test_files_of_another_program_are_dropped(void) {
+    ob_check_foreign_files(OBWhileNothing);
+}
+
+/* A drag-leave after the drop, while the data is on its way, takes nothing from the drop */
+static void test_leave_after_the_drop_keeps_the_drop(void) {
+    ob_check_foreign_files(OBWhileLeave);
+}
+
+/* The view is left, and the source hears of it, when the data can't be read */
+static void test_drop_without_readable_data_leaves_the_view(void) {
+    for (int leave = 0; leave < 2; leave++) {
+        OBSetup *s = ob_setup();
+        if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+        OBForeign f = { .during = leave ? OBWhileLeave : OBWhileNothing, .unreadable = YES };
+        ASSERT_TRUE(ob_foreign_drag(s, &f, "text/uri-list"));
+        ob_foreign_drop(s, &f);
+        ASSERT_EQ(f.asked, 1);
+        ASSERT_EQ(s.dest.performed, 0);
+        ASSERT_EQ(s.dest.exited, 1);
+        ASSERT_EQ(f.ended, 1);
+        ob_teardown(s);
+    }
+}
+
+/* Another drag comes over the window before the data of the drop: that drop is given up, for the view and the source */
+static void test_new_drag_gives_up_a_drop_without_data(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    OBForeign f = { .during = OBWhileNewDrag };
+    ASSERT_TRUE(ob_foreign_drag(s, &f, "text/uri-list"));
+    ob_foreign_drop(s, &f);
+    ASSERT_EQ(s.dest.performed, 0);
+    ASSERT_EQ(s.dest.exited, 1);
+    ASSERT_EQ(f.ended, 1);
+    ob_teardown(s);
+}
+
+/* Text under a name which isn't in the window's own list of targets: GTK gives the data only for targets in that list */
+static void test_text_target_outside_of_the_list_is_dropped(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    OBForeign f = { .during = OBWhileNothing };
+    ASSERT_TRUE(ob_foreign_drag(s, &f, "STRING"));
+    ob_foreign_drop(s, &f);
+    ASSERT_EQ(f.asked, 1);
+    ASSERT_EQ(s.dest.performed, 1);
+    ASSERT_STR_EQ([s.dest.text UTF8String], "foreign text");
+    ASSERT_EQ(f.ended, 1);
+    ASSERT_EQ(f.failed, 0);
+    ob_teardown(s);
+}
+
 /* Text only: offered as text with what the source allows outside of the application (copy), no URIs */
 static void test_text_is_offered_as_text(void) {
     OBSetup *s = ob_setup();
@@ -751,6 +900,11 @@ void run_outbound_drag_tests(void) {
     RUN_TEST(test_refusal_on_entry_stays_without_dragging_updated);
     RUN_TEST(test_view_without_an_answer_takes_no_drag);
     RUN_TEST(test_drop_after_a_refusal_is_not_performed);
+    RUN_TEST(test_files_of_another_program_are_dropped);
+    RUN_TEST(test_leave_after_the_drop_keeps_the_drop);
+    RUN_TEST(test_drop_without_readable_data_leaves_the_view);
+    RUN_TEST(test_new_drag_gives_up_a_drop_without_data);
+    RUN_TEST(test_text_target_outside_of_the_list_is_dropped);
     RUN_TEST(test_text_is_offered_as_text);
     RUN_TEST(test_nothing_is_offered_when_the_source_allows_nothing_outside);
 #else
