@@ -114,6 +114,11 @@ The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GT
 On Windows the menu bar and context menus are modern ones. The lists of pop-up buttons, the menus of text fields and text
 views and those of status items stay the system's.
 
+`_crb_popup_can_lie_over` answers NO there too: a chosen result of the search in the Help menu doesn't open the menus it is
+in, and there is no arrow at its row (`_CRModernMenuResult.h`); the pointer on a result with a submenu opens that submenu
+beside it. With GTK 3 all of this is shown in one popup over the others, which Wayland needs. A backend whose popups can be
+anywhere may show each piece (`_CRPopupPiece`) in a window of its own.
+
 With GTK 3 the menu bar, context menus, the lists of pop-up buttons and the menus of text fields and text views are modern
 ones. The toolkit's own dialogs (file panels, the About panel) keep its menus, and so does a window which waits for a sheet
 or a modal session, if the program opens a menu over it. The lists of pop-up buttons don't show submenus, as before.

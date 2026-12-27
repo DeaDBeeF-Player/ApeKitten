@@ -46,6 +46,21 @@ BOOL _crb_popup_has_opacity(CRWindowPeer popup) {
 void _crb_popup_set_opacity(CRWindowPeer popup, CGFloat opacity) { (void)popup; (void)opacity; }
 void _crb_popup_set_shown_part(CRWindowPeer popup, NSRect part) { (void)popup; (void)part; }
 
+BOOL _crb_popup_can_lie_over(CRWindowPeer owner) {
+    (void)owner;
+    return NO;
+}
+
+BOOL _crb_popup_show_over(CRWindowPeer popup, CRWindowPeer parent, CRWindowPeer owner, CRViewPeer ownerContent, CGFloat edge,
+                          BOOL upwards) {
+    (void)popup; (void)parent; (void)owner; (void)ownerContent; (void)edge; (void)upwards;
+    return NO;
+}
+
+void _crb_popup_set_parts(CRWindowPeer popup, const CRPopupPart *parts, NSUInteger count) {
+    (void)popup; (void)parts; (void)count;
+}
+
 BOOL _crb_popup_session_begin(CRWindowPeer owner) {
     (void)owner;
     return NO;

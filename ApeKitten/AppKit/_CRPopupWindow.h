@@ -48,6 +48,24 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) NSRect shownPart;
 @end
 
+/* One of several things which are shown at once over the popups of a session, wherever they are to be: menus which belong
+   to none of the popups, and what points at something (-[_CRPopupSession openPiecesBesideRect:ofView:transparent:]) */
+@interface _CRPopupPiece : NSObject
+/* Its frame is where it is on the screen: a distance from the upper left corner of the owner's content view, Y down. The
+   session puts it where it is seen, and sets the frame it has there. */
+- (instancetype)initWithView:(NSView *)view frame:(NSRect)frame insets:(NSEdgeInsets)insets NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@property (nonatomic, readonly) NSView *view;
+@property (nonatomic, readonly) NSRect frame;
+/* Its margins (the shadow), over which it doesn't have the mouse */
+@property (nonatomic, readonly) NSEdgeInsets insets;
+/* The corners (NSPoint) of a polygon in the frame, Y down, when that isn't what is seen of it. nil: the frame without the
+   insets. */
+@property (nullable, nonatomic, copy) NSArray<NSValue *> *outline;
+/* YES at first. NO: the mouse goes to what is below. */
+@property (nonatomic) BOOL hasMouse;
+@end
+
 @protocol _CRPopupSessionDelegate <NSObject>
 /* A press, a release, a drag, a move (also without a button) or the wheel, anywhere. event.locationInWindow belongs to
    event.window: the popup, or the owner, also for a point outside of it. popup: nil when it is in none. YES: the event
@@ -72,6 +90,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)popupSession:(_CRPopupSession *)session didPlacePopup:(_CRPopupWindow *)popup;
 /* An input method shows a text in the text field which has the keyboard that is not yet the field's, or does so no more */
 - (void)popupSession:(_CRPopupSession *)session isComposing:(BOOL)composing;
+/* session.piecesArea is known: now the pieces can be set. Called before -openPieces... returns, or a little later where the
+   system decides. */
+- (void)popupSessionDidPlacePieces:(_CRPopupSession *)session;
+/* The mouse, as above, on a piece which has it; no other method is told. point: in the piece's view. */
+- (BOOL)popupSession:(_CRPopupSession *)session
+          mouseEvent:(NSEvent *)event
+             inPiece:(_CRPopupPiece *)piece
+             atPoint:(NSPoint)point;
 @end
 
 @interface _CRPopupSession : NSObject
@@ -89,7 +115,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, readonly, weak, nullable) NSWindow *owner;
 @property (nonatomic, readonly, getter=isOpen) BOOL open;
-/* The first one first */
+/* The first one first; without what the pieces are shown in */
 @property (nonatomic, readonly, copy) NSArray<_CRPopupWindow *> *popups;
 
 /* Opens a popup beside a rectangle of a view, which is in the owner or in an open popup; the popups which were opened from
@@ -108,6 +134,24 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)resizePopup:(_CRPopupWindow *)popup toSize:(NSSize)size;
 /* Closes it and those opened from it, the last one first. The session stays open, also without popups. */
 - (void)closePopup:(_CRPopupWindow *)popup;
+
+/* --- Pieces: more menus over the popup which was opened last, anywhere beside it --- */
+
+/* Whether the session can show them */
+@property (nonatomic, readonly) BOOL canShowPieces;
+/* Gets ready to show them on that side of a rectangle of a view of the owner (the menu bar) on which the first popup is.
+   The popups and the keyboard stay as they are. They close with the popup which was opened last, and before another one
+   opens. transparent: as for a popup. NO: they cannot be shown now. */
+- (BOOL)openPiecesBesideRect:(NSRect)rect ofView:(NSView *)view transparent:(BOOL)transparent;
+/* From -popupSessionDidPlacePieces: on, else empty. All in the coordinates of the pieces: where they can be, and what is
+   seen of the popup below them. */
+@property (nonatomic, readonly) NSRect piecesArea;
+@property (nonatomic, readonly) NSRect lastPopupRect;
+/* A rectangle of a view of the owner in these coordinates */
+- (NSRect)convertRectToPieces:(NSRect)rect fromView:(NSView *)view;
+/* What is shown, a later one above those before. A view which was shown already stays. */
+@property (nonatomic, copy) NSArray<_CRPopupPiece *> *pieces;
+- (void)closePieces;
 
 /* Gives the input back to the program; the popups stay on the screen (they fade out) until -end, or until another session
    begins. */

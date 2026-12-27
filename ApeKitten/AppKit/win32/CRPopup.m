@@ -735,4 +735,21 @@ BOOL _cr_win32_popup_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     }
 }
 
+/* APEKITTEN STUB: what a search result stands for is not shown on Windows (docs/STUBS.md) */
+
+BOOL _crb_popup_can_lie_over(CRWindowPeer owner) {
+    (void)owner;
+    return NO;
+}
+
+BOOL _crb_popup_show_over(CRWindowPeer popup, CRWindowPeer parent, CRWindowPeer owner, CRViewPeer ownerContent, CGFloat edge,
+                          BOOL upwards) {
+    (void)popup; (void)parent; (void)owner; (void)ownerContent; (void)edge; (void)upwards;
+    return NO;
+}
+
+void _crb_popup_set_parts(CRWindowPeer popup, const CRPopupPart *parts, NSUInteger count) {
+    (void)popup; (void)parts; (void)count;
+}
+
 #endif /* _WIN32 */

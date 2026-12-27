@@ -83,6 +83,10 @@ extern BOOL _CRMenuSearchPerform(_CRMenuSearchResult *result);
    menu. */
 extern NSMenu *_Nullable _CRMenuSearchSubmenu(_CRMenuSearchResult *result);
 
+/* The items whose submenus lead to the result, that of the bar first: opened one after the other, the last one shows the row
+   of result.item. nil when the user can't get to it any more (see above); the result itself may be disabled. */
+extern NSArray<NSMenuItem *> *_Nullable _CRMenuSearchOwners(_CRMenuSearchResult *result);
+
 /* What the empty field shows, and what is shown when nothing was found, in the language of the program */
 extern NSString *_CRMenuSearchPlaceholder(void);
 extern NSString *_CRMenuSearchNoResultsText(void);

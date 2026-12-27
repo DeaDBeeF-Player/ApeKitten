@@ -82,6 +82,8 @@ NS_ASSUME_NONNULL_BEGIN
    A disabled item has none. focusedItem gets the focus frame, whatever the others are. */
 @property (nonatomic, assign) NSInteger highlightedItem;
 @property (nonatomic, assign) NSInteger openItem;
+/* One more item which looks open: its menu shows a search result, while openItem is the menu with the results */
+@property (nonatomic, assign) NSInteger resultItem;
 @property (nonatomic, assign) NSInteger focusedItem;
 @property (nonatomic, assign) BOOL pressed; /* the button is held on the highlighted item */
 

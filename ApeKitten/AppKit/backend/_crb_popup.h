@@ -80,6 +80,25 @@ extern void _crb_popup_set_opacity(CRWindowPeer _Nonnull popup, CGFloat opacity)
    stay as they are. An empty rectangle: all of it. */
 extern void _crb_popup_set_shown_part(CRWindowPeer _Nonnull popup, NSRect part);
 
+/* --- One popup for several things which are shown over another popup (-[_CRPopupSession openPiecesFromEdge:upwards:]) --- */
+
+/* Whether the owner's popups can have such a one over them, here and now */
+extern BOOL _crb_popup_can_lie_over(CRWindowPeer _Nullable owner);
+/* Shows the popup over parent, the one shown last, and to both sides of it as far as the screen goes: from the edge down to
+   the end of the screen, or (upwards) from its beginning down to the edge. edge: a distance from the upper edge of the
+   owner's content view. _CRPopupPlacedOver tells where it is, before it is drawn for the first time, during this call or
+   later. NO: it could not be shown. */
+extern BOOL _crb_popup_show_over(CRWindowPeer _Nonnull popup, CRWindowPeer _Nonnull parent, CRWindowPeer _Nonnull owner,
+                                 CRViewPeer _Nonnull ownerContent, CGFloat edge, BOOL upwards);
+/* What of such a popup is there, in its coordinates, Y down. Elsewhere the mouse goes to what is below, and a popup which
+   is not transparent is cut out. */
+typedef struct {
+    const NSPoint *_Nonnull corners; /* of a polygon */
+    NSUInteger count;
+    BOOL hasMouse; /* NO: here too the mouse goes to what is below */
+} CRPopupPart;
+extern void _crb_popup_set_parts(CRWindowPeer _Nonnull popup, const CRPopupPart *_Nullable parts, NSUInteger count);
+
 /* Begins a session: the input goes to the shared code from now on. A mouse button may be down already (the press which
    opens a menu). NO if the system does not give the input to the program; there is no session then. */
 extern BOOL _crb_popup_session_begin(CRWindowPeer _Nonnull owner);
@@ -119,6 +138,9 @@ extern BOOL _CRPopupKeyInput(BOOL press, CRKey key, unsigned keycode, NSEventMod
 extern void _CRPopupComposing(BOOL composing);
 
 extern void _CRPopupPlaced(void *_Nonnull window, CRPopupPlacement placement);
+/* The place of one shown with _crb_popup_show_over, and of what is seen of its parent (without the insets), from the upper
+   left corner of the owner's content view, Y down */
+extern void _CRPopupPlacedOver(void *_Nonnull window, NSRect frame, NSRect parent);
 
 /* The session cannot go on; the backend has not ended anything itself */
 typedef NS_ENUM(NSInteger, CRPopupEnd) {

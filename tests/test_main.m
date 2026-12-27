@@ -238,6 +238,7 @@ extern void run_popover_fit_tests(void);
 extern void run_modern_popup_tests(void);
 extern void run_modern_open_tests(void);
 extern void run_modern_field_tests(void);
+extern void run_modern_result_tests(void);
 extern void run_modern_context_tests(void);
 extern void run_modern_item_views_tests(void);
 #if CR_GTK == 3
@@ -372,6 +373,7 @@ static const TestSuite g_suites[] = {
     { "modernpopup", 0, run_modern_popup_tests },
     { "modernopen", 0, run_modern_open_tests },
     { "modernfield", 0, run_modern_field_tests },
+    { "modernresult", 0, run_modern_result_tests },
     { "moderncontext", 0, run_modern_context_tests },
     { "modernitemviews", 0, run_modern_item_views_tests },
     { "hidpi", 0, run_hidpi_tests },

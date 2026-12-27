@@ -1,0 +1,507 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+#import "_CRModernMenuResult.h"
+#import "_CRMenus.h"
+#import "_CRModernMenuMetrics.h"
+
+/* --- Where the menus are --- */
+
+static CGFloat _cr_mr_slide(CGFloat start, CGFloat length, CGFloat from, CGFloat to) {
+    return MAX(MIN(start, to - length), from);
+}
+
+static NSRect _cr_mr_row(NSRect menu, NSRect row) {
+    return NSOffsetRect(row, menu.origin.x, menu.origin.y);
+}
+
+static BOOL _cr_mr_covers_rows(NSRect frame, const NSRect *frames, const NSRect *rows, NSUInteger count) {
+    for (NSUInteger i = 0; i < count; i++) {
+        /* (the menus lie over each other a little: that leaves the row to be seen) */
+        NSRect row = NSInsetRect(_cr_mr_row(frames[i], rows[i]), CR_MM_SUBMENU_OVERLAP + 1.0, 1.0);
+        if (!NSIsEmptyRect(NSIntersectionRect(frame, row))) return YES;
+    }
+    return NO;
+}
+
+/* The menus stay on one side of the search menu: between from and to */
+static BOOL _cr_mr_place_submenu(NSSize size, NSRect area, CGFloat from, CGFloat to, const NSRect *rows, NSRect *frames,
+                                 NSUInteger index) {
+    if (size.width > to - from) return NO;
+    NSRect menu = frames[index - 1], row = _cr_mr_row(menu, rows[index - 1]);
+    CGFloat top = NSMinY(area), bottom = NSMaxY(area);
+    /* as always its first row is in line with the row; or its edge, so that it doesn't touch what is above that */
+    CGFloat inLine = _cr_mr_slide(NSMinY(row) - CR_MM_MENU_BORDER - CR_MM_MENU_PADDING, size.height, top, bottom);
+    CGFloat below = _cr_mr_slide(NSMinY(row), size.height, top, bottom);
+    CGFloat over = _cr_mr_slide(NSMinX(menu) + CR_MM_RESULT_INDENT, size.width, from, to);
+    CGFloat right = NSMaxX(menu) - CR_MM_SUBMENU_OVERLAP, left = NSMinX(menu) + CR_MM_SUBMENU_OVERLAP - size.width;
+    const NSPoint places[] = {
+        { right, inLine },
+        { right, below },
+        { left, inLine },
+        { left, below },
+        { over, NSMaxY(row) },
+        { over, NSMinY(row) - size.height },
+    };
+    const size_t count = sizeof(places) / sizeof(places[0]);
+    for (size_t i = 0; i < 2 * count; i++) {
+        NSRect frame = NSMakeRect(places[i % count].x, places[i % count].y, size.width, size.height);
+        if (NSMinX(frame) < from || NSMaxX(frame) > to || NSMinY(frame) < top || NSMaxY(frame) > bottom) continue;
+        /* the rows of all menus before; if that can't be, at least the one of the menu it belongs to */
+        NSUInteger first = i < count ? 0 : index - 1;
+        if (_cr_mr_covers_rows(frame, frames + first, rows + first, index - first)) continue;
+        frames[index] = frame;
+        return YES;
+    }
+    frames[index] = NSMakeRect(over, _cr_mr_slide(NSMaxY(row), size.height, top, bottom), size.width, size.height);
+    return YES;
+}
+
+BOOL _CRModernMenuPlaceResult(_CRModernMenuResultRoom room, const NSSize *sizes, const NSRect *rows, NSUInteger count,
+                              NSRect *frames) {
+    if (count == 0) return NO;
+    CGFloat left = NSMinX(room.area), right = NSMaxX(room.area);
+    CGFloat endLeft = MIN(NSMinX(room.search), right), startRight = MAX(NSMaxX(room.search), left);
+    NSSize first = sizes[0];
+    CGFloat y = room.upwards ? NSMaxY(room.area) - first.height : NSMinY(room.area);
+    /* to the right only if there is no room to the left, or the title is there */
+    CGFloat widest = 0.0;
+    for (NSUInteger i = 0; i < count; i++) widest = MAX(widest, sizes[i].width);
+    BOOL fitsLeft = widest <= endLeft - left, fitsRight = widest <= right - startRight;
+    BOOL onRight = fitsRight && (!fitsLeft || NSMinX(room.title) >= startRight);
+    if (!fitsLeft && !onRight) return NO;
+    CGFloat from = onRight ? startRight : left, to = onRight ? right : endLeft;
+    frames[0] = NSMakeRect(_cr_mr_slide(NSMinX(room.title), first.width, from, to), y, first.width, first.height);
+    for (NSUInteger i = 1; i < count; i++) {
+        if (!_cr_mr_place_submenu(sizes[i], room.area, from, to, rows, frames, i)) return NO;
+    }
+    return YES;
+}
+
+/* --- The arrow --- */
+
+NSArray<NSValue *> *_CRModernMenuMarkerOutline(void) {
+    const CGFloat middle = CR_MM_MARKER_HEIGHT / 2, half = CR_MM_MARKER_SHAFT / 2;
+    return @[
+        [NSValue valueWithPoint:NSMakePoint(0.0, middle)],
+        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_HEAD, 0.0)],
+        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_HEAD, middle - half)],
+        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_WIDTH, middle - half)],
+        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_WIDTH, middle + half)],
+        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_HEAD, middle + half)],
+        [NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_HEAD, CR_MM_MARKER_HEIGHT)],
+    ];
+}
+
+void _CRModernMenuDrawMarker(void) {
+    const uint32_t border = CR_MM_MARKER_BORDER_COLOR;
+    NSArray<NSValue *> *corners = _CRModernMenuMarkerOutline();
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint:corners.lastObject.pointValue];
+    for (NSValue *corner in corners) [path lineToPoint:corner.pointValue];
+    [path lineToPoint:corners.firstObject.pointValue]; /* (this edge twice: every corner is a joint) */
+    [NSGraphicsContext saveGraphicsState];
+    [path setClip]; /* the inner half of the line is the border */
+    [[NSColor controlAccentColor] setFill];
+    [path fill];
+    [[NSColor colorWithRed:((border >> 16) & 255) / 255.0
+                     green:((border >> 8) & 255) / 255.0
+                      blue:(border & 255) / 255.0
+                     alpha:(border >> 24) / 255.0] setStroke];
+    path.lineWidth = 2 * CR_MM_MARKER_BORDER;
+    [path stroke];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+@interface _CRModernMenuMarkerView : NSView
+@end
+@implementation _CRModernMenuMarkerView
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    _CRModernMenuDrawMarker();
+}
+@end
+
+/* --- One of the menus --- */
+
+@interface _CRModernMenuResultLevel : NSObject {
+@public
+    NSMenuItem *_owner; /* its submenu is the menu */
+    NSMenu *_menu;
+    _CRModernMenuLayout *_layout; /* with all the height it needs */
+    _CRModernMenuView *_view;
+    NSInteger _row;    /* which leads on, or is the result */
+    NSInteger _hovered; /* with the pointer */
+    CGFloat _offset;
+}
+@end
+@implementation _CRModernMenuResultLevel
+- (BOOL)_findItem:(NSMenuItem *)item {
+    _row = -1;
+    NSInteger index = 0;
+    for (_CRModernMenuRow *row in _layout.rows) {
+        if (item && row.item == item) _row = index;
+        index++;
+    }
+    return _row >= 0;
+}
+@end
+
+/* --- What is shown --- */
+
+@implementation _CRModernMenuResult {
+    __weak _CRPopupSession *_session;
+    __weak _CRModernMenuBarView *_bar;
+    BOOL _transparent, _dark;
+    _CRModernMenuLayout * (^_makeLayout)(NSArray<_CRModernMenuRow *> *rows);
+    _CRMenuSearchResult *_result;
+    NSMutableArray<_CRModernMenuResultLevel *> *_levels;
+    _CRModernMenuMarkerView *_marker;
+    NSUInteger _change; /* counts, to see whether a delegate has caused another one */
+    BOOL _opening;       /* the delegates are asked for the rows */
+    NSInteger _pressedLevel, _pressedRow;
+    BOOL _itemViewHasPress;
+    NSInteger _itemViewButton;
+}
+@synthesize result = _result, itemViewHasPress = _itemViewHasPress;
+
+- (instancetype)initWithSession:(_CRPopupSession *)session
+                            bar:(_CRModernMenuBarView *)bar
+                    transparent:(BOOL)transparent
+                         layout:(_CRModernMenuLayout * (^)(NSArray<_CRModernMenuRow *> *))layout {
+    self = [super init];
+    if (!self) return nil;
+    _session = session;
+    _bar = bar;
+    _transparent = transparent;
+    _makeLayout = [layout copy];
+    _levels = [NSMutableArray array];
+    _pressedLevel = _pressedRow = -1;
+    return self;
+}
+
+- (NSArray<_CRModernMenuView *> *)menuViews {
+    NSMutableArray<_CRModernMenuView *> *views = [NSMutableArray array];
+    for (_CRModernMenuResultLevel *level in _levels) {
+        if (level->_view) [views addObject:level->_view];
+    }
+    return views;
+}
+
+- (NSView *)markerView { return _marker.superview ? _marker : nil; }
+
+- (NSInteger)barItem {
+    NSMenuItem *owner = _levels.count > 0 ? _levels[0]->_owner : nil;
+    if (!owner) return -1;
+    NSInteger index = 0, others = -1;
+    for (_CRModernMenuBarItem *item in _bar.barLayout.items) {
+        if (item.item == owner) return index;
+        if (!item.item) others = index; /* it is among those which don't fit */
+        index++;
+    }
+    return others;
+}
+
+- (BOOL)dark { return _dark; }
+- (void)setDark:(BOOL)dark {
+    _dark = dark;
+    for (_CRModernMenuResultLevel *level in _levels) level->_view.dark = dark;
+    [_marker setNeedsDisplay:YES];
+}
+
+/* --- Showing --- */
+
+/* Those from this one on, the last one first */
+- (void)_closeFrom:(NSUInteger)first {
+    while (_levels.count > first) {
+        _CRModernMenuResultLevel *level = _levels.lastObject;
+        [_levels removeLastObject];
+        [level->_view giveViewsBack];
+        _CRMenuDidClose(level->_menu);
+    }
+}
+
+- (void)close {
+    if (!_result && _levels.count == 0) return;
+    _change++;
+    _result = nil;
+    _pressedLevel = _pressedRow = -1;
+    _itemViewHasPress = NO;
+    _marker = nil;
+    [_session closePieces];
+    [self _closeFrom:0];
+}
+
+/* The row in each menu: the one of the next menu, in the last one the result */
+- (BOOL)_findRows {
+    for (NSUInteger i = 0; i < _levels.count; i++) {
+        NSMenuItem *item = i + 1 < _levels.count ? _levels[i + 1]->_owner : _result.item;
+        if (![_levels[i] _findItem:item]) return NO;
+    }
+    return _levels.count > 0;
+}
+
+- (BOOL)showResult:(_CRMenuSearchResult *)result {
+    NSArray<NSMenuItem *> *owners = _CRMenuSearchOwners(result);
+    if (owners.count == 0 || !_session.canShowPieces) {
+        [self close];
+        return NO;
+    }
+    NSUInteger change = ++_change, same = 0;
+    _result = result;
+    while (same < _levels.count && same < owners.count && _levels[same]->_owner == owners[same] &&
+           _levels[same]->_menu == owners[same].submenu) same++;
+    for (_CRModernMenuResultLevel *level in _levels) level->_hovered = -1;
+    _pressedLevel = _pressedRow = -1;
+    _opening = YES;
+    [self _closeFrom:same];
+    if (change == _change) [self _openMenusOf:owners from:same];
+    _opening = NO;
+    if (change != _change) return NO; /* the program has closed the menus */
+    if (_levels.count != owners.count || !_CRMenuSearchOwners(result) || ![self _findRows]) {
+        [self close];
+        return NO;
+    }
+    if (!NSIsEmptyRect(_session.piecesArea)) return [self _place];
+    _CRModernMenuBarView *bar = _bar;
+    if (![_session openPiecesBesideRect:bar.bounds ofView:bar transparent:_transparent]) {
+        if (change == _change) [self close];
+        return NO;
+    }
+    return change == _change;
+}
+
+- (void)_openMenusOf:(NSArray<NSMenuItem *> *)owners from:(NSUInteger)first {
+    NSUInteger change = _change;
+    for (NSUInteger i = first; i < owners.count && change == _change; i++) {
+        _CRModernMenuResultLevel *level = [[_CRModernMenuResultLevel alloc] init];
+        level->_owner = owners[i];
+        level->_menu = owners[i].submenu;
+        level->_hovered = -1;
+        if (!level->_menu) return;
+        level->_layout = _makeLayout([_CRModernMenuRow rowsOfMenu:level->_menu contextView:nil askDelegate:YES]);
+        if (change != _change) return;
+        [_levels addObject:level];
+        _CRMenuWillOpen(level->_menu);
+    }
+}
+
+- (void)placed {
+    if (_result) [self _place];
+}
+
+- (void)update {
+    if (!_result || _opening) return;
+    for (_CRModernMenuResultLevel *level in _levels) {
+        level->_layout = _makeLayout([_CRModernMenuRow rowsOfMenu:level->_menu contextView:nil askDelegate:NO]);
+        level->_hovered = -1;
+    }
+    _pressedLevel = _pressedRow = -1;
+    if (!_CRMenuSearchOwners(_result) || ![self _findRows]) [self close];
+    else if (!NSIsEmptyRect(_session.piecesArea)) [self _place];
+}
+
+/* The layout for the room there is */
+static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMenuLayout *shown, NSSize room) {
+    CGFloat width = MIN(layout.size.width, MAX(room.width, CR_MM_MENU_MIN_WIDTH));
+    if (layout.size.height <= room.height && layout.size.width <= width) return layout;
+    if (shown.size.height <= room.height && shown.size.width == width && shown.rows.firstObject == layout.rows.firstObject) {
+        return shown; /* it is that one */
+    }
+    _CRModernMenuOptions options = { layout.style, width, width, room.height };
+    return [[_CRModernMenuLayout alloc] initWithRows:layout.rows options:options];
+}
+
+- (BOOL)_place {
+    NSRect area = _session.piecesArea, results = _session.lastPopupRect;
+    /* (a title as long as the screen is wide is cut) */
+    CGFloat side = MAX(NSMinX(results) - NSMinX(area), NSMaxX(area) - NSMaxX(results));
+    NSUInteger count = _levels.count;
+    _CRModernMenuBarView *bar = _bar;
+    NSInteger item = self.barItem;
+    if (item < 0) {
+        [self close];
+        return NO;
+    }
+    NSSize *sizes = calloc(count, sizeof(NSSize));
+    NSRect *rows = calloc(count, sizeof(NSRect)), *frames = calloc(count, sizeof(NSRect));
+    BOOL placed = NO;
+    if (sizes && rows && frames) {
+        for (NSUInteger i = 0; i < count; i++) {
+            _CRModernMenuResultLevel *level = _levels[i];
+            _CRModernMenuLayout *layout = _cr_mr_fit(level->_layout, level->_view.menuLayout, NSMakeSize(side, area.size.height));
+            if (!level->_view) {
+                level->_view = [[_CRModernMenuView alloc] initWithMenuLayout:layout level:(NSInteger)i];
+                level->_view.dark = _dark;
+            } else {
+                level->_view.menuLayout = layout;
+            }
+            level->_offset = [layout scrollOffset:[layout clampedScrollOffset:level->_offset] toShowRow:level->_row];
+            sizes[i] = layout.size;
+            rows[i] = NSOffsetRect(layout.rows[(NSUInteger)level->_row].frame, 0.0, -level->_offset);
+        }
+        _CRModernMenuResultRoom room = {
+            area, results,
+            [_session convertRectToPieces:bar.barLayout.items[(NSUInteger)item].frame fromView:bar],
+            _session.popups.firstObject.placement.above,
+        };
+        placed = _CRModernMenuPlaceResult(room, sizes, rows, count, frames);
+        for (NSUInteger i = 0; placed && i < count; i++) {
+            NSEdgeInsets insets = _levels[i]->_view.insets;
+            [_levels[i]->_view setFrame:NSMakeRect(frames[i].origin.x - insets.left, frames[i].origin.y - insets.top,
+                                                   sizes[i].width + insets.left + insets.right,
+                                                   sizes[i].height + insets.top + insets.bottom)];
+        }
+    }
+    if (placed) [self _showPieces:frames];
+    free(sizes);
+    free(rows);
+    free(frames);
+    if (!placed) [self close];
+    return placed;
+}
+
+/* frames: of the menus without shadows; NULL: where they are, only the arrow moves */
+- (void)_showPieces:(const NSRect *)frames {
+    NSRect area = _session.piecesArea;
+    NSMutableArray<_CRPopupPiece *> *pieces = [NSMutableArray array];
+    if (!frames) {
+        for (_CRPopupPiece *piece in _session.pieces) {
+            if (piece.view != _marker) [pieces addObject:piece];
+        }
+    }
+    for (NSUInteger i = 0; i < _levels.count; i++) {
+        _CRModernMenuResultLevel *level = _levels[i];
+        if (frames) {
+            [pieces addObject:[[_CRPopupPiece alloc] initWithView:level->_view frame:level->_view.frame
+                                                          insets:level->_view.insets]];
+        }
+        [self _showStateOf:level];
+    }
+
+    _CRModernMenuResultLevel *last = _levels.lastObject;
+    _CRPopupPiece *menu = pieces.lastObject;
+    NSRect inside = last->_view.menuRect;
+    NSRect shown = NSOffsetRect(last->_view.menuLayout.visibleRowsRect, inside.origin.x, inside.origin.y);
+    CGFloat middle = NSMidY([last->_view rectOfRow:last->_row]);
+    if (middle >= NSMinY(shown) && middle <= NSMaxY(shown)) {
+        if (!_marker) {
+            _marker = [[_CRModernMenuMarkerView alloc]
+                initWithFrame:NSMakeRect(0.0, 0.0, CR_MM_MARKER_WIDTH, CR_MM_MARKER_HEIGHT)];
+        }
+        /* at the edge of the screen it lies over the menu, and is still all there */
+        CGFloat x = NSMinX(menu.frame) + NSMaxX(inside) - CR_MM_MARKER_OVERLAP;
+        NSRect frame = NSMakeRect(MIN(x, NSMaxX(area) - CR_MM_MARKER_WIDTH),
+                                  floor(NSMinY(menu.frame) + middle - CR_MM_MARKER_HEIGHT / 2), CR_MM_MARKER_WIDTH,
+                                  CR_MM_MARKER_HEIGHT);
+        _CRPopupPiece *marker = [[_CRPopupPiece alloc] initWithView:_marker frame:frame insets:NSEdgeInsetsMake(0, 0, 0, 0)];
+        marker.hasMouse = NO;
+        marker.outline = _CRModernMenuMarkerOutline();
+        [pieces addObject:marker];
+    }
+    _session.pieces = pieces;
+}
+
+/* A row which leads on looks as in any menu whose submenu is open. The result looks chosen, unless the pointer is on
+   another row of its menu. (The view gives a disabled row no highlight.) */
+- (void)_showStateOf:(_CRModernMenuResultLevel *)level {
+    BOOL isLast = level == _levels.lastObject;
+    level->_view.openRow = isLast ? -1 : level->_row;
+    level->_view.highlightedRow = level->_hovered >= 0 || !isLast ? level->_hovered : level->_row;
+    level->_view.pressed = _pressedRow >= 0 && _pressedRow == level->_hovered && _levels[(NSUInteger)_pressedLevel] == level;
+    level->_view.scrollOffset = level->_offset;
+}
+
+/* --- The mouse --- */
+
+- (void)_hover:(NSInteger)row inLevel:(NSInteger)index {
+    for (NSUInteger i = 0; i < _levels.count; i++) {
+        _CRModernMenuResultLevel *level = _levels[i];
+        level->_hovered = (NSInteger)i == index ? row : -1;
+        [self _showStateOf:level];
+    }
+}
+
+- (void)mouseLeft {
+    _pressedLevel = _pressedRow = -1;
+    [self _hover:-1 inLevel:-1];
+}
+
+- (BOOL)itemViewKeepsEvent:(NSEvent *)event {
+    if (!_itemViewHasPress) return NO;
+    BOOL release = event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeRightMouseUp ||
+                   event.type == NSEventTypeOtherMouseUp;
+    if (release && event.buttonNumber == _itemViewButton) _itemViewHasPress = NO;
+    return YES;
+}
+
+- (BOOL)isItemHighlighted:(NSMenuItem *)item {
+    for (_CRModernMenuResultLevel *level in _levels) {
+        NSArray<_CRModernMenuRow *> *rows = level->_view.menuLayout.rows;
+        NSInteger current = level->_view.highlightedRow, open = level->_view.openRow;
+        if (current >= 0 && rows[(NSUInteger)current].selectable && rows[(NSUInteger)current].item == item) return YES;
+        if (open >= 0 && rows[(NSUInteger)open].item == item) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)showsMenu:(NSMenu *)menu {
+    for (_CRModernMenuResultLevel *level in _levels) {
+        if (level->_menu == menu) return YES;
+    }
+    return NO;
+}
+
+- (NSMenuItem *)mouseEvent:(NSEvent *)event
+                   inPiece:(_CRPopupPiece *)piece
+                   atPoint:(NSPoint)point
+                inItemView:(BOOL *)inItemView {
+    *inItemView = NO;
+    NSInteger index = -1;
+    for (NSUInteger i = 0; i < _levels.count; i++) {
+        if (_levels[i]->_view == piece.view) index = (NSInteger)i;
+    }
+    if (index < 0) return nil;
+    _CRModernMenuResultLevel *level = _levels[(NSUInteger)index];
+    if (event.type == NSEventTypeScrollWheel) {
+        CGFloat offset = [level->_view.menuLayout scrollOffset:level->_offset byNotches:-event.scrollingDeltaY];
+        if (offset != level->_offset) {
+            level->_offset = offset;
+            level->_view.scrollOffset = offset;
+            [self _showPieces:NULL];
+        }
+    }
+    NSInteger under = [level->_view rowAtPoint:point];
+    _CRModernMenuRow *row = under >= 0 ? level->_view.menuLayout.rows[(NSUInteger)under] : nil;
+    NSInteger selectable = row.selectable ? under : -1;
+    NSMenuItem *clicked = nil;
+    *inItemView = row.hasItemView;
+    switch (event.type) {
+        case NSEventTypeLeftMouseDown:
+        case NSEventTypeRightMouseDown:
+        case NSEventTypeOtherMouseDown:
+            _pressedLevel = _pressedRow = -1;
+            if (row.hasItemView) {
+                _itemViewHasPress = YES;
+                _itemViewButton = event.buttonNumber;
+            } else if (selectable >= 0 && event.type == NSEventTypeLeftMouseDown) {
+                _pressedLevel = index;
+                _pressedRow = selectable;
+            }
+            break;
+        case NSEventTypeLeftMouseUp:
+            /* (a row with a submenu: what is shown stays that of the result) */
+            if (selectable >= 0 && _pressedLevel == index && _pressedRow == selectable && !row.hasSubmenu) clicked = row.item;
+            _pressedLevel = _pressedRow = -1;
+            break;
+        default:
+            break;
+    }
+    [self _hover:selectable inLevel:index];
+    return clicked;
+}
+
+@end

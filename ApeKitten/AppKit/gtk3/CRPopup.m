@@ -40,6 +40,10 @@ typedef struct {
     GdkRectangle rect;     /* what it is beside: on the screen, on Wayland in the parent */
     GdkRectangle area;     /* X11: of the monitor */
     NSRect shownPart;
+    /* One which lies over its parent (_crb_popup_show_over) */
+    BOOL over, transparent;
+    GtkWidget *ownerContent;
+    cairo_region_t *parts, *mouseParts; /* what is there, and where it has the mouse */
     int width, height;     /* as opened, with the insets */
     BOOL placed;
     BOOL showing;          /* GTK picks a focus widget while it shows a window: not ours */
@@ -85,8 +89,11 @@ static GPtrArray *_cr_popups(void) {
 
 /* (its widget has gone) */
 static void _cr_popup_free(gpointer data) {
-    g_ptr_array_remove(_cr_popups(), data);
-    g_free(data);
+    _CRPopup *p = data;
+    g_ptr_array_remove(_cr_popups(), p);
+    g_clear_pointer(&p->parts, cairo_region_destroy);
+    g_clear_pointer(&p->mouseParts, cairo_region_destroy);
+    g_free(p);
 }
 
 static void _cr_set_owner(GtkWidget *owner) {
@@ -185,13 +192,14 @@ static BOOL _cr_is_text(GtkWidget *widget) {
                       (GTK_IS_TEXT_VIEW(widget) && gtk_text_view_get_editable(GTK_TEXT_VIEW(widget))));
 }
 
-/* The keys go to the text widget which is the focus widget of the innermost popup that has one */
+/* The keys go to the text widget which is the focus widget of the innermost popup that has one. (One over the others only
+   shows something: the keys stay where they are.) */
 static void _cr_typing_update(void) {
     GtkWidget *popup = NULL, *widget = NULL;
     for (guint i = g.popups ? g.popups->len : 0; g.open && i > 0 && !popup; i--) {
         _CRPopup *p = g_ptr_array_index(g.popups, i - 1);
         GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(p->window));
-        if (!p->showing && gtk_widget_get_visible(p->window) && _cr_is_text(focus)) {
+        if (!p->showing && !p->over && gtk_widget_get_visible(p->window) && _cr_is_text(focus)) {
             popup = p->window;
             widget = focus;
         }
@@ -248,6 +256,12 @@ static GdkRectangle _cr_popup_input_rect(_CRPopup *p) {
    it is wiped out after the views are drawn (every surface can be transparent). */
 static void _cr_popup_update_shape(_CRPopup *p) {
     if (!gtk_widget_get_realized(p->window)) return;
+    if (p->over) {
+        gtk_widget_input_shape_combine_region(p->window, p->mouseParts);
+        if (!p->transparent && !_cr_gtk_is_wayland(p->window)) gtk_widget_shape_combine_region(p->window, p->parts);
+        gtk_widget_queue_draw(p->window);
+        return;
+    }
     GdkRectangle part = _cr_popup_part(p), input = _cr_popup_input_rect(p);
     BOOL whole = NSIsEmptyRect(p->shownPart);
     cairo_region_t *region = cairo_region_create_rectangle(&input);
@@ -292,6 +306,7 @@ CRWindowPeer _crb_popup_window_create(void *window, NSSize size, BOOL transparen
     _CRPopup *p = g_new0(_CRPopup, 1);
     p->window = w;
     p->nsWindow = window;
+    p->transparent = transparent;
     p->width = (int)size.width;
     p->height = (int)size.height;
     g_object_set_data_full(G_OBJECT(w), "cr-popup", p, _cr_popup_free);
@@ -319,6 +334,52 @@ void _crb_popup_set_shown_part(CRWindowPeer peer, NSRect part) {
     _CRPopup *p = _cr_popup_data(peer);
     if (!p) return;
     p->shownPart = part;
+    _cr_popup_update_shape(p);
+}
+
+static void _cr_add_polygon(cairo_region_t *region, const NSPoint *corners, NSUInteger count) {
+    double left = G_MAXINT, top = G_MAXINT, right = -G_MAXINT, bottom = -G_MAXINT;
+    for (NSUInteger i = 0; i < count; i++) {
+        left = MIN(left, floor(corners[i].x));
+        top = MIN(top, floor(corners[i].y));
+        right = MAX(right, ceil(corners[i].x));
+        bottom = MAX(bottom, ceil(corners[i].y));
+    }
+    if (count < 3 || right <= left || bottom <= top) return;
+    BOOL upright = count == 4;
+    for (NSUInteger i = 0; upright && i < count; i++) {
+        NSPoint a = corners[i], b = corners[(i + 1) % count];
+        upright = a.x == b.x || a.y == b.y;
+    }
+    if (upright) {
+        cairo_region_union_rectangle(region, &(GdkRectangle){ (int)left, (int)top, (int)(right - left), (int)(bottom - top) });
+        return;
+    }
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_A1, (int)(right - left), (int)(bottom - top));
+    cairo_t *cr = cairo_create(surface);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+    for (NSUInteger i = 0; i < count; i++) cairo_line_to(cr, corners[i].x - left, corners[i].y - top);
+    cairo_fill(cr);
+    cairo_destroy(cr);
+    cairo_region_t *polygon = gdk_cairo_region_create_from_surface(surface);
+    cairo_surface_destroy(surface);
+    cairo_region_translate(polygon, (int)left, (int)top);
+    cairo_region_union(region, polygon);
+    cairo_region_destroy(polygon);
+}
+
+void _crb_popup_set_parts(CRWindowPeer peer, const CRPopupPart *parts, NSUInteger count) {
+    _CRPopup *p = _cr_popup_data(peer);
+    if (!p || !p->over) return;
+    cairo_region_t *all = cairo_region_create(), *mouse = cairo_region_create();
+    for (NSUInteger i = 0; i < count; i++) {
+        _cr_add_polygon(all, parts[i].corners, parts[i].count);
+        if (parts[i].hasMouse) _cr_add_polygon(mouse, parts[i].corners, parts[i].count);
+    }
+    cairo_region_destroy(p->parts);
+    cairo_region_destroy(p->mouseParts);
+    p->parts = all;
+    p->mouseParts = mouse;
     _cr_popup_update_shape(p);
 }
 
@@ -412,9 +473,116 @@ BOOL _crb_popup_show(CRWindowPeer peer, CRWindowPeer parentPeer, CRViewPeer pare
     return YES;
 }
 
+/* --- A popup over another one ---
+   On Wayland a popup has to touch its parent, and its parent has to be the popup which was shown last: menus under another
+   item of the bar cannot be popups of their own. So this is one popup for all of them. Where the pointer is on nothing, and
+   on what only points at something, it has no input region. */
+
+BOOL _crb_popup_can_lie_over(CRWindowPeer owner) {
+    return _cr_window_peer_widget(owner) != NULL;
+}
+
+/* The upper left corner of the owner's content view, in the coordinates of _cr_window_origin */
+static BOOL _cr_content_origin(GtkWidget *content, int *x, int *y) {
+    GtkWidget *top = gtk_widget_get_toplevel(content);
+    int cx = 0, cy = 0;
+    if (!gtk_widget_is_toplevel(top) || !gtk_widget_get_window(top) ||
+        !gtk_widget_translate_coordinates(content, top, 0, 0, &cx, &cy)) return NO;
+    _cr_window_origin(gtk_widget_get_window(top), x, y);
+    *x += cx;
+    *y += cy;
+    return YES;
+}
+
+/* What is seen of the parent, there too */
+static GdkRectangle _cr_visible_frame(_CRPopup *p) {
+    GdkRectangle r = _cr_popup_input_rect(p);
+    int x = 0, y = 0;
+    _cr_window_origin(gtk_widget_get_window(p->window), &x, &y);
+    r.x += x;
+    r.y += y;
+    return r;
+}
+
+static void _cr_popup_placed_over(_CRPopup *p, GdkRectangle frame) {
+    GtkWidget *parent = GTK_WIDGET(gtk_window_get_transient_for(GTK_WINDOW(p->window)));
+    _CRPopup *below = _cr_popup_of(parent);
+    int x = 0, y = 0;
+    p->placed = YES;
+    if (!below || !_cr_content_origin(p->ownerContent, &x, &y)) return;
+    GdkRectangle under = _cr_visible_frame(below);
+    _CRPopupPlacedOver(p->nsWindow, NSMakeRect(frame.x - x, frame.y - y, frame.width, frame.height),
+                       NSMakeRect(under.x - x, under.y - y, under.width, under.height));
+}
+
+static void _cr_moved_over_cb(GdkWindow *window, const GdkRectangle *flipped, const GdkRectangle *final, gboolean flippedX,
+                              gboolean flippedY, gpointer data) {
+    (void)flipped; (void)flippedX; (void)flippedY;
+    _CRPopup *p = data;
+    if (!final || p->placed || !_cr_popup_of(p->window)) return;
+    int x = 0, y = 0;
+    _cr_window_origin(window, &x, &y); /* (it is there already) */
+    _cr_popup_placed_over(p, (GdkRectangle){ x, y, final->width, final->height });
+}
+
+BOOL _crb_popup_show_over(CRWindowPeer peer, CRWindowPeer parentPeer, CRWindowPeer ownerPeer, CRViewPeer ownerContent,
+                          CGFloat edge, BOOL upwards) {
+    _CRPopup *p = _cr_popup_data(peer), *below = _cr_popup_of(_cr_window_peer_widget(parentPeer));
+    GtkWidget *owner = _cr_window_peer_widget(ownerPeer);
+    int x = 0, y = 0;
+    if (!p || !below || !below->placed || !owner || !g.open || !_cr_content_origin((GtkWidget *)ownerContent, &x, &y)) return NO;
+    GtkWidget *w = p->window;
+    p->over = YES;
+    p->ownerContent = (GtkWidget *)ownerContent;
+    _crb_popup_set_parts(peer, NULL, 0);
+    gtk_window_set_transient_for(GTK_WINDOW(w), GTK_WINDOW(below->window));
+    gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_POPUP_MENU);
+    g_ptr_array_add(_cr_popups(), p);
+    p->showing = YES;
+    int line = y + (int)lround(edge);
+    GdkRectangle under = _cr_visible_frame(below), area;
+    GdkMonitor *monitor = gdk_display_get_monitor_at_window(gtk_widget_get_display(w), gtk_widget_get_window(owner));
+    if (_cr_gtk_is_wayland(w)) {
+        /* Asked for so large that it reaches the edges of the screen wherever the parent is; the compositor cuts it there */
+        gdk_monitor_get_geometry(monitor, &area);
+        gtk_window_resize(GTK_WINDOW(w), 2 * area.width, area.height);
+        gtk_widget_realize(w);
+        GdkWindow *gdk = gtk_widget_get_window(w);
+        g_signal_connect(gdk, "moved-to-rect", G_CALLBACK(_cr_moved_over_cb), p);
+        GdkRectangle rect = _cr_popup_input_rect(below);
+        GdkGravity side = upwards ? GDK_GRAVITY_SOUTH : GDK_GRAVITY_NORTH;
+        gdk_window_move_to_rect(gdk, &rect, side, side, GDK_ANCHOR_RESIZE_X | GDK_ANCHOR_RESIZE_Y, 0,
+                                line - (upwards ? under.y + under.height : under.y));
+    } else {
+        monitor = gdk_display_get_monitor_at_point(gtk_widget_get_display(w), under.x + under.width / 2, under.y + under.height / 2);
+        gdk_monitor_get_workarea(monitor, &area);
+        int end = area.y + area.height;
+        line = CLAMP(line, area.y, end);
+        area.height = upwards ? line - area.y : end - line;
+        if (!upwards) area.y = line;
+        BOOL room = area.width > 0 && area.height > 0;
+        if (room) {
+            _cr_popup_placed_over(p, area);
+            gtk_window_move(GTK_WINDOW(w), area.x, area.y);
+        }
+        if (!room || !_cr_popup_of(w)) {
+            g_ptr_array_remove(_cr_popups(), p);
+            return NO;
+        }
+        gtk_widget_realize(w);
+        _cr_popup_update_shape(p);
+    }
+    gtk_widget_show(w);
+    if (!_cr_popup_of(w)) return NO;
+    gtk_window_set_focus(GTK_WINDOW(w), NULL);
+    p->showing = NO;
+    _cr_typing_update();
+    return YES;
+}
+
 BOOL _crb_popup_resize(CRWindowPeer peer, NSSize size) {
     _CRPopup *p = _cr_popup_data(peer);
-    if (!p || !_cr_popup_of(p->window) || !p->placed) return NO;
+    if (!p || !_cr_popup_of(p->window) || !p->placed || p->over) return NO;
     if (_cr_gtk_is_wayland(p->window)) {
         /* The surface keeps its top left corner; nothing tells whether there is room for more than it was opened with */
         NSSize visible = _cr_visible_size(p, size);
@@ -455,6 +623,7 @@ void _crb_popup_hide(CRWindowPeer peer) {
     _cr_typing_update();
     if (gtk_widget_get_window(p->window)) {
         g_signal_handlers_disconnect_by_func(gtk_widget_get_window(p->window), (gpointer)_cr_moved_to_rect_cb, p);
+        g_signal_handlers_disconnect_by_func(gtk_widget_get_window(p->window), (gpointer)_cr_moved_over_cb, p);
     }
     if (gtk_widget_has_grab(p->window)) gtk_grab_remove(p->window);
     gtk_widget_hide(p->window);
@@ -687,6 +856,7 @@ static BOOL _cr_locate(GdkWindow *window, double x, double y, CRPopupMouse *mous
         GdkWindow *gdk = gtk_widget_get_window(p->window);
         if (!gdk || !p->placed || !gtk_widget_get_mapped(p->window)) continue; /* (it is not there yet) */
         _cr_window_origin(gdk, &ox, &oy);
+        if (p->over && !cairo_region_contains_point(p->mouseParts, (int)floor(x) - ox, (int)floor(y) - oy)) continue;
         GdkRectangle r = _cr_popup_input_rect(p);
         if (x >= ox + r.x && y >= oy + r.y && x < ox + r.x + r.width && y < oy + r.y + r.height) {
             found = p->window;

@@ -82,6 +82,17 @@
 #define CR_MM_SEARCH_CLEAR_MARGIN 4.0 /* WinUI: free around what is drawn when it is pressed */
 #define CR_MM_SEARCH_CROSS 8.0        /* own: the square of its cross */
 
+/* --- The menus which show where a search result is (_CRModernMenuResult.h), all own --- */
+
+#define CR_MM_RESULT_INDENT 24.0      /* a submenu which lies over its menu begins that far to the right of it */
+#define CR_MM_MARKER_WIDTH 44.0       /* the arrow which points at the row, with its border */
+#define CR_MM_MARKER_HEIGHT 24.0
+#define CR_MM_MARKER_HEAD 16.0        /* the length of its head */
+#define CR_MM_MARKER_SHAFT 10.0       /* the thickness of the rest */
+#define CR_MM_MARKER_BORDER 1.5
+#define CR_MM_MARKER_OVERLAP 8.0      /* its tip lies that far over the menu */
+#define CR_MM_MARKER_BORDER_COLOR 0xFFFFFFFF
+
 /* --- Text --- */
 
 #define CR_MM_TITLE_FONT_SIZE 14.0    /* WinUI: rows and bar */

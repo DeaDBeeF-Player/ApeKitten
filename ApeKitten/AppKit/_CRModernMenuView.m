@@ -699,7 +699,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 @implementation _CRModernMenuBarView {
     _CRModernMenuBarLayout *_barLayout;
     BOOL _dark, _drawsBackground, _pressed;
-    NSInteger _highlightedItem, _openItem, _focusedItem;
+    NSInteger _highlightedItem, _openItem, _resultItem, _focusedItem;
     NSArray<NSString *> *_accessKeys;
 }
 
@@ -708,7 +708,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     if (!self) return nil;
     _barLayout = layout;
     _drawsBackground = YES;
-    _highlightedItem = _openItem = _focusedItem = -1;
+    _highlightedItem = _openItem = _resultItem = _focusedItem = -1;
     return self;
 }
 
@@ -723,7 +723,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     }
     _barLayout = layout;
     if (!same) {
-        _highlightedItem = _openItem = _focusedItem = -1;
+        _highlightedItem = _openItem = _resultItem = _focusedItem = -1;
         _accessKeys = nil;
     }
     [self setNeedsDisplay:YES];
@@ -747,6 +747,8 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 - (void)setHighlightedItem:(NSInteger)index { [self _change:&_highlightedItem to:index]; }
 - (NSInteger)openItem { return _openItem; }
 - (void)setOpenItem:(NSInteger)index { [self _change:&_openItem to:index]; }
+- (NSInteger)resultItem { return _resultItem; }
+- (void)setResultItem:(NSInteger)index { [self _change:&_resultItem to:index]; }
 - (NSInteger)focusedItem { return _focusedItem; }
 - (void)setFocusedItem:(NSInteger)index { [self _change:&_focusedItem to:index]; }
 
@@ -805,7 +807,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     NSRect rect = _cr_mm_snap_rect(item.frame, scale);
     uint32_t highlight = 0;
     if (item.enabled) {
-        BOOL open = index == _openItem;
+        BOOL open = index == _openItem || index == _resultItem;
         if (index == _highlightedItem) highlight = _pressed && !open ? colors->pressed : colors->highlight;
         else if (open) highlight = colors->openBarItem;
     }

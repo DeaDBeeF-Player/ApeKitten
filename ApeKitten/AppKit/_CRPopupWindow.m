@@ -40,6 +40,9 @@
     BOOL _hasInput;
     BOOL _ended;
     BOOL _running;
+    _CRPopupWindow *_piecesPopup; /* the one popup for all pieces, the last of _popups */
+    NSArray<_CRPopupPiece *> *_pieces;
+    NSRect _piecesArea, _lastPopupRect;
 }
 - (void)_endWithReason:(CRPopupEnd)reason passOn:(BOOL)passOn;
 @end
@@ -175,11 +178,59 @@ void _CRPopupComposing(BOOL composing) {
     }
 }
 
+/* --- Pieces --- */
+
+@implementation _CRPopupPiece
+
+- (instancetype)initWithView:(NSView *)view frame:(NSRect)frame insets:(NSEdgeInsets)insets {
+    self = [super init];
+    if (!self) return nil;
+    _view = view;
+    _frame = frame;
+    _insets = insets;
+    _hasMouse = YES;
+    return self;
+}
+
+/* What is seen of it, in its view, Y down */
+- (NSRect)_visibleRect {
+    return NSMakeRect(_insets.left, _insets.top, _frame.size.width - _insets.left - _insets.right,
+                      _frame.size.height - _insets.top - _insets.bottom);
+}
+
+@end
+
+/* As large as the area of the pieces */
+@interface _CRPopupPiecesView : NSView
+@end
+@implementation _CRPopupPiecesView
+- (BOOL)isFlipped { return YES; }
+@end
+
+void _CRPopupPlacedOver(void *window, NSRect frame, NSRect parent) {
+    _CRPopupWindow *popup = (__bridge _CRPopupWindow *)window;
+    _CRPopupSession *session = popup->_session;
+    if (!session || popup != session->_piecesPopup) return;
+    popup.contentView.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
+    [popup _setFrameSize:frame.size];
+    session->_piecesArea = frame;
+    /* (the popup below may just have got another size, which the backend doesn't know yet) */
+    _CRPopupWindow *below = popup->_parentPopup;
+    NSSize size = below.contentView.frame.size;
+    size.width -= below->_insets.left + below->_insets.right;
+    size.height -= below->_insets.top + below->_insets.bottom;
+    if (session->_popups.firstObject.placement.above) parent.origin.y = NSMaxY(parent) - size.height;
+    parent.size = size;
+    session->_lastPopupRect = parent;
+    id<_CRPopupSessionDelegate> delegate = session->_delegate;
+    if ([delegate respondsToSelector:@selector(popupSessionDidPlacePieces:)]) [delegate popupSessionDidPlacePieces:session];
+}
+
 /* --- The session --- */
 
 @implementation _CRPopupSession
 
-@synthesize owner = _owner;
+@synthesize owner = _owner, piecesArea = _piecesArea, lastPopupRect = _lastPopupRect;
 
 + (BOOL)isAvailable { return _crb_popup_available(); }
 
@@ -205,7 +256,11 @@ void _CRPopupComposing(BOOL composing) {
 }
 
 - (BOOL)isOpen { return _hasInput; }
-- (NSArray<_CRPopupWindow *> *)popups { return [_popups copy]; }
+- (NSArray<_CRPopupWindow *> *)popups {
+    NSMutableArray<_CRPopupWindow *> *popups = [_popups mutableCopy];
+    if (_piecesPopup) [popups removeObject:_piecesPopup];
+    return popups;
+}
 
 /* Those from this one on; they are closed the last one first */
 - (void)_closePopupsFrom:(NSUInteger)first {
@@ -213,6 +268,11 @@ void _CRPopupComposing(BOOL composing) {
         _CRPopupWindow *popup = _popups.lastObject;
         [_popups removeLastObject];
         popup->_session = nil;
+        if (popup == _piecesPopup) {
+            _piecesPopup = nil;
+            _pieces = nil;
+            _piecesArea = _lastPopupRect = NSZeroRect;
+        }
         CRWindowPeer peer = [popup _windowPeer];
         if (peer) _crb_popup_hide(peer);
         /* an event of one of its views may be what closes it: it goes when that is over */
@@ -270,6 +330,105 @@ void _CRPopupComposing(BOOL composing) {
 - (void)closePopup:(_CRPopupWindow *)popup {
     NSUInteger index = popup ? [_popups indexOfObject:popup] : NSNotFound;
     if (index != NSNotFound) [self _closePopupsFrom:index];
+}
+
+- (BOOL)canShowPieces {
+    NSWindow *owner = _owner;
+    return _hasInput && owner && _crb_popup_can_lie_over([owner _windowPeer]);
+}
+
+- (NSRect)convertRectToPieces:(NSRect)rect fromView:(NSView *)view {
+    rect = [view convertRect:rect toView:nil];
+    rect.origin.y = view.window.contentView.frame.size.height - NSMaxY(rect);
+    return rect;
+}
+
+- (BOOL)openPiecesBesideRect:(NSRect)rect ofView:(NSView *)view transparent:(BOOL)transparent {
+    NSWindow *owner = _owner;
+    NSView *content = owner.contentView;
+    [self closePieces];
+    _CRPopupWindow *below = _popups.lastObject;
+    if (!self.canShowPieces || !below || !content || view.window != owner) return NO;
+    /* The backend gives it its size */
+    _CRPopupWindow *popup = [[_CRPopupWindow alloc] _initWithSize:NSMakeSize(1, 1) transparent:transparent];
+    if (![popup _windowPeer]) return NO;
+    popup->_session = self;
+    popup->_parentPopup = below;
+    popup.contentView = [[_CRPopupPiecesView alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+    [_popups addObject:popup];
+    _piecesPopup = popup;
+    BOOL above = _popups.firstObject.placement.above;
+    rect = [self convertRectToPieces:rect fromView:view];
+    BOOL shown = _crb_popup_show_over([popup _windowPeer], [below _windowPeer], [owner _windowPeer], [content _peer],
+                                      above ? NSMinY(rect) : NSMaxY(rect), above);
+    if (popup != _piecesPopup) return NO; /* (the delegate has closed it) */
+    if (!shown) [self closePieces];
+    return shown;
+}
+
+- (void)closePieces {
+    if (_piecesPopup) [self closePopup:_piecesPopup];
+}
+
+- (NSArray<_CRPopupPiece *> *)pieces { return _pieces ?: @[]; }
+
+- (void)setPieces:(NSArray<_CRPopupPiece *> *)pieces {
+    if (!_piecesPopup || NSIsEmptyRect(_piecesArea)) return;
+    NSView *content = _piecesPopup.contentView;
+    NSArray<NSView *> *before = [content.subviews copy], *views = [pieces valueForKey:@"view"];
+    for (NSView *view in before) {
+        if (![views containsObject:view]) [view removeFromSuperview];
+    }
+    BOOL sameOrder = [content.subviews isEqualToArray:[views subarrayWithRange:NSMakeRange(0, MIN(content.subviews.count, views.count))]];
+    for (_CRPopupPiece *piece in pieces) {
+        piece.view.frame = NSOffsetRect(piece.frame, -_piecesArea.origin.x, -_piecesArea.origin.y);
+        if (!sameOrder || piece.view.superview != content) [content addSubview:piece.view];
+    }
+    _pieces = [pieces copy];
+
+    NSUInteger corners = 0, count = 0, next = 0;
+    for (_CRPopupPiece *piece in pieces) corners += piece.outline ? piece.outline.count : 4;
+    NSPoint *points = calloc(MAX(corners, 1u), sizeof(NSPoint));
+    CRPopupPart *parts = calloc(MAX(pieces.count, 1u), sizeof(CRPopupPart));
+    if (points && parts) {
+        for (_CRPopupPiece *piece in pieces) {
+            NSPoint origin = piece.view.frame.origin;
+            CRPopupPart part = { points + next, 0, piece.hasMouse };
+            if (piece.outline) {
+                for (NSValue *corner in piece.outline) points[next++] = corner.pointValue;
+            } else {
+                NSRect r = [piece _visibleRect];
+                points[next++] = NSMakePoint(NSMinX(r), NSMinY(r));
+                points[next++] = NSMakePoint(NSMaxX(r), NSMinY(r));
+                points[next++] = NSMakePoint(NSMaxX(r), NSMaxY(r));
+                points[next++] = NSMakePoint(NSMinX(r), NSMaxY(r));
+            }
+            part.count = (NSUInteger)(points + next - part.corners);
+            for (NSUInteger i = next - part.count; i < next; i++) {
+                points[i].x += origin.x;
+                points[i].y += origin.y;
+            }
+            parts[count++] = part;
+        }
+        _crb_popup_set_parts([_piecesPopup _windowPeer], parts, count);
+    }
+    free(points);
+    free(parts);
+}
+
+/* The mouse in their popup */
+- (BOOL)_piecesGotMouse:(NSEvent *)event {
+    NSPoint point = [_piecesPopup.contentView convertPoint:event.locationInWindow fromView:nil];
+    for (_CRPopupPiece *piece in _pieces.reverseObjectEnumerator) {
+        NSPoint origin = piece.view.frame.origin, inPiece = NSMakePoint(point.x - origin.x, point.y - origin.y);
+        if (!piece.hasMouse || !NSPointInRect(inPiece, [piece _visibleRect])) continue;
+        id<_CRPopupSessionDelegate> delegate = _delegate;
+        if (![delegate respondsToSelector:@selector(popupSession:mouseEvent:inPiece:atPoint:)]) return YES;
+        return [delegate popupSession:self mouseEvent:event inPiece:piece
+                              atPoint:piece.view.isFlipped ? inPiece
+                                                           : NSMakePoint(inPiece.x, piece.frame.size.height - inPiece.y)];
+    }
+    return YES;
 }
 
 - (void)_giveInputBack:(BOOL)passOn {
@@ -340,10 +499,15 @@ BOOL _CRPopupMouseInput(const CRPopupMouse *mouse) {
     event.locationInWindow = mouse->point;
     event.modifierFlags = mouse->flags;
     NSEvent *previous = _CRSetCurrentEvent(event);
-    BOOL taken = [session->_delegate popupSession:session
-                                       mouseEvent:event
-                                          atPlace:mouse->place
-                                            popup:mouse->place == CRPopupPlacePopup ? (_CRPopupWindow *)window : nil];
+    BOOL taken;
+    if (mouse->place == CRPopupPlacePopup && window == session->_piecesPopup) {
+        taken = [session _piecesGotMouse:event];
+    } else {
+        taken = [session->_delegate popupSession:session
+                                      mouseEvent:event
+                                         atPlace:mouse->place
+                                           popup:mouse->place == CRPopupPlacePopup ? (_CRPopupWindow *)window : nil];
+    }
     _CRSetCurrentEvent(previous);
     return taken;
 }

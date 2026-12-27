@@ -481,8 +481,13 @@ typedef struct {
 }
 
 - (void)chooseRow:(NSInteger)row byKeyboard:(BOOL)byKeyboard {
+    [self chooseRow:row atLevel:0 byKeyboard:byKeyboard];
+}
+
+- (void)chooseRow:(NSInteger)row atLevel:(NSInteger)level byKeyboard:(BOOL)byKeyboard {
     [self _handle:^BOOL {
-        _CRModernMenuState *state = self->_open.firstObject;
+        if (level < 0 || level >= (NSInteger)self->_open.count) return NO;
+        _CRModernMenuState *state = self->_open[(NSUInteger)level];
         if (![state _rowAt:row].selectable) return NO;
         [self _clearRows];
         if (byKeyboard) state->_focusedRow = row;
@@ -710,7 +715,7 @@ typedef struct {
         return;
     }
     if (submenuOpen) [self _closeLater:level + 1];
-    if (_cr_mt_opens_submenu([state _rowAt:index])) {
+    if (_cr_mt_opens_submenu([state _rowAt:index]) && ![state _rowAt:index].opensOnRequest) {
         _openTime = _now + _submenuDelay;
         _openLevel = level;
         _openRow = index;

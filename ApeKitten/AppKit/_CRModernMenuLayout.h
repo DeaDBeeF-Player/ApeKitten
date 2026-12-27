@@ -83,6 +83,8 @@ typedef NS_ENUM(NSInteger, _CRModernMenuRowKind) {
 /* Up and Down stop at it, and the pointer highlights it: an enabled item or text. As in WinUI, where only what can have
    the focus counts, disabled rows are skipped, but not those of rowWithResult: (as on macOS). */
 @property (nonatomic, readonly) BOOL selectable;
+/* YES: its submenu opens with a click or a key only, not because the pointer stays on it */
+@property (nonatomic, assign) BOOL opensOnRequest;
 /* Whatever the row stands for, for whoever made it */
 @property (nullable, nonatomic, strong) id representedObject;
 

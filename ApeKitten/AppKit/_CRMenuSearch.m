@@ -356,6 +356,11 @@ NSMenu *_CRMenuSearchSubmenu(_CRMenuSearchResult *result) {
     return row->_item.submenu;
 }
 
+NSArray<NSMenuItem *> *_CRMenuSearchOwners(_CRMenuSearchResult *result) {
+    _CRMenuSearchRow *row = result->_row;
+    return [row _isReachable] ? row->_owners : nil;
+}
+
 NSString *_CRMenuSearchPlaceholder(void) {
     return _CRLocalized(@"Search");
 }

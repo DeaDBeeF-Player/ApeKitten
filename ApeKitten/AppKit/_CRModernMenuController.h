@@ -17,6 +17,7 @@
 #define APEKITTEN_CRMODERNMENUCONTROLLER_H
 
 #import <AppKit/AppKit.h>
+#import "_CRModernMenuResult.h"
 #import "_CRModernMenuSearch.h"
 #import "_CRModernMenuTracker.h"
 #import "_CRModernMenuView.h"
@@ -75,13 +76,16 @@ extern void _CRModernMenuCancel(NSMenu *menu);
 @property (nonatomic, readonly, copy) NSArray<_CRModernMenuView *> *menuViews;
 /* The search field and what it finds, while the program's Help menu is open; in that menu of the bar only */
 @property (nullable, nonatomic, readonly, strong) _CRModernMenuSearch *search;
+/* Shows where the chosen result is: at once when it was chosen with the keyboard, after tracker.submenuDelay with the
+   pointer. nil without a search field, and where a session can't show it (-[_CRPopupSession canShowPieces]). */
+@property (nullable, nonatomic, readonly, strong) _CRModernMenuResult *shownResult;
 
 /* Closes everything: the window lost the activation */
 - (void)endSession;
 /* The same for good, before the controller is let go of */
 - (void)invalidate;
 
-/* The time at which the tracker wants to be called, negative: no timer */
+/* The time at which the tracker wants to be called, or a result is to be shown; negative: no timer */
 @property (nonatomic, readonly) NSTimeInterval timerTime;
 /* Called by the timer; by a test which has its own clock when that has reached timerTime */
 - (void)timerFired;

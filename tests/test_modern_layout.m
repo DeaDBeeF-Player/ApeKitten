@@ -13,6 +13,7 @@
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
 #import "../ApeKitten/AppKit/_CRModernMenuLayout.h"
+#import "../ApeKitten/AppKit/_CRModernMenuResult.h"
 #import "../ApeKitten/AppKit/_CRModernMenuView.h"
 #import "../ApeKitten/AppKit/_CRDrawing.h"
 #import "../ApeKitten/AppKit/_CREvents.h"
@@ -1467,7 +1468,106 @@ static void test_pictures_of_sizes(void) {
     }
 }
 
+/* --- The menus which show where a search result is --- */
+
+#define CR_TEST_ARROW_WIDTH 44
+#define CR_TEST_ARROW_HEIGHT 24
+
+#define ASSERT_PLACE(frame, left, top) \
+    do { \
+        ASSERT_EQ((int)NSMinX(frame), (left)); \
+        ASSERT_EQ((int)NSMinY(frame), (top)); \
+    } while (0)
+
+/* Three menus of 240 x 200, in each of which the row at 100, 32 high, leads on */
+static BOOL place_three(CGFloat title, CGFloat search, CGFloat right, BOOL upwards, NSRect frames[3]) {
+    _CRModernMenuResultRoom room = { NSMakeRect(0, 30, right, 700), NSMakeRect(search, 30, 400, 300),
+                                     NSMakeRect(title, 0, 50, 30), upwards };
+    const NSSize sizes[] = { { 240, 200 }, { 240, 200 }, { 240, 200 } };
+    const NSRect rows[] = { { { 1, 100 }, { 238, 32 } }, { { 1, 100 }, { 238, 32 } }, { { 1, 100 }, { 238, 32 } } };
+    return _CRModernMenuPlaceResult(room, sizes, rows, 3, frames);
+}
+
+static void test_places_of_the_menus_of_a_result(void) {
+    NSRect f[3];
+    /* room everywhere: under the title, and submenus to the right */
+    ASSERT_TRUE(place_three(100, 900, 1300, NO, f));
+    ASSERT_PLACE(f[0], 100, 30);
+    ASSERT_PLACE(f[1], 336, 127); /* (its first row is 3 below its edge, in line with the row which leads to it) */
+    ASSERT_PLACE(f[2], 572, 224);
+    /* the menu with the results is near: the first one ends at it, the submenus go to the left */
+    ASSERT_TRUE(place_three(500, 600, 1300, NO, f));
+    ASSERT_PLACE(f[0], 360, 30);
+    ASSERT_PLACE(f[1], 124, 127);
+    /* no room at the left edge: to the right again, over the first menu, but not over the row which leads to it */
+    ASSERT_PLACE(f[2], 360, 224);
+    /* no room to the left of the results: to the right of them */
+    ASSERT_TRUE(place_three(50, 150, 1300, NO, f));
+    ASSERT_PLACE(f[0], 550, 30);
+    ASSERT_PLACE(f[1], 786, 127);
+    ASSERT_PLACE(f[2], 1022, 224);
+    /* only as wide as one menu there */
+    ASSERT_TRUE(place_three(50, 150, 800, NO, f));
+    ASSERT_PLACE(f[0], 550, 30);
+    ASSERT_PLACE(f[1], 560, 162);
+    ASSERT_PLACE(f[2], 560, 294);
+    /* on the bar */
+    ASSERT_TRUE(place_three(100, 900, 1300, YES, f));
+    ASSERT_PLACE(f[0], 100, 530);
+    /* nowhere */
+    ASSERT_TRUE(!place_three(50, 150, 700, NO, f));
+
+    /* The row right below the one which leads to the second menu leads on: the third menu goes back over the first one, and
+       begins at that row instead of a little above it, where it would touch the other */
+    _CRModernMenuResultRoom room = { NSMakeRect(0, 30, 1300, 700), NSMakeRect(600, 30, 400, 300), NSMakeRect(500, 0, 50, 30), NO };
+    const NSSize sizes[] = { { 240, 200 }, { 240, 70 }, { 240, 70 } };
+    const NSRect rows[] = { { { 1, 3 }, { 238, 32 } }, { { 1, 35 }, { 238, 32 } }, { { 1, 3 }, { 238, 32 } } };
+    ASSERT_TRUE(_CRModernMenuPlaceResult(room, sizes, rows, 3, f));
+    ASSERT_PLACE(f[1], 124, 30);
+    ASSERT_PLACE(f[2], 360, 65);
+}
+
+/* Where there is no room below the row a submenu is above it, and it never leaves the screen */
+static void test_place_of_a_high_submenu_of_a_result(void) {
+    _CRModernMenuResultRoom room = { NSMakeRect(0, 30, 800, 700), NSMakeRect(300, 30, 400, 300), NSMakeRect(20, 0, 50, 30), NO };
+    NSSize sizes[] = { { 240, 700 }, { 240, 300 } };
+    NSRect rows[] = { { { 1, 600 }, { 238, 32 } }, { { 1, 0 }, { 238, 32 } } };
+    NSRect f[2];
+    ASSERT_TRUE(_CRModernMenuPlaceResult(room, sizes, rows, 2, f));
+    ASSERT_PLACE(f[0], 20, 30);
+    ASSERT_PLACE(f[1], 44, 330);
+    sizes[1].height = 690;
+    ASSERT_TRUE(_CRModernMenuPlaceResult(room, sizes, rows, 2, f));
+    ASSERT_PLACE(f[1], 44, 40);
+
+    /* The third one has to cover one of the rows: then not that of its own menu */
+    const NSSize three[] = { { 240, 100 }, { 240, 60 }, { 240, 60 } };
+    const NSRect at[] = { { { 1, 0 }, { 238, 32 } }, { { 1, 28 }, { 238, 32 } }, { { 1, 0 }, { 238, 32 } } };
+    NSRect g[3];
+    room = (_CRModernMenuResultRoom){ NSMakeRect(0, 0, 900, 100), NSMakeRect(300, 0, 600, 100), NSMakeRect(20, 100, 50, 30), YES };
+    ASSERT_TRUE(_CRModernMenuPlaceResult(room, three, at, 3, g));
+    ASSERT_PLACE(g[1], 44, 32);
+    ASSERT_PLACE(g[2], 60, 0);
+    ASSERT_TRUE(NSMaxY(g[2]) <= NSMinY(g[1]) + 28);
+}
+
+static void test_the_arrow_of_a_result(void) {
+    NSRect all = NSMakeRect(0, 0, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT), found = NSZeroRect;
+    for (NSValue *corner in _CRModernMenuMarkerOutline()) {
+        NSPoint p = corner.pointValue;
+        ASSERT_TRUE(p.x >= 0 && p.y >= 0 && p.x <= all.size.width && p.y <= all.size.height);
+        found.size.width = MAX(found.size.width, p.x);
+        found.size.height = MAX(found.size.height, p.y);
+    }
+    ASSERT_TRUE(NSEqualRects(found, all));
+    NSPoint tip = _CRModernMenuMarkerOutline().firstObject.pointValue;
+    ASSERT_TRUE(tip.x == 0 && tip.y == all.size.height / 2);
+}
+
 void run_modern_layout_tests(void) {
+    RUN_TEST(test_places_of_the_menus_of_a_result);
+    RUN_TEST(test_place_of_a_high_submenu_of_a_result);
+    RUN_TEST(test_the_arrow_of_a_result);
     RUN_TEST(test_heights_of_the_file_menu);
     RUN_TEST(test_a_menu_without_shortcuts_has_lower_rows);
     RUN_TEST(test_columns);

@@ -343,7 +343,8 @@ static void test_field_return_performs_the_chosen_result(void) {
     key(p, GDK_KEY_Return);
     pump();
     ASSERT_EQ(open_menus(p), 0);
-    ASSERT_TRUE(logged(@[ @"close Help", @"do Quick" ]));
+    /* (the menu Edit shows where the result is) */
+    ASSERT_TRUE(logged(@[ @"update Edit", @"open Edit", @"close Edit", @"close Help", @"do Quick" ]));
     end_program(p);
 }
 
@@ -392,7 +393,7 @@ static void test_field_disabled_result(void) {
     key(p, GDK_KEY_Return);
     pump();
     ASSERT_EQ(open_menus(p), 0);
-    ASSERT_TRUE(logged(@[ @"close Help" ]));
+    ASSERT_TRUE(logged(@[ @"update File", @"open File", @"close File", @"close Help" ]));
     end_program(p);
 }
 
@@ -604,6 +605,8 @@ static void test_field_shortcut_when_the_menu_does_not_fit_into_the_bar(void) {
     ASSERT_EQ((int)menu_of(p).menuViews[1].menuLayout.rows.count, 2);
     [g_told removeAllObjects];
     key(p, GDK_KEY_Down);
+    pump();
+    ASSERT_EQ((int)menu_of(p).shownResult.menuViews.count, 1);
     key(p, GDK_KEY_Return);
     ASSERT_TRUE([g_told containsObject:@"do Quick"]);
     end_program(p);

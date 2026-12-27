@@ -186,6 +186,8 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
 /* Chooses a row of the first menu, which has just opened: the present choice of a pop-up button. It is scrolled into view.
    byKeyboard: with the focus frame. Nothing happens if the row can't be chosen. */
 - (void)chooseRow:(NSInteger)row byKeyboard:(BOOL)byKeyboard;
+/* The same in any open menu: a search result which stays chosen although the pointer has left it */
+- (void)chooseRow:(NSInteger)row atLevel:(NSInteger)level byKeyboard:(BOOL)byKeyboard;
 /* Opens the menu of an item of the bar as with the keyboard, for a shortcut of the program */
 - (BOOL)openBarItem:(NSInteger)item time:(NSTimeInterval)time;
 /* The same for the submenu of a row of the menu which was opened last */
