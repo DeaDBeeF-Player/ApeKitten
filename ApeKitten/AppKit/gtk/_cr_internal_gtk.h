@@ -147,6 +147,8 @@ extern BOOL _cr_combo_box_open_modern_list(GtkWidget *entry, NSPoint point, unsi
 extern BOOL _cr_text_open_modern_menu(GtkWidget *text, NSPoint point, unsigned button);
 /* The keys for the menu of a text widget (the Menu key, Shift+F10) open the modern one */
 extern void _cr_text_connect_menu_keys(GtkWidget *text);
+/* Before the focus of a window moves to this widget (NULL: to none): a text whose picker of emoji gets it keeps its edit */
+extern void _cr_text_focus_will_move(GtkWindow *window, GtkWidget *focus);
 /* The focus has moved from the text which is the first responder into GTK's picker of emoji at it: that is no change of the
    first responder (gtk/CRTextField.m) */
 extern BOOL _cr_text_keeps_responder(NSWindow *window, GtkWidget *focus);

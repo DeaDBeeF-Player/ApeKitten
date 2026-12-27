@@ -121,7 +121,7 @@ static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
     [(__bridge NSTextField *)ud _peerFocused];
 }
 #else
-/* Object data of a text widget at which GTK's picker of emoji is open (_cr_text_open_picker) */
+/* Object data of a text widget at which GTK's picker of emoji is open (_cr_text_focus_will_move) */
 #define CR_PICKER_KEY "cr-emoji-picker"
 
 static BOOL _cr_entry_lends_focus(GtkWidget *entry) {
@@ -489,11 +489,18 @@ void _cr_text_connect_menu_keys(GtkWidget *text) {
 /* --- GTK's picker of emoji ---
    It is a popover in the window of the text and has the focus while it is open; what is picked goes to the caret of the text.
    Until it is closed the text stays the first responder: the end of its edit would move the caret, and give a cell of a
-   table back to the table before it has the emoji. */
+   table back to the table before it has the emoji. Our own menu opens it, and GTK by itself: with Control+. and Control+;,
+   and from its own menu (without the signal "insert-emoji"). All of them move the focus, which is where it is noticed. */
+
+/* The picker in which the focus is, or NULL (its type is private in GTK 3; an NSPopover is another one) */
+static GtkWidget *_cr_picker_with_focus(GtkWidget *focus) {
+    GtkWidget *popover = focus ? gtk_widget_get_ancestor(focus, GTK_TYPE_POPOVER) : NULL;
+    return popover && strcmp(G_OBJECT_TYPE_NAME(popover), "GtkEmojiChooser") == 0 ? popover : NULL;
+}
 
 static BOOL _cr_focus_is_in_picker_of(GtkWidget *focus, GtkWidget *text) {
-    GtkWidget *popover = focus ? gtk_widget_get_ancestor(focus, GTK_TYPE_POPOVER) : NULL;
-    return popover && gtk_popover_get_relative_to(GTK_POPOVER(popover)) == text;
+    GtkWidget *picker = _cr_picker_with_focus(focus);
+    return picker && gtk_popover_get_relative_to(GTK_POPOVER(picker)) == text;
 }
 
 BOOL _cr_text_keeps_responder(NSWindow *window, GtkWidget *focus) {
@@ -523,20 +530,16 @@ static void _cr_picker_unmap_cb(GtkWidget *picker, gpointer text) {
     g_idle_add_full(G_PRIORITY_DEFAULT, _cr_picker_gone_idle, g_object_ref(text), g_object_unref);
 }
 
-static void _cr_text_open_picker(GtkWidget *text) {
-    if (g_object_get_data(G_OBJECT(text), CR_PICKER_KEY)) return;
-    _cr_popups_make_way(NULL); /* (the window gets no keys while a menu fades away over it) */
-    g_object_ref(text);
+void _cr_text_focus_will_move(GtkWindow *window, GtkWidget *focus) {
+    /* (a popover which opens takes the grab, then the focus from the text, and only then gives it to what is in it) */
+    if (!focus) focus = gtk_window_group_get_current_grab(gtk_window_get_group(window));
+    GtkWidget *picker = _cr_picker_with_focus(focus);
+    GtkWidget *text = picker ? gtk_popover_get_relative_to(GTK_POPOVER(picker)) : NULL;
+    if (!text) return;
     g_object_set_data(G_OBJECT(text), CR_PICKER_KEY, GINT_TO_POINTER(1));
-    _cr_gtk_edit_insert_emoji(text);
-    GtkWidget *top = _cr_gtk_toplevel(text), *focus = top ? gtk_window_get_focus(GTK_WINDOW(top)) : NULL;
-    if (_cr_focus_is_in_picker_of(focus, text)) {
-        g_signal_connect_object(gtk_widget_get_ancestor(focus, GTK_TYPE_POPOVER), "unmap", G_CALLBACK(_cr_picker_unmap_cb),
-                                text, 0);
-    } else {
-        g_object_set_data(G_OBJECT(text), CR_PICKER_KEY, NULL); /* none has opened */
-    }
-    g_object_unref(text);
+    /* (once: the focus also moves inside the picker) */
+    g_signal_handlers_disconnect_by_func(picker, (gpointer)_cr_picker_unmap_cb, text);
+    g_signal_connect_object(picker, "unmap", G_CALLBACK(_cr_picker_unmap_cb), text, 0);
 }
 #endif
 
@@ -879,10 +882,9 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
         _cr_text_view_undo(target, strcmp(name, "redo:") == 0);
     } else if (strcmp(name, "_insertEmoji:") == 0) {
 #if CR_GTK == 3
-        _cr_text_open_picker(target);
-#else
-        _cr_gtk_edit_insert_emoji(target);
+        _cr_popups_make_way(NULL); /* (the window gets no keys while a menu fades away over it) */
 #endif
+        _cr_gtk_edit_insert_emoji(target);
     }
 }
 

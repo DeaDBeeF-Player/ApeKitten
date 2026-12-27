@@ -556,6 +556,12 @@ static BOOL _cr_focus_is_on_push_control(GtkWidget *focus) {
 }
 
 #if CR_GTK == 3
+/* "set-focus", before GTK moves the focus and tells the widget which loses it */
+static void _cr_window_will_set_focus_cb(GtkWindow *window, GtkWidget *widget, gpointer user_data) {
+    (void)user_data;
+    _cr_text_focus_will_move(window, widget);
+}
+
 /* "set-focus" (connected with _after: the focus has moved when it runs; GTK 3 has no focus-widget property) */
 static void _cr_window_set_focus_cb(GtkWindow *window, GtkWidget *widget, gpointer user_data) {
     (void)widget;
@@ -1049,6 +1055,7 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
        and Return buttons and -sendEvent: for presses (gtk3/CRInput.m). The first responder follows the GTK
        focus through "set-focus" (after GTK has moved it). */
     _cr_input_install_window(w, window);
+    g_signal_connect(w, "set-focus", G_CALLBACK(_cr_window_will_set_focus_cb), NULL);
     g_signal_connect_after(w, "set-focus", G_CALLBACK(_cr_window_set_focus_cb), window);
 #endif
 

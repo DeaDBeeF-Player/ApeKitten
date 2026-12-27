@@ -20,6 +20,7 @@
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#import "../ApeKitten/AppKit/_CRModernMenu.h"
 
 static void pump(int iterations) {
     cr_test_pump_steps_until_quiet(iterations, 1000);
@@ -268,9 +269,43 @@ static void test_the_delegate_keeps_a_changed_edit_going_with_tab_and_return(voi
 }
 
 #if CR_GTK == 3
-/* GTK's picker of emoji for a text: it has the focus of the window while it is open */
-static GtkWidget *open_picker(NSWindow *window, NSView *view) {
-    _crb_edit_perform([view _gtkWidget], @selector(_insertEmoji:));
+/* The ways to GTK's picker of emoji: the command of our own menu, the keys which GTK has for it, the menu of GTK */
+typedef enum { ByCommand, ByPeriod, BySemicolon, ByMenuOfGtk } Way;
+
+static void choose_in_menu_of_gtk(GtkWidget *text, const char *title) {
+    _CRModernMenuResetForTests(0);
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(text, "popup-menu", &handled);
+    pump(60);
+    GtkWidget *menu = NULL, *item = NULL;
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l && !menu; l = l->next) {
+        GtkWidget *child = gtk_widget_get_mapped(l->data) ? gtk_bin_get_child(GTK_BIN(l->data)) : NULL;
+        if (child && GTK_IS_MENU(child)) menu = child;
+    }
+    _cr_gtk_toplevels_free(tops);
+    _CRModernMenuResetForTests(-1);
+    ASSERT_TRUE(menu != NULL);
+    GList *items = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (GList *l = items; l; l = l->next) {
+        const char *label = gtk_menu_item_get_label(l->data);
+        if (label && strcmp(label, title) == 0) item = l->data;
+    }
+    g_list_free(items);
+    ASSERT_TRUE(item != NULL);
+    gtk_menu_shell_activate_item(GTK_MENU_SHELL(menu), item, TRUE);
+}
+
+/* The picker for a text: it has the focus of the window while it is open */
+static GtkWidget *open_picker(NSWindow *window, NSView *view, Way way) {
+    if (way == ByCommand) {
+        _crb_edit_perform([view _gtkWidget], @selector(_insertEmoji:));
+    } else if (way == ByMenuOfGtk) {
+        choose_in_menu_of_gtk([view _gtkWidget], "Insert _Emoji");
+    } else {
+        _cr_gtk_test_window_key([window _gtkWindowWidget], way == ByPeriod ? GDK_KEY_period : GDK_KEY_semicolon, 0,
+                                GDK_CONTROL_MASK);
+    }
     pump(60);
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW([window _gtkWindowWidget]));
     GtkWidget *picker = focus ? gtk_widget_get_ancestor(focus, GTK_TYPE_POPOVER) : NULL;
@@ -285,7 +320,7 @@ static void pick(GtkWidget *picker, const char *emoji) {
 }
 
 /* The edit goes on while the picker is open, so the emoji comes to the caret, in the place of what is selected */
-static void test_picked_emoji_goes_to_the_caret_of_a_field(void) {
+static void check_field(Way way) {
     CKFixture f = fixture();
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 8, 120, 24)];
     field.stringValue = @"some words";
@@ -295,7 +330,7 @@ static void test_picked_emoji_goes_to_the_caret_of_a_field(void) {
     [f.window makeFirstResponder:field];
     GtkEditable *entry = GTK_EDITABLE([field _gtkWidget]);
     gtk_editable_set_position(entry, 4);
-    GtkWidget *picker = open_picker(f.window, field);
+    GtkWidget *picker = open_picker(f.window, field, way);
     ASSERT_TRUE(picker != NULL);
     ASSERT_TRUE(f.window.firstResponder == field);
     pick(picker, "\U0001F600");
@@ -304,13 +339,13 @@ static void test_picked_emoji_goes_to_the_caret_of_a_field(void) {
     ASSERT_EQ(gtk_editable_get_position(entry), 5);
     ASSERT_TRUE(!gtk_editable_get_selection_bounds(entry, NULL, NULL));
     gtk_editable_select_region(entry, 0, 5);
-    picker = open_picker(f.window, field);
+    picker = open_picker(f.window, field, way);
     ASSERT_TRUE(picker != NULL);
     pick(picker, "\U0001F600");
     ASSERT_STR_EQ(field.stringValue.UTF8String, "\U0001F600 words");
     ASSERT_CK_LOG(f, "");
     /* closed without a choice; then the focus leaves the field as ever */
-    picker = open_picker(f.window, field);
+    picker = open_picker(f.window, field, way);
     ASSERT_TRUE(picker != NULL);
     pick(picker, NULL);
     ASSERT_TRUE(f.window.firstResponder == field);
@@ -321,14 +356,14 @@ static void test_picked_emoji_goes_to_the_caret_of_a_field(void) {
     [f.window orderOut:nil];
 }
 
-static void test_picked_emoji_goes_into_the_edited_cell(void) {
+static void check_cell(Way way) {
     CKFixture f = fixture();
     [f.table editColumn:0 row:1 withEvent:nil select:YES];
     pump(30);
     NSTextField *cell = editor(f);
     ASSERT_TRUE(cell != nil);
     gtk_editable_set_position(GTK_EDITABLE([cell _gtkWidget]), -1);
-    GtkWidget *picker = open_picker(f.window, cell);
+    GtkWidget *picker = open_picker(f.window, cell, way);
     ASSERT_TRUE(picker != NULL);
     ASSERT_EQ(f.table.editedRow, 1);
     pick(picker, "\U0001F600");
@@ -338,12 +373,51 @@ static void test_picked_emoji_goes_into_the_edited_cell(void) {
     ASSERT_CK_LOG(f, "should, end table 16, set a1\U0001F600");
     [f.window orderOut:nil];
 }
+
+static void check_text_view(Way way) {
+    CKFixture f = fixture();
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(10, 4, 200, 34)];
+    text.string = @"some words";
+    [f.window.contentView addSubview:text];
+    pump(30);
+    [f.window makeFirstResponder:text];
+    text.selectedRange = NSMakeRange(4, 0);
+    GtkWidget *picker = open_picker(f.window, text, way);
+    ASSERT_TRUE(picker != NULL);
+    ASSERT_TRUE(f.window.firstResponder == text);
+    pick(picker, "\U0001F600");
+    ASSERT_STR_EQ(text.string.UTF8String, "some\U0001F600 words");
+    ASSERT_TRUE(f.window.firstResponder == text);
+    ASSERT_TRUE(gtk_widget_has_focus([text _gtkWidget]));
+    [f.window orderOut:nil];
+}
+
+static void test_picked_emoji_goes_to_the_caret_of_a_field(void) { check_field(ByCommand); }
+static void test_picked_emoji_goes_into_the_edited_cell(void) { check_cell(ByCommand); }
+static void test_picked_emoji_goes_to_the_caret_of_a_text_view(void) { check_text_view(ByCommand); }
+static void test_emoji_picked_after_control_period_in_a_field(void) { check_field(ByPeriod); }
+static void test_emoji_picked_after_control_period_in_a_cell(void) { check_cell(ByPeriod); }
+static void test_emoji_picked_after_control_period_in_a_text_view(void) { check_text_view(ByPeriod); }
+static void test_emoji_picked_after_control_semicolon_in_a_field(void) { check_field(BySemicolon); }
+static void test_emoji_picked_after_control_semicolon_in_a_cell(void) { check_cell(BySemicolon); }
+static void test_emoji_picked_from_the_menu_of_gtk_in_a_field(void) { check_field(ByMenuOfGtk); }
+static void test_emoji_picked_from_the_menu_of_gtk_in_a_cell(void) { check_cell(ByMenuOfGtk); }
+static void test_emoji_picked_from_the_menu_of_gtk_in_a_text_view(void) { check_text_view(ByMenuOfGtk); }
 #endif
 
 void run_cell_keys_tests(void) {
 #if CR_GTK == 3
     RUN_TEST(test_picked_emoji_goes_to_the_caret_of_a_field);
     RUN_TEST(test_picked_emoji_goes_into_the_edited_cell);
+    RUN_TEST(test_picked_emoji_goes_to_the_caret_of_a_text_view);
+    RUN_TEST(test_emoji_picked_after_control_period_in_a_field);
+    RUN_TEST(test_emoji_picked_after_control_period_in_a_cell);
+    RUN_TEST(test_emoji_picked_after_control_period_in_a_text_view);
+    RUN_TEST(test_emoji_picked_after_control_semicolon_in_a_field);
+    RUN_TEST(test_emoji_picked_after_control_semicolon_in_a_cell);
+    RUN_TEST(test_emoji_picked_from_the_menu_of_gtk_in_a_field);
+    RUN_TEST(test_emoji_picked_from_the_menu_of_gtk_in_a_cell);
+    RUN_TEST(test_emoji_picked_from_the_menu_of_gtk_in_a_text_view);
     RUN_TEST(test_tab_on_the_table_goes_to_the_next_control);
 #endif
     RUN_TEST(test_return_on_the_table_edits_and_does_not_press_the_default_button);
