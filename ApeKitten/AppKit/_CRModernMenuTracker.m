@@ -184,6 +184,7 @@ typedef struct {
     NSInteger _pressedLevel, _pressedRow;
     _CRModernMenuRow *_pressedShown;   /* what the pressed row showed then: with modifier keys it may show another item */
     unsigned _pressedButton;           /* on a row, or on an item of the bar */
+    unsigned _menuButton;              /* went down anywhere in a menu, but not in a view, and is still held */
     NSInteger _pressedBarItem;
     unsigned _viewButton;              /* pressed in the view of a row */
     BOOL _itemViewHasPress;            /* and that is the view of an item: the pointer is the view's until the release */
@@ -344,7 +345,7 @@ typedef struct {
     _focusedBarItem = _pressedBarItem = -1;
     _pressedKey = CRKeyNone;
     [self _forgetTyped];
-    _openButton = _pressedButton = _viewButton = 0;
+    _openButton = _pressedButton = _menuButton = _viewButton = 0;
     _itemViewHasPress = NO;
     _viewHasText = NO;
     [self _tellChanges];
@@ -828,7 +829,7 @@ typedef struct {
         self->_altAlone = NO;
         self->_showsKeys = NO;
         self->_pressedKey = CRKeyNone;
-        self->_openButton = 0;
+        self->_openButton = self->_menuButton = 0;
         self->_itemViewHasPress = NO;
         NSInteger openBefore = self->_openBarItem;
         [self _pointerAt:place force:YES];
@@ -887,12 +888,24 @@ typedef struct {
         _itemViewHasPress = YES;
         return NO;
     }
-    if (![state _rowAt:row].selectable) return YES;
-    _pressedLevel = place.level;
+    _menuButton = button;
+    if (row < 0) return YES;
+    _pressedLevel = place.level; /* (a disabled one too: what shows there at the release is not performed) */
     _pressedRow = row;
     _pressedShown = [state _rowAt:row];
     _pressedButton = button;
     return YES;
+}
+
+- (void)buttonPressedInOtherMenu:(unsigned)button {
+    _openButton = 0;
+    _menuButton = button;
+}
+
+/* Only the primary button performs, or the one which opened the menu */
+- (BOOL)releasePerforms:(unsigned)button {
+    if (!_active || button == 0) return NO;
+    return (_menuButton == button && button == CRButtonPrimary) || (_openButton == button && _dragged);
 }
 
 - (BOOL)buttonReleased:(unsigned)button at:(_CRModernMenuPlace)place time:(NSTimeInterval)time {
@@ -907,7 +920,9 @@ typedef struct {
         }
         BOOL opened = self->_openButton == button;
         [self _pointerAt:place force:NO];
+        BOOL performs = [self releasePerforms:button];
         if (opened) self->_openButton = 0;
+        if (self->_menuButton == button) self->_menuButton = 0;
         if (self->_pressedBarItem >= 0 && self->_pressedButton == button) {
             NSInteger item = self->_pressedBarItem;
             BOOL still = self.barPressed;
@@ -928,10 +943,11 @@ typedef struct {
         /* (a modifier key may have gone up or down since the press) */
         _CRModernMenuRow *shown = pressedHere ? self->_pressedShown : [self->_open[(NSUInteger)place.level] _rowAt:row];
         if (!shown.selectable) return YES;
-        /* Any button opens a submenu, only the primary one performs, or the one which opened the menu */
+        /* Any button opens a submenu. Where in the menus it went down does not matter, as in AppKit and in the menus of
+           Windows (in WinUI a click has to begin and end on the row). */
         if (_cr_mt_opens_submenu(shown)) {
             [self _openSubmenuOfRow:row atLevel:place.level byKeyboard:NO];
-        } else if (opened || (pressedHere && button == CRButtonPrimary)) {
+        } else if (performs) {
             [self _performRow:shown];
         }
         return YES;

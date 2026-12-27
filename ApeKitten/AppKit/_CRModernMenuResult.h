@@ -67,11 +67,13 @@ extern void _CRModernMenuDrawMarker(void);
 /* For -popupSessionDidPlacePieces: */
 - (void)placed;
 
-/* The mouse in one of the menus. The item which was clicked, to be performed after everything is closed; else nil.
-   inItemView: it is on the view of an item (NSMenuItem.view), which is to get the event. */
+/* The mouse in one of the menus. performs: the event is a release which performs a row. The item of that row, to be performed
+   after everything is closed; else nil. inItemView: it is on the view of an item (NSMenuItem.view), which is to get the
+   event. */
 - (nullable NSMenuItem *)mouseEvent:(NSEvent *)event
                             inPiece:(_CRPopupPiece *)piece
                             atPoint:(NSPoint)point
+                           performs:(BOOL)performs
                          inItemView:(BOOL *)inItemView;
 /* The view of an item has got a press: everything is its own until the release, wherever the pointer is. To be asked before
    anything else is done with an event. */

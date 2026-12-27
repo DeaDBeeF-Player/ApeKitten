@@ -310,6 +310,21 @@ static void test_context_press_drag_release(void) {
     end_program(p);
 }
 
+/* The menu was opened by a click; then a press on one row is released on another */
+static void test_context_release_on_another_row(void) {
+    Program p = make_program(YES);
+    user(^{
+        act_at(p.area, NSMakePoint(60, 30), UP, 3);
+        go_to_row(0, 1, 0);
+        on_row(0, 1, DOWN, 1);
+        on_row(0, 4, MOVE, 1);
+        on_row(0, 4, UP, 1);
+    });
+    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do Three" ]));
+    end_program(p);
+}
+
 /* An item of the menu bar, which has nothing to do with the view of the context menu */
 static void test_context_key_equivalent_of_the_main_menu(void) {
     Program p = make_program(YES);
@@ -1231,6 +1246,7 @@ void run_modern_context_tests(void) {
     alarm(60); /* a menu which does not close would keep the program for ever */
     RUN_TEST(test_context_opens_at_the_pointer);
     RUN_TEST(test_context_press_drag_release);
+    RUN_TEST(test_context_release_on_another_row);
     RUN_TEST(test_context_key_equivalent_of_the_main_menu);
     RUN_TEST(test_context_alternate_item);
     RUN_TEST(test_context_submenu);

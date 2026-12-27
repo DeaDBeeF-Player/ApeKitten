@@ -848,12 +848,23 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     CR_MC_KEEP_SELF;
     if (session != _session) return YES;
     if ([_shownResult itemViewKeepsEvent:event]) return NO;
-    /* For the tracker the pointer is in none of its menus. (It must not hear of a press: that would close them.) */
+    /* For the tracker the pointer is in none of its menus. (A press there would close them.) */
     _CRModernMenuPlace place = _CRModernMenuPlaceMake(_CRModernMenuPlaceOutside, 0, event.locationInWindow);
     _cr_mc_add_screen_point(&place, event.window, event.locationInWindow);
-    [self _pointerOfSearch:^{ [self->_tracker pointerMovedTo:place time:_cr_mc_now()]; }];
+    BOOL press = event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+                 event.type == NSEventTypeOtherMouseDown;
+    BOOL release = event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeRightMouseUp ||
+                   event.type == NSEventTypeOtherMouseUp;
+    __block BOOL performs = NO;
+    [self _pointerOfSearch:^{
+        [self->_tracker pointerMovedTo:place time:_cr_mc_now()];
+        if (!release) return;
+        performs = [self->_tracker releasePerforms:_cr_mc_button(event)];
+        [self->_tracker buttonReleased:_cr_mc_button(event) at:place time:_cr_mc_now()];
+    }];
     BOOL inView = NO;
-    NSMenuItem *item = [_shownResult mouseEvent:event inPiece:piece atPoint:point inItemView:&inView];
+    NSMenuItem *item = [_shownResult mouseEvent:event inPiece:piece atPoint:point performs:performs inItemView:&inView];
+    if (press) [_tracker buttonPressedInOtherMenu:inView ? 0 : _cr_mc_button(event)];
     if (!item) {
         if (_shownResult.itemViewHasPress) return NO;
         return [self _giveItemViewEvent:event inView:inView popup:(_CRPopupWindow *)event.window taken:!inView];

@@ -222,6 +222,12 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
 /* button: CRButton… */
 - (BOOL)buttonPressed:(unsigned)button at:(_CRModernMenuPlace)place time:(NSTimeInterval)time;
 - (BOOL)buttonReleased:(unsigned)button at:(_CRModernMenuPlace)place time:(NSTimeInterval)time;
+/* Menus which are not the tracker's, those of a search result, are one with its menus for a button which is held: a release
+   performs the row under the pointer, wherever in the menus the button went down. A press in one of them is told here (0:
+   it is a view's), a release as one outside. */
+- (void)buttonPressedInOtherMenu:(unsigned)button;
+/* Would the release of this button perform a row now? To be asked before it is told. */
+- (BOOL)releasePerforms:(unsigned)button;
 /* notches: positive is down */
 - (BOOL)wheelTurnedBy:(CGFloat)notches at:(_CRModernMenuPlace)place time:(NSTimeInterval)time;
 

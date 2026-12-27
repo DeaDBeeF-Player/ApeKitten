@@ -518,6 +518,52 @@ static void test_result_click_in_the_menus(void) {
     end_program(p);
 }
 
+/* Press in one view, release in another */
+static void drag_from(NSView *from, NSPoint start, NSView *to, NSPoint end) {
+    point_at(from, start);
+    user_act(from, start, DOWN, 1);
+    user_act(to, NSMakePoint(end.x + 3, end.y), MOVE, 1);
+    user_act(to, end, MOVE, 1);
+    user_act(to, end, UP, 1);
+    pump();
+}
+
+/* The menus with the results and those of a result are one for a button which is held */
+static void test_result_release_on_another_row(void) {
+    /* 0: within the menus of the result, 1: from the results into them, 2: from them to a result */
+    for (int way = 0; way < 3; way++) {
+        Program p = search("qui");
+        down(p);
+        _CRModernMenuView *edit = shown(p)[0], *results = results_of(p);
+        [g_told removeAllObjects];
+        _CRModernMenuView *from = way == 1 ? results : edit, *to = way == 2 ? results : edit;
+        drag_from(from, middle([from rectOfRow:way == 1 ? 1 : 0]), to, middle([to rectOfRow:2]));
+        ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+        ASSERT_TRUE([g_told.lastObject isEqualToString:@"do Quiet"]);
+        end_program(p);
+    }
+}
+
+/* Text of the field is selected, and the button goes up over a row: nothing, and the next click is one again */
+static void test_result_selecting_text_performs_nothing(void) {
+    for (int over = 0; over < 2; over++) {
+        Program p = search("qui");
+        down(p);
+        _CRModernMenuView *edit = shown(p)[0], *results = results_of(p);
+        NSView *field = menu_of(p).search.bar.field;
+        [g_told removeAllObjects];
+        _CRModernMenuView *to = over ? results : edit;
+        drag_from(field, middle(field.bounds), to, middle([to rectOfRow:over ? 1 : 0]));
+        ASSERT_TRUE([_CRPopupSession currentSession] != nil);
+        for (NSString *line in g_told) ASSERT_TRUE(![line hasPrefix:@"do "]);
+        click_at(results, middle([results rectOfRow:1]));
+        pump();
+        ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+        ASSERT_TRUE([g_told.lastObject isEqualToString:@"do Quick"]);
+        end_program(p);
+    }
+}
+
 /* --- The view of an item in these menus --- */
 
 @interface CRResultTestView : NSView {
@@ -696,6 +742,8 @@ void run_modern_result_tests(void) {
     RUN_TEST(test_result_with_a_submenu_under_the_pointer);
     RUN_TEST(test_result_pointer_goes_into_the_menus);
     RUN_TEST(test_result_click_in_the_menus);
+    RUN_TEST(test_result_release_on_another_row);
+    RUN_TEST(test_result_selecting_text_performs_nothing);
     RUN_TEST(test_result_with_the_view_of_an_item);
     RUN_TEST(test_result_only_the_menus_are_there);
     RUN_TEST(test_result_follows_the_appearance);

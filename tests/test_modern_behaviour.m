@@ -440,21 +440,71 @@ static void test_a_click_on_a_row_performs_it_on_the_release(void) {
     ASSERT_TRUE(!f.tracker.active);
 }
 
-static void test_a_press_which_left_its_row_performs_nothing(void) {
-    BehaviourLog *f = with_bar();
-    click(f, item_at(f, 0, 0));
+/* As in the menus of macOS and Windows: it does not matter where in the menus the button went down */
+static void test_a_release_performs_the_row_under_the_pointer(void) {
+    for (int context = 0; context < 2; context++) {
+        for (int from = 0; from < 5; from += 2) { /* a row, one with a submenu, a disabled one */
+            BehaviourLog *f = context ? with_context(0, NO) : with_bar();
+            if (!context) click(f, item_at(f, 0, 0));
+            press(f, LEFT_BUTTON, row_at(f, 0, from, 0));
+            move(f, row_at(f, 0, 1, 0));
+            ASSERT_TRUE(!f.tracker.menus[0].pressed);
+            told(f);
+            release(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
+            TOLD(f, "close 0, end performed, perform Open");
+        }
+    }
+    /* away and back */
+    BehaviourLog *f = with_context(0, NO);
     press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
-    move(f, row_at(f, 0, 1, 0));
-    ASSERT_TRUE(!f.tracker.menus[0].pressed);
-    told(f);
-    release(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
-    TOLD(f, "");
-    press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
-    move(f, row_at(f, 0, 1, 0));
+    move(f, window_at(300));
     move(f, row_at(f, 0, 0, 0));
+    told(f);
     release(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
+    TOLD(f, "close 0, end performed, perform New");
+}
+
+static void test_a_drag_into_a_submenu_performs_there(void) {
+    BehaviourLog *f = with_context(0, NO);
+    hover(f, 0, 2);
+    press(f, LEFT_BUTTON, row_at(f, 0, 2, 0));
+    fire(f, 400);
+    ASSERT_EQ(depth(f), 2);
+    move(f, row_at(f, 1, 0, 0));
+    move(f, row_at(f, 1, 0, 3));
+    told(f);
+    release(f, LEFT_BUTTON, row_at(f, 1, 0, 3));
+    TOLD(f, "close 1, close 0, end performed, perform a.txt");
+}
+
+/* A disabled row, a separator and what is not a menu; on a row with a submenu that opens */
+static void test_a_release_after_a_drag_which_performs_nothing(void) {
+    BehaviourLog *f = with_context(0, NO);
+    _CRModernMenuPlace places[] = { row_at(f, 0, 3, 0), row_at(f, 0, 4, 0), window_at(300), kOutside };
+    for (int i = 0; i < 4; i++) {
+        press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
+        move(f, places[i]);
+        told(f);
+        release(f, LEFT_BUTTON, places[i]);
+        TOLD(f, "");
+        ASSERT_EQ(depth(f), 1);
+        /* the button is up: another release without a press does nothing */
+        move(f, row_at(f, 0, 1, 0));
+        release(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
+        TOLD(f, "");
+    }
+    press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
+    move(f, row_at(f, 0, 2, 0));
+    told(f);
+    release(f, LEFT_BUTTON, row_at(f, 0, 2, 0));
+    TOLD(f, "open 1, timer off");
+    /* the secondary button performs nothing with a click either */
+    f = with_context(0, NO);
+    press(f, RIGHT_BUTTON, row_at(f, 0, 0, 0));
+    move(f, row_at(f, 0, 1, 0));
+    told(f);
+    release(f, RIGHT_BUTTON, row_at(f, 0, 1, 0));
     TOLD(f, "");
-    ASSERT_EQ(depth(f), 1);
 }
 
 static void test_disabled_rows_and_separators_do_nothing(void) {
@@ -2579,7 +2629,9 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_drag_and_release_elsewhere_leaves_the_menu_open);
     RUN_TEST(test_an_item_without_a_menu_is_performed_by_a_click);
     RUN_TEST(test_a_click_on_a_row_performs_it_on_the_release);
-    RUN_TEST(test_a_press_which_left_its_row_performs_nothing);
+    RUN_TEST(test_a_release_performs_the_row_under_the_pointer);
+    RUN_TEST(test_a_drag_into_a_submenu_performs_there);
+    RUN_TEST(test_a_release_after_a_drag_which_performs_nothing);
     RUN_TEST(test_disabled_rows_and_separators_do_nothing);
     RUN_TEST(test_a_left_press_outside_only_closes);
     RUN_TEST(test_a_right_press_outside_closes_and_is_passed_on);

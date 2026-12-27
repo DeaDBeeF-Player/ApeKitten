@@ -458,6 +458,7 @@ static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMen
 - (NSMenuItem *)mouseEvent:(NSEvent *)event
                    inPiece:(_CRPopupPiece *)piece
                    atPoint:(NSPoint)point
+                  performs:(BOOL)performs
                 inItemView:(BOOL *)inItemView {
     *inItemView = NO;
     NSInteger index = -1;
@@ -477,7 +478,8 @@ static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMen
     NSInteger under = [level->_view rowAtPoint:point];
     _CRModernMenuRow *row = under >= 0 ? level->_view.menuLayout.rows[(NSUInteger)under] : nil;
     NSInteger selectable = row.selectable ? under : -1;
-    NSMenuItem *clicked = nil;
+    /* (a row with a submenu: what is shown stays that of the result) */
+    NSMenuItem *clicked = performs && selectable >= 0 && !row.hasItemView && !row.hasSubmenu ? row.item : nil;
     *inItemView = row.hasItemView;
     switch (event.type) {
         case NSEventTypeLeftMouseDown:
@@ -493,8 +495,6 @@ static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMen
             }
             break;
         case NSEventTypeLeftMouseUp:
-            /* (a row with a submenu: what is shown stays that of the result) */
-            if (selectable >= 0 && _pressedLevel == index && _pressedRow == selectable && !row.hasSubmenu) clicked = row.item;
             _pressedLevel = _pressedRow = -1;
             break;
         default:
