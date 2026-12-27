@@ -88,6 +88,140 @@ static NSMenu *newMenu(NSString *title) {
 
 @end
 
+/* --- The view of a menu item: a row of colour tags --- */
+
+enum { TagCount = 7 };
+static const CGFloat kTagInset = 16, kTagSize = 16, kTagStep = 28, kTagRowHeight = 34, kTagViewHeight = 54;
+
+static NSString *tagName(NSInteger tag) {
+    return @[ @"Red", @"Orange", @"Yellow", @"Green", @"Blue", @"Purple", @"Gray" ][(NSUInteger)tag];
+}
+
+static NSColor *tagColor(NSInteger tag) {
+    return @[ [NSColor systemRedColor], [NSColor systemOrangeColor], [NSColor systemYellowColor], [NSColor systemGreenColor],
+              [NSColor systemBlueColor], [NSColor systemPurpleColor], [NSColor systemGrayColor] ][(NSUInteger)tag];
+}
+
+/* Coloured dots, and under them the name of the one which is current: the pointer is on it, or it was chosen with Left and
+   Right while the row has the highlight. A click or Return sets or removes the tag and closes the menu. */
+@interface TagView : NSView
+@property (nonatomic, strong) NSMutableIndexSet *tags; /* the ones which are set */
+@property (nonatomic, copy) void (^onToggle)(NSInteger tag);
+@property (nonatomic, assign) NSInteger current; /* -1: none */
+@end
+
+@implementation TagView
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) _current = -1;
+    return self;
+}
+
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)setCurrent:(NSInteger)current {
+    if (_current == current) return;
+    _current = current;
+    self.needsDisplay = YES;
+}
+
+/* The menu has opened or closed */
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    self.current = -1;
+    [self.window makeFirstResponder:self];
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *area in [self.trackingAreas copy]) [self removeTrackingArea:area];
+    NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways |
+                                    NSTrackingInVisibleRect;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil]];
+}
+
+- (NSRect)rectOfTag:(NSInteger)tag {
+    return NSMakeRect(kTagInset + (CGFloat)tag * kTagStep, (kTagRowHeight - kTagSize) / 2 + 2, kTagSize, kTagSize);
+}
+
+/* The dot and what is around it, so that there are no gaps between them */
+- (NSInteger)tagAtEvent:(NSEvent *)event {
+    NSPoint at = [self convertPoint:event.locationInWindow fromView:nil];
+    CGFloat around = (kTagStep - kTagSize) / 2;
+    for (NSInteger tag = 0; tag < TagCount; tag++) {
+        if (NSPointInRect(at, NSInsetRect([self rectOfTag:tag], -around, -around))) return tag;
+    }
+    return -1;
+}
+
+- (void)toggle:(NSInteger)tag {
+    if ([self.tags containsIndex:(NSUInteger)tag]) [self.tags removeIndex:(NSUInteger)tag];
+    else [self.tags addIndex:(NSUInteger)tag];
+    [self.enclosingMenuItem.menu cancelTracking];
+    if (self.onToggle) self.onToggle(tag);
+}
+
+- (void)mouseEntered:(NSEvent *)event { self.current = [self tagAtEvent:event]; }
+- (void)mouseMoved:(NSEvent *)event { self.current = [self tagAtEvent:event]; }
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    self.current = -1;
+}
+- (void)mouseDown:(NSEvent *)event { self.current = [self tagAtEvent:event]; }
+- (void)mouseDragged:(NSEvent *)event { self.current = [self tagAtEvent:event]; }
+- (void)mouseUp:(NSEvent *)event {
+    NSInteger tag = [self tagAtEvent:event];
+    if (tag >= 0) [self toggle:tag];
+}
+/* (the button which opened a context menu may still be held) */
+- (void)rightMouseDown:(NSEvent *)event { [self mouseDown:event]; }
+- (void)rightMouseDragged:(NSEvent *)event { [self mouseDragged:event]; }
+- (void)rightMouseUp:(NSEvent *)event { [self mouseUp:event]; }
+
+- (void)keyDown:(NSEvent *)event {
+    NSString *characters = event.charactersIgnoringModifiers;
+    unichar key = characters.length > 0 ? [characters characterAtIndex:0] : 0;
+    BOOL highlighted = self.enclosingMenuItem.highlighted;
+    if (highlighted && key == NSRightArrowFunctionKey) self.current = (self.current + 1) % TagCount;
+    else if (highlighted && key == NSLeftArrowFunctionKey) self.current = self.current > 0 ? self.current - 1 : TagCount - 1;
+    else if (highlighted && self.current >= 0 && (key == '\r' || key == ' ')) [self toggle:self.current];
+    else [super keyDown:event]; /* the other rows are the menu's */
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSInteger current = self.current;
+    for (NSInteger tag = 0; tag < TagCount; tag++) {
+        NSRect dot = [self rectOfTag:tag];
+        [tagColor(tag) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:tag == current ? NSInsetRect(dot, -2, -2) : dot] fill];
+        if (tag == current) {
+            NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot, -4.5, -4.5)];
+            ring.lineWidth = 1.5;
+            [[NSColor labelColor] setStroke];
+            [ring stroke];
+        }
+        if ([self.tags containsIndex:(NSUInteger)tag]) {
+            NSBezierPath *check = [NSBezierPath bezierPath];
+            [check moveToPoint:NSMakePoint(NSMinX(dot) + 4, NSMinY(dot) + 8.5)];
+            [check lineToPoint:NSMakePoint(NSMinX(dot) + 7, NSMinY(dot) + 11.5)];
+            [check lineToPoint:NSMakePoint(NSMinX(dot) + 12, NSMinY(dot) + 5)];
+            check.lineWidth = 2;
+            [[NSColor whiteColor] setStroke];
+            if (tag == 2) [[NSColor blackColor] setStroke]; /* (white is not to be seen on yellow) */
+            [check stroke];
+        }
+    }
+    NSString *text = current >= 0 ? tagName(current) : @"Color tags";
+    NSColor *color = current >= 0 ? [NSColor labelColor] : [NSColor secondaryLabelColor];
+    [text drawAtPoint:NSMakePoint(kTagInset, kTagRowHeight + 1)
+        withAttributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:12], NSForegroundColorAttributeName: color }];
+}
+
+@end
+
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) NSTextField *modeLabel;
@@ -96,6 +230,7 @@ static NSMenu *newMenu(NSString *title) {
 @property (nonatomic, strong) NSMenu *changingMenu;
 @property (nonatomic, strong) NSMenu *appearanceMenu;
 @property (nonatomic, strong) NSMenuItem *hiddenItem;
+@property (nonatomic, strong) NSMutableIndexSet *tags; /* the same ones in both menus */
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, assign) NSInteger actionCount;
 @property (nonatomic, assign) NSInteger delegateCount;
@@ -161,6 +296,22 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     item.action = @selector(toggleItem:);
     item.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     return item;
+}
+
+/* The colour tags. Menus which can't show a view have a row with the title, which does nothing. */
+- (void)addTagsTo:(NSMenu *)menu path:(NSString *)path {
+    if (!self.tags) self.tags = [NSMutableIndexSet indexSet];
+    TagView *view = [[TagView alloc]
+        initWithFrame:NSMakeRect(0, 0, 2 * kTagInset + (TagCount - 1) * kTagStep + kTagSize, kTagViewHeight)];
+    view.autoresizingMask = NSViewWidthSizable;
+    view.tags = self.tags;
+    __weak AppDelegate *weakSelf = self;
+    view.onToggle = ^(NSInteger tag) {
+        AppDelegate *delegate = weakSelf;
+        [delegate reportAction:[NSString stringWithFormat:@"%@ > Color tags > %@ (%s)", path, tagName(tag),
+                                                          [delegate.tags containsIndex:(NSUInteger)tag] ? "on" : "off"]];
+    };
+    [menu addItemWithTitle:@"Color tags" action:NULL keyEquivalent:@""].view = view;
 }
 
 - (NSMenu *)addSubmenu:(NSString *)title to:(NSMenu *)menu {
@@ -241,6 +392,9 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     [self add:@"Icon and shortcut" to:menu path:path key:@"i" modifiers:kControl | kShift].image =
         symbol(@"magnifyingglass");
     [self add:@"Icon in colour" to:menu path:path].image = colorIcon();
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    [self addTagsTo:menu path:path];
     [menu addItem:[NSMenuItem separatorItem]];
 
     [self add:@"Disabled" to:menu path:path].enabled = NO;
@@ -354,6 +508,8 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     [self add:@"Duplicate" to:menu path:path key:@"d" modifiers:kControl].image = symbol(@"doc.on.doc");
     [self add:@"Without an icon" to:menu path:path];
     [self addToggle:@"Bookmark" to:menu path:path on:YES].image = symbol(@"bookmark");
+    [menu addItem:[NSMenuItem separatorItem]];
+    [self addTagsTo:menu path:path];
     [menu addItem:[NSMenuItem separatorItem]];
     NSMenu *share = [self addSubmenu:@"Share" to:menu];
     [menu itemWithTitle:@"Share"].image = symbol(@"square.and.arrow.up");
