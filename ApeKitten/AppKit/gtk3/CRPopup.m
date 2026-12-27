@@ -442,6 +442,18 @@ static void _cr_hide_leaving(void) {
     }
 }
 
+/* ... also when it is a menu of GTK itself. That is shown before the window it is in. */
+static BOOL g_menuShowHooked;
+static gboolean _cr_menu_show_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    (void)hint; (void)count; (void)data;
+    if (GTK_IS_MENU(g_value_get_object(&values[0]))) _cr_hide_leaving();
+    for (guint i = 0; g.popups && i < g.popups->len; i++) {
+        if (((_CRPopup *)g_ptr_array_index(g.popups, i))->leaving) return TRUE;
+    }
+    g_menuShowHooked = NO;
+    return FALSE; /* (until the next one is left to fade) */
+}
+
 BOOL _crb_popup_show(CRWindowPeer peer, CRWindowPeer parentPeer, CRViewPeer parentContent, NSRect rect, CRPopupSide side,
                      NSEdgeInsets insets) {
     _CRPopup *p = _cr_popup_data(peer);
@@ -688,6 +700,10 @@ BOOL _crb_popup_let_go(CRWindowPeer peer) {
     _cr_popup_retire(p);
     _cr_popup_update_shape(p);
     g_signal_connect_object(root, "unmap", G_CALLBACK(_cr_leaving_root_unmap_cb), p->window, G_CONNECT_SWAPPED);
+    if (!g_menuShowHooked && _cr_gtk_is_wayland(p->window)) {
+        g_menuShowHooked = YES;
+        g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, _cr_menu_show_hook, NULL, NULL);
+    }
     return YES;
 }
 
