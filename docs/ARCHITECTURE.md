@@ -178,7 +178,7 @@ ApeKitten/
                           segmented, color well, progress indicator, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRAccessibleName.c (the name of a control for assistive
                           technology, when it is not the text it draws); CRMenu.m (menu bar, context menus), CRStatus.m (status items, the icons
-                          of the taskbar), CRPopup.m (a stub, docs/STUBS.md), CRContainer.m (scroll view), CRPanels.m (file panels), CREyedropper.m,
+                          of the taskbar), CRPopup.m (popup windows), CRContainer.m (scroll view), CRPanels.m (file panels), CREyedropper.m,
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),
                           CRShellOpenSystem.c (their system calls, mocked by the tests), CRShellTrash.cpp (the Recycle
                           Bin, IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
@@ -194,7 +194,8 @@ tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helper
                           scrolling, panels), test_win32_dnd.m (pasteboard, drag and drop, with
                           win32/clipboard_mock.c), test_win32_samples.m (runs the built samples),
                           test_win32_session.m (the end of the user's session), test_win32_status.m (status items),
-                          win32/cairo.h (pixel access for shared
+                          test_win32_popup.m (popup windows), menu_events.h (the input of the tests of modern menus, on
+                          both backends), win32/cairo.h (pixel access for shared
                           tests), win32/test_png.h and win32/capture_window.c (screenshots); test_win32_dll.m with
                           win32/dll_host.c and win32/dll_plugin.m (libapekitten.dll in a host with a plugin)
 scripts/                  bootstrap-ubuntu.sh, xvfb-wm.sh (openbox display), test-hidpi.sh

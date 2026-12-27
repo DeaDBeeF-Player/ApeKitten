@@ -138,7 +138,7 @@ static void _cr_press(_CRWin32Window *w, unsigned button, int px, int py) {
     w->pressActive = YES;
     w->dragPoint = point;
     w->pressPoint = point;
-    SetCapture(w->hwnd);
+    if (!w->popup) SetCapture(w->hwnd); /* (the owner of a popup has it) */
     _CRViewMouseDown(hit, button, count, flags, point);
 }
 
@@ -148,7 +148,7 @@ static void _cr_release(_CRWin32Window *w, unsigned button, int px, int py) {
     NSView *view = w->pressView;
     w->pressActive = NO;
     w->pressView = nil;
-    if (GetCapture() == w->hwnd) ReleaseCapture();
+    if (GetCapture() == w->hwnd && !_cr_win32_popup_session_is_open()) ReleaseCapture();
     if (view && button == CRButtonPrimary) {
         for (_CRWin32View *v = _cr_pressed_peer(view); v; v = v->parent) [v pointerReleased];
     }
@@ -263,7 +263,7 @@ static void _cr_update_tip(_CRWin32Window *w, _CRWin32View *peer) {
 static void _cr_motion(_CRWin32Window *w, WPARAM wparam, int px, int py) {
     NSWindow *window = (__bridge NSWindow *)w->nsWindow;
     _cr_win32_window_layout_if_needed(w);
-    if (!w->trackingLeave) {
+    if (!w->trackingLeave && !w->popup) { /* (the system tells nobody while a window has the capture: CRPopup.m does) */
         TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, w->hwnd, 0 };
         w->trackingLeave = TrackMouseEvent(&track) != 0;
     }
@@ -375,6 +375,15 @@ static NSView *_cr_focus_view_of(_CRWin32Window *w) {
     return w->focus && w->focus->view ? (__bridge NSView *)w->focus->view : nil;
 }
 
+CRKey _cr_win32_typed_key(WPARAM wparam, LPARAM lparam, uint32_t character, NSEventModifierFlags *flags) {
+    BOOL altGr = GetKeyState(VK_RMENU) < 0 && GetKeyState(VK_LCONTROL) < 0 && GetKeyState(VK_RCONTROL) >= 0;
+    if (character < 0x20 || character == 0x7f || (!altGr && (*flags & NSEventModifierFlagControl))) {
+        return (CRKey)_cr_win32_key_char(wparam, lparam);
+    }
+    if (altGr) *flags &= ~(NSEventModifierFlags)(NSEventModifierFlagControl | NSEventModifierFlagOption);
+    return (CRKey)character; /* (what the layout types: a shortcut is looked for with _crb_shortcut_key) */
+}
+
 /* YES: the key is used up */
 static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
     NSWindow *window = (__bridge NSWindow *)w->nsWindow;
@@ -389,15 +398,8 @@ static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
         /* TranslateMessage has put the character of the key into the queue: that of a dead key combination too */
         MSG msg;
         if (PeekMessageW(&msg, w->hwnd, WM_DEADCHAR, WM_DEADCHAR, PM_REMOVE)) return YES;
-        uint32_t c = 0;
-        BOOL altGr = GetKeyState(VK_RMENU) < 0 && GetKeyState(VK_LCONTROL) < 0 && GetKeyState(VK_RCONTROL) >= 0;
-        if (PeekMessageW(&msg, w->hwnd, WM_CHAR, WM_CHAR, PM_REMOVE) && msg.wParam >= 0x20 && msg.wParam != 0x7f &&
-            (altGr || !(flags & NSEventModifierFlagControl))) {
-            c = (uint32_t)msg.wParam;
-            if (altGr) flags &= ~(NSEventModifierFlags)(NSEventModifierFlagControl | NSEventModifierFlagOption);
-        }
-        if (!c) c = _cr_win32_key_char(wparam, lparam);
-        key = (CRKey)c; /* (what the layout types: a shortcut is looked for with _crb_shortcut_key) */
+        BOOL typed = PeekMessageW(&msg, w->hwnd, WM_CHAR, WM_CHAR, PM_REMOVE) != 0;
+        key = _cr_win32_typed_key(wparam, lparam, typed ? (uint32_t)msg.wParam : 0, &flags);
     }
     if (!key) return NO;
     CRViewPeer focus = (__bridge CRViewPeer)w->focus;
@@ -446,8 +448,13 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
             key = (CRKey)_cr_win32_key_char(wparam, lparam);
         }
     }
-    if (!key || _CRKeyModifierFlag(key)) return NO;
     unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);
+    if (_CRKeyModifierFlag(key)) {
+        /* (Alt alone goes into the menu bar, also from a text field) */
+        if (w->menuView) _CRWindowFlagsChanged(window, key, keycode, flags, YES);
+        return NO;
+    }
+    if (!key) return NO;
     CRViewPeer focus = (__bridge CRViewPeer)w->focus;
     _CRKeyRepeats = (HIWORD(lparam) & KF_REPEAT) != 0;
     BOOL used = _CRWindowKeyPressed(window, focus, key, keycode, flags);
@@ -463,6 +470,13 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
         PeekMessageW(&msg, NULL, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE);
     }
     return used;
+}
+
+void _cr_win32_control_key_up(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
+    CRKey key = w->menuView && w->nsWindow ? _cr_win32_named_key(wparam, lparam) : CRKeyNone;
+    if (!_CRKeyModifierFlag(key)) return;
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
+    _CRWindowFlagsChanged(window, key, (unsigned)(HIWORD(lparam) & 0x1ff), _cr_win32_modifiers(), NO);
 }
 
 static void _cr_key_up(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {

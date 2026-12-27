@@ -217,6 +217,12 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 
 - Menus are the system's (`HMENU`). A menu is filled and validated when it opens. The menu bar is outside the client
   area: setting it keeps the size of the client area.
+- The modern menus (`CRModernMenu.h`) are views. Their bar is a part of the client area, above the toolbar, and the window
+  has no `HMENU` then. Their popup windows (`CRPopup.m`) are never activated: the owner keeps the active title bar, the
+  keyboard focus and the mouse capture, and what comes to it goes to the menus. Transparent ones are layered windows
+  (`UpdateLayeredWindow`), so the system shows no child window in them: a text field is painted into their picture. It does
+  not get the focus in either kind: its caret and its selection are drawn by ApeKitten. An input method does not work
+  there.
 - Modifiers are not mapped: Control is Ctrl, Command is the Windows key, and key equivalents are matched literally (a
   program that wants Ctrl+W gives its item the Control mask; the menus show Ctrl+ and Win+). Key equivalents go through the dispatch which Linux uses too (no accelerator table); the menus
   show them. With Control held, a layout of another script (Cyrillic, Greek) gives the item with its own letter, else

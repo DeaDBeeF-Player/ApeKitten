@@ -20,8 +20,10 @@
 #include <shellscalingapi.h>
 
 #define CR_WM_LAYOUT (WM_APP + 16)
+#define CR_WM_RENDER (WM_APP + 17)
 #define CR_WINDOW_CLASS L"ApeKittenWindow"
 #define CR_POPOVER_CLASS L"ApeKittenPopover"
+#define CR_POPUP_CLASS L"ApeKittenPopup"
 
 /* (DWMWA_USE_IMMERSIVE_DARK_MODE, which older headers lack) */
 #define CR_DWM_DARK_MODE 20
@@ -53,6 +55,7 @@ HWND _cr_win32_window_hwnd(NSWindow *window) {
 }
 
 double _cr_win32_window_scale(_CRWin32Window *w) {
+    if (w && w->fixedScale > 0) return w->fixedScale;
     UINT dpi = w && w->hwnd ? GetDpiForWindow(w->hwnd) : 0;
     return dpi ? dpi / 96.0 : 1.0;
 }
@@ -112,6 +115,19 @@ static int _cr_menu_bar_width(HWND hwnd) {
 
 static BOOL _cr_window_paint_back(_CRWin32Window *w);
 
+void _cr_win32_window_invalidate(_CRWin32Window *w) {
+    if (!w->hwnd) return;
+    if (!w->layered) InvalidateRect(w->hwnd, NULL, FALSE);
+    else if (!w->renderPosted) w->renderPosted = PostMessageW(w->hwnd, CR_WM_RENDER, 0, 0) != 0;
+}
+
+/* The height of the menu bar which is a view */
+static int _cr_menu_view_height(_CRWin32Window *w) {
+    int height = 0;
+    if (w->menuView) _crb_view_measure((__bridge CRViewPeer)w->menuView, YES, -1, NULL, &height);
+    return height;
+}
+
 static void _cr_window_layout(_CRWin32Window *w) {
     if (!w->hwnd || w->inLayout) return;
     w->inLayout = YES;
@@ -123,7 +139,8 @@ static void _cr_window_layout(_CRWin32Window *w) {
         RECT client;
         GetClientRect(w->hwnd, &client);
         int width = _cr_points(w, client.right), height = _cr_points(w, client.bottom);
-        if (w->content && width > 0 && height > 0 && !IsZoomed(w->hwnd) && !IsIconic(w->hwnd) && !w->fullScreen) {
+        if (w->content && width > 0 && height > 0 && !IsZoomed(w->hwnd) && !IsIconic(w->hwnd) && !w->fullScreen &&
+            !w->popup) {
             int minW, minH;
             _cr_content_minimum(w, width, &minW, &minH);
             if (minW > width || minH > height) {
@@ -138,7 +155,9 @@ static void _cr_window_layout(_CRWin32Window *w) {
         w->root->width = width;
         w->root->height = height;
         int chrome = (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
-        if (w->toolbar) _crb_view_place((__bridge CRViewPeer)w->toolbar, 0, 0, width, chrome);
+        int menu = _cr_menu_view_height(w);
+        if (w->menuView) _crb_view_place((__bridge CRViewPeer)w->menuView, 0, 0, width, menu);
+        if (w->toolbar) _crb_view_place((__bridge CRViewPeer)w->toolbar, 0, menu, width, chrome - menu);
         if (w->content) {
             _crb_view_place((__bridge CRViewPeer)w->content, 0, chrome, width,
                             height > chrome ? height - chrome : 0);
@@ -151,12 +170,12 @@ static void _cr_window_layout(_CRWin32Window *w) {
        when no input is: the child windows would move at once and leave their old pictures behind until the pointer
        rests. So the window is painted here, the back buffer first: the time between the move of the children and the
        pixels around them is then only that of a copy. */
-    BOOL now = w->pressActive && !w->painting && IsWindowVisible(w->hwnd);
+    BOOL now = w->pressActive && !w->painting && !w->layered && IsWindowVisible(w->hwnd);
     if (now) w->backReady = _cr_window_paint_back(w);
     _cr_win32_view_sync_native(w->root, _cr_win32_window_scale(w), 0, 0, YES);
     HWND below = NULL;
     _cr_win32_view_stack_native(w->root, w->hwnd, &below);
-    InvalidateRect(w->hwnd, NULL, FALSE);
+    _cr_win32_window_invalidate(w);
     if (!now) return;
     if (w->backReady) _cr_win32_native_refresh(w, w->root);
     RedrawWindow(w->hwnd, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
@@ -187,25 +206,41 @@ static BOOL _cr_window_paint_back(_CRWin32Window *w) {
         CGImageGetHeight(w->back) != (size_t)client.bottom) {
         if (w->back) CGImageRelease(w->back);
         /* opaque (the window paints its background first): text can be smoothed with ClearType */
-        CGImageRef back = _cr_image_create_opaque((size_t)client.right, (size_t)client.bottom);
+        CGImageRef back = w->layered ? _cr_image_create((size_t)client.right, (size_t)client.bottom)
+                                     : _cr_image_create_opaque((size_t)client.right, (size_t)client.bottom);
         w->back = back;
+    } else if (w->layered) {
+        size_t stride;
+        unsigned char *pixels = _cr_image_pixels(w->back, &stride);
+        if (pixels) memset(pixels, 0, stride * (size_t)client.bottom);
     }
     CGContextRef context = w->back ? _crb_image_context(w->back) : NULL;
     if (!context) return NO;
     w->painting = YES;
     double scale = _cr_win32_window_scale(w);
     CGContextScaleCTM(context, scale, scale);
-    CRThemeRGB background = _crb_theme()->windowBackground;
-    CGContextSetRGBFillColor(context, background.r, background.g, background.b, 1.0);
-    CGContextFillRect(context, CGRectMake(0, 0, client.right / scale, client.bottom / scale));
+    if (!w->layered) {
+        CRThemeRGB background = _crb_theme()->windowBackground;
+        CGContextSetRGBFillColor(context, background.r, background.g, background.b, 1.0);
+        CGContextFillRect(context, CGRectMake(0, 0, client.right / scale, client.bottom / scale));
+    }
     _cr_win32_view_paint(w->root, context, NSMakeRect(0, 0, w->root->width, w->root->height));
     if (w->toolbar && w->toolbar->visible) {
         CRThemeRGB fg = _crb_theme()->windowForeground;
         CGContextSetRGBFillColor(context, fg.r, fg.g, fg.b, 0.15);
-        CGContextFillRect(context, CGRectMake(0, w->toolbar->height - 1, client.right / scale, 1));
+        CGContextFillRect(context, CGRectMake(0, w->toolbar->y + w->toolbar->height - 1, client.right / scale, 1));
     }
+    if (w->layered) _cr_win32_native_paint_picture(w->root, context); /* (the system does not show its child windows) */
     CGContextRelease(context);
     w->painting = NO;
+    return YES;
+}
+
+BOOL _cr_win32_popup_paint(_CRWin32Window *w) {
+    if (!w->hwnd) return NO;
+    _cr_win32_window_layout_if_needed(w);
+    if (!_cr_window_paint_back(w)) return NO;
+    if (!w->layered) _cr_win32_native_refresh(w, w->root);
     return YES;
 }
 
@@ -291,7 +326,7 @@ void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v) {
     if (window && !_CRWindowIsChangingFirstResponder(window)) {
         _CRWindowFocusChanged(window, (__bridge CRViewPeer)v);
     }
-    if (w->hwnd) InvalidateRect(w->hwnd, NULL, FALSE);
+    _cr_win32_window_invalidate(w);
 }
 
 /* The system cursor which stands for a CSS cursor name */
@@ -388,6 +423,42 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
     }
 }
 
+/* What is different for a popup. YES: handled. */
+static BOOL _cr_popup_window_message(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result) {
+    *result = 0;
+    switch (message) {
+        case WM_MOUSEACTIVATE:
+            *result = MA_NOACTIVATE;
+            return YES;
+        case WM_NCHITTEST:
+            *result = _cr_win32_popup_has_mouse_at(w, lparam) ? HTCLIENT : HTTRANSPARENT;
+            return YES;
+        case CR_WM_RENDER:
+            w->renderPosted = NO;
+            _cr_win32_popup_render(w);
+            return YES;
+        case WM_WINDOWPOSCHANGED: /* (its views are not told that it is shown or hidden; WM_SIZE comes from here) */
+            *result = DefWindowProcW(w->hwnd, message, wparam, lparam);
+            return YES;
+        case WM_GETMINMAXINFO: /* it is as large as it is asked to be */
+        case WM_DPICHANGED:    /* its scale is known before it goes to another monitor */
+            return YES;
+        case WM_PAINT:
+            if (!w->layered) return NO;
+            ValidateRect(w->hwnd, NULL);
+            return YES;
+        case WM_ERASEBKGND:
+            if (!w->layered || _cr_win32_control_message(w, message, wparam, lparam, result)) return NO;
+            *result = 1;
+            return YES;
+        case WM_COMMAND:
+            if (w->layered && lparam) _cr_win32_window_invalidate(w); /* (a text field in it has changed) */
+            return NO;
+        default:
+            return NO;
+    }
+}
+
 static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_NCCREATE) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lparam)->lpCreateParams);
@@ -395,6 +466,9 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
     _CRWin32Window *w = (__bridge _CRWin32Window *)(void *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!w) return DefWindowProcW(hwnd, message, wparam, lparam);
     NSWindow *window = _cr_nswindow(w);
+    LRESULT popupResult = 0;
+    if (_cr_win32_popup_message(hwnd, message, wparam, lparam, &popupResult)) return popupResult;
+    if (w->popup && w->hwnd && _cr_popup_window_message(w, message, wparam, lparam, &popupResult)) return popupResult;
     /* a window blocked by a modal session is disabled, so the system gives it no input; a message which was posted to
        it arrives nevertheless, and so may a WM_CLOSE from the taskbar */
     if (w->modalBlocked) {
@@ -419,6 +493,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             return 0;
         case WM_DESTROY:
             _cr_win32_menu_window_destroyed(w);
+            if (!w->destroying) _cr_win32_popup_window_goes(w);
             if (!w->destroying) {
                 /* destroyed by the system (with its owner): the peer is gone */
                 _cr_win32_drag_revoke(hwnd);
@@ -498,6 +573,9 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
                 [window zoom:nil];
                 return 0;
             }
+            /* Alt or F10 alone, Alt with a letter: the menu bar is a view, which has had the keys. (The system would go
+               into the window's own menu, which is for Alt+Space.) */
+            if ((wparam & 0xFFF0) == SC_KEYMENU && w->menuView && lparam != ' ') return 0;
             break;
         case WM_DPICHANGED: {
             const RECT *r = (const RECT *)lparam;
@@ -623,6 +701,46 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     return peer;
 }
 
+CRWindowPeer _cr_win32_popup_peer_create(void *window, NSSize size, BOOL layered, id popup) {
+    static ATOM atom;
+    if (!atom) {
+        WNDCLASSEXW cls = { 0 };
+        cls.cbSize = sizeof(cls);
+        cls.lpfnWndProc = _cr_window_proc;
+        cls.hInstance = GetModuleHandleW(NULL);
+        cls.lpszClassName = CR_POPUP_CLASS;
+        atom = RegisterClassExW(&cls);
+        if (!atom) return NULL;
+    }
+    _CRWin32Window *w = [[_CRWin32Window alloc] init];
+    w->nsWindow = window;
+    w->popup = popup;
+    w->layered = layered;
+    w->cursor = _cr_cursor_of_name(nil);
+    CRWindowPeer peer = (CRWindowPeer)CFBridgingRetain(w);
+    CR_ACTCTX_SCOPE;
+    /* never the active window, in no task bar, over the windows of other programs as the system's menus are */
+    w->hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (layered ? WS_EX_LAYERED : 0),
+                              CR_POPUP_CLASS, L"", WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1, 1, NULL, NULL,
+                              GetModuleHandleW(NULL), (__bridge void *)w);
+    if (!w->hwnd) {
+        (void)CFBridgingRelease(peer);
+        return NULL;
+    }
+    w->root = (_CRWin32View *)CFBridgingRelease(_cr_win32_view_new());
+    w->root->window = w;
+    _crb_window_set_size(peer, (int)size.width, (int)size.height);
+    return peer;
+}
+
+void _cr_win32_popup_set_scale(_CRWin32Window *w, double scale) {
+    double before = _cr_win32_window_scale(w);
+    w->fixedScale = scale;
+    if (before == scale) return;
+    [_cr_nswindow(w) _backingScaleMayHaveChanged];
+    _cr_win32_window_schedule_layout(w);
+}
+
 /* The buttons go with the system menu, all of them; the close button alone can only be disabled */
 void _crb_window_set_closable(CRWindowPeer peer, BOOL closable, BOOL otherButtons) {
     HWND hwnd = _cr_peer(peer)->hwnd;
@@ -663,7 +781,12 @@ static void _cr_window_free_owned(HWND owner) {
 void _crb_window_destroy(CRWindowPeer peer, void *window) {
     (void)window;
     _CRWin32Window *w = (_CRWin32Window *)CFBridgingRelease(peer);
+    _cr_win32_popup_window_goes(w);
     if (w->hwnd) _cr_window_free_owned(w->hwnd);
+    if (w->menuView && w->menuView->parent == w->root) {
+        _crb_view_remove_from_parent((__bridge CRViewPeer)w->menuView); /* (its view may outlive the window) */
+    }
+    w->menuView = nil;
     w->nsWindow = NULL;
     w->destroying = YES;
     _cr_win32_view_park_native(w->root); /* the controls keep their state */
@@ -756,6 +879,11 @@ void _crb_window_set_title(CRWindowPeer peer, NSString *title) {
 void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
     _CRWin32Window *w = _cr_peer(peer);
     if (!w->hwnd || width <= 0 || height <= 0) return;
+    if (w->popup) {
+        SetWindowPos(w->hwnd, NULL, 0, 0, _cr_pixels(w, width), _cr_pixels(w, height),
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return;
+    }
     /* (the system asks for the least size, and WM_SIZE lays out, before SetWindowPos returns: all go by the same sizes) */
     BOOL kept = _cr_win32_keep_sizes(YES);
     if (!kept) _cr_win32_sizes_changed();
@@ -878,7 +1006,7 @@ void _crb_window_toggle_fullscreen(CRWindowPeer peer) {
     }
 }
 
-/* --- Chrome: the menu bar (the system's, outside the client area) and the toolbar above the content --- */
+/* --- Chrome: the menu bar (the system's, outside the client area, or a view in it) and the toolbar above the content --- */
 
 /* The menu bar takes its room from the frame: the client area keeps its size */
 void _crb_window_set_menu(CRWindowPeer peer, NSMenu *menu) {
@@ -900,9 +1028,22 @@ void _crb_window_set_menu(CRWindowPeer peer, NSMenu *menu) {
     }
 }
 
-/* APEKITTEN STUB: a menu bar which is a view, on Windows (docs/STUBS.md). Not called: there are no popup windows for its
-   menus yet (CRPopup.m). */
-void _crb_window_set_menu_view(CRWindowPeer peer, CRViewPeer view) { (void)peer; (void)view; }
+/* A menu bar which is a view is in the client area, above the toolbar: a part of the chrome, as on GTK. The window has no
+   HMENU then. */
+void _crb_window_set_menu_view(CRWindowPeer peer, CRViewPeer viewPeer) {
+    _CRWin32Window *w = _cr_peer(peer);
+    _CRWin32View *view = _cr_win32_view(viewPeer), *old = w->menuView;
+    if (view == old && (!view || view->parent == w->root)) return;
+    if (old && old->parent == w->root) _crb_view_remove_from_parent((__bridge CRViewPeer)old);
+    w->menuView = view;
+    if (view && view->parent != w->root) {
+        if (view->parent) _crb_view_remove_from_parent(viewPeer);
+        view->parent = w->root;
+        [w->root->children addObject:view];
+    }
+    _cr_win32_sizes_changed();
+    _cr_win32_window_schedule_layout(w);
+}
 
 void _crb_window_set_toolbar_visible(CRWindowPeer peer, BOOL visible) {
     _CRWin32Window *w = _cr_peer(peer);
@@ -917,7 +1058,7 @@ CGFloat _crb_window_chrome_height(CRWindowPeer peer) {
     if (w->toolbar && w->toolbar->visible) {
         _crb_view_measure((__bridge CRViewPeer)w->toolbar, YES, -1, NULL, &height);
     }
-    return height;
+    return height + _cr_menu_view_height(w);
 }
 
 CGFloat _crb_window_chrome_width(CRWindowPeer peer) {

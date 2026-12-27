@@ -128,7 +128,13 @@ typedef struct {
     _CRWin32View *root;
     _CRWin32View *content;
     _CRWin32View *toolbar; /* above the content, nil: none */
+    _CRWin32View *menuView; /* a menu bar which is a view, above the toolbar; nil: none */
     id menuBar;            /* what the native menu bar was built from (CRMenu.m), nil: none */
+    /* a popup window (CRPopup.m) */
+    id popup;           /* what that file knows of it, nil: another window */
+    BOOL layered;       /* it is shown by UpdateLayeredWindow: with an alpha for each pixel, and without WM_PAINT */
+    BOOL renderPosted;  /* it is painted again soon */
+    double fixedScale;  /* that of its monitor, which the system tells of the window only when it is there; 0: ask it */
     _CRWin32View *focus; /* the peer with the keyboard focus, nil: none */
     BOOL focusMoved;     /* the keyboard has moved the focus in it: views which paint themselves show the focus from then on */
     CGImageRef back;     /* what was painted last, in pixels */
@@ -252,8 +258,39 @@ CGImageRef _cr_win32_window_render(NSWindow *window);
 /* The keyboard focus of the window: the first responder follows, unless it is the one which moves the focus */
 void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v);
 void _cr_win32_window_set_cursor(_CRWin32Window *w, NSString *name);
+/* The window is painted again soon (InvalidateRect, but for a layered popup too) */
+void _cr_win32_window_invalidate(_CRWin32Window *w);
+/* The peer of a popup window (_crb_popup_window_create), not shown; popup is for the ivar of that name. NULL: no window. */
+CRWindowPeer _cr_win32_popup_peer_create(void *window, NSSize size, BOOL layered, id popup);
+/* The scale of a popup from now on */
+void _cr_win32_popup_set_scale(_CRWin32Window *w, double scale);
+/* Lays out and paints the back buffer of a popup now, a layered one with its native controls; NO without a size */
+BOOL _cr_win32_popup_paint(_CRWin32Window *w);
+
+/* --- CRPopup.m --- */
+
+/* While a popup session is open it gets the mouse and the keys of all windows first, and ends with some messages of its
+   owner. YES: the message is handled. Asked by the procedures of the windows and of the native controls. */
+BOOL _cr_win32_popup_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
+/* A session is open: its owner keeps the capture */
+BOOL _cr_win32_popup_session_is_open(void);
+/* The popup is to be shown as it is now */
+void _cr_win32_popup_render(_CRWin32Window *w);
+/* WM_NCHITTEST of a popup: whether the point (lparam) is one where it has the mouse */
+BOOL _cr_win32_popup_has_mouse_at(_CRWin32Window *w, LPARAM lparam);
+/* The EDIT of a text field has painted itself: the caret and the selection come over it if the field has the keys in a
+   popup. dc: its client area. */
+void _cr_win32_popup_field_painted(_CRWin32View *v, HWND edit, HDC dc);
+/* The HWND of a window, or of a popup, is about to go */
+void _cr_win32_popup_window_goes(_CRWin32Window *w);
 
 /* --- CRInput.m --- */
+
+/* The key of a virtual key without a name, from the character TranslateMessage made of it (0: none); AltGr is taken out
+   of the flags when it typed that. CRKeyNone: it types nothing. */
+CRKey _cr_win32_typed_key(WPARAM wparam, LPARAM lparam, uint32_t character, NSEventModifierFlags *flags);
+/* A key goes up while a native control has the focus: a modifier key is told to a window whose menu bar is a view */
+void _cr_win32_control_key_up(_CRWin32Window *w, WPARAM wparam, LPARAM lparam);
 
 /* A key press while a native control of the window has the focus; editing: it is one which text is typed into, which
    keeps what it types. YES: the key is used up. */
@@ -338,6 +375,8 @@ void _cr_win32_translate_message(const MSG *message);
 
 /* --- CRApp.m --- */
 
+/* Handles messages until *done (whoever sets it wakes the loop: _crb_app_modal_wake) or until the program ends */
+void _cr_win32_run_until(const BOOL *done);
 /* UTF-16, to be freed; never NULL for a string which is not nil */
 WCHAR *_cr_win32_wstring(NSString *string);
 /* While a loop waits for the user: the console's Ctrl+C ends the program */

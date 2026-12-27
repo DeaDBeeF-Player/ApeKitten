@@ -105,13 +105,14 @@ The property is stored, with AppKit's defaults (YES for a panel, NO for a window
 panels), and has no effect with any backend. This is on purpose: programs on Linux and Windows desktops keep their panels
 on the screen while another program is the active one.
 
-### `gtk4/CRPopup.m`, `win32/CRPopup.m`: popup windows
+### `gtk4/CRPopup.m`: popup windows
 
-The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GTK 3 only. With GTK 4 and on Windows
-`+[_CRPopupSession isAvailable]` answers NO, and no session can be begun. So the modern menus of `CRModernMenu.h` exist
-with GTK 3 only: elsewhere `CRModernMenusInUse()` answers NO, and a program shows the menus of the system or the toolkit.
-On Windows `_crb_window_set_menu_view` (`win32/CRWindow.m`), which puts their menu bar into the window, does nothing and
-is not called.
+The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GTK 3 and on Windows. With GTK 4
+`+[_CRPopupSession isAvailable]` answers NO, and no session can be begun. So there `CRModernMenusInUse()` of
+`CRModernMenu.h` answers NO, and a program shows the menus of the toolkit.
+
+On Windows the menu bar and context menus are modern ones. The lists of pop-up buttons, the menus of text fields and text
+views and those of status items stay the system's.
 
 With GTK 3 the menu bar, context menus, the lists of pop-up buttons and the menus of text fields and text views are modern
 ones. The toolkit's own dialogs (file panels, the About panel) keep its menus, and so does a window which waits for a sheet

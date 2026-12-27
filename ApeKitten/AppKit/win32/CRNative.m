@@ -108,6 +108,11 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
     }
     if (!peer) return DefSubclassProc(hwnd, message, wparam, lparam);
     LRESULT result = 0;
+    if (_cr_win32_popup_message(hwnd, message, wparam, lparam, &result)) return result;
+    if (message == WM_KEYUP || message == WM_SYSKEYUP) {
+        _CRWin32Window *w = _cr_win32_view_window(peer);
+        if (w) _cr_win32_control_key_up(w, wparam, lparam);
+    }
     if (message == WM_MOUSEMOVE || message == WM_MOUSELEAVE) {
         _CRWin32Window *w = _cr_win32_view_window(peer);
         if (w && w->hwnd && w->nsWindow) {
@@ -151,6 +156,7 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
         case WM_PRINTCLIENT:
             result = DefSubclassProc(hwnd, message, wparam, lparam);
             [peer nativePart:hwnd paintedInto:(HDC)wparam];
+            _cr_win32_popup_field_painted(peer, hwnd, (HDC)wparam);
             return result;
         case WM_PAINT: {
             if (!peer->editsText) break;
@@ -162,6 +168,7 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             HDC dc = GetDC(hwnd);
             SelectClipRgn(dc, region);
             [peer nativePart:hwnd paintedInto:dc];
+            _cr_win32_popup_field_painted(peer, hwnd, dc);
             ReleaseDC(hwnd, dc);
             if (caret) ShowCaret(hwnd);
             DeleteObject(region);
@@ -282,6 +289,8 @@ void _cr_win32_focused_by_program(_CRWin32View *v) {
 
 void _cr_win32_native_redraw(_CRWin32Control *peer) {
     if (peer->hwnd) InvalidateRect(peer->hwnd, NULL, TRUE);
+    _CRWin32Window *w = _cr_win32_view_window(peer);
+    if (w && w->layered) _cr_win32_window_invalidate(w); /* (its picture is a part of the window's) */
 }
 
 void _cr_win32_control_changed(_CRWin32View *peer) {
@@ -289,7 +298,7 @@ void _cr_win32_control_changed(_CRWin32View *peer) {
     _CRWin32Window *w = _cr_win32_view_window(peer);
     if (!w || !w->hwnd) return;
     _cr_win32_window_schedule_layout(w);
-    InvalidateRect(w->hwnd, NULL, FALSE);
+    _cr_win32_window_invalidate(w);
 }
 
 /* The pixels of the window's back buffer under the native control of a peer, as a brush and as a hash of them */

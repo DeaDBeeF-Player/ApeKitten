@@ -466,7 +466,7 @@ void _crb_view_set_opacity(CRViewPeer peer, CGFloat opacity) {
 void _crb_view_invalidate(CRViewPeer peer) {
     _CRWin32View *v = _cr_win32_view(peer);
     _CRWin32Window *w = _cr_win32_view_window(v);
-    if (w && w->hwnd) InvalidateRect(w->hwnd, NULL, FALSE);
+    if (w) _cr_win32_window_invalidate(w);
     /* the view clips now, or no longer: the native controls in it are cut off by the layout of the window */
     if (w && !w->inLayout && v->children.count > 0 && _cr_win32_view_clips_children(v) != v->clipsNative) {
         _cr_win32_window_schedule_layout(w);

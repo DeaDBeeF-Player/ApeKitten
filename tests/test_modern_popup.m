@@ -6,8 +6,8 @@
 /*
  * The windows of menus made of views, and their session (_CRPopupWindow.h): the owner keeps the focus, the pixels nothing
  * is painted on, who gets the input, the order of closing, the ends which come from outside, the place at the edges of the
- * screen, typing into a text field of a popup, opacity. Suite "modernpopup" (--suite=modernpopup). Where there are no
- * popups only the place in an area is checked, and that a session says so.
+ * screen, typing into a text field of a popup, opacity. Suite "modernpopup" (--suite=modernpopup). On Windows only the
+ * place in an area is checked here (the windows: test_win32_popup.m), where there are no popups also that a session says so.
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
@@ -827,7 +827,7 @@ static void test_popup_text_field(void) {
 #endif /* HAS_POPUPS */
 
 static void test_popup_availability(void) {
-#ifdef HAS_POPUPS
+#if defined(HAS_POPUPS) || defined(_WIN32)
     ASSERT_TRUE([_CRPopupSession isAvailable]);
 #else
     ASSERT_TRUE(![_CRPopupSession isAvailable]);

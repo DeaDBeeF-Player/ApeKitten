@@ -25,6 +25,7 @@ extern void (*_CRPlatformTranslateMessage)(const MSG *message);
 
 static HWND g_appWindow; /* message only */
 static BOOL g_running, g_stop;
+static unsigned g_stops; /* how often the program was told to end */
 static NSMutableArray *g_idleBlocks;
 static BOOL g_themePending;
 static int g_signalUsers;
@@ -140,12 +141,20 @@ void _crb_app_run(void) {
     g_running = NO;
 }
 
+void _cr_win32_run_until(const BOOL *done) {
+    unsigned stops = g_stops;
+    _cr_win32_signals_retain();
+    while (!*done && stops == g_stops && _cr_app_handle_message()) {}
+    _cr_win32_signals_release();
+}
+
 BOOL _crb_app_is_running(void) {
     return g_running && !g_stop;
 }
 
 void _crb_app_stop(void) {
     g_stop = YES;
+    g_stops++;
     _cr_win32_alert_abort();
     _cr_win32_panel_abort();
     EndMenu();

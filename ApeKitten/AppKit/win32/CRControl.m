@@ -1471,7 +1471,7 @@ static void CALLBACK _cr_spinner_tick(HWND hwnd, UINT message, UINT_PTR timer, D
             return;
         }
         s->phase = (s->phase + 1) % 24;
-        InvalidateRect(w->hwnd, NULL, FALSE);
+        _cr_win32_window_invalidate(w);
         return;
     }
     KillTimer(NULL, timer);
