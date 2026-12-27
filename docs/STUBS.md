@@ -110,6 +110,11 @@ The property is stored, with AppKit's defaults (YES for a panel, NO for a window
 panels), and has no effect with any backend. This is on purpose: programs on Linux and Windows desktops keep their panels
 on the screen while another program is the active one.
 
+### `gtk4/CRPopup.m`, `win32/CRPopup.m`: popup windows
+
+The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GTK 3 only. With GTK 4 and on Windows
+`+[_CRPopupSession isAvailable]` answers NO, and no session can be begun.
+
 ## Drawing
 
 ### `ApeKitten/AppKit/NSColor.h`: `+[NSColor colorWithPatternImage:]`

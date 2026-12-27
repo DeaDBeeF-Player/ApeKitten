@@ -136,6 +136,12 @@ extern BOOL _CRWindowIsChangingFirstResponder(NSWindow *window);
 extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 
 @interface NSWindow (CRInternal)
+/* For the popup windows (_CRPopupWindow.m), called by the initializer. NO: the window is in no list of windows
+   (_CRAllWindows), so it is no key window, has no menu bar, and no modal session blocks it. */
+- (BOOL)_crIsListed;
+- (CRWindowPeer)_crCreatePeerOfSize:(NSSize)size;
+/* The size of the window with the chrome; it stays where it is */
+- (void)_setFrameSize:(NSSize)size;
 - (CRWindowPeer)_windowPeer; /* NULL once the toolkit's window is gone */
 - (BOOL)_isBlockedByModal;   /* another window has a modal session */
 /* The window this one is a part of (that of a popover's positioning view), or nil: it takes input when that one does,

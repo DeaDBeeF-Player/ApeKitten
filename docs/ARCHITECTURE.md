@@ -69,6 +69,8 @@ ApeKitten/
                           containers: the clip and scroll view, the split view (laid out and its dividers drawn and
                           dragged here) and its controller, the tab view, the popover, over their peers
                           (_CRContainers.h); no toolkit header or type
+    _CRPopupWindow.m      windows for menus made of views, and the session which gives them the input
+                          (backend/_crb_popup.h); no toolkit header or type
     NSSegmentedControl.m NSColorWell.m NSTextView.m NSGridView.m NSViewExtras.m
                           the segmented control and the color well (_CRContainers.h), the text view and its storage, the
                           grid view (constraints only), the visual effect view, tracking area and animation context; no
@@ -128,7 +130,7 @@ ApeKitten/
                           Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
                           _crb_menu.h (show a context menu), _crb_status.h (the icons of status items), _crb_toolbar.h (the looks of the toolbar's widgets),
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
-                          (the popup of a popover), _crb_textview.h (the multi line text widget),
+                          (the popup of a popover), _crb_popup.h (popup windows for menus), _crb_textview.h (the multi line text widget),
                           _crb_pasteboard.h (the system's clipboard), _crb_panel.h (the file dialogs, the eyedropper),
                           _crb_workspace.h (open an address, show files in the file manager, move files to the trash)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), _cr_internal_gtk.h
@@ -149,9 +151,10 @@ ApeKitten/
                           the toolbar's widgets), CRContainer.m (GtkScrolledWindow, GtkNotebook, the split view's panes),
                           CRSegmented.m (linked toggle buttons, the color button), CRTextView.m (GtkTextView; undo and
                           redo on GTK4), CRPopover.m (GtkPopover), CRDebug.m (the widget tree dump)
-    gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
-    gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop);
-                          compiled for GTK=4
+    gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop), CRPopup.m (popup windows);
+                          compiled for GTK=3
+    gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop),
+                          CRPopup.m (a stub, docs/STUBS.md); compiled for GTK=4
     win32/                the Windows backend (docs/WINDOWS.md). Whole files under #ifdef _WIN32. C++ files for GDI+
                           and the system, with the C interface _cr_win32.h: CRGraphics.cpp (images and graphics
                           contexts), CRTextGDIPlus.cpp (text), CRThemeSystem.cpp (colours, dark mode, font); over it
@@ -163,7 +166,7 @@ ApeKitten/
                           segmented, color well, progress indicator, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRAccessibleName.c (the name of a control for assistive
                           technology, when it is not the text it draws); CRMenu.m (menu bar, context menus), CRStatus.m (status items, the icons
-                          of the taskbar), CRContainer.m (scroll view), CRPanels.m (file panels), CREyedropper.m,
+                          of the taskbar), CRPopup.m (a stub, docs/STUBS.md), CRContainer.m (scroll view), CRPanels.m (file panels), CREyedropper.m,
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),
                           CRShellOpenSystem.c (their system calls, mocked by the tests), CRShellTrash.cpp (the Recycle
                           Bin, IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);

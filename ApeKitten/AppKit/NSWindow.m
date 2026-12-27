@@ -549,9 +549,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _hidesOnDeactivate = panel && !(style & NSWindowStyleMaskNonactivatingPanel) &&
                              ![self isKindOfClass:[NSSavePanel class]];
         _maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
-        _cr_window_registry_add(self);
-        _peer = _crb_window_create((__bridge void *)self, contentRect.size,
-                                   (style & NSWindowStyleMaskResizable) ? YES : NO);
+        if ([self _crIsListed]) _cr_window_registry_add(self);
+        _peer = [self _crCreatePeerOfSize:contentRect.size];
         _CRScreensChanged(); /* (the peer may have the address of the one whose scale is kept) */
         if (_peer) {
             [self _applyClosable];
@@ -596,6 +595,11 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 - (void)setStyleMask:(NSWindowStyleMask)styleMask {
     _styleMask = styleMask;
     if (_peer) [self _applyClosable];
+}
+
+- (BOOL)_crIsListed { return YES; }
+- (CRWindowPeer)_crCreatePeerOfSize:(NSSize)size {
+    return _crb_window_create((__bridge void *)self, size, (_styleMask & NSWindowStyleMaskResizable) ? YES : NO);
 }
 
 - (CRWindowPeer)_windowPeer { return _peer; }

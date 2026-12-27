@@ -86,6 +86,18 @@ extern const char *_cr_input_cursor_name(GtkWidget *toplevel);
 /* Drag and drop (gtk3/CRDnd.m). The toplevel of an NSWindow is the drop site (a view widget has no GdkWindow to be one);
    installed with the router. objc_window as for the router. */
 extern void _cr_dnd_install_window(GtkWidget *toplevel, void *objc_window);
+
+/* --- Popup windows (gtk3/CRPopup.m) --- */
+
+/* Every event of the display goes through a handler of ApeKitten's from now on (gtk/CRWindow.m), which gives it to
+   _cr_popup_take_event first and to gtk_main_do_event last */
+extern void _cr_install_event_handler(void);
+/* While a session of popups is open: TRUE if the event is not GTK's any more. The events which the tests make go
+   through it as well (tests/gtk_test_helpers.h). */
+extern gboolean _cr_popup_take_event(GdkEvent *event);
+/* Object data of a widget whose caret and input method the text field of a popup uses for now: it gets "focus-out-event"
+   and "focus-in-event" for that, and is still the focus of its window */
+#define CR_FOCUS_LENT_KEY "cr-focus-lent"
 #endif
 
 /* Implemented by gtk/CRViewLayout.m (_cr_al_*) and gtk/CRView.m (_cr_view_*), for the backend's entry points */

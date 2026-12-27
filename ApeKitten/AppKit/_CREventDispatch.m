@@ -193,6 +193,8 @@ static NSInteger _cr_button_number(unsigned button) {
     }
 }
 
+NSInteger _CRButtonNumber(unsigned button) { return _cr_button_number(button); }
+
 /* The bit of a button in +[NSEvent pressedMouseButtons]: the AppKit button number */
 static NSUInteger _cr_button_bit(unsigned btn) {
     NSInteger n = _cr_button_number(btn);
@@ -706,14 +708,13 @@ static NSString *_cr_key_string(uint32_t c) {
     return [NSString stringWithUTF8String:buf];
 }
 
-/* A modifier key went down or up alone: -flagsChanged: of the window's first responder, with the modifier flags as they
-   are after the key (the flags of a key event are the ones before it). Caps Lock is a toggle: the press changes it,
-   its release is no change. Local event monitors for NSEventMaskFlagsChanged see it first. */
-void _CRWindowFlagsChanged(NSWindow *window, CRKey key, unsigned keycode, NSEventModifierFlags flags, BOOL press) {
+/* The modifier flags are as they are after the key (the flags of a key event are the ones before it). Caps Lock is a
+   toggle: the press changes it, its release is no change (nil). */
+NSEvent *_CRMakeFlagsEvent(CRKey key, unsigned keycode, NSEventModifierFlags flags, BOOL press) {
     NSEventModifierFlags bit = _CRKeyModifierFlag(key);
-    if (!bit || !window) return;
+    if (!bit) return nil;
     if (bit == NSEventModifierFlagCapsLock) {
-        if (!press) return;
+        if (!press) return nil;
         flags ^= bit;
     } else if (press) {
         flags |= bit;
@@ -722,9 +723,17 @@ void _CRWindowFlagsChanged(NSWindow *window, CRKey key, unsigned keycode, NSEven
     }
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeFlagsChanged;
-    ev.window = window;
     ev.keyCode = _cr_mac_key_code(key, keycode);
     ev.modifierFlags = flags;
+    return ev;
+}
+
+/* A modifier key went down or up alone: -flagsChanged: of the window's first responder. Local event monitors for
+   NSEventMaskFlagsChanged see it first. */
+void _CRWindowFlagsChanged(NSWindow *window, CRKey key, unsigned keycode, NSEventModifierFlags flags, BOOL press) {
+    NSEvent *ev = window ? _CRMakeFlagsEvent(key, keycode, flags, press) : nil;
+    if (!ev) return;
+    ev.window = window;
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     if (!_CRRunLocalKeyMonitors(ev)) [window.firstResponder flagsChanged:ev];
     _CRSetCurrentEvent(prevEvent);

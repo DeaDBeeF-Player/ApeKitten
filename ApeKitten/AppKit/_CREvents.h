@@ -71,6 +71,11 @@ extern BOOL _CRMenuIsOpen(void);
    responder took the event (it did not go to the end of the chain). */
 extern NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventModifierFlags flags);
 extern NSEvent *_CRMakeScrollEvent(double dx, double dy);
+/* NSEventTypeFlagsChanged for a modifier key which goes down (press) or up; `flags` are the ones before the key. nil for
+   another key, and for the release of Caps Lock. */
+extern NSEvent *_CRMakeFlagsEvent(CRKey key, unsigned keycode, NSEventModifierFlags flags, BOOL press);
+/* -[NSEvent buttonNumber] of a CRButton number */
+extern NSInteger _CRButtonNumber(unsigned button);
 
 /* The split view (innermost first) around `view` which has a divider, or the grab margin of one, at the point (window
    coordinates, Y up): it is the view which gets the press, over the pane and whatever native widget (a scroll bar) the

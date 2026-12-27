@@ -179,6 +179,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSText.o \
 	$(BUILD_DIR)/NSTextView.o \
 	$(BUILD_DIR)/NSPopover.o \
+	$(BUILD_DIR)/_CRPopupWindow.o \
 	$(BUILD_DIR)/NSViewExtras.o \
 	$(BUILD_DIR)/NSViewAppearance.o \
 	$(BUILD_DIR)/CRContainer.o \
@@ -350,6 +351,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_text_utf16.o \
 	$(BUILD_DIR)/test_pasteboard.o \
 	$(BUILD_DIR)/test_popover_fit.o \
+	$(BUILD_DIR)/test_modern_popup.o \
 	$(BUILD_DIR)/test_hidpi.o \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/gtk_test_messages.o \
@@ -714,6 +716,9 @@ $(BUILD_DIR)/NSTextView.o: ApeKitten/AppKit/NSTextView.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSPopover.o: ApeKitten/AppKit/NSPopover.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRPopupWindow.o: ApeKitten/AppKit/_CRPopupWindow.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSViewExtras.o: ApeKitten/AppKit/NSViewExtras.m | $(BUILD_DIR)
@@ -1084,6 +1089,9 @@ $(BUILD_DIR)/gtk_quiet_pump.o: tests/gtk_quiet_pump.m tests/gtk_quiet_pump.h | $
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_popover_fit.o: tests/test_popover_fit.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_modern_popup.o: tests/test_modern_popup.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_app_modal.o: tests/test_app_modal.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

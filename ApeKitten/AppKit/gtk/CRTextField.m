@@ -120,15 +120,18 @@ static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
     [(__bridge NSTextField *)ud _peerFocused];
 }
 #else
-/* losing the keyboard focus ends editing, as the focus controller's "leave" does on GTK 4 */
+/* losing the keyboard focus ends editing, as the focus controller's "leave" does on GTK 4. Not while a field of a popup
+   has borrowed the caret: this one is still the first responder of its window. */
 static gboolean _cr_entry_focus_out_cb(GtkWidget *entry, GdkEvent *event, gpointer ud) {
-    (void)entry; (void)event;
+    (void)event;
+    if (g_object_get_data(G_OBJECT(entry), CR_FOCUS_LENT_KEY)) return FALSE;
     [(__bridge NSTextField *)ud _peerUnfocused];
     return FALSE;
 }
 
 static gboolean _cr_entry_focus_in_cb(GtkWidget *entry, GdkEvent *event, gpointer ud) {
-    (void)entry; (void)event;
+    (void)event;
+    if (g_object_get_data(G_OBJECT(entry), CR_FOCUS_LENT_KEY)) return FALSE;
     [(__bridge NSTextField *)ud _peerFocused];
     return FALSE;
 }

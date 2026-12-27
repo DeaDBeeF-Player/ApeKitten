@@ -32,6 +32,14 @@
 #define CR_GTK_TEST_SKIP_ON_GTK3(why) do { } while (0)
 #endif
 
+#if CR_GTK == 3
+/* An event as if it had come from the display: an open menu of popup windows gets it first (gtk3/CRPopup.m) */
+extern gboolean _cr_popup_take_event(GdkEvent *event);
+static inline void _cr_gtk_test_do_event(GdkEvent *event) {
+    if (!_cr_popup_take_event(event)) gtk_main_do_event(event);
+}
+#endif
+
 /* --- The messages of GTK, GDK and GLib ---
    cr_test_count_messages() starts to count those of the levels (G_LOG_LEVEL_CRITICAL, G_LOG_LEVEL_WARNING),
    cr_test_counted_messages() stops and tells how many there were; they are printed as usual. GTK and GDK log with
@@ -342,7 +350,7 @@ static inline gboolean _cr_gtk_test_window_focus_change(GtkWidget *window, gbool
     ev->focus_change.in = in ? 1 : 0;
     /* (the X server's have the keyboard as their device; GDK warns about an event without one) */
     gdk_event_set_device(ev, gdk_seat_get_keyboard(gdk_display_get_default_seat(gtk_widget_get_display(window))));
-    gtk_main_do_event(ev);
+    _cr_gtk_test_do_event(ev);
     gdk_event_free(ev);
     return TRUE;
 #else
@@ -600,7 +608,7 @@ static inline void _cr_gtk_test_send_button(GtkWidget *w, GdkEventType type, dou
     ev->button.state = state;
     ev->button.button = button;
     gdk_event_set_device(ev, _cr_gtk_test_pointer_device(w));
-    gtk_main_do_event(ev);
+    _cr_gtk_test_do_event(ev);
     gdk_event_free(ev);
 }
 
@@ -619,7 +627,7 @@ static inline void _cr_gtk_test_send_motion(GtkWidget *w, double x, double y, gu
     ev->motion.y_root = ry;
     ev->motion.state = state;
     gdk_event_set_device(ev, _cr_gtk_test_pointer_device(w));
-    gtk_main_do_event(ev);
+    _cr_gtk_test_do_event(ev);
     gdk_event_free(ev);
 }
 
@@ -642,7 +650,7 @@ static inline void _cr_gtk_test_send_scroll(GtkWidget *w, double x, double y, do
     ev->scroll.delta_x = dx;
     ev->scroll.delta_y = dy;
     gdk_event_set_device(ev, _cr_gtk_test_pointer_device(w));
-    gtk_main_do_event(ev);
+    _cr_gtk_test_do_event(ev);
     gdk_event_free(ev);
 }
 #endif
@@ -768,7 +776,7 @@ static inline void _cr_gtk_test_send_key_code(GtkWidget *window, GdkEventType ty
     ev->key.string = g_strdup(buf);
     ev->key.length = (gint)strlen(buf);
     gdk_event_set_device(ev, gdk_seat_get_keyboard(gdk_display_get_default_seat(gtk_widget_get_display(window))));
-    gtk_main_do_event(ev);
+    _cr_gtk_test_do_event(ev);
     gdk_event_free(ev);
 }
 

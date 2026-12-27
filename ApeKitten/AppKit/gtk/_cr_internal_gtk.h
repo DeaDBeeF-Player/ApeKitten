@@ -130,6 +130,10 @@ extern void _cr_segmented_update_tab_stop(GtkWidget *box);
    which is destroyed (gtk/CRWindow.m) */
 extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
 extern GtkWidget *_cr_window_peer_widget(CRWindowPeer peer);
+#if CR_GTK == 3
+/* The window peer of a popup (gtk3/CRPopup.m) over a new GTK_WINDOW_POPUP */
+extern CRWindowPeer _cr_popup_window_peer_create(GtkWidget *popup, void *window, NSSize size);
+#endif
 
 @interface NSView (CRGtkGeometry)
 /* The widget of the view (its peer), NULL if it has none */

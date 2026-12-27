@@ -1,0 +1,58 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * CRPopup.m (Windows): there are no popup windows yet (backend/_crb_popup.h).
+ * APEKITTEN STUB: popup windows on Windows (docs/STUBS.md)
+ */
+#ifdef _WIN32
+
+#import "../backend/_crb_popup.h"
+
+BOOL _crb_popup_available(void) { return NO; }
+
+/* None of these is called */
+
+BOOL _crb_popup_can_be_transparent(CRWindowPeer owner) {
+    (void)owner;
+    return NO;
+}
+
+CRWindowPeer _crb_popup_window_create(void *window, NSSize size, BOOL transparent) {
+    (void)window; (void)size; (void)transparent;
+    return NULL;
+}
+
+BOOL _crb_popup_show(CRWindowPeer popup, CRWindowPeer parent, CRViewPeer parentContent, NSRect rect, CRPopupSide side,
+                     NSEdgeInsets insets) {
+    (void)popup; (void)parent; (void)parentContent; (void)rect; (void)side; (void)insets;
+    return NO;
+}
+
+BOOL _crb_popup_resize(CRWindowPeer popup, NSSize size) {
+    (void)popup; (void)size;
+    return NO;
+}
+
+void _crb_popup_hide(CRWindowPeer popup) { (void)popup; }
+
+BOOL _crb_popup_has_opacity(CRWindowPeer popup) {
+    (void)popup;
+    return NO;
+}
+
+void _crb_popup_set_opacity(CRWindowPeer popup, CGFloat opacity) { (void)popup; (void)opacity; }
+void _crb_popup_set_shown_part(CRWindowPeer popup, NSRect part) { (void)popup; (void)part; }
+
+BOOL _crb_popup_session_begin(CRWindowPeer owner) {
+    (void)owner;
+    return NO;
+}
+
+void _crb_popup_session_end(BOOL passOn) { (void)passOn; }
+void _crb_popup_run(void) {}
+void _crb_popup_stop(void) {}
+
+#endif /* _WIN32 */

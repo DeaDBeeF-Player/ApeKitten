@@ -121,12 +121,20 @@ static BOOL _cr_event_is_input(GdkEventType type) {
 /* In the place of GTK's own handler of the display's events, which it calls */
 static void _cr_modal_event_handler(GdkEvent *event, gpointer data) {
     (void)data;
+    if (_cr_popup_take_event(event)) return;
     if (_cr_event_is_input(event->type)) {
         GtkWidget *widget = gtk_get_event_widget(event);
         GtkWidget *top = widget ? gtk_widget_get_toplevel(widget) : NULL;
         if (top && g_object_get_data(G_OBJECT(top), CR_MODAL_BLOCKED)) return;
     }
     gtk_main_do_event(event);
+}
+
+void _cr_install_event_handler(void) {
+    static BOOL installed;
+    if (installed) return;
+    installed = YES;
+    gdk_event_handler_set(_cr_modal_event_handler, NULL, NULL);
 }
 #else
 /* Before everything else of the window; its own controllers ask too (one which handles an event does not keep the
@@ -142,11 +150,7 @@ void _crb_window_set_modal_blocked(CRWindowPeer peer, BOOL blocked) {
     GtkWidget *window = _cr_peer(peer)->window;
     if (!window) return;
 #if CR_GTK == 3
-    static BOOL installed;
-    if (blocked && !installed) {
-        installed = YES;
-        gdk_event_handler_set(_cr_modal_event_handler, NULL, NULL);
-    }
+    if (blocked) _cr_install_event_handler();
 #endif
     g_object_set_data(G_OBJECT(window), CR_MODAL_BLOCKED, blocked ? GINT_TO_POINTER(1) : NULL);
 }
@@ -977,6 +981,24 @@ static void _cr_window_unmap_cb(GtkWidget *widget, gpointer user_data) {
 #endif
 
 /* --- Life --- */
+
+#if CR_GTK == 3
+/* A popup is told about by gtk3/CRPopup.m: only what is the same for every window is connected here */
+CRWindowPeer _cr_popup_window_peer_create(GtkWidget *w, void *window, NSSize size) {
+    _CRApplyThemeClass(w);
+    _CRGtkWindow *s = [[_CRGtkWindow alloc] init];
+    s->window = w;
+    gtk_window_set_default_size(GTK_WINDOW(w), (gint)size.width, (gint)size.height);
+    gtk_window_set_resizable(GTK_WINDOW(w), FALSE); /* it is as large as it is asked to be: _crb_window_set_size */
+    g_object_set_data(G_OBJECT(w), "cr-nswindow", window);
+    g_signal_connect(w, "notify::scale-factor", G_CALLBACK(_cr_window_scale_factor_cb), window);
+    g_signal_connect(w, "destroy", G_CALLBACK(_cr_window_destroy_cb), window);
+    _cr_input_install_window(w, window);
+    s->rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    _cr_gtk_set_child(w, s->rootBox);
+    return (CRWindowPeer)CFBridgingRetain(s);
+}
+#endif
 
 CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable) {
 #if CR_GTK == 4
