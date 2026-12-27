@@ -4,8 +4,8 @@
  */
 
 /*
- * Menus of every kind in one window: the menu bar, a context menu, a popup button, the menus of text fields, a status
- * item. With ApeKitten the program asks for the menus which ApeKitten draws itself, so that they can be compared with
+ * Menus of every kind in one window: the menu bar, a context menu, a popup button, a combo box, the menus of text fields, a
+ * status item. With ApeKitten the program asks for the menus which ApeKitten draws itself, so that they can be compared with
  * those of the system. The File, Edit and View menus have the rows of Notepad on Windows 11. Two rows show another item
  * while Alt (Option) is held: "Close window" in the File menu and "Open" in the context menu.
  *
@@ -611,6 +611,10 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     [self reportAction:[NSString stringWithFormat:@"Popup button > %@", sender.titleOfSelectedItem]];
 }
 
+- (void)chooseFontSize:(NSComboBox *)sender {
+    [self reportAction:[NSString stringWithFormat:@"Combo box > %@", sender.stringValue]];
+}
+
 - (void)quit:(NSMenuItem *)item {
     [self reportAction:item.representedObject];
     [NSApp terminate:nil];
@@ -670,6 +674,18 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     popup.translatesAutoresizingMaskIntoConstraints = NO;
     [content addSubview:popup];
 
+    /* The list has more values than it shows at once */
+    NSComboBox *combo = [[NSComboBox alloc] initWithFrame:NSZeroRect];
+    for (NSNumber *size in @[ @8, @9, @10, @11, @12, @14, @16, @18, @20, @22, @24, @26, @28, @36, @48, @72 ]) {
+        [combo addItemWithObjectValue:[size stringValue]];
+    }
+    combo.numberOfVisibleItems = 6;
+    combo.stringValue = @"14";
+    combo.target = self;
+    combo.action = @selector(chooseFontSize:);
+    combo.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:combo];
+
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSZeroRect];
     field.stringValue = @"A text field with its own context menu";
     field.translatesAutoresizingMaskIntoConstraints = NO;
@@ -702,7 +718,10 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
         [popup.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
         [popup.widthAnchor constraintEqualToConstant:140],
         [field.centerYAnchor constraintEqualToAnchor:popup.centerYAnchor],
-        [field.leadingAnchor constraintEqualToAnchor:popup.trailingAnchor constant:12],
+        [combo.centerYAnchor constraintEqualToAnchor:popup.centerYAnchor],
+        [combo.leadingAnchor constraintEqualToAnchor:popup.trailingAnchor constant:12],
+        [combo.widthAnchor constraintEqualToConstant:120],
+        [field.leadingAnchor constraintEqualToAnchor:combo.trailingAnchor constant:12],
         [field.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16],
         [scroll.topAnchor constraintEqualToAnchor:popup.bottomAnchor constant:12],
         [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
