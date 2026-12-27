@@ -14,6 +14,7 @@
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "test_harness.h"
 #import "win32/window_picture.h"
+#include <dlgs.h>
 #include <richedit.h>
 #include <stdlib.h>
 
@@ -647,6 +648,147 @@ static void test_lines_of_the_about_panel_follow_the_setting(void) {
     end_settings();
 }
 
+/* --- The find dialog --- */
+
+/* What the dialog shows below its title bar, without the caret */
+static Look dialog_look(HWND dialog) {
+    RECT outer, client;
+    SetFocus(NULL);
+    _CRPlatformPumpMainLoop(200);
+    GetWindowRect(dialog, &outer);
+    GetClientRect(dialog, &client);
+    MapWindowPoints(dialog, NULL, (POINT *)&client, 2);
+    OffsetRect(&client, -outer.left, -outer.top);
+    return look_of_part(dialog, client);
+}
+
+static Look control_look(HWND control) {
+    RECT r;
+    GetWindowRect(control, &r);
+    OffsetRect(&r, -r.left, -r.top);
+    return look_of_part(control, r);
+}
+
+static int g_light_parts;
+
+/* Texts and marks are light, and nothing else */
+static WINBOOL CALLBACK count_light_part(HWND control, LPARAM unused) {
+    (void)unused;
+    if (!IsWindowVisible(control)) return TRUE;
+    double light = control_look(control).light;
+    if (light > 0.005 && light < 0.25) return TRUE;
+    WCHAR name[32], title[64];
+    GetClassNameW(control, name, 32);
+    GetWindowTextW(control, title, 64);
+    fprintf(stderr, "  %ls '%ls': %.3f of it is light\n", name, title, light);
+    g_light_parts++;
+    return TRUE;
+}
+
+static int light_parts(HWND dialog) {
+    g_light_parts = 0;
+    EnumChildWindows(dialog, count_light_part, 0);
+    return g_light_parts;
+}
+
+static HWND open_find_dialog(NSWindow **window, NSTextView **view) {
+    *window = new_window(300, 100);
+    NSScrollView *scroll = [NSTextView scrollableTextView];
+    scroll.frame = NSMakeRect(0, 0, 300, 100);
+    NSTextView *text = *view = scroll.documentView;
+    text.usesFindPanel = YES;
+    [(*window).contentView addSubview:scroll];
+    [*window makeKeyAndOrderFront:nil];
+    text.string = @"one two One two";
+    text.selectedRange = NSMakeRange(0, 3);
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Find" action:@selector(performFindPanelAction:) keyEquivalent:@""];
+    item.tag = 7; /* use the selection */
+    [text performFindPanelAction:item];
+    item.tag = 1;
+    [text performFindPanelAction:item];
+    _CRPlatformPumpMainLoop(200);
+    HWND dialog = GetActiveWindow();
+    return dialog && GetWindow(dialog, GW_OWNER) == _cr_win32_window_hwnd(*window) ? dialog : NULL;
+}
+
+static void click(HWND control) {
+    PostMessageW(control, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 8));
+    PostMessageW(control, WM_LBUTTONUP, 0, MAKELPARAM(5, 8));
+    _CRPlatformPumpMainLoop(100);
+}
+
+static void check_find_dialog(void) {
+    NSWindow *window;
+    NSTextView *text;
+    HWND dialog = open_find_dialog(&window, &text);
+    ASSERT_TRUE(dialog != NULL);
+    Look light = dialog_look(dialog);
+    picture_of(dialog, "find-light");
+    user_chooses(window, YES);
+    Look dark = dialog_look(dialog);
+    picture_of(dialog, "find-dark");
+    ASSERT_TRUE(dark.light < 0.15);
+    ASSERT_EQ(light_parts(dialog), 0);
+
+    /* the controls work, and show what they are */
+    HWND box = GetDlgItem(dialog, chx2);
+    ASSERT_TRUE(box != NULL);
+    click(box);
+    ASSERT_EQ(SendMessageW(box, BM_GETCHECK, 0, 0), BST_CHECKED);
+    ASSERT_TRUE(dialog_look(dialog).hash != dark.hash);
+    picture_of(dialog, "find-dark-checked");
+    click(box);
+    ASSERT_EQ(SendMessageW(box, BM_GETCHECK, 0, 0), BST_UNCHECKED);
+    ASSERT_TRUE(dialog_look(dialog).hash == dark.hash);
+    text.selectedRange = NSMakeRange(3, 0);
+    PostMessageW(dialog, WM_COMMAND, IDOK, 0); /* Find Next */
+    _CRPlatformPumpMainLoop(100);
+    ASSERT_EQ(text.selectedRange.location, 8);
+    SetWindowTextW(GetDlgItem(dialog, edt1), L""); /* nothing to look for */
+    ASSERT_TRUE(dialog_look(dialog).light < 0.15);
+    picture_of(dialog, "find-dark-empty");
+    SetWindowTextW(GetDlgItem(dialog, edt1), L"one");
+
+    user_chooses(window, NO);
+    ASSERT_TRUE(dialog_look(dialog).hash == light.hash);
+    /* a high contrast scheme goes first */
+    write_setting(YES);
+    _cr_system_high_contrast = contrast_is_on;
+    _CRWin32ThemeChanged();
+    ASSERT_TRUE(dialog_look(dialog).hash == light.hash);
+    PostMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
+    _CRPlatformPumpMainLoop(100);
+    ASSERT_TRUE(!IsWindow(dialog));
+    [window orderOut:nil];
+}
+
+static void test_find_dialog_follows_the_setting(void) {
+    ASSERT_TRUE(begin_settings(NO));
+    int (*contrast)(void) = _cr_system_high_contrast;
+    check_find_dialog();
+    _cr_system_high_contrast = contrast;
+    end_settings();
+}
+
+/* It is dark at once when it opens in the dark theme */
+static void check_find_dialog_opened_dark(void) {
+    NSWindow *window;
+    NSTextView *text;
+    HWND dialog = open_find_dialog(&window, &text);
+    ASSERT_TRUE(dialog != NULL);
+    ASSERT_TRUE(dialog_look(dialog).light < 0.15);
+    ASSERT_EQ(light_parts(dialog), 0);
+    [window close]; /* its owner */
+    _CRPlatformPumpMainLoop(100);
+    user_chooses(new_window(100, 100), NO); /* nothing of it is left */
+}
+
+static void test_find_dialog_opens_dark(void) {
+    ASSERT_TRUE(begin_settings(YES));
+    check_find_dialog_opened_dark();
+    end_settings();
+}
+
 void run_win32_dark_tests(void) {
     printf("Win32 dark mode tests\n");
     RUN_TEST(test_title_bar_follows_the_setting_at_once);
@@ -659,6 +801,8 @@ void run_win32_dark_tests(void) {
     RUN_TEST(test_undone_text_has_the_colour_of_the_theme);
     RUN_TEST(test_scroll_bars_have_the_look_of_the_explorer);
     RUN_TEST(test_lines_of_the_about_panel_follow_the_setting);
+    RUN_TEST(test_find_dialog_follows_the_setting);
+    RUN_TEST(test_find_dialog_opens_dark);
 }
 
 #endif /* _WIN32 */

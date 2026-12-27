@@ -125,6 +125,9 @@ BOOL _cr_win32_show_text_menu(_CRWin32Control *peer, HWND edit, LPARAM lparam);
 
 /* --- CRTextView.m --- */
 
+/* The find dialog, if it is open, takes the colours of the theme there is now */
+void _cr_win32_find_theme_changed(void);
+
 /* The Edit menu's actions on the peer of a text view; NO from the first: not one */
 BOOL _cr_win32_is_text_view(_CRWin32View *peer);
 BOOL _cr_win32_text_view_validate(_CRWin32View *peer, SEL action);
@@ -140,6 +143,12 @@ BOOL _cr_win32_dark_message(_CRWin32Control *peer, UINT message, WPARAM wparam, 
 void _cr_win32_dark_after(_CRWin32Control *peer, HWND part, UINT message);
 /* Paints the non-client area of a text field with a bezel */
 void _cr_win32_dark_field_frame(_CRWin32Control *peer, BOOL focused);
+/* A dialog of the system made of buttons, fields and labels, for its hook procedure: at WM_INITDIALOG... */
+void _cr_win32_dark_dialog_begin(HWND dialog);
+/* ...for the WM_CTLCOLOR messages (NULL: the dialog is not dark, or it is another message)... */
+HBRUSH _cr_win32_dark_dialog_colours(UINT message, HDC dc);
+/* ...and when the theme has changed */
+void _cr_win32_dark_dialog_update(HWND dialog);
 
 /* --- CRNative.m --- */
 

@@ -208,8 +208,9 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   behaviour stays the control's own. Lists of combo boxes and tool tips get the look `DarkMode_Explorer` from
   `SetWindowTheme` (a documented function, but a name which Microsoft does not document; without it they stay light).
   In the light theme nothing of this is done, and none with a high contrast scheme, whose colours the controls know
-  (`_cr_win32_dark_controls`). Menus, alerts, and the color, file and find dialogs stay light.
-- The color well opens the system's color dialog, without alpha. An entry's undo and redo are those of every backend
+  (`_cr_win32_dark_controls`). The controls of the system's find dialog are painted in the same way, from its hook
+  procedure (`FR_ENABLEHOOK`). Menus, alerts and the file dialog stay light: there is no documented way for them.
+- The color well opens the library's color panel (see below). An entry's undo and redo are those of every backend
   (the window's undo manager, `NSTextField.m`); the `EDIT`'s own undo is not used. Owner drawn buttons with a frame,
   segments and the color well are lit under the pointer, as the system's buttons are.
 

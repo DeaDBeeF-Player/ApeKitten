@@ -21,6 +21,7 @@
 #import "_cr_win32_control.h"
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_drawing.h"
+#include <dwmapi.h>
 #include <math.h>
 #include <uxtheme.h>
 
@@ -248,6 +249,8 @@ static void draw_text(_CRWin32Control *peer, HDC dc, const WCHAR *text, RECT r, 
 #undef MIXED
     SetBkMode(dc, TRANSPARENT);
     HGDIOBJ old = SelectObject(dc, peer->font ? (HGDIOBJ)peer->font : GetStockObject(DEFAULT_GUI_FONT));
+    /* the letters for the keyboard are underlined only while it is used */
+    if (SendMessageW(peer->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) flags |= DT_HIDEPREFIX;
     DrawTextW(dc, text, -1, &r, flags);
     SelectObject(dc, old);
 }
@@ -284,15 +287,17 @@ typedef struct {
     WCHAR *text;
     RECT place;
     CGFloat boxTop;
+    UINT flags; /* of DrawText */
 } CheckTitle;
 
 static CheckTitle check_title(_CRWin32Control *peer, HDC dc, int width, int height, double scale) {
-    CheckTitle t = { window_text(peer->hwnd), { 0, 0, 0, 0 }, 0 };
+    CheckTitle t = { window_text(peer->hwnd), { 0, 0, 0, 0 }, 0, 0 };
     BOOL top = (GetWindowLongPtrW(peer->hwnd, GWL_STYLE) & BS_VCENTER) == BS_TOP;
     int left = (int)(kTitleLeft * scale + 0.5);
     HGDIOBJ old = SelectObject(dc, peer->font ? (HGDIOBJ)peer->font : GetStockObject(DEFAULT_GUI_FONT));
     RECT r = { 0, 0, width - left, 0 };
-    if (t.text && t.text[0]) DrawTextW(dc, t.text, -1, &r, DT_CALCRECT | DT_WORDBREAK);
+    t.flags = DT_LEFT | (GetWindowLongPtrW(peer->hwnd, GWL_STYLE) & BS_MULTILINE ? DT_WORDBREAK : DT_SINGLELINE);
+    if (t.text && t.text[0]) DrawTextW(dc, t.text, -1, &r, DT_CALCRECT | t.flags);
     TEXTMETRICW metrics = { 0 };
     GetTextMetricsW(dc, &metrics);
     SelectObject(dc, old);
@@ -380,7 +385,7 @@ static void paint_control(_CRWin32Control *peer, HDC target, BOOL frame) {
                             }
                         }];
     if (peer->nativeKind == _CRNativeButton && check) {
-        if (title.text && title.text[0]) draw_text(peer, dc, title.text, title.place, DT_LEFT | DT_WORDBREAK);
+        if (title.text && title.text[0]) draw_text(peer, dc, title.text, title.place, title.flags);
     } else if (peer->nativeKind == _CRNativeButton) {
         WCHAR *text = window_text(hwnd);
         if (text) draw_text(peer, dc, text, (RECT){ 0, 0, width, height }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -530,6 +535,151 @@ void _cr_win32_dark_field_frame(_CRWin32Control *peer, BOOL focused) {
     SetDCBrushColor(dc, RGB((int)(line.r * 255), (int)(line.g * 255), (int)(line.b * 255)));
     FrameRect(dc, &window, brush);
     ReleaseDC(peer->hwnd, dc);
+}
+
+/* --- A dialog of the system with a hook procedure: its controls are painted as those above --- */
+
+#define CR_DIALOG_SUBCLASS_ID 3
+#define CR_DWM_DARK_MODE 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */
+
+static COLORREF colorref(CRThemeRGB c) {
+    return RGB((int)(c.r * 255 + 0.5), (int)(c.g * 255 + 0.5), (int)(c.b * 255 + 0.5));
+}
+
+static BOOL is_class(HWND hwnd, const WCHAR *name) {
+    WCHAR class[16] = { 0 };
+    GetClassNameW(hwnd, class, 16);
+    return _wcsicmp(class, name) == 0;
+}
+
+/* Only the frame and its title: the controls in it are windows beside it, and what is behind it is the dialog's */
+static void paint_group(_CRWin32Control *peer) {
+    HWND hwnd = peer->hwnd;
+    PAINTSTRUCT paint;
+    HDC dc = BeginPaint(hwnd, &paint);
+    CRThemeRGB bg = _crb_theme()->windowBackground, fg = _crb_theme()->windowForeground;
+    RECT frame;
+    GetClientRect(hwnd, &frame);
+    HGDIOBJ old = SelectObject(dc, peer->font ? (HGDIOBJ)peer->font : GetStockObject(DEFAULT_GUI_FONT));
+    WCHAR *text = window_text(hwnd);
+    RECT title = { 0, 0, 0, 0 };
+    TEXTMETRICW metrics = { 0 };
+    GetTextMetricsW(dc, &metrics);
+    if (text && text[0]) DrawTextW(dc, text, -1, &title, DT_CALCRECT | DT_SINGLELINE);
+    SelectObject(dc, old);
+    frame.top += metrics.tmHeight / 2;
+    HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
+    SetDCBrushColor(dc, colorref((CRThemeRGB){ bg.r + (fg.r - bg.r) * 0.25, bg.g + (fg.g - bg.g) * 0.25,
+                                               bg.b + (fg.b - bg.b) * 0.25 }));
+    FrameRect(dc, &frame, brush);
+    if (title.right > 0) {
+        int gap = (int)(2 * peer->fontScale + 0.5);
+        OffsetRect(&title, (int)(9 * peer->fontScale + 0.5), 0);
+        RECT behind = { title.left - gap, title.top, title.right + gap, title.bottom };
+        SetDCBrushColor(dc, colorref(bg));
+        FillRect(dc, &behind, brush);
+        draw_text(peer, dc, text, title, DT_LEFT | DT_SINGLELINE);
+    }
+    free(text);
+    EndPaint(hwnd, &paint);
+}
+
+static LRESULT dialog_control_message(_CRWin32Control *peer, UINT message, WPARAM wparam, LPARAM lparam) {
+    HWND hwnd = peer->hwnd;
+    LRESULT result = 0;
+    if (message == WM_PAINT || message == WM_NCPAINT || message == WM_PRINTCLIENT) {
+        /* the dialog's own, which it may change (on another monitor) */
+        peer->font = (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0);
+        peer->fontScale = GetDpiForWindow(hwnd) / 96.0;
+        peer->enabled = IsWindowEnabled(hwnd) != 0;
+    }
+    if (peer->nativeKind == _CRNativeButton) {
+        if (_cr_win32_dark_message(peer, message, wparam, lparam, &result)) return result;
+        result = DefSubclassProc(hwnd, message, wparam, lparam);
+        _cr_win32_dark_after(peer, hwnd, message);
+        return result;
+    }
+    if (is_class(hwnd, L"Edit")) {
+        if (message == WM_NCPAINT) {
+            _cr_win32_dark_field_frame(peer, GetFocus() == hwnd);
+            return 0;
+        }
+        result = DefSubclassProc(hwnd, message, wparam, lparam);
+        if (message == WM_SETFOCUS || message == WM_KILLFOCUS) _cr_win32_dark_field_frame(peer, message == WM_SETFOCUS);
+        return result;
+    }
+    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_PAINT) {
+        paint_group(peer);
+        return 0;
+    }
+    result = DefSubclassProc(hwnd, message, wparam, lparam);
+    if (message == WM_ENABLE || message == WM_SETTEXT || message == WM_UPDATEUISTATE) InvalidateRect(hwnd, NULL, FALSE);
+    return result;
+}
+
+static LRESULT CALLBACK dialog_control_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id,
+                                            DWORD_PTR data) {
+    _CRWin32Control *peer = (__bridge _CRWin32Control *)(void *)data;
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(hwnd, dialog_control_proc, id);
+        /* neither is the peer's to destroy */
+        peer->hwnd = NULL;
+        peer->font = NULL;
+        (void)(__bridge_transfer _CRWin32Control *)(void *)data; /* (until here take_dialog_control's) */
+        return DefSubclassProc(hwnd, message, wparam, lparam);
+    }
+    if (!peer->dark) return DefSubclassProc(hwnd, message, wparam, lparam);
+    return dialog_control_message(peer, message, wparam, lparam);
+}
+
+static WINBOOL CALLBACK take_dialog_control(HWND hwnd, LPARAM unused) {
+    (void)unused;
+    BOOL button = is_class(hwnd, L"Button");
+    if (!button && !is_class(hwnd, L"Edit")) return TRUE; /* (a label asks for its colours) */
+    BOOL group = button && (GetWindowLongPtrW(hwnd, GWL_STYLE) & BS_TYPEMASK) == BS_GROUPBOX;
+    _CRWin32Control *peer = [[_CRWin32Control alloc] init];
+    peer->hwnd = hwnd;
+    peer->nativeKind = button && !group ? _CRNativeButton : _CRNativeOther;
+    SetWindowSubclass(hwnd, dialog_control_proc, CR_DIALOG_SUBCLASS_ID, (DWORD_PTR)CFBridgingRetain(peer));
+    return TRUE;
+}
+
+static WINBOOL CALLBACK update_dialog_control(HWND hwnd, LPARAM dark) {
+    DWORD_PTR data = 0;
+    if (GetWindowSubclass(hwnd, dialog_control_proc, CR_DIALOG_SUBCLASS_ID, &data)) {
+        ((__bridge _CRWin32Control *)(void *)data)->dark = dark != 0;
+    }
+    return TRUE;
+}
+
+void _cr_win32_dark_dialog_update(HWND dialog) {
+    WINBOOL title = _crb_theme()->dark;
+    DwmSetWindowAttribute(dialog, CR_DWM_DARK_MODE, &title, sizeof(title));
+    EnumChildWindows(dialog, update_dialog_control, _cr_win32_dark_controls());
+    if (!IsWindowVisible(dialog)) return;
+    /* (as for the title bars of the windows, CRWindow.m) */
+    BOOL active = GetActiveWindow() == dialog;
+    DefWindowProcW(dialog, WM_NCACTIVATE, !active, 0);
+    DefWindowProcW(dialog, WM_NCACTIVATE, active, 0);
+    RedrawWindow(dialog, NULL, NULL, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+void _cr_win32_dark_dialog_begin(HWND dialog) {
+    EnumChildWindows(dialog, take_dialog_control, 0);
+    _cr_win32_dark_dialog_update(dialog);
+}
+
+HBRUSH _cr_win32_dark_dialog_colours(UINT message, HDC dc) {
+    if (!_cr_win32_dark_controls()) return NULL;
+    BOOL field = message == WM_CTLCOLOREDIT;
+    if (!field && message != WM_CTLCOLORDLG && message != WM_CTLCOLORSTATIC && message != WM_CTLCOLORBTN) return NULL;
+    const CRTheme *theme = _crb_theme();
+    COLORREF background = colorref(field ? theme->viewBackground : theme->windowBackground);
+    SetTextColor(dc, colorref(field ? theme->viewForeground : theme->windowForeground));
+    SetBkColor(dc, background);
+    SetDCBrushColor(dc, background);
+    return (HBRUSH)GetStockObject(DC_BRUSH);
 }
 
 #endif /* _WIN32 */

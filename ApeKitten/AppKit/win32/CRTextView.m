@@ -167,6 +167,20 @@ static LRESULT CALLBACK _cr_find_owner_proc(HWND hwnd, UINT message, WPARAM wpar
     return DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
+/* The hook procedure of the dialog, which makes it dark in the dark theme */
+static UINT_PTR CALLBACK _cr_find_dialog_hook(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam) {
+    (void)lparam;
+    if (message == WM_INITDIALOG) {
+        _cr_win32_dark_dialog_begin(dialog);
+        return TRUE; /* (the system shows it then) */
+    }
+    return (UINT_PTR)_cr_win32_dark_dialog_colours(message, (HDC)wparam);
+}
+
+void _cr_win32_find_theme_changed(void) {
+    if (g_findDialog) _cr_win32_dark_dialog_update(g_findDialog);
+}
+
 static void _cr_find_show(_CRWin32Text *target) {
     g_findTarget = target;
     HWND owner = GetAncestor(target->hwnd, GA_ROOT);
@@ -183,7 +197,8 @@ static void _cr_find_show(_CRWin32Text *target) {
     g_find.hwndOwner = owner;
     g_find.lpstrFindWhat = g_findWhat;
     g_find.wFindWhatLen = sizeof(g_findWhat) / sizeof(WCHAR);
-    g_find.Flags = FR_DOWN | FR_HIDEWHOLEWORD;
+    g_find.Flags = FR_DOWN | FR_HIDEWHOLEWORD | FR_ENABLEHOOK;
+    g_find.lpfnHook = _cr_find_dialog_hook;
     CR_ACTCTX_SCOPE;
     _cr_find_message();
     SetWindowSubclass(owner, _cr_find_owner_proc, CR_FIND_SUBCLASS_ID, 0);

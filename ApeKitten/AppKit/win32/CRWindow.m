@@ -392,6 +392,7 @@ void _cr_win32_windows_theme_changed(void) {
         InvalidateRect(w->hwnd, NULL, FALSE);
     }
     _cr_win32_about_theme_changed();
+    _cr_win32_find_theme_changed();
 }
 
 /* The user drags an edge or a corner: the delegate may choose another size, which the window grows or shrinks to at the
