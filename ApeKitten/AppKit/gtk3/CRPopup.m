@@ -58,6 +58,7 @@ static struct {
     GdkWindow *pressWindow;  /* the window of a popup which got a press: it gets the rest of it too */
     guint pressButton;
     guint heldButtons;       /* a bit for each button which is down */
+    GdkWindow *heldWindow;   /* Wayland: the toplevel window in which the first of them went down */
     double pointerX, pointerY; /* where the last event was, on the screen */
     BOOL pointerKnown;
     GdkEvent *current;       /* the mouse event being handled */
@@ -619,6 +620,7 @@ void _crb_popup_hide(CRWindowPeer peer) {
     if (g.pressWindow && gdk_window_get_toplevel(g.pressWindow) == gtk_widget_get_window(p->window)) {
         _cr_clear_window(&g.pressWindow, NULL);
     }
+    if (g.heldWindow && g.heldWindow == gtk_widget_get_window(p->window)) _cr_clear_window(&g.heldWindow, NULL);
     g_ptr_array_remove(g.popups, p);
     _cr_typing_update();
     if (gtk_widget_get_window(p->window)) {
@@ -733,11 +735,13 @@ BOOL _crb_popup_session_begin(CRWindowPeer ownerPeer) {
     g.open = YES;
     _cr_set_owner(owner);
     g.heldButtons = 0;
+    _cr_clear_window(&g.heldWindow, NULL);
     g.pointerKnown = NO;
     g.ownerButton = 0;
     if (g_lastButton && g_lastPressWindow && gdk_window_get_toplevel(g_lastPressWindow) == window) {
         g.ownerButton = g_lastButton;
         g.heldButtons = 1u << (g_lastButton & 31);
+        if (_cr_gtk_is_wayland(owner)) _cr_clear_window(&g.heldWindow, window);
         _cr_clear_window(&g.ownerPressWindow, g_lastPressWindow);
     }
     _cr_clear_window(&g.focused, g.keptFocusOut ? NULL : window);
@@ -761,6 +765,7 @@ void _crb_popup_session_end(BOOL passOn) {
     g.leaveIdle = 0;
     _cr_clear_window(&g.active, NULL);
     _cr_clear_window(&g.pressWindow, NULL);
+    _cr_clear_window(&g.heldWindow, NULL);
     _cr_clear_window(&g.ownerPressWindow, NULL);
     if (!g.ownerButton) g_lastButton = 0;
     g.ownerButton = 0;
@@ -903,8 +908,32 @@ static void _cr_forget_leave(void) {
     g.leaveIdle = 0;
 }
 
+static gboolean _cr_take_mouse(GdkEvent *event);
+
+/* Wayland, with a button down: the pointer is followed outside of the windows too, but the movement with which it leaves the
+   window of the press, or comes back, is told only by the leave or the enter */
+static void _cr_take_held_crossing(GdkEvent *event) {
+    GdkEventCrossing *crossing = &event->crossing;
+    if (!g.heldWindow || crossing->window != g.heldWindow || crossing->mode != GDK_CROSSING_NORMAL) return;
+    GdkEvent *motion = gdk_event_new(GDK_MOTION_NOTIFY);
+    motion->motion.window = g_object_ref(crossing->window);
+    motion->motion.time = crossing->time;
+    motion->motion.x = crossing->x;
+    motion->motion.y = crossing->y;
+    motion->motion.x_root = crossing->x_root;
+    motion->motion.y_root = crossing->y_root;
+    motion->motion.state = crossing->state;
+    gdk_event_set_device(motion, gdk_event_get_device(event));
+    _cr_take_mouse(motion);
+    gdk_event_free(motion);
+}
+
 static void _cr_take_leave(GdkEvent *event) {
     GdkWindow *window = event->crossing.window;
+    if (g.heldButtons && g.heldWindow) {
+        _cr_take_held_crossing(event);
+        return;
+    }
     if (!_cr_gtk_is_wayland(g.owner) || event->crossing.mode != GDK_CROSSING_NORMAL || event->crossing.detail == GDK_NOTIFY_INFERIOR ||
         window != gdk_window_get_toplevel(window) || !_cr_is_session_window(window)) return;
     CRPopupMouse *mouse = g_new0(CRPopupMouse, 1);
@@ -938,7 +967,8 @@ static BOOL _cr_pointer_moved(GdkWindow *window, double x, double y) {
 static void _cr_take_enter(GdkEvent *event) {
     _cr_forget_leave();
     GdkWindow *window = event->crossing.window;
-    if (!_cr_gtk_is_wayland(g.owner) || event->crossing.mode != GDK_CROSSING_NORMAL || g.heldButtons ||
+    if (g.heldButtons) _cr_take_held_crossing(event);
+    if (!g.open || !_cr_gtk_is_wayland(g.owner) || event->crossing.mode != GDK_CROSSING_NORMAL || g.heldButtons ||
         window != gdk_window_get_toplevel(window) || !_cr_is_session_window(window)) return;
     if (!_cr_pointer_moved(window, event->crossing.x, event->crossing.y)) return;
     CRPopupMouse mouse;
@@ -952,7 +982,19 @@ static NSEventType _cr_button_type(guint button, NSEventType left, NSEventType r
     return button == GDK_BUTTON_PRIMARY ? left : button == GDK_BUTTON_SECONDARY ? right : other;
 }
 
-static gboolean _cr_take_mouse(GdkEvent *event) {
+/* Wayland: as long as a button is down all events come to the surface in which it went down, with their points in it. When
+   the pointer has left that surface GDK gives them to the window of the grab, the owner, but leaves the points as they are.
+   Such an event as one of the surface it belongs to, else NULL. */
+static GdkEvent *_cr_event_of_held_window(GdkEvent *event) {
+    if (!g.heldButtons || !g.heldWindow || !event->any.window) return NULL;
+    if (gdk_window_get_toplevel(event->any.window) == g.heldWindow) return NULL;
+    GdkEvent *copy = gdk_event_copy(event);
+    g_object_unref(copy->any.window);
+    copy->any.window = g_object_ref(g.heldWindow);
+    return copy;
+}
+
+static gboolean _cr_take_mouse_event(GdkEvent *event) {
     CRPopupMouse mouse;
     memset(&mouse, 0, sizeof(mouse));
     _cr_forget_leave();
@@ -967,6 +1009,9 @@ static gboolean _cr_take_mouse(GdkEvent *event) {
         case GDK_BUTTON_PRESS:
         case GDK_TOUCH_BEGIN:
             button = event->type == GDK_BUTTON_PRESS ? event->button.button : GDK_BUTTON_PRIMARY;
+            if (!g.heldButtons && _cr_gtk_is_wayland(g.owner)) {
+                _cr_clear_window(&g.heldWindow, gdk_window_get_toplevel(event->any.window));
+            }
             g.heldButtons |= 1u << (button & 31);
             mouse.type = _cr_button_type(button, NSEventTypeLeftMouseDown, NSEventTypeRightMouseDown, NSEventTypeOtherMouseDown);
             break;
@@ -1036,6 +1081,13 @@ static gboolean _cr_take_mouse(GdkEvent *event) {
     }
     _cr_do_popup_event(event, popup->window);
     return TRUE;
+}
+
+static gboolean _cr_take_mouse(GdkEvent *event) {
+    GdkEvent *copy = _cr_event_of_held_window(event);
+    gboolean taken = _cr_take_mouse_event(copy ?: event);
+    if (copy) gdk_event_free(copy);
+    return taken;
 }
 
 /* The text widget has the key. It goes from the focus widget up to the popup, not through the window's own handling: the
