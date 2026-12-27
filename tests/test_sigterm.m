@@ -14,6 +14,8 @@
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#import <AppKit/CRModernMenu.h>
+#import "../ApeKitten/AppKit/_CRPopupWindow.h"
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -95,6 +97,38 @@ static void child_run_modal(NSModalResponse (^modal)(void), BOOL expectAbort) {
     }
 }
 
+#if CR_GTK == 3
+/* A context menu which ApeKitten draws: is it open, once its loop runs? */
+static gboolean child_modern_menu_cb(gpointer user_data) {
+    (void)user_data;
+    if (![_CRPopupSession currentSession]) {
+        fprintf(stderr, "  no modern menu is open\n");
+        _exit(5);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean child_terminate_cb(gpointer user_data) {
+    (void)user_data;
+    [NSApp terminate:nil];
+    return G_SOURCE_REMOVE;
+}
+#endif
+
+/* Runs a context menu of the window: that of the toolkit, or a modern one */
+static void child_run_menu(NSWindow *window, BOOL modern) {
+    child_pump_ms(300);
+    NSMenu *menu = [NSMenu new];
+    [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@""];
+#if CR_GTK == 3
+    if (modern) g_timeout_add(100, child_modern_menu_cb, NULL);
+#else
+    (void)modern;
+#endif
+    child_start_watch(NO);
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:window.contentView];
+}
+
 @interface SigtermChildDelegate : NSObject <NSApplicationDelegate>
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, copy) NSString *scenario;
@@ -114,11 +148,16 @@ static gboolean child_open_in_run_cb(gpointer user_data) {
         [child_make_alert() beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) { (void)r; }];
     } else if ([s isEqualToString:@"menu-run"]) {
         self.window = child_make_window();
-        child_pump_ms(300);
-        NSMenu *menu = [NSMenu new];
-        [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@""];
-        child_start_watch(NO);
-        [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:self.window.contentView];
+        child_run_menu(self.window, NO);
+#if CR_GTK == 3
+    } else if ([s isEqualToString:@"modern-menu-run"]) {
+        self.window = child_make_window();
+        child_run_menu(self.window, YES);
+    } else if ([s isEqualToString:@"modern-menu-terminate-run"]) {
+        self.window = child_make_window();
+        g_timeout_add(1500, child_terminate_cb, NULL); /* (after "ready") */
+        child_run_menu(self.window, YES);
+#endif
     }
     return G_SOURCE_REMOVE;
 }
@@ -144,6 +183,7 @@ static gboolean child_open_in_run_cb(gpointer user_data) {
 int run_sigterm_scenario(const char *name) {
     NSApplication *app = [NSApplication sharedApplication];
     NSString *scenario = [NSString stringWithUTF8String:name];
+    if ([scenario hasPrefix:@"modern-"]) CRSetModernMenusEnabled(YES);
     if ([scenario hasSuffix:@"-run"]) {
         SigtermChildDelegate *delegate = [[SigtermChildDelegate alloc] init];
         delegate.scenario = scenario;
@@ -164,12 +204,11 @@ int run_sigterm_scenario(const char *name) {
     } else if ([scenario isEqualToString:@"save-panel"]) {
         child_run_modal(^NSModalResponse { return [[NSSavePanel savePanel] runModal]; }, NO);
     } else if ([scenario isEqualToString:@"menu"]) {
-        NSWindow *window = child_make_window();
-        child_pump_ms(300);
-        NSMenu *menu = [NSMenu new];
-        [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@""];
-        child_start_watch(NO);
-        [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:window.contentView];
+        child_run_menu(child_make_window(), NO);
+#if CR_GTK == 3
+    } else if ([scenario isEqualToString:@"modern-menu"]) {
+        child_run_menu(child_make_window(), YES);
+#endif
     } else {
         fprintf(stderr, "  unknown scenario %s\n", name);
         return 2;
@@ -181,9 +220,9 @@ int run_sigterm_scenario(const char *name) {
 
 /* --- the parent --- */
 
-/* Starts the case, waits for "ready", sends SIGTERM; returns the exit status, or -1: killed by a signal or no answer
-   in time (the child is killed then) */
-static int run_case_and_term(const char *scenario) {
+/* Starts the case, waits for "ready", sends SIGTERM (unless the child ends by itself); returns the exit status, or -1:
+   killed by a signal or no answer in time (the child is killed then) */
+static int run_case(const char *scenario, BOOL term) {
     char *arg = g_strdup_printf("--sigterm-scenario=%s", scenario);
     char *argv[] = { "/proc/self/exe", arg, NULL };
     GPid pid = 0;
@@ -219,7 +258,7 @@ static int run_case_and_term(const char *scenario) {
         g_spawn_close_pid(pid);
         return -1;
     }
-    kill(pid, SIGTERM);
+    if (term) kill(pid, SIGTERM);
     int status = 0;
     BOOL exited = NO;
     for (int i = 0; i < 300; i++) { /* 3 s */
@@ -236,6 +275,22 @@ static int run_case_and_term(const char *scenario) {
     g_spawn_close_pid(pid);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
+
+static int run_case_and_term(const char *scenario) { return run_case(scenario, YES); }
+
+#if CR_GTK == 3
+static void test_sigterm_ends_program_with_modern_context_menu_without_run_loop(void) {
+    ASSERT_EQ(run_case_and_term("modern-menu"), 0);
+}
+
+static void test_sigterm_ends_program_with_modern_context_menu_in_run_loop(void) {
+    ASSERT_EQ(run_case_and_term("modern-menu-run"), 0);
+}
+
+static void test_terminate_ends_program_with_modern_context_menu(void) {
+    ASSERT_EQ(run_case("modern-menu-terminate-run", NO), 0);
+}
+#endif
 
 static void test_sigterm_ends_program_with_alert_without_run_loop(void) {
     ASSERT_EQ(run_case_and_term("alert"), 0);
@@ -316,4 +371,9 @@ void run_sigterm_tests(void) {
     RUN_TEST(test_sigterm_ends_program_with_context_menu_without_run_loop);
     RUN_TEST(test_sigterm_ends_program_with_context_menu_in_run_loop);
     RUN_TEST(test_sigterm_ends_program_with_sheet_in_run_loop);
+#if CR_GTK == 3
+    RUN_TEST(test_sigterm_ends_program_with_modern_context_menu_without_run_loop);
+    RUN_TEST(test_sigterm_ends_program_with_modern_context_menu_in_run_loop);
+    RUN_TEST(test_terminate_ends_program_with_modern_context_menu);
+#endif
 }
