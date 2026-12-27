@@ -105,7 +105,8 @@ ApeKitten/
                           the look of the menus which ApeKitten draws itself: where everything is in a menu and in a menu
                           bar, scrolling, and the animation as functions of the time; the views which draw them from that,
                           in two styles (with a shadow, or opaque for a system without transparent windows). All sizes and
-                          colours are in _CRModernMenuMetrics.h; no toolkit header or type
+                          colours are in _CRModernMenuMetrics.h, for the default size of a menu font: a menu with another
+                          one (NSMenu.font) has them in proportion; no toolkit header or type
     _CRModernMenuTracker.m _CRMenuAccessKeys.m
                           how these menus behave: the input of the pointer and of the keyboard goes in with its time, and
                           a delegate is told what to open, close and perform; the access keys, chosen from the titles.

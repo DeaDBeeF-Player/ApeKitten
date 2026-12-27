@@ -208,7 +208,7 @@ static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMe
     for (NSUInteger level = 0; level < _tracker.menus.count; level++) {
         _CRModernMenuState *state = _tracker.menus[level];
         if (!state.menu) continue;
-        _CRModernMenuLayout *layout = [self _layoutOfMenu:state.menu askDelegate:NO];
+        _CRModernMenuLayout *layout = [self _layoutOfMenu:state.menu atLevel:(NSInteger)level askDelegate:NO];
         if (_cr_mc_same_rows(state.layout.rows, layout.rows)) continue;
         if (layout.rows.count == 0) {
             [_tracker endSession];
@@ -361,30 +361,44 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
                  : _CRModernMenuStylePlain;
 }
 
-- (_CRModernMenuLayout *)_layoutOfRows:(NSArray<_CRModernMenuRow *> *)rows minimumWidth:(CGFloat)minimumWidth {
+/* The font for a menu which is, or is going to be, tracker.menus[level]: its own, else that of the menu it is in. nil, the
+   default, for the menus of a bar. */
+- (NSFont *)_fontOfMenu:(NSMenu *)menu atLevel:(NSInteger)level {
+    if (!_contextMenu) return nil;
+    NSFont *font = menu.font;
+    while (!font && --level >= 0) font = _tracker.menus[(NSUInteger)level].menu.font;
+    return font;
+}
+
+- (_CRModernMenuLayout *)_layoutOfRows:(NSArray<_CRModernMenuRow *> *)rows
+                          minimumWidth:(CGFloat)minimumWidth
+                                  font:(NSFont *)font {
     if (!_session) [self _chooseStyle]; /* (the first menu is laid out before the session begins) */
     _CRModernMenuOptions options = { _style, minimumWidth, 0.0, 0.0 };
     NSScreen *screen = _window.screen;
     if (screen) options.maximumWidth = screen.visibleFrame.size.width;
-    return [[_CRModernMenuLayout alloc] initWithRows:rows options:options];
+    return [[_CRModernMenuLayout alloc] initWithRows:rows options:options font:font];
 }
 
-- (_CRModernMenuLayout *)_layoutOfMenu:(NSMenu *)menu askDelegate:(BOOL)askDelegate {
+- (_CRModernMenuLayout *)_layoutOfMenu:(NSMenu *)menu atLevel:(NSInteger)level askDelegate:(BOOL)askDelegate {
     if (!menu) return nil;
-    return [self _layoutOfRows:[_CRModernMenuRow rowsOfMenu:menu contextView:_contextView askDelegate:askDelegate]
-                  minimumWidth:0.0];
+    /* (the delegate may set the font) */
+    NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:_contextView askDelegate:askDelegate];
+    return [self _layoutOfRows:rows minimumWidth:0.0 font:[self _fontOfMenu:menu atLevel:level]];
 }
 
 - (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfBarItem:(NSInteger)index {
     _CRModernMenuBarLayout *bar = tracker.barLayout;
     if (index < 0 || index >= (NSInteger)bar.items.count) return nil;
     _CRModernMenuBarItem *item = bar.items[(NSUInteger)index];
-    if (item.item) return [self _layoutOfMenu:item.item.submenu askDelegate:YES];
-    return [self _layoutOfRows:[bar overflowRows] minimumWidth:0.0];
+    if (item.item) return [self _layoutOfMenu:item.item.submenu atLevel:0 askDelegate:YES];
+    return [self _layoutOfRows:[bar overflowRows] minimumWidth:0.0 font:nil];
 }
 
 - (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfSubmenuOfRow:(NSInteger)row atLevel:(NSInteger)level {
-    return [self _layoutOfMenu:tracker.menus[(NSUInteger)level].layout.rows[(NSUInteger)row].item.submenu askDelegate:YES];
+    return [self _layoutOfMenu:tracker.menus[(NSUInteger)level].layout.rows[(NSUInteger)row].item.submenu
+                       atLevel:level + 1
+                   askDelegate:YES];
 }
 
 - (void)tracker:(_CRModernMenuTracker *)tracker menuWillOpen:(NSMenu *)menu {
@@ -565,7 +579,9 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:view askDelegate:YES];
     if (rows.count == 0) return NO;
     if (![_tracker openContextMenu:menu
-                            layout:[self _layoutOfRows:rows minimumWidth:opening.minimumWidth]
+                            layout:[self _layoutOfRows:rows
+                                          minimumWidth:opening.minimumWidth
+                                                  font:[self _fontOfMenu:menu atLevel:0]]
                             button:opening.button
                         byKeyboard:opening.byKeyboard
                               time:_cr_mc_now()]) {

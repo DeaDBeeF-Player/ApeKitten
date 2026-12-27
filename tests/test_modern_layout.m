@@ -912,6 +912,188 @@ static void test_template_icons_have_the_colour_of_the_text(void) {
     free(shot.pixels);
 }
 
+/* --- The size of the menu's font --- */
+
+static NSMenu *context_menu(void) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    add(menu, @"Play", @"\r", 0);
+    add(menu, @"HHH", @"r", CTRL).state = NSControlStateValueOn;
+    add(menu, @"Icon", @"", 0).image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor redColor] set];
+        NSRectFill(rect);
+        return YES;
+    }];
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenu *submenu = [[NSMenu alloc] initWithTitle:@"More"];
+    add(submenu, @"Inside", @"", 0);
+    add_submenu(menu, @"More", submenu);
+    add(menu, @"Remove", @"", 0).enabled = NO;
+    return menu;
+}
+
+static _CRModernMenuLayout *layout_in_size(NSMenu *menu, double size) {
+    return [[_CRModernMenuLayout alloc] initWithRows:rows_of(menu) options:kShadow
+                                                font:size > 0 ? [NSFont systemFontOfSize:size] : nil];
+}
+
+static void test_a_small_font(void) {
+    ASSERT_DOUBLE_EQ([NSFont menuFontOfSize:0].pointSize, 13, 0); /* the default, which the sizes of the others are parts of */
+    const double f = 11.0 / 13;
+    _CRModernMenuLayout *file = layout_in_size(file_menu(), 11);
+    ASSERT_DOUBLE_EQ(file.factor, f, 1e-9);
+    /* 33 and 32 are 28 and 27; the separators, the border and what is above the first row stay */
+    double y = 3;
+    for (NSUInteger i = 0; i < 15; i++) {
+        ASSERT_DOUBLE_EQ(NSMinY(file.rows[i].frame), y, 0);
+        double height = i == 8 || i == 11 ? 3 : i == 4 ? 27 : 28;
+        ASSERT_DOUBLE_EQ(file.rows[i].frame.size.height, height, 0);
+        y += height;
+    }
+    ASSERT_DOUBLE_EQ(file.size.height, 375, 0);
+    ASSERT_TRUE(NSEqualRects([file highlightOfRow:0], NSMakeRect(5, 5, file.size.width - 10, 24)));
+    ASSERT_DOUBLE_EQ(file.titleX, 14, 0);
+    ASSERT_DOUBLE_EQ(file.trailingX, file.size.width - 14, 0);
+    double shortcut = text_width(@"Ctrl+Shift+W", 12 * f);
+    ASSERT_DOUBLE_EQ(file.shortcutWidth, shortcut, 0);
+    ASSERT_DOUBLE_EQ(file.size.width, fmax(14 + text_width(@"New Markdown tab", 14 * f) + 20 + shortcut + 14, 195), 0);
+    ASSERT_DOUBLE_EQ([file titleEndOfRow:0], file.size.width - 14 - shortcut - 20, 0);
+    ASSERT_DOUBLE_EQ([file titleEndOfRow:4], file.size.width - 14 - 10 - 20, 0);
+
+    _CRModernMenuLayout *view = layout_in_size(view_menu(), 11);
+    ASSERT_DOUBLE_EQ(view.size.height, 4 * 27 + 6, 0);
+    ASSERT_DOUBLE_EQ(view.size.width, 195, 0);
+    _CRModernMenuLayout *context = layout_in_size(context_menu(), 11);
+    ASSERT_DOUBLE_EQ(context.checkX, 14, 0);
+    ASSERT_DOUBLE_EQ(context.iconX, 14 + 24, 0);
+    ASSERT_DOUBLE_EQ(context.titleX, 14 + 48, 0);
+}
+
+static void test_a_large_font(void) {
+    _CRModernMenuLayout *file = layout_in_size(file_menu(), 26);
+    ASSERT_DOUBLE_EQ(file.factor, 2, 0);
+    ASSERT_DOUBLE_EQ(file.rows[0].frame.size.height, 66, 0);
+    ASSERT_DOUBLE_EQ(file.rows[4].frame.size.height, 64, 0);
+    ASSERT_DOUBLE_EQ(file.rows[8].frame.size.height, 3, 0);
+    ASSERT_DOUBLE_EQ(NSMinY(file.rows[0].frame), 3, 0);
+    ASSERT_DOUBLE_EQ(file.titleX, 1 + 4 + 22, 0);
+    double shortcut = text_width(@"Ctrl+Shift+W", 24);
+    ASSERT_DOUBLE_EQ(file.size.width, fmax(27 + text_width(@"New Markdown tab", 28) + 48 + shortcut + 27, 462), 0);
+    _CRModernMenuLayout *context = layout_in_size(context_menu(), 26);
+    ASSERT_DOUBLE_EQ(context.iconX, 27 + 56, 0);
+    ASSERT_DOUBLE_EQ(context.titleX, 27 + 112, 0);
+    ASSERT_EQ([context rowAtPoint:NSMakePoint(50, 3 + 66 + 60) scrollOffset:0], 1);
+    /* a width which the caller asks for is no size of the text */
+    _CRModernMenuOptions options = kShadow;
+    options.minimumWidth = 900;
+    ASSERT_DOUBLE_EQ([[_CRModernMenuLayout alloc] initWithRows:rows_of(view_menu()) options:options
+                                                          font:[NSFont systemFontOfSize:26]].size.width, 900, 0);
+}
+
+/* However small the font is: the rows can be hit, and the text can be read */
+static void test_a_tiny_font_has_limits(void) {
+    static const double sizes[] = { 1, 5, 9 };
+    for (int i = 0; i < 3; i++) {
+        _CRModernMenuLayout *layout = layout_in_size(file_menu(), sizes[i]);
+        ASSERT_DOUBLE_EQ(layout.factor, 9.0 / 13, 1e-9);
+        ASSERT_DOUBLE_EQ(layout.rows[0].frame.size.height, 24, 0);
+        ASSERT_DOUBLE_EQ(layout.rows[4].frame.size.height, 24, 0);
+    }
+}
+
+static void test_the_default_font_changes_nothing(void) {
+    NSArray *fonts = @[ [NSFont menuFontOfSize:0], [NSFont systemFontOfSize:NSFont.systemFontSize] ];
+    for (NSUInteger i = 0; i <= fonts.count; i++) {
+        _CRModernMenuLayout *plain = layout_of(context_menu(), kShadow);
+        _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:rows_of(context_menu()) options:kShadow
+                                                                           font:i < fonts.count ? fonts[i] : nil];
+        ASSERT_DOUBLE_EQ(layout.factor, 1, 0);
+        ASSERT_TRUE(NSEqualSizes(layout.size, plain.size));
+        ASSERT_DOUBLE_EQ(layout.titleX, 16 + 56, 0);
+        for (NSUInteger r = 0; r < plain.rows.count; r++) {
+            ASSERT_TRUE(NSEqualRects(layout.rows[r].frame, plain.rows[r].frame));
+        }
+        Shot a = shot_of([[_CRModernMenuView alloc] initWithMenuLayout:plain level:0], 1.5);
+        Shot b = shot_of([[_CRModernMenuView alloc] initWithMenuLayout:layout level:0], 1.5);
+        ASSERT_TRUE(memcmp(a.pixels, b.pixels, (size_t)a.width * (size_t)a.height * 4) == 0);
+        free(a.pixels);
+        free(b.pixels);
+    }
+}
+
+static void test_the_bar_has_no_font_of_its_own(void) {
+    [NSApplication sharedApplication];
+    NSMenu *menu = main_menu();
+    _CRModernMenuBarLayout *plain = [[_CRModernMenuBarLayout alloc] initWithMenu:menu width:600 askDelegate:YES];
+    menu.font = [NSFont systemFontOfSize:26];
+    [menu itemAtIndex:0].submenu.font = [NSFont systemFontOfSize:11];
+    _CRModernMenuBarLayout *bar = [[_CRModernMenuBarLayout alloc] initWithMenu:menu width:600 askDelegate:YES];
+    ASSERT_DOUBLE_EQ(bar.size.height, 32, 0);
+    for (NSUInteger i = 0; i < 3; i++) ASSERT_TRUE(NSEqualRects(bar.items[i].frame, plain.items[i].frame));
+}
+
+/* Where something is drawn in a part of the menu, in points of the menu */
+static NSRect ink_box(Shot shot, _CRModernMenuView *view, NSRect part, uint32_t background) {
+    double step = 1 / shot.scale, x0 = NSMaxX(part), y0 = NSMaxY(part), x1 = NSMinX(part), y1 = NSMinY(part);
+    for (double y = NSMinY(part); y < NSMaxY(part); y += step) {
+        for (double x = NSMinX(part); x < NSMaxX(part); x += step) {
+            if (distance(menu_pixel(shot, view, x, y), background) < 50) continue;
+            x0 = fmin(x0, x);
+            y0 = fmin(y0, y);
+            x1 = fmax(x1, x + step);
+            y1 = fmax(y1, y + step);
+        }
+    }
+    return NSMakeRect(x0, y0, x1 - x0, y1 - y0);
+}
+
+static void test_pixels_of_other_sizes(void) {
+    /* the squares of check mark and arrow, the icon, the thickness of the lines */
+    static const struct { double font, factor, glyph, icon, line; } sizes[] = {
+        { 13, 1, 12, 16, 1 }, { 11, 11.0 / 13, 10, 14, 1 }, { 26, 2, 24, 32, 2 },
+    };
+    for (int i = 0; i < 3; i++) {
+        const double scale = 4, glyph = sizes[i].glyph;
+        _CRModernMenuLayout *layout = layout_in_size(context_menu(), sizes[i].font);
+        _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout level:0];
+        view.accessKeys = @[ @"", @"", @"X" ];
+        Shot shot = shot_of(view, scale);
+        const uint32_t background = 0xFFF9F9F9;
+        NSRect row = [layout highlightOfRow:1];
+        /* the check mark: from 1.6 to 10.4 and from 3.9 to 9.9 of 12, and the line around it */
+        NSRect box = ink_box(shot, view, NSMakeRect(layout.checkX, NSMinY(row), glyph, row.size.height), background);
+        ASSERT_DOUBLE_EQ(box.size.width, 8.8 * glyph / 12 + sizes[i].line, 0.6);
+        ASSERT_DOUBLE_EQ(box.size.height, 6.0 * glyph / 12 + sizes[i].line, 0.8);
+        ASSERT_DOUBLE_EQ(NSMidY(box), NSMidY(row), 1.5 * sizes[i].factor);
+        /* the capitals: their height, and in the middle of the row */
+        box = ink_box(shot, view, NSMakeRect(layout.titleX, NSMinY(row), 20 * sizes[i].factor, row.size.height), background);
+        ASSERT_TRUE(box.size.height > 0.6 * 14 * sizes[i].factor && box.size.height < 0.85 * 14 * sizes[i].factor);
+        ASSERT_DOUBLE_EQ(NSMidY(box), NSMidY(row), 1.5 * sizes[i].factor);
+        /* the icon */
+        row = [layout highlightOfRow:2];
+        box = ink_box(shot, view, NSMakeRect(layout.iconX - 4, NSMinY(row), 28 * sizes[i].factor, row.size.height), background);
+        ASSERT_DOUBLE_EQ(NSMinX(box), layout.iconX, 0.3);
+        ASSERT_DOUBLE_EQ(box.size.width, sizes[i].icon, 0.3);
+        ASSERT_DOUBLE_EQ(box.size.height, sizes[i].icon, 0.3);
+        ASSERT_DOUBLE_EQ(NSMidY(box), NSMidY(row), 1);
+        /* the arrow: from 4.7 to 8.9 and from 1.6 to 10.4 */
+        row = [layout highlightOfRow:4];
+        box = ink_box(shot, view, NSMakeRect(layout.trailingX - glyph, NSMinY(row), glyph, row.size.height), background);
+        ASSERT_DOUBLE_EQ(box.size.width, 4.2 * glyph / 12 + sizes[i].line, 0.8);
+        ASSERT_DOUBLE_EQ(box.size.height, 8.8 * glyph / 12 + sizes[i].line, 0.8);
+        ASSERT_DOUBLE_EQ(NSMidY(box), NSMidY(row), 1);
+        /* the label of an access key: 24 high */
+        row = layout.rows[2].frame;
+        box = ink_box(shot, view, NSMakeRect(1, NSMinY(row), 2, row.size.height), background);
+        ASSERT_DOUBLE_EQ(box.size.height, round(24 * sizes[i].factor), 0.3);
+        ASSERT_DOUBLE_EQ(NSMidY(box), NSMidY(row), 0.6);
+        /* the corner and the border are the same in all sizes */
+        ASSERT_TRUE((menu_pixel(shot, view, 0, 0) >> 24) < 0x40);
+        ASSERT_PIXEL(menu_pixel(shot, view, 1, 20), background, 0);
+        ASSERT_PIXEL(menu_pixel(shot, view, 8, 1), background, 0);
+        free(shot.pixels);
+    }
+}
+
 static void test_pixels_of_the_bar(void) {
     [NSApplication sharedApplication];
     _CRModernMenuBarLayout *layout = [[_CRModernMenuBarLayout alloc] initWithMenu:main_menu() width:300 askDelegate:YES];
@@ -1064,6 +1246,42 @@ static void test_pictures(void) {
     }
 }
 
+/* The same context menu in the default size and in that of the small system font */
+static void test_pictures_of_sizes(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) return;
+    NSMenu *context = context_menu();
+    [context itemAtIndex:1].title = @"Repeat";
+    [context itemAtIndex:2].title = @"Add to playlist";
+    [context itemAtIndex:2].image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        (void)rect;
+        [[NSColor colorWithRed:0.15 green:0.5 blue:0.9 alpha:1] set];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(0.5, 0.5, 15, 15)] fill];
+        [[NSColor whiteColor] set];
+        NSRectFill(NSMakeRect(4, 7, 8, 2));
+        NSRectFill(NSMakeRect(7, 4, 2, 8));
+        return YES;
+    }];
+    for (int i = 0; i < 4; i++) {
+        BOOL dark = i & 1;
+        Shot shot = new_shot(540, 220, i & 2 ? 2 : 1);
+        for (int k = 0; k < shot.width * shot.height; k++) shot.pixels[k] = kLook[dark].window;
+        double x = 24;
+        for (int small = 0; small < 2; small++) {
+            _CRModernMenuLayout *layout = layout_in_size(context, small ? NSFont.smallSystemFontSize : 0);
+            _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout level:0];
+            view.dark = dark;
+            view.highlightedRow = 1;
+            view.openRow = 4;
+            place_menu(shot, view, x, 16);
+            x += layout.size.width + 40;
+        }
+        write_png(shot, [NSString stringWithFormat:@"%s/modern-sizes-%s-%dx.png", folder, dark ? "dark" : "light",
+                                                   i & 2 ? 2 : 1]);
+        free(shot.pixels);
+    }
+}
+
 void run_modern_layout_tests(void) {
     RUN_TEST(test_heights_of_the_file_menu);
     RUN_TEST(test_a_menu_without_shortcuts_has_lower_rows);
@@ -1094,6 +1312,13 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_lines_and_ends_of_texts);
     RUN_TEST(test_long_titles_are_cut);
     RUN_TEST(test_template_icons_have_the_colour_of_the_text);
+    RUN_TEST(test_a_small_font);
+    RUN_TEST(test_a_large_font);
+    RUN_TEST(test_a_tiny_font_has_limits);
+    RUN_TEST(test_the_default_font_changes_nothing);
+    RUN_TEST(test_the_bar_has_no_font_of_its_own);
+    RUN_TEST(test_pixels_of_other_sizes);
     RUN_TEST(test_pixels_of_the_bar);
     RUN_TEST(test_pictures);
+    RUN_TEST(test_pictures_of_sizes);
 }

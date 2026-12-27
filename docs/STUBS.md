@@ -115,6 +115,12 @@ is not called.
 
 With GTK 3 the context menus and the menus of pop-up buttons are still those of the toolkit.
 
+### `ApeKitten/AppKit/NSMenu.h`: `font`
+
+Only the menus which ApeKitten draws itself follow it, when they are opened without a menu bar: with the size of the font,
+not with its family and weight. As in AppKit, submenus without a font of their own have that of the menu they are in. The
+menus of the toolkits and of Windows keep the font of the system. The property is nil where AppKit answers the default font.
+
 ## Drawing
 
 ### `ApeKitten/AppKit/NSColor.h`: `+[NSColor colorWithPatternImage:]`

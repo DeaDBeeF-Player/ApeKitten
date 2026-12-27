@@ -104,18 +104,20 @@ static void _cr_mm_focus_frame(CGContextRef c, NSRect r, double scale, const _CR
     _cr_mm_fill_frame(c, NSInsetRect(r, outer, outer), CR_MM_FOCUS_RADIUS - outer, inner, colors->focusInner);
 }
 
-/* A line through the points of a glyph, whose square begins at (x, y) */
-static void _cr_mm_glyph(CGContextRef c, const double (*points)[2], size_t count, double x, double y, uint32_t argb) {
+/* A line through the points of a glyph, whose square begins at (x, y); part: the size of the square as a part of that which
+   the points are for. The line doesn't get thinner. */
+static void _cr_mm_glyph(CGContextRef c, const double (*points)[2], size_t count, double x, double y, double part,
+                         uint32_t argb) {
     CGFloat rgba[4];
     _cr_mm_rgba(argb, rgba);
     CGContextSaveGState(c);
     CGContextSetRGBStrokeColor(c, rgba[0], rgba[1], rgba[2], rgba[3]);
-    CGContextSetLineWidth(c, CR_MM_GLYPH_LINE);
+    CGContextSetLineWidth(c, CR_MM_GLYPH_LINE * fmax(part, 1.0));
     CGContextSetLineCap(c, kCGLineCapRound);
     CGContextSetLineJoin(c, kCGLineJoinRound);
     CGContextBeginPath(c);
-    CGContextMoveToPoint(c, x + points[0][0], y + points[0][1]);
-    for (size_t i = 1; i < count; i++) CGContextAddLineToPoint(c, x + points[i][0], y + points[i][1]);
+    CGContextMoveToPoint(c, x + points[0][0] * part, y + points[0][1] * part);
+    for (size_t i = 1; i < count; i++) CGContextAddLineToPoint(c, x + points[i][0] * part, y + points[i][1] * part);
     CGContextStrokePath(c);
     CGContextRestoreGState(c);
 }
@@ -593,40 +595,46 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     }
     uint32_t text = row.enabled ? colors->text : colors->disabled;
     uint32_t secondary = row.enabled ? colors->secondary : colors->disabled;
-    double top = NSMinY(highlight) + CR_MM_ROW_PADDING_TOP, bottom = NSMaxY(highlight) - CR_MM_ROW_PADDING_BOTTOM;
+    double factor = _menuLayout.factor;
+    double top = NSMinY(highlight) + CR_MM_ROW_PADDING_TOP * factor;
+    double bottom = NSMaxY(highlight) - CR_MM_ROW_PADDING_BOTTOM * factor;
     double middle = (top + bottom) / 2;
 
     if (row.state != NSControlStateValueOff) {
         static const double check[][2] = CR_MM_CHECK_POINTS;
         static const double mixed[][2] = CR_MM_MIXED_POINTS;
         BOOL on = row.state == NSControlStateValueOn;
+        double size = [_menuLayout scaled:CR_MM_CHECK_SIZE];
         _cr_mm_glyph(c, on ? check : mixed, on ? sizeof(check) / sizeof(check[0]) : sizeof(mixed) / sizeof(mixed[0]),
-                     origin.x + _menuLayout.checkX, _cr_mm_snap(middle - CR_MM_CHECK_SIZE / 2, scale),
+                     origin.x + _menuLayout.checkX, _cr_mm_snap(middle - size / 2, scale), size / CR_MM_CHECK_SIZE,
                      lit ? text : secondary);
     }
     if (row.image) {
-        NSRect square = NSMakeRect(origin.x + _menuLayout.iconX, middle - CR_MM_ICON_SIZE / 2, CR_MM_ICON_SIZE, CR_MM_ICON_SIZE);
+        double size = [_menuLayout scaled:CR_MM_ICON_SIZE];
+        NSRect square = NSMakeRect(origin.x + _menuLayout.iconX, middle - size / 2, size, size);
         _cr_mm_draw_icon(c, row.image, square, text, row.enabled ? 1.0 : colors->iconDisabled, scale);
     }
 
     double x = origin.x + _menuLayout.titleX, end = origin.x + [_menuLayout titleEndOfRow:index];
     double trailing = origin.x + _menuLayout.trailingX;
-    _cr_mm_text(c, row.title, x, end, middle, CR_MM_TITLE_FONT_SIZE, scale, text);
+    _cr_mm_text(c, row.title, x, end, middle, CR_MM_TITLE_FONT_SIZE * factor, scale, text);
     if (row.path) {
-        double pathX = x + ceil(_CRModernMenuTextWidth(row.title, CR_MM_TITLE_FONT_SIZE) - 0.01) + CR_MM_PATH_GAP;
-        _cr_mm_text(c, row.path, pathX, end, middle, CR_MM_SHORTCUT_FONT_SIZE, scale, secondary);
+        double pathX = x + ceil(_CRModernMenuTextWidth(row.title, CR_MM_TITLE_FONT_SIZE * factor) - 0.01) +
+                       [_menuLayout scaled:CR_MM_PATH_GAP];
+        _cr_mm_text(c, row.path, pathX, end, middle, CR_MM_SHORTCUT_FONT_SIZE * factor, scale, secondary);
     }
     if (row.hasSubmenu) {
         static const double arrow[][2] = CR_MM_ARROW_POINTS;
-        _cr_mm_glyph(c, arrow, sizeof(arrow) / sizeof(arrow[0]), trailing - CR_MM_ARROW_SIZE,
-                     _cr_mm_snap(middle + CR_MM_ARROW_DOWN - CR_MM_ARROW_SIZE / 2, scale), secondary);
+        double size = [_menuLayout scaled:CR_MM_ARROW_SIZE];
+        _cr_mm_glyph(c, arrow, sizeof(arrow) / sizeof(arrow[0]), trailing - size,
+                     _cr_mm_snap(middle + CR_MM_ARROW_DOWN * factor - size / 2, scale), size / CR_MM_ARROW_SIZE, secondary);
     } else if (row.shortcut) {
         double start = trailing - _menuLayout.shortcutWidth;
         if (CR_MM_SHORTCUT_ALIGN_RIGHT) {
-            start = trailing - _cr_mm_drawn_width(row.shortcut, CR_MM_SHORTCUT_FONT_SIZE, scale);
+            start = trailing - _cr_mm_drawn_width(row.shortcut, CR_MM_SHORTCUT_FONT_SIZE * factor, scale);
         }
-        _cr_mm_text(c, row.shortcut, start, trailing + 1.0, (top + CR_MM_SHORTCUT_DOWN + bottom) / 2,
-                    CR_MM_SHORTCUT_FONT_SIZE, scale, secondary);
+        _cr_mm_text(c, row.shortcut, start, trailing + 1.0, (top + CR_MM_SHORTCUT_DOWN * factor + bottom) / 2,
+                    CR_MM_SHORTCUT_FONT_SIZE * factor, scale, secondary);
     }
     if (index == _focusedRow) _cr_mm_focus_frame(c, _cr_mm_snap_rect(rect, scale), scale, colors);
 }
@@ -635,18 +643,20 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     BOOL plain = _menuLayout.style == _CRModernMenuStylePlain;
     NSRect menu = self.menuRect;
     NSRect shown = NSOffsetRect(_menuLayout.visibleRowsRect, menu.origin.x, menu.origin.y);
+    double fontSize = CR_MM_KEY_FONT_SIZE * _menuLayout.factor, height = [_menuLayout scaled:CR_MM_KEY_HEIGHT];
     for (NSUInteger i = 0; i < _accessKeys.count && i < _menuLayout.rows.count; i++) {
         NSString *key = _accessKeys[i];
         NSRect row = [self rectOfRow:(NSInteger)i];
         if (key.length == 0 || NSMidY(row) < NSMinY(shown) || NSMidY(row) > NSMaxY(shown)) continue;
-        double text = ceil(_CRModernMenuTextWidth(key, CR_MM_KEY_FONT_SIZE) - 0.01);
-        double width = plain ? CR_MM_KEY_PLAIN_WIDTH : ceil(text + 2 * CR_MM_KEY_PADDING);
+        double text = ceil(_CRModernMenuTextWidth(key, fontSize) - 0.01);
+        double width = plain ? [_menuLayout scaled:CR_MM_KEY_PLAIN_WIDTH]
+                             : ceil(text + 2 * CR_MM_KEY_PADDING * _menuLayout.factor);
         double x = plain ? CR_MM_MENU_BORDER : CR_MM_KEY_OVERLAP - width;
         x = fmax(menu.origin.x + x, 0.0);
-        NSRect label = _cr_mm_snap_rect(NSMakeRect(x, NSMidY(row) - CR_MM_KEY_HEIGHT / 2, width, CR_MM_KEY_HEIGHT), scale);
+        NSRect label = _cr_mm_snap_rect(NSMakeRect(x, NSMidY(row) - height / 2, width, height), scale);
         _cr_mm_fill(c, label, 0.0, colors->keyBackground);
-        _cr_mm_text(c, key, NSMidX(label) - _cr_mm_drawn_width(key, CR_MM_KEY_FONT_SIZE, scale) / 2, NSMaxX(label) + 1.0, NSMidY(label), CR_MM_KEY_FONT_SIZE, scale,
-                    colors->keyText);
+        _cr_mm_text(c, key, NSMidX(label) - _cr_mm_drawn_width(key, fontSize, scale) / 2, NSMaxX(label) + 1.0, NSMidY(label),
+                    fontSize, scale, colors->keyText);
     }
 }
 @end

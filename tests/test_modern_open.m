@@ -644,6 +644,62 @@ static void test_open_run_a_menu(void) {
     end_program(p);
 }
 
+/* How high the first row of each open menu is */
+static NSArray<NSNumber *> *row_heights(void) {
+    NSMutableArray<NSNumber *> *heights = [NSMutableArray array];
+    for (_CRPopupWindow *popup in [_CRPopupSession currentSession].popups) {
+        [heights addObject:@((int)[(_CRModernMenuView *)popup.contentView rectOfRow:0].size.height)];
+    }
+    return heights;
+}
+
+/* File and, in it, With and Deep, as a menu without a bar */
+static NSArray<NSNumber *> *heights_in_a_context_menu(Program p) {
+    __block NSArray<NSNumber *> *heights = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        GtkWidget *w = [p.window _gtkWindowWidget];
+        guint keys[] = { GDK_KEY_Down, GDK_KEY_Right, GDK_KEY_Down, GDK_KEY_Right };
+        for (int i = 0; i < 4; i++) _cr_gtk_test_window_key(w, keys[i], 0, 0);
+        heights = row_heights();
+        for (int i = 0; i < 3; i++) _cr_gtk_test_window_key(w, GDK_KEY_Escape, 0, 0);
+    });
+    NSView *view = p.window.contentView;
+    _CRContextMenuRun(p.file, ^{
+        _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, YES, 0.0 };
+        _CRModernMenuRun(p.file, view, NSMakeRect(50, 50, 0, 0), opening);
+    });
+    return heights;
+}
+
+static void test_open_font_of_the_menu(void) {
+    Program p = make_program(YES);
+    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @32, @32, @32 ])]);
+    /* the submenus have the size too */
+    p.file.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @27, @27, @27 ])]);
+    /* but not one with a font of its own, nor what is in that */
+    p.with.font = [NSFont menuFontOfSize:26];
+    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @27, @64, @64 ])]);
+    p.with.font = [NSFont menuFontOfSize:0];
+    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @27, @32, @32 ])]);
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    /* the bar and its menus keep the default, also with the same menus */
+    p.with.font = nil;
+    NSApp.mainMenu.font = [NSFont systemFontOfSize:26];
+    pump();
+    ASSERT_EQ((int)menu_of(p).bar.frame.size.height, 32);
+    click_bar(p, 0);
+    key(p, GDK_KEY_Down);
+    key(p, GDK_KEY_Down);
+    key(p, GDK_KEY_Right);
+    ASSERT_TRUE([row_heights() isEqual:(@[ @32, @32 ])]);
+    /* also when they change while they are open */
+    add(p.file, @"Late", p.target);
+    pump();
+    ASSERT_EQ([row_heights().firstObject intValue], 32);
+    end_program(p);
+}
+
 #else
 
 static void test_open_without_popup_windows(void) {
@@ -678,6 +734,7 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_follows_the_appearance);
     RUN_TEST(test_open_style);
     RUN_TEST(test_open_run_a_menu);
+    RUN_TEST(test_open_font_of_the_menu);
 #else
     RUN_TEST(test_open_without_popup_windows);
 #endif

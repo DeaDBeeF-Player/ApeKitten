@@ -38,12 +38,12 @@ CGFloat _CRModernMenuTextWidth(NSString *text, CGFloat fontSize) {
 }
 
 /* In whole points, so that the columns are the same at every scale */
-static CGFloat _cr_mm_title_width(NSString *text) {
-    return ceil(_CRModernMenuTextWidth(text, CR_MM_TITLE_FONT_SIZE) - 0.01);
+static CGFloat _cr_mm_title_width(NSString *text, CGFloat factor) {
+    return ceil(_CRModernMenuTextWidth(text, CR_MM_TITLE_FONT_SIZE * factor) - 0.01);
 }
 
-static CGFloat _cr_mm_small_width(NSString *text) {
-    return ceil(_CRModernMenuTextWidth(text, CR_MM_SHORTCUT_FONT_SIZE) - 0.01);
+static CGFloat _cr_mm_small_width(NSString *text, CGFloat factor) {
+    return ceil(_CRModernMenuTextWidth(text, CR_MM_SHORTCUT_FONT_SIZE * factor) - 0.01);
 }
 
 /* A row is one line */
@@ -137,7 +137,6 @@ static NSString *_cr_mm_one_line(NSString *text) {
 
 /* --- A menu --- */
 
-#define CR_MM_CONTENT_X (CR_MM_MENU_BORDER + CR_MM_HIGHLIGHT_MARGIN_X + CR_MM_ROW_PADDING_X)
 #define CR_MM_CONTENT_Y (CR_MM_MENU_BORDER + CR_MM_MENU_PADDING)
 
 @implementation _CRModernMenuLayout {
@@ -145,8 +144,17 @@ static NSString *_cr_mm_one_line(NSString *text) {
 }
 
 - (instancetype)initWithRows:(NSArray<_CRModernMenuRow *> *)rows options:(_CRModernMenuOptions)options {
+    return [self initWithRows:rows options:options font:nil];
+}
+
+- (CGFloat)scaled:(CGFloat)points {
+    return _factor == 1.0 ? points : round(points * _factor);
+}
+
+- (instancetype)initWithRows:(NSArray<_CRModernMenuRow *> *)rows options:(_CRModernMenuOptions)options font:(NSFont *)font {
     self = [super init];
     if (!self) return nil;
+    _factor = font ? fmax(font.pointSize / [NSFont menuFontOfSize:0.0].pointSize, CR_MM_FACTOR_MIN) : 1.0;
     _rows = [rows copy];
     _style = options.style;
 
@@ -157,14 +165,15 @@ static NSString *_cr_mm_one_line(NSString *text) {
         if (row->_image) icons = YES;
         if (row->_shortcut) {
             shortcuts = YES;
-            _shortcutWidth = fmax(_shortcutWidth, _cr_mm_small_width(row->_shortcut));
+            _shortcutWidth = fmax(_shortcutWidth, _cr_mm_small_width(row->_shortcut, _factor));
         }
     }
-    _checkX = CR_MM_CONTENT_X;
-    _iconX = _checkX + (checks ? CR_MM_CHECK_COLUMN : 0.0);
-    _titleX = _iconX + (icons ? CR_MM_ICON_COLUMN : 0.0);
+    CGFloat contentX = CR_MM_MENU_BORDER + CR_MM_HIGHLIGHT_MARGIN_X + [self scaled:CR_MM_ROW_PADDING_X];
+    _checkX = contentX;
+    _iconX = _checkX + (checks ? [self scaled:CR_MM_CHECK_COLUMN] : 0.0);
+    _titleX = _iconX + (icons ? [self scaled:CR_MM_ICON_COLUMN] : 0.0);
 
-    CGFloat width = options.minimumWidth > 0.0 ? options.minimumWidth : CR_MM_MENU_MIN_WIDTH;
+    CGFloat width = options.minimumWidth > 0.0 ? options.minimumWidth : [self scaled:CR_MM_MENU_MIN_WIDTH];
     CGFloat y = CR_MM_CONTENT_Y;
     for (_CRModernMenuRow *row in _rows) {
         CGFloat height = 0.0;
@@ -173,9 +182,10 @@ static NSString *_cr_mm_one_line(NSString *text) {
             case _CRModernMenuRowView: height = row->_viewHeight; break;
             default:
                 height = shortcuts && !row->_hasSubmenu ? CR_MM_ROW_HEIGHT_SHORTCUTS : CR_MM_ROW_HEIGHT;
-                width = fmax(width, _titleX + _cr_mm_title_width(row->_title) +
-                                    (row->_path ? CR_MM_PATH_GAP + _cr_mm_small_width(row->_path) : 0.0) +
-                                    [self _trailingWidthOfRow:row] + CR_MM_CONTENT_X);
+                height = fmax([self scaled:height], CR_MM_ROW_HEIGHT_MIN);
+                width = fmax(width, _titleX + _cr_mm_title_width(row->_title, _factor) +
+                                    (row->_path ? [self scaled:CR_MM_PATH_GAP] + _cr_mm_small_width(row->_path, _factor) : 0.0) +
+                                    [self _trailingWidthOfRow:row] + contentX);
                 break;
         }
         row->_frame = NSMakeRect(CR_MM_MENU_BORDER, y, 0.0, height);
@@ -183,19 +193,20 @@ static NSString *_cr_mm_one_line(NSString *text) {
     }
     if (options.maximumWidth > 0.0) width = fmin(width, options.maximumWidth);
     for (_CRModernMenuRow *row in _rows) row->_frame.size.width = fmax(width - 2 * CR_MM_MENU_BORDER, 0.0);
-    _trailingX = width - CR_MM_CONTENT_X;
+    _trailingX = width - contentX;
     _contentHeight = y - CR_MM_CONTENT_Y;
 
-    CGFloat height = fmax(_contentHeight + 2 * CR_MM_CONTENT_Y, CR_MM_MENU_MIN_HEIGHT);
-    if (options.maximumHeight > 0.0) height = fmin(height, fmax(options.maximumHeight, CR_MM_MENU_MIN_HEIGHT));
+    CGFloat minimumHeight = [self scaled:CR_MM_MENU_MIN_HEIGHT];
+    CGFloat height = fmax(_contentHeight + 2 * CR_MM_CONTENT_Y, minimumHeight);
+    if (options.maximumHeight > 0.0) height = fmin(height, fmax(options.maximumHeight, minimumHeight));
     _size = NSMakeSize(width, height);
     return self;
 }
 
 /* What the row needs behind its title: all commands share the column of the shortcuts, also those without one */
 - (CGFloat)_trailingWidthOfRow:(_CRModernMenuRow *)row {
-    if (row->_hasSubmenu) return CR_MM_ARROW_GAP + CR_MM_ARROW_SIZE;
-    return _shortcutWidth > 0.0 ? CR_MM_SHORTCUT_GAP + _shortcutWidth : 0.0;
+    if (row->_hasSubmenu) return [self scaled:CR_MM_ARROW_GAP] + [self scaled:CR_MM_ARROW_SIZE];
+    return _shortcutWidth > 0.0 ? [self scaled:CR_MM_SHORTCUT_GAP] + _shortcutWidth : 0.0;
 }
 
 - (_CRModernMenuRow *)_rowAt:(NSInteger)index {
@@ -340,7 +351,7 @@ NSEdgeInsets _CRModernMenuInsets(_CRModernMenuStyle style, NSInteger level) {
         entry->_item = item;
         entry->_title = _cr_mm_one_line(item.submenu ? _CRMenuSubmenuTitle(menu, item) : item.title);
         entry->_enabled = item.isEnabled;
-        entry->_titleWidth = _cr_mm_title_width(entry->_title);
+        entry->_titleWidth = _cr_mm_title_width(entry->_title, 1.0); /* (a bar doesn't follow the font of its menu) */
         [all addObject:entry];
     };
     _CRMenuRefreshBegin(nil);

@@ -84,6 +84,17 @@ typedef struct {
 
 /* The rows belong to the layout from now on: they get their frames */
 - (instancetype)initWithRows:(NSArray<_CRModernMenuRow *> *)rows options:(_CRModernMenuOptions)options;
+/* For a menu with a font (NSMenu.font), nil: the default. Only its size counts, not its family and weight: everything which
+   belongs to the text has the factor below. */
+- (instancetype)initWithRows:(NSArray<_CRModernMenuRow *> *)rows
+                     options:(_CRModernMenuOptions)options
+                        font:(nullable NSFont *)font;
+
+/* The size of the font as a part of that of +menuFontOfSize:0, but not less than CR_MM_FACTOR_MIN. 1: the sizes are those
+   of the metrics. */
+@property (nonatomic, readonly) CGFloat factor;
+/* A distance of the metrics in this menu, in whole points */
+- (CGFloat)scaled:(CGFloat)points;
 
 @property (nonatomic, readonly, copy) NSArray<_CRModernMenuRow *> *rows;
 @property (nonatomic, readonly) _CRModernMenuStyle style;

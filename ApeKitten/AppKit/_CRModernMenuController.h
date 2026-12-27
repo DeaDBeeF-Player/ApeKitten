@@ -34,6 +34,8 @@ typedef struct {
 
 /* Opens the menu beside a rectangle of the view, runs the event loop until it is closed, and then performs the item which
    was chosen, before it returns. Its delegate is asked to update it.
+   The menu has the size of its font (NSMenu.font), and so do its submenus which have none of their own. A menu bar and its
+   menus don't follow a font.
    NO: nothing was opened (the menu is empty, the view is in no window which is shown, the system does not give the
    program the input).
    The delegates of the submenus hear when these open and close; that the menu itself does tells the caller, by calling

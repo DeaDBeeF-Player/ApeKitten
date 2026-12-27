@@ -77,6 +77,14 @@
    which can't choose it by the size see it as a family.) */
 #define CR_MM_FONT_FAMILIES @[ @"Segoe UI Variable Text", @"Segoe UI Variable" ]
 
+/* --- A menu with a font of another size (-[_CRModernMenuLayout factor]) ---
+   The sizes above of the texts, rows (their paddings and gaps, icon, check mark, arrow, columns), the least size of a menu and
+   the labels of the access keys are for the default size of a menu font, and get larger or smaller with it. Border, corners,
+   shadow, separators, the margin of the highlight, the focus frame and the scroll mark stay. */
+
+#define CR_MM_FACTOR_MIN (9.0 / 13)   /* own: the font of a mini control, the smallest of AppKit's; the text stays readable */
+#define CR_MM_ROW_HEIGHT_MIN 24.0     /* WCAG 2.2, 2.5.8: the least size of what is to be hit with a pointer */
+
 /* --- Check mark, mixed mark and arrow: paths in the square of their size, y down (measured from the glyphs) --- */
 
 #define CR_MM_GLYPH_LINE 1.0
