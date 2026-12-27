@@ -201,7 +201,11 @@ void _crb_view_invalidate_rect(CRViewPeer peer, double x, double y, double width
     /* the parts which are invalidated one after another make one region, and the next paint is clipped to it */
     int left = (int)floor(x), top = (int)floor(y);
     int right = (int)ceil(x + width), bottom = (int)ceil(y + height);
-    gtk_widget_queue_draw_area((GtkWidget *)peer, left, top, right - left, bottom - top);
+    GtkWidget *widget = (GtkWidget *)peer;
+    GtkAllocation in = { 0, 0, 0, 0 };
+    /* GTK takes the area in the coordinates of the GdkWindow, which a view shares with the widgets around it */
+    if (!gtk_widget_get_has_window(widget)) gtk_widget_get_allocation(widget, &in);
+    gtk_widget_queue_draw_area(widget, in.x + left, in.y + top, right - left, bottom - top);
 #else
     /* GTK 4 draws a widget as a whole, a part of it is not invalidated */
     (void)x; (void)y; (void)width; (void)height;

@@ -185,6 +185,45 @@ static void test_paint_invalidated_part_of_a_view_which_is_not_flipped_is_what_p
     check_invalidated_part_is_what_paints(NO);
 }
 
+/* The same for a view which is not at the top left of its window (below a title bar of GTK, a menu bar, or in another
+   view), also in a view which scrolls */
+static void test_paint_invalidated_part_of_a_view_inside_another_is_what_paints(void) {
+#if !defined(CR_GTK) || CR_GTK != 3
+    SKIP_TEST("only GTK 3 invalidates a part of a widget");
+#else
+    [NSApplication sharedApplication];
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSView *middle = [[NSView alloc] initWithFrame:NSMakeRect(30, 10, 250, 150)];
+    CRDirtyView *view = [[CRDirtyView alloc] initWithFrame:NSMakeRect(40, 20, 200, 60)];
+    view->flippedView = YES;
+    [content addSubview:middle];
+    [middle addSubview:view];
+    NSWindow *window = window_with(content, NSMakeSize(300, 200));
+    view->draws = 0;
+    [view setNeedsDisplayInRect:NSMakeRect(10, 5, 30, 20)];
+    pump();
+    ASSERT_TRUE(view->draws >= 1);
+    ASSERT_NEAR_RECT(view->lastDirty, NSMakeRect(10, 5, 30, 20));
+    [window close];
+
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 220, 120)];
+    scroll.hasVerticalScroller = YES;
+    NSView *document = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 2000)];
+    [document addSubview:view];
+    view.frame = NSMakeRect(20, 1000, 150, 60);
+    scroll.documentView = document;
+    window = window_with(scroll, NSMakeSize(220, 120));
+    [document scrollRectToVisible:view.frame];
+    pump();
+    view->draws = 0;
+    [view setNeedsDisplayInRect:NSMakeRect(10, 5, 30, 20)];
+    pump();
+    ASSERT_TRUE(view->draws >= 1);
+    ASSERT_NEAR_RECT(view->lastDirty, NSMakeRect(10, 5, 30, 20));
+    [window close];
+#endif
+}
+
 /* A view in a scroll view gets what shows of it, wherever it is scrolled to */
 static void check_scrolled_view_gets_the_visible_part(BOOL flipped) {
     [NSApplication sharedApplication];
@@ -1006,6 +1045,7 @@ void run_paint_clip_tests(void) {
     RUN_TEST(test_paint_clip_is_the_dirty_rect_of_a_view_which_is_not_flipped);
     RUN_TEST(test_paint_invalidated_part_of_a_flipped_view_is_what_paints);
     RUN_TEST(test_paint_invalidated_part_of_a_view_which_is_not_flipped_is_what_paints);
+    RUN_TEST(test_paint_invalidated_part_of_a_view_inside_another_is_what_paints);
     RUN_TEST(test_paint_scrolled_flipped_view_gets_the_visible_part);
     RUN_TEST(test_paint_scrolled_view_which_is_not_flipped_gets_the_visible_part);
     RUN_TEST(test_paint_flipped_view_outside_of_what_shows);
