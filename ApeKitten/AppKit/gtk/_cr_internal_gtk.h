@@ -133,6 +133,10 @@ extern GtkWidget *_cr_window_peer_widget(CRWindowPeer peer);
 #if CR_GTK == 3
 /* The window peer of a popup (gtk3/CRPopup.m) over a new GTK_WINDOW_POPUP */
 extern CRWindowPeer _cr_popup_window_peer_create(GtkWidget *popup, void *window, NSSize size);
+/* Before a window comes to the front (NULL) or goes. On Wayland a popup which is closed, but still fades away, has the grab
+   until it is gone: a compositor (sway) which maps a window meanwhile gives it no keys, also not afterwards. So it goes at
+   once. And the popups over a window have to go before it. */
+extern void _cr_popups_make_way(GtkWidget *going);
 
 /* The modern menus which take the place of those of a native widget; NO: there are none, the widget is to show its own.
    The list of a pop-up button (gtk/CRControl.m), whose combo box was pressed... */

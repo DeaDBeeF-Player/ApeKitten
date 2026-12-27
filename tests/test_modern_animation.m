@@ -301,6 +301,38 @@ static void test_menu_opens_while_another_fades(void) {
     end_program(p);
 }
 
+/* An item opens a window, or brings one to the front. On Wayland a menu which only fades has the grab, and the window would
+   get no keys: it goes at once there. */
+static void test_menu_fades_not_over_a_new_window(void) {
+    Program p = make_program();
+    BOOL stays = fades(p);
+#ifndef _WIN32
+    if (strcmp(G_OBJECT_TYPE_NAME(gdk_display_get_default()), "GdkWaylandDisplay") == 0) stays = NO;
+#endif
+    NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(300, 300, 200, 100)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    other.releasedWhenClosed = NO;
+    BOOL still[2];
+    for (int i = 0; i < 2; i++) { /* a new window, one which is there */
+        click_bar(p, 0);
+        NSWindow *popup = view_of(p, 0).window;
+        click_row(view_of(p, 0), 0);
+        [other makeKeyAndOrderFront:nil];
+        still[i] = on_screen(popup);
+        menu_pump();
+        _CRAnimationStep(1000 + i);
+        _CRAnimationStep(1000.5 + i);
+        [p.window makeKeyAndOrderFront:nil];
+        menu_pump();
+    }
+    [other close];
+    end_program(p);
+    ASSERT_EQ(still[0], stays);
+    ASSERT_EQ(still[1], stays);
+}
+
 /* The window goes: what fades over it goes too */
 static void test_menu_fades_not_without_its_window(void) {
     Program p = make_program();
@@ -402,6 +434,7 @@ void run_modern_animation_tests(void) {
     RUN_TEST(test_menu_has_input_from_the_first_picture);
     RUN_TEST(test_menu_changes_to_the_next);
     RUN_TEST(test_menu_opens_while_another_fades);
+    RUN_TEST(test_menu_fades_not_over_a_new_window);
     RUN_TEST(test_menu_fades_not_without_its_window);
     RUN_TEST(test_menu_changed_while_it_opens);
     RUN_TEST(test_menu_without_transparency);

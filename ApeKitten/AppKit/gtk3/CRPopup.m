@@ -442,15 +442,23 @@ static void _cr_hide_leaving(void) {
     }
 }
 
-/* ... also when it is a menu of GTK itself. That is shown before the window it is in. */
-static BOOL g_menuShowHooked;
-static gboolean _cr_menu_show_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+/* A window comes to the front or goes, see _cr_internal_gtk.h */
+void _cr_popups_make_way(GtkWidget *going) {
+    if (going && g.open && going == g.owner && _cr_gtk_is_wayland(going)) _CRPopupSessionBroken(CRPopupEndOwnerGone);
+    _cr_hide_leaving();
+}
+
+/* ... also when it is a menu of GTK itself, which is shown before the window it is in, or any other window: a dialog of
+   GTK. (That one is mapped when it has its first picture, which is later.) */
+static BOOL g_showHooked;
+static gboolean _cr_show_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
     (void)hint; (void)count; (void)data;
-    if (GTK_IS_MENU(g_value_get_object(&values[0]))) _cr_hide_leaving();
+    GObject *widget = g_value_get_object(&values[0]);
+    if (GTK_IS_MENU(widget) || (GTK_IS_WINDOW(widget) && !g_object_get_data(widget, "cr-popup"))) _cr_hide_leaving();
     for (guint i = 0; g.popups && i < g.popups->len; i++) {
         if (((_CRPopup *)g_ptr_array_index(g.popups, i))->leaving) return TRUE;
     }
-    g_menuShowHooked = NO;
+    g_showHooked = NO;
     return FALSE; /* (until the next one is left to fade) */
 }
 
@@ -700,9 +708,9 @@ BOOL _crb_popup_let_go(CRWindowPeer peer) {
     _cr_popup_retire(p);
     _cr_popup_update_shape(p);
     g_signal_connect_object(root, "unmap", G_CALLBACK(_cr_leaving_root_unmap_cb), p->window, G_CONNECT_SWAPPED);
-    if (!g_menuShowHooked && _cr_gtk_is_wayland(p->window)) {
-        g_menuShowHooked = YES;
-        g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, _cr_menu_show_hook, NULL, NULL);
+    if (!g_showHooked && _cr_gtk_is_wayland(p->window)) {
+        g_showHooked = YES;
+        g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, _cr_show_hook, NULL, NULL);
     }
     return YES;
 }

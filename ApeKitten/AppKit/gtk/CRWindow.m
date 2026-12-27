@@ -1083,6 +1083,7 @@ void _crb_window_destroy(CRWindowPeer peer, void *window) {
     /* a menu of the bar that is still open when the window goes (SIGTERM, the program quits) must be closed
        first, else GTK 3 reaches for the window of a menu that is already gone: "GTK_IS_WINDOW (window)" CRITICAL */
     if (GTK_IS_MENU_SHELL(s->menuBarWidget)) gtk_menu_shell_cancel(GTK_MENU_SHELL(s->menuBarWidget));
+    _cr_popups_make_way(w);
 #endif
     _cr_gtk_window_destroy(w);
 }
@@ -1246,6 +1247,7 @@ void _crb_window_present(CRWindowPeer peer) {
     _CRGtkWindow *s = _cr_peer(peer);
     GtkWidget *window = s->window;
 #if CR_GTK == 3
+    _cr_popups_make_way(NULL);
     gtk_window_set_focus_on_map(GTK_WINDOW(window), TRUE); /* it may have been shown without the focus before */
 #endif
     s->focusShowing = !gtk_widget_get_visible(window);
@@ -1320,6 +1322,9 @@ void _crb_window_set_accepts_key(CRWindowPeer peer, BOOL accepts) {
 }
 
 void _crb_window_hide(CRWindowPeer peer) {
+#if CR_GTK == 3
+    _cr_popups_make_way(_cr_peer(peer)->window);
+#endif
     gtk_widget_set_visible(_cr_peer(peer)->window, FALSE);
 }
 
