@@ -958,6 +958,48 @@ static void test_open_run_a_menu(void) {
     end_program(p);
 }
 
+/* In the same turn of the event loop in which the menu before it was closed: by the user, and by the action of a row of it */
+static void test_open_right_after_another(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    click_row(p, 0, 0);
+    ASSERT_EQ(open_menus(p), 0);
+    click_bar(p, 1);
+    ASSERT_EQ(open_menus(p), 1);
+    pump();
+    ASSERT_EQ(open_menus(p), 1);
+    click_row(p, 0, 0);
+    ASSERT_TRUE(logged(@[ @"update File", @"open File", @"close File", @"do New", @"update Edit", @"open Edit", @"close Edit",
+                          @"do Copy" ]));
+    pump();
+
+    NSView *view = p.window.contentView;
+    __block int first = -1, later = -1;
+    p.target.onAction = ^{
+        p.target.onAction = nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            first = (int)[_CRPopupSession currentSession].popups.count;
+            pump();
+            later = (int)[_CRPopupSession currentSession].popups.count;
+            key(p, UserKeyDown);
+            key(p, UserKeyReturn);
+            [[_CRPopupSession currentSession] end];
+        });
+        _CRContextMenuRun(p.edit, ^{
+            _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, YES, 0.0, 0 };
+            g_ran = _CRModernMenuRun(p.edit, view, NSMakeRect(50, 50, 0, 0), opening);
+        });
+    };
+    g_ran = NO;
+    click_bar(p, 0);
+    click_row(p, 0, 0);
+    ASSERT_TRUE(g_ran);
+    ASSERT_EQ(first, 1);
+    ASSERT_EQ(later, 1);
+    ASSERT_STR_EQ(g_told.lastObject.UTF8String, "do Copy");
+    end_program(p);
+}
+
 /* How high the first row of each open menu is */
 static NSArray<NSNumber *> *row_heights(void) {
     NSMutableArray<NSNumber *> *heights = [NSMutableArray array];
@@ -1058,6 +1100,7 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_contrast_theme_of_the_desktop);
 #endif
     RUN_TEST(test_open_run_a_menu);
+    RUN_TEST(test_open_right_after_another);
     RUN_TEST(test_open_font_of_the_menu);
 #else
     RUN_TEST(test_open_without_popup_windows);

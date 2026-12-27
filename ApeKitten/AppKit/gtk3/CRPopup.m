@@ -69,7 +69,7 @@ static struct {
     BOOL composing;          /* an input method has text in it which is not finished */
     GtkWidget *lender;       /* the focus widget of the owner whose caret is taken away meanwhile */
     GdkWindow *focused;      /* the window of ours which has the keyboard focus (X11: the owner, or none) */
-    GdkEvent *keptFocusOut;  /* Wayland: of the owner, which has not been told */
+    GdkEvent *keptFocusOut;  /* of the owner, which has not been told */
     guint focusTimer, activeTimer, leaveIdle;
     GdkWindow *active;       /* X11: the active window when the session began */
     GMainLoop *loop;
@@ -760,10 +760,9 @@ static gboolean _cr_take_focus_change(GdkEvent *event) {
     if (!_cr_gtk_is_wayland(g.owner)) {
         if (!owner) return TRUE; /* what a popup has of the focus is said by _cr_typing_update */
         /* A grab and its end are told as changes of the focus too: that the one of the session before has ended comes when
-           this one is open already, and right after it that the focus is here again */
-        _cr_clear_window(&g.focused, in ? window : NULL);
-        if (!in && g.open && !g.focusTimer) g.focusTimer = g_timeout_add(80, _cr_focus_timer_cb, NULL);
-        return FALSE;
+           this one is open already, and right after it that the focus is here again. The owner does not hear of it: a
+           window which is not the active one any more closes its menu. */
+        if (!in && !g.open && !g.keptFocusOut) return FALSE;
     }
     if (in) {
         _cr_clear_window(&g.focused, window);
