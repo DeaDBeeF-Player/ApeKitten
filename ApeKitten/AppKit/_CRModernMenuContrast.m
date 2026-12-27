@@ -52,6 +52,8 @@ const _CRModernMenuColors *_CRModernMenuContrastColors(void) {
         .secondary = detail,
         .symbol = text,
         .disabled = disabled,
+        .rowHighlight = highlight,
+        .rowHighlightText = highlightText,
         .highlight = highlight,
         .pressed = highlight,
         .openBarItem = highlight,

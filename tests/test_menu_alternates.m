@@ -230,24 +230,23 @@ static void test_the_menu_has_room_for_all_alternates(void) {
 }
 
 static void test_a_row_is_as_high_as_its_highest_alternate(void) {
-    /* rows with a shortcut are higher than those which open a submenu */
     NSMenu *menu = new_menu(@"File");
-    NSMenuItem *more = add(menu, @"More", @"", 0);
-    more.submenu = new_menu(@"More");
-    add(more.submenu, @"One", @"", 0);
+    add(menu, @"More", @"", 0);
     add(menu, @"Save", @"s", CTRL);
-    CGFloat low = layout_of(menu).rows[0].frame.size.height, high = layout_of(menu).rows[1].frame.size.height;
-    ASSERT_TRUE(high > low);
+    const CGFloat high = 60;
+    ASSERT_TRUE(layout_of(menu).rows[0].frame.size.height < high);
     NSMenuItem *all = [[NSMenuItem alloc] initWithTitle:@"All" action:@selector(act:) keyEquivalent:@""];
     all.keyEquivalentModifierMask = ALT;
     all.alternate = YES;
+    all.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 50, high)];
     [menu insertItem:all atIndex:1];
     _CRModernMenuLayout *layout = layout_of(menu);
     ASSERT_DOUBLE_EQ(layout.rows[0].frame.size.height, high, 0);
     ASSERT_DOUBLE_EQ(layout.rows[1].frame.origin.y, NSMaxY(layout.rows[0].frame), 0);
     [layout showAlternatesForModifiers:ALT];
-    ASSERT_STR_EQ(titles_of(layout), "All,Save");
+    ASSERT_TRUE(layout.rows[0].item == all);
     ASSERT_DOUBLE_EQ(layout.rows[0].frame.size.height, high, 0);
+    ASSERT_DOUBLE_EQ(layout.rows[1].frame.origin.y, NSMaxY(layout.rows[0].frame), 0);
 }
 
 static void test_a_lower_layout_keeps_the_font_and_what_shows(void) {

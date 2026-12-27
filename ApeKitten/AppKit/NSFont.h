@@ -58,6 +58,8 @@ enum {
 + (NSFont *)controlContentFontOfSize:(CGFloat)fontSize;
 + (NSFont *)toolTipsFontOfSize:(CGFloat)fontSize;
 + (NSFont *)menuFontOfSize:(CGFloat)fontSize;
+/* The font of the menu bar, the same as that of the menus */
++ (NSFont *)menuBarFontOfSize:(CGFloat)fontSize NS_SWIFT_NAME(menuBarFont(ofSize:));
 + (NSFont *)titleBarFontOfSize:(CGFloat)fontSize;
 + (nullable NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize;
 + (NSFont *)preferredFontForTextStyle:(NSString *)style options:(NSDictionary *)options;

@@ -39,8 +39,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* Rows, -1 for none */
 @property (nonatomic, assign) NSInteger highlightedRow; /* with the pointer, or chosen with the keyboard */
 @property (nonatomic, assign) NSInteger openRow;        /* its submenu is open: looks as if the pointer were on it */
-@property (nonatomic, assign) NSInteger focusedRow;     /* with the focus frame */
-/* The mouse button is held on the highlighted row */
+@property (nonatomic, assign) NSInteger focusedRow;     /* chosen with the keyboard, looks as the highlighted one */
+/* The mouse button is held on the highlighted row, which looks the same then */
 @property (nonatomic, assign) BOOL pressed;
 
 /* The access key of each row, "" for none; shown before the rows (left of them, or right in a menu from right to left). nil:

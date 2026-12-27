@@ -11,6 +11,9 @@
  *   WinUI     the source of WinUI (github.com/microsoft/microsoft-ui-xaml, commit 340ddcd, MIT license)
  *   measured  the menus of Notepad 11.2609 on Windows 11 at 100 %, where a pixel is a point
  *   own       ours, neither has it
+ *
+ * The menus are those of WinUI, but smaller, between them and the menus of Win32 (a text of 12, rows of about 22): the text
+ * is as large as that of the controls. The chosen row has the colours of a selected row of a table.
  */
 #ifndef APEKITTEN_CRMODERNMENUMETRICS_H
 #define APEKITTEN_CRMODERNMENUMETRICS_H
@@ -20,12 +23,12 @@
 
 /* --- The menu bar --- */
 
-#define CR_MM_BAR_HEIGHT 32.0         /* measured (WinUI: 40) */
+#define CR_MM_BAR_HEIGHT 28.0         /* own (measured: 32, WinUI: 40) */
 #define CR_MM_BAR_MARGIN 4.0          /* measured, WinUI: free before the first item and after the last */
-#define CR_MM_BAR_ITEM_GAP 8.0        /* measured, WinUI: free between two items (4 of each); it belongs to none of them */
+#define CR_MM_BAR_ITEM_GAP 0.0        /* own: free between two items, as on macOS (WinUI: 8) */
 #define CR_MM_BAR_ITEM_PADDING 10.0   /* WinUI, measured: left and right of the title */
 #define CR_MM_BAR_ITEM_RADIUS 4.0     /* WinUI: of the highlight, which fills the whole item */
-#define CR_MM_BAR_FOCUS_OUTSET 1.0    /* measured: the focus frame is that much wider than the item on each side */
+#define CR_MM_BAR_FOCUS_OUTSET 0.0    /* own: the focus frame is that much wider than the item on each side (WinUI: 1) */
 #define CR_MM_BAR_DOT_SIZE 2.0        /* own: the three dots of the item for what doesn't fit */
 #define CR_MM_BAR_DOT_DISTANCE 5.0    /* own: from dot to dot */
 
@@ -36,21 +39,21 @@
 #define CR_MM_MENU_BORDER_CONTRAST 2.0 /* WinUI: in a theme with a high contrast; own: also the frame of a disabled row */
 #define CR_MM_MENU_PADDING 2.0        /* WinUI: above the first row and below the last */
 #define CR_MM_MENU_MIN_HEIGHT 32.0    /* WinUI */
-#define CR_MM_MENU_MIN_WIDTH 231.0    /* measured, with the border: three menus of Notepad with short titles (WinUI: 96) */
+#define CR_MM_MENU_MIN_WIDTH 215.0    /* own, with the border (measured: 231, WinUI: 96) */
 #define CR_MM_SUBMENU_OVERLAP 4.0     /* WinUI, measured: a submenu lies that far over the menu it belongs to */
 
 /* --- Rows --- */
 
-#define CR_MM_ROW_HEIGHT 32.0         /* measured: 28 of highlight and the margin */
-/* WinUI, measured: a command in a menu where any command has a shortcut, also if it has none itself. The text of the
-   shortcut makes it higher. A row with a submenu has CR_MM_ROW_HEIGHT there too. */
-#define CR_MM_ROW_HEIGHT_SHORTCUTS 33.0
+#define CR_MM_ROW_HEIGHT 26.0         /* own: 22 of highlight and the margin (measured: 32) */
+/* own: a command in a menu where any command has a shortcut, also if it has none itself; a row with a submenu has
+   CR_MM_ROW_HEIGHT there too (measured: 33, the text of the shortcut makes it higher) */
+#define CR_MM_ROW_HEIGHT_SHORTCUTS 26.0
 #define CR_MM_SEPARATOR_HEIGHT 1.0    /* WinUI: the line, from border to border */
 #define CR_MM_SEPARATOR_MARGIN 1.0    /* WinUI: above and below it */
 #define CR_MM_HIGHLIGHT_MARGIN_X 4.0  /* WinUI: free left and right of the highlight of a row */
 #define CR_MM_HIGHLIGHT_MARGIN_Y 2.0  /* WinUI: above and below */
 #define CR_MM_HIGHLIGHT_RADIUS 4.0    /* WinUI */
-#define CR_MM_ROW_PADDING_X 11.0      /* WinUI: in the highlight, left and right */
+#define CR_MM_ROW_PADDING_X 10.0      /* own: in the highlight, left and right (WinUI: 11) */
 #define CR_MM_ROW_PADDING_TOP 4.0     /* WinUI: in the highlight, for mouse and keyboard */
 #define CR_MM_ROW_PADDING_BOTTOM 5.0  /* WinUI */
 #define CR_MM_CHECK_SIZE 12.0         /* WinUI: the square of the check mark */
@@ -95,8 +98,8 @@
 
 /* --- Text --- */
 
-#define CR_MM_TITLE_FONT_SIZE 14.0    /* WinUI: rows and bar */
-#define CR_MM_SHORTCUT_FONT_SIZE 12.0 /* WinUI: shortcuts, and the path of a search result */
+#define CR_MM_TITLE_FONT_SIZE 13.0    /* own: rows and bar, the size of +menuFontOfSize:0 (WinUI: 14) */
+#define CR_MM_SHORTCUT_FONT_SIZE 11.0 /* own: shortcuts, and the path of a search result (WinUI: 12) */
 /* measured: how far the baseline is below the middle of the line, as a part of the font size. It's that of Segoe UI ((ascent -
    descent) / 2); with the metrics of other fonts, their texts would not be in the middle of the highlight. */
 #define CR_MM_BASELINE_DOWN 0.414
@@ -127,10 +130,10 @@
 
 /* --- Access keys --- */
 
-#define CR_MM_KEY_HEIGHT 24.0         /* measured: the label left of a row, in the middle of its height */
+#define CR_MM_KEY_HEIGHT 20.0         /* own: the label left of a row, in the middle of its height (measured: 24) */
 #define CR_MM_KEY_PADDING 4.5         /* measured: left and right of the letter */
 #define CR_MM_KEY_OVERLAP 4.0         /* measured: the label ends that far inside of the menu */
-#define CR_MM_KEY_FONT_SIZE 12.0      /* measured */
+#define CR_MM_KEY_FONT_SIZE 11.0      /* own (measured: 12) */
 /* own: in the plain style nothing is outside of the menu, so the label is narrow and lies between border and text */
 #define CR_MM_KEY_PLAIN_WIDTH 14.0
 #define CR_MM_KEY_UNDERLINE 1.0       /* own: the line below the letter in the title of a bar item... */
@@ -174,11 +177,14 @@ typedef struct {
     uint32_t secondary;          /* shortcut, path */
     uint32_t symbol;             /* arrow, check mark */
     uint32_t disabled;           /* all of these in a disabled row */
-    /* in the row or bar item with the pointer, a row whose submenu is open: the text and the check mark, and the others */
+    /* The chosen row of a menu, and one whose submenu is open: the background and everything on it. 0: the colours of a
+       selected row of a table, the accent colour of the system and the text on it. */
+    uint32_t rowHighlight, rowHighlightText;
+    /* in the bar item with the pointer: the text; and what is weaker, on the button of the search field */
     uint32_t highlightText, highlightSecondary;
     /* 0, or: a disabled row which is chosen has a frame in this colour, not a highlight, on which its text can't be read */
     uint32_t disabledFrame;
-    uint32_t highlight;          /* the row or bar item with the pointer, a row whose submenu is open */
+    uint32_t highlight;          /* the bar item with the pointer, a disabled search result which is chosen */
     uint32_t pressed;            /* the same while the button is held */
     uint32_t openBarItem;        /* a bar item whose menu is open, without the pointer on it */
     uint32_t separator;

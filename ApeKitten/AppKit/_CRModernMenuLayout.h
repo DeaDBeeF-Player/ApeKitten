@@ -240,6 +240,12 @@ extern CGFloat _CRModernMenuClosingOpacity(double milliseconds);
 extern NSString *_CRModernMenuFontFamily(void);
 /* The width of a text of one line */
 extern CGFloat _CRModernMenuTextWidth(NSString *text, CGFloat fontSize);
+/* The same with the traits of backend/_crb_text.h (CRFontTraits) */
+extern CGFloat _CRModernMenuStyledTextWidth(NSString *text, CGFloat fontSize, NSUInteger traits);
+/* The titles of the bar have the size and the traits of +[NSFont menuBarFontOfSize:0]: the size as a part of that of
+   +menuFontOfSize:0, for which the sizes of the menus are made */
+extern CGFloat _CRModernMenuBarFontSize(void);
+extern NSUInteger _CRModernMenuBarFontTraits(void);
 /* A search result (rowWithResult:) for this width, and the bold ranges in what is given back */
 extern NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<NSValue *> *bold, CGFloat width,
                                         NSArray<NSValue *> *_Nonnull __autoreleasing *_Nonnull outBold);

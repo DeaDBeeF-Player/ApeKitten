@@ -280,7 +280,7 @@ static void test_item_view_gets_the_mouse(void) {
     ASSERT_TRUE(lit && !unlit);
     TOLD(clicked, "down 30,12, up 30,12");
     ASSERT_EQ(open, 1);
-    TOLD(away, "down 30,12, exit, drag 30,44, up 30,44"); /* (the view is not flipped) */
+    TOLD(away, "down 30,12, exit, drag 30,38, up 30,38"); /* (the view is not flipped) */
     TOLD(left, "exit");
     end_program(p);
 }

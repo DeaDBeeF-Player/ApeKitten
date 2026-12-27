@@ -297,7 +297,7 @@ static void test_direction_of_the_bar(void) {
     _CRModernMenuBarLayout *small = [bar layoutWithWidth:110];
     ASSERT_TRUE(small.rightToLeft && small.items.lastObject.item == nil);
     ASSERT_TRUE(NSMinX(small.items.lastObject.frame) >= 0);
-    ASSERT_TRUE(NSMaxX(small.items.lastObject.frame) < NSMinX(small.items[0].frame));
+    ASSERT_TRUE(small.items.count > 1 && NSMaxX(small.items.lastObject.frame) <= NSMinX(small.items[0].frame));
 }
 
 static void test_direction_of_the_search_field(void) {

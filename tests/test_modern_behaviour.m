@@ -1182,7 +1182,7 @@ static void test_home_end_and_the_page_keys_go_to_the_first_and_last_row(void) {
     }
 }
 
-/* 40 rows of 32 points, of which about 6 show */
+/* 40 rows of 26 points, of which 6 show */
 static BehaviourLog *with_long(BOOL list) {
     BehaviourLog *f = fixture();
     f.tracker.isList = list;
@@ -1190,7 +1190,7 @@ static BehaviourLog *with_long(BOOL list) {
     for (int i = 0; i < 40; i++) [titles addObject:[NSString stringWithFormat:@"Row %d", i]];
     NSMenu *menu = menu_of(@"Long", titles, f);
     set_submenu(menu, 1, menu_of(@"Sub", @[ @"One" ], f));
-    f.room = 198; /* 192 of rows */
+    f.room = 162; /* 156 of rows */
     open_context(f, menu, 0, YES);
     return f;
 }
@@ -1200,14 +1200,14 @@ static BehaviourLog *with_long_menu(void) { return with_long(NO); }
 static void test_a_menu_without_room_scrolls(void) {
     BehaviourLog *f = with_long_menu();
     TOLD(f, "begin, open 0, layout 0");
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].layout.size.height, 198, 0);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].layout.size.height, 162, 0);
     ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 0, 0);
     ASSERT_EQ(focused(f, 0), 0);
     /* a row which isn't visible scrolls into sight */
     for (int i = 0; i < 6; i++) type(f, CRKeyDown);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 32, 0);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 26, 0);
     type(f, CRKeyUp);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 32, 0);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 26, 0);
     /* with more room it shows more */
     [f.tracker menuPlacedAtLevel:0 left:NO height:390];
     TOLD(f, "layout 0");
@@ -1223,7 +1223,7 @@ static void test_home_end_and_the_page_keys_scroll_a_long_menu_to_the_row(void) 
     for (int i = 0; i < 4; i++) {
         type(f, keys[i]);
         ASSERT_EQ(focused(f, 0), i % 2 ? 0 : 39);
-        ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, i % 2 ? 0 : 40 * 32 - 192, 0);
+        ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, i % 2 ? 0 : 40 * 26 - 156, 0);
     }
     /* a submenu which the pointer has opened closes: its row is not the chosen one any more */
     hover(f, 0, 1);
@@ -1333,11 +1333,11 @@ static void test_a_letter_scrolls_to_its_row(void) {
     [f.tracker replaceLayout:[f layoutOf:menu_of(@"Long", @[ @"A", @"B", @"C", @"D", @"E", @"F", @"G", @"H", @"I" ], f)]
                      atLevel:0
                         time:0];
-    [f.tracker menuPlacedAtLevel:0 left:NO height:198];
+    [f.tracker menuPlacedAtLevel:0 left:NO height:162];
     f.now = 5000;
     type(f, 'i');
     ASSERT_EQ(focused(f, 0), 8);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 3 * 32, 0);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 3 * 26, 0);
 }
 
 static void test_a_letter_on_the_bar_without_the_keys_goes_to_the_title(void) {
@@ -1492,10 +1492,10 @@ static void test_page_keys_choose_a_row_of_a_list(void) {
     ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 0, 0);
     type(f, CRKeyPageDown);
     ASSERT_EQ(focused(f, 0), 10);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 5 * 32, 0);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 5 * 26, 0);
     type(f, CRKeyEnd);
     ASSERT_EQ(focused(f, 0), 39);
-    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 40 * 32 - 192, 0);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 40 * 26 - 156, 0);
     type(f, CRKeyPageDown);
     ASSERT_EQ(focused(f, 0), 39);
     type(f, CRKeyPageUp);
@@ -1512,7 +1512,7 @@ static void test_the_wheel_scrolls_and_highlights_what_comes_under_the_pointer(v
     _CRModernMenuPlace place = row_at(f, 0, 0, 0);
     ASSERT_TRUE([f.tracker wheelTurnedBy:2 at:place time:0]);
     ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 96, 0);
-    ASSERT_EQ(highlighted(f, 0), 3);
+    ASSERT_EQ(highlighted(f, 0), 4); /* (from 104 to 130; the pointer is in the middle of the first row, now at 109) */
     ASSERT_EQ(focused(f, 0), -1);
     /* over nothing which scrolls it does nothing */
     told(f);

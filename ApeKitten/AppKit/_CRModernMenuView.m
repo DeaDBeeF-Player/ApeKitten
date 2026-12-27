@@ -26,6 +26,13 @@ static void _cr_mm_rgba(uint32_t argb, CGFloat rgba[4]) {
     rgba[3] = (argb >> 24) / 255.0;
 }
 
+static uint32_t _cr_mm_argb_of(NSColor *color) {
+    CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    return (uint32_t)lround(a * 255.0) << 24 | (uint32_t)lround(r * 255.0) << 16 | (uint32_t)lround(g * 255.0) << 8 |
+           (uint32_t)lround(b * 255.0);
+}
+
 static double _cr_mm_scale(CGContextRef c) {
     double scale = _crb_context_pixel_scale(c);
     return scale > 0.0 ? scale : 1.0;
@@ -134,29 +141,29 @@ static double _cr_mm_baseline(double centerY, double fontSize, double scale) {
 }
 
 /* The width as it is drawn, which at a scale of 2 may differ a bit from what the layout measured */
-static double _cr_mm_drawn_width(CGContextRef c, NSString *text, double fontSize) {
+static double _cr_mm_drawn_width(CGContextRef c, NSString *text, double fontSize, CRFontTraits traits) {
     const char *utf8 = text.UTF8String;
     if (!utf8) return 0.0;
-    return _crb_text_measure_drawn_run(c, _CRModernMenuFontFamily(), fontSize, CRFontTraitsRegular, utf8, strlen(utf8));
+    return _crb_text_measure_drawn_run(c, _CRModernMenuFontFamily(), fontSize, traits, utf8, strlen(utf8));
 }
 
 /* A text of one line from x on, cut at `end` */
 static void _cr_mm_text(CGContextRef c, NSString *text, double x, double end, double centerY, double fontSize,
-                        double scale, uint32_t argb) {
+                        CRFontTraits traits, double scale, uint32_t argb) {
     const char *utf8 = text.UTF8String;
     if (!utf8 || !*utf8 || end <= x) return;
     CGFloat rgba[4];
     _cr_mm_rgba(argb, rgba);
     double baseline = _cr_mm_baseline(centerY, fontSize, scale);
     /* (the widths of the layout are rounded up, so a text which fits is not cut) */
-    BOOL cut = x + _CRModernMenuTextWidth(text, fontSize) > end + 0.01;
+    BOOL cut = x + _CRModernMenuStyledTextWidth(text, fontSize, traits) > end + 0.01;
     if (cut) {
         CGContextSaveGState(c);
         CGContextClipToRect(c, NSRectToCGRect(_cr_mm_snap_rect(NSMakeRect(x - 1, baseline - 2 * fontSize, end - x + 1,
                                                                           3 * fontSize), scale)));
     }
-    _crb_text_draw_run(c, _cr_mm_snap(x, scale), baseline, _CRModernMenuFontFamily(), fontSize, CRFontTraitsRegular, rgba,
-                       utf8, strlen(utf8));
+    _crb_text_draw_run(c, _cr_mm_snap(x, scale), baseline, _CRModernMenuFontFamily(), fontSize, traits, rgba, utf8,
+                       strlen(utf8));
     if (cut) CGContextRestoreGState(c);
 }
 
@@ -174,22 +181,22 @@ static BOOL _cr_mm_reads_left(NSString *text) {
 /* The same between `left` and `right`, and ending at the right: in a menu which is read from right to left. One which doesn't
    fit is cut at its end: at the left if it is a text from right to left. */
 static void _cr_mm_text_before(CGContextRef c, NSString *text, double left, double right, double centerY, double fontSize,
-                               double scale, uint32_t argb) {
+                               CRFontTraits traits, double scale, uint32_t argb) {
     if (text.length == 0 || right <= left) return;
     BOOL readsLeft = _cr_mm_reads_left(text);
-    if (!readsLeft && _CRModernMenuTextWidth(text, fontSize) > right - left + 0.01) {
-        _cr_mm_text(c, text, left, right, centerY, fontSize, scale, argb);
+    if (!readsLeft && _CRModernMenuStyledTextWidth(text, fontSize, traits) > right - left + 0.01) {
+        _cr_mm_text(c, text, left, right, centerY, fontSize, traits, scale, argb);
         return;
     }
     /* (Windows would take the text as one from left to right, and put a full stop at its end to the right of it) */
     if (readsLeft) text = [NSString stringWithFormat:@"\u202B%@\u202C", text];
-    double width = _cr_mm_drawn_width(c, text, fontSize), x = floor((right - width) * scale) / scale;
+    double width = _cr_mm_drawn_width(c, text, fontSize, traits), x = floor((right - width) * scale) / scale;
     CGContextSaveGState(c);
     if (x < left) {
         CGContextClipToRect(c, NSRectToCGRect(_cr_mm_snap_rect(NSMakeRect(left, centerY - 2 * fontSize, right - left + 1,
                                                                           4 * fontSize), scale)));
     }
-    _cr_mm_text(c, text, x, INFINITY, centerY, fontSize, scale, argb);
+    _cr_mm_text(c, text, x, INFINITY, centerY, fontSize, traits, scale, argb);
     CGContextRestoreGState(c);
 }
 
@@ -712,20 +719,24 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 
     NSPoint origin = [self _contentOrigin];
     NSRect highlight = NSOffsetRect([_menuLayout highlightOfRow:index], origin.x, origin.y);
-    BOOL lit = row.selectable && (index == _highlightedRow || index == _openRow);
+    /* (one chosen by the keyboard looks as one with the pointer) */
+    BOOL lit = row.selectable && (index == _highlightedRow || index == _openRow || index == _focusedRow);
     if (lit && !row.enabled && colors->disabledFrame) {
-        if (index != _focusedRow) { /* (which has a frame) */
-            _cr_mm_fill_frame(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS,
-                              _cr_mm_line(CR_MM_MENU_BORDER_CONTRAST, scale), colors->disabledFrame);
-        }
+        _cr_mm_fill_frame(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS,
+                          _cr_mm_line(CR_MM_MENU_BORDER_CONTRAST, scale), colors->disabledFrame);
     } else if (lit) {
-        BOOL pressed = _pressed && index == _highlightedRow;
-        _cr_mm_fill(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS,
-                    pressed ? colors->pressed : colors->highlight);
+        /* (the text of a disabled one could not be read on the accent colour) */
+        uint32_t fill = !row.enabled ? colors->highlight
+                        : colors->rowHighlight ? colors->rowHighlight
+                                               : _cr_mm_argb_of([NSColor selectedContentBackgroundColor]);
+        _cr_mm_fill(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS, fill);
     }
-    uint32_t text = !row.enabled ? colors->disabled : lit ? colors->highlightText : colors->text;
-    uint32_t secondary = !row.enabled ? colors->disabled : lit ? colors->highlightSecondary : colors->secondary;
-    uint32_t symbol = !row.enabled ? colors->disabled : lit ? colors->highlightSecondary : colors->symbol;
+    uint32_t chosen = !lit ? 0
+                      : colors->rowHighlightText ? colors->rowHighlightText
+                                                 : _cr_mm_argb_of([NSColor alternateSelectedControlTextColor]);
+    uint32_t text = !row.enabled ? colors->disabled : lit ? chosen : colors->text;
+    uint32_t secondary = !row.enabled ? colors->disabled : lit ? chosen : colors->secondary;
+    uint32_t symbol = !row.enabled ? colors->disabled : lit ? chosen : colors->symbol;
     double factor = _menuLayout.factor;
     double top = NSMinY(highlight) + CR_MM_ROW_PADDING_TOP * factor;
     double bottom = NSMaxY(highlight) - CR_MM_ROW_PADDING_BOTTOM * factor;
@@ -754,14 +765,14 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     if (row.shownText && !(mirrored && _cr_mm_reads_left(row.shownText))) {
         _cr_mm_result(c, row, mirrored ? end : x, mirrored, middle, scale, text);
     } else {
-        void (*draw)(CGContextRef, NSString *, double, double, double, double, double, uint32_t) =
+        void (*draw)(CGContextRef, NSString *, double, double, double, double, CRFontTraits, double, uint32_t) =
             mirrored ? _cr_mm_text_before : _cr_mm_text;
-        draw(c, row.shownText ?: row.title, x, end, middle, CR_MM_TITLE_FONT_SIZE * factor, scale, text);
+        draw(c, row.shownText ?: row.title, x, end, middle, CR_MM_TITLE_FONT_SIZE * factor, CRFontTraitsRegular, scale, text);
         if (row.path) {
             double used = ceil(_CRModernMenuTextWidth(row.title, CR_MM_TITLE_FONT_SIZE * factor) - 0.01) +
                           [_menuLayout scaled:CR_MM_PATH_GAP];
             draw(c, row.path, mirrored ? x : x + used, mirrored ? end - used : end, middle, CR_MM_SHORTCUT_FONT_SIZE * factor,
-                 scale, secondary);
+                 CRFontTraitsRegular, scale, secondary);
         }
     }
     double trailing = origin.x + (mirrored ? _menuLayout.size.width - _menuLayout.trailingX : _menuLayout.trailingX);
@@ -773,14 +784,14 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         _cr_mm_glyph(c, (const double (*)[2])arrow, count, mirrored ? trailing : trailing - size,
                      _cr_mm_snap(middle + CR_MM_ARROW_DOWN * factor - size / 2, scale), size / CR_MM_ARROW_SIZE, symbol);
     } else if (row.shortcut) {
-        double width = CR_MM_SHORTCUT_ALIGN_RIGHT ? _cr_mm_drawn_width(c, row.shortcut, CR_MM_SHORTCUT_FONT_SIZE * factor)
+        double width = CR_MM_SHORTCUT_ALIGN_RIGHT ? _cr_mm_drawn_width(c, row.shortcut, CR_MM_SHORTCUT_FONT_SIZE * factor,
+                                                                       CRFontTraitsRegular)
                                                   : _menuLayout.shortcutWidth;
         /* they end at the edge, on both sides */
         double start = mirrored ? trailing : trailing - width;
         _cr_mm_text(c, row.shortcut, start, start + width + 1.0, (top + CR_MM_SHORTCUT_DOWN * factor + bottom) / 2,
-                    CR_MM_SHORTCUT_FONT_SIZE * factor, scale, secondary);
+                    CR_MM_SHORTCUT_FONT_SIZE * factor, CRFontTraitsRegular, scale, secondary);
     }
-    if (index == _focusedRow) _cr_mm_focus_frame(c, _cr_mm_snap_rect(rect, scale), scale, colors);
 }
 
 - (void)_drawAccessKeysInContext:(CGContextRef)c scale:(double)scale colors:(const _CRModernMenuColors *)colors {
@@ -800,8 +811,8 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         if (_menuLayout.rightToLeft) x = self.bounds.size.width - x - width; /* (the margins at both sides are the same) */
         NSRect label = _cr_mm_snap_rect(NSMakeRect(x, NSMidY(row) - height / 2, width, height), scale);
         _cr_mm_fill(c, label, 0.0, colors->keyBackground);
-        _cr_mm_text(c, key, NSMidX(label) - _cr_mm_drawn_width(c, key, fontSize) / 2, NSMaxX(label) + 1.0, NSMidY(label),
-                    fontSize, scale, colors->keyText);
+        _cr_mm_text(c, key, NSMidX(label) - _cr_mm_drawn_width(c, key, fontSize, CRFontTraitsRegular) / 2,
+                    NSMaxX(label) + 1.0, NSMidY(label), fontSize, CRFontTraitsRegular, scale, colors->keyText);
     }
 }
 @end
@@ -933,21 +944,22 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
             _cr_mm_fill(c, dot, CR_MM_BAR_DOT_SIZE / 2, text);
         }
     } else {
-        double x = NSMinX(item.frame) + CR_MM_BAR_ITEM_PADDING;
+        double x = NSMinX(item.frame) + CR_MM_BAR_ITEM_PADDING, fontSize = _CRModernMenuBarFontSize();
+        CRFontTraits traits = (CRFontTraits)_CRModernMenuBarFontTraits();
         BOOL readsLeft = _barLayout.rightToLeft && _cr_mm_reads_left(item.title);
         if (readsLeft) {
             _cr_mm_text_before(c, item.title, NSMinX(item.frame), NSMaxX(item.frame) - CR_MM_BAR_ITEM_PADDING, middle,
-                               CR_MM_TITLE_FONT_SIZE, scale, text);
+                               fontSize, traits, scale, text);
         } else {
-            _cr_mm_text(c, item.title, x, NSMaxX(item.frame), middle, CR_MM_TITLE_FONT_SIZE, scale, text);
+            _cr_mm_text(c, item.title, x, NSMaxX(item.frame), middle, fontSize, traits, scale, text);
         }
         NSString *key = index < (NSInteger)_accessKeys.count ? _accessKeys[(NSUInteger)index] : nil;
         NSRange range = key.length > 0 ? [item.title rangeOfString:key options:NSCaseInsensitiveSearch]
                                        : NSMakeRange(NSNotFound, 0);
         if (range.location != NSNotFound) {
-            double from = _cr_mm_drawn_width(c, [item.title substringToIndex:range.location], CR_MM_TITLE_FONT_SIZE);
-            double to = _cr_mm_drawn_width(c, [item.title substringToIndex:NSMaxRange(range)], CR_MM_TITLE_FONT_SIZE);
-            double y = _cr_mm_baseline(middle, CR_MM_TITLE_FONT_SIZE, scale) + CR_MM_KEY_UNDERLINE_DOWN;
+            double from = _cr_mm_drawn_width(c, [item.title substringToIndex:range.location], fontSize, traits);
+            double to = _cr_mm_drawn_width(c, [item.title substringToIndex:NSMaxRange(range)], fontSize, traits);
+            double y = _cr_mm_baseline(middle, fontSize, scale) + CR_MM_KEY_UNDERLINE_DOWN;
             double start = readsLeft ? NSMaxX(item.frame) - CR_MM_BAR_ITEM_PADDING - to : x + from;
             NSRect line = _cr_mm_snap_rect(NSMakeRect(start, y, to - from, 0.0), scale);
             line.size.height = _cr_mm_line(CR_MM_KEY_UNDERLINE, scale);

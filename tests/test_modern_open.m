@@ -1042,30 +1042,30 @@ static NSArray<NSNumber *> *heights_in_a_context_menu(Program p) {
 
 static void test_open_font_of_the_menu(void) {
     Program p = make_program(YES);
-    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @32, @32, @32 ])]);
+    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @26, @26, @26 ])]);
     /* the submenus have the size too */
     p.file.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @27, @27, @27 ])]);
+    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @24, @24, @24 ])]); /* (the least height of a row) */
     /* but not one with a font of its own, nor what is in that */
     p.with.font = [NSFont menuFontOfSize:26];
-    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @27, @64, @64 ])]);
+    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @24, @52, @52 ])]);
     p.with.font = [NSFont menuFontOfSize:0];
-    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @27, @32, @32 ])]);
+    ASSERT_TRUE([heights_in_a_context_menu(p) isEqual:(@[ @24, @26, @26 ])]);
     ASSERT_TRUE([_CRPopupSession currentSession] == nil);
     /* the bar and its menus keep the default, also with the same menus */
     p.with.font = nil;
     NSApp.mainMenu.font = [NSFont systemFontOfSize:26];
     pump();
-    ASSERT_EQ((int)menu_of(p).bar.frame.size.height, 32);
+    ASSERT_EQ((int)menu_of(p).bar.frame.size.height, 28);
     click_bar(p, 0);
     key(p, UserKeyDown);
     key(p, UserKeyDown);
     key(p, UserKeyRight);
-    ASSERT_TRUE([row_heights() isEqual:(@[ @32, @32 ])]);
+    ASSERT_TRUE([row_heights() isEqual:(@[ @26, @26 ])]);
     /* also when they change while they are open */
     add(p.file, @"Late", p.target);
     pump();
-    ASSERT_EQ([row_heights().firstObject intValue], 32);
+    ASSERT_EQ([row_heights().firstObject intValue], 26);
     end_program(p);
 }
 

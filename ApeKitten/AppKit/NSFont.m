@@ -284,6 +284,10 @@ static NSFont *_cr_font_with_traits(NSFont *font, CRFontTraits traits) {
     return [self systemFontOfSize:(fontSize > 0.0 ? fontSize : [self systemFontSize])];
 }
 
++ (NSFont *)menuBarFontOfSize:(CGFloat)fontSize {
+    return [self menuFontOfSize:fontSize];
+}
+
 + (NSFont *)titleBarFontOfSize:(CGFloat)fontSize {
     return [self boldSystemFontOfSize:(fontSize > 0.0 ? fontSize : [self systemFontSize])];
 }

@@ -34,10 +34,22 @@ NSString *_CRModernMenuFontFamily(void) {
     return preferred ?: _CRSystemFontFamily(); /* (which follows the settings of the desktop) */
 }
 
-CGFloat _CRModernMenuTextWidth(NSString *text, CGFloat fontSize) {
+CGFloat _CRModernMenuStyledTextWidth(NSString *text, CGFloat fontSize, NSUInteger traits) {
     const char *utf8 = text.UTF8String;
     if (!utf8 || !*utf8) return 0.0;
-    return _crb_text_measure_run(_CRModernMenuFontFamily(), fontSize, CRFontTraitsRegular, utf8, strlen(utf8));
+    return _crb_text_measure_run(_CRModernMenuFontFamily(), fontSize, (CRFontTraits)traits, utf8, strlen(utf8));
+}
+
+CGFloat _CRModernMenuTextWidth(NSString *text, CGFloat fontSize) {
+    return _CRModernMenuStyledTextWidth(text, fontSize, CRFontTraitsRegular);
+}
+
+CGFloat _CRModernMenuBarFontSize(void) {
+    return CR_MM_TITLE_FONT_SIZE * [NSFont menuBarFontOfSize:0.0].pointSize / [NSFont menuFontOfSize:0.0].pointSize;
+}
+
+NSUInteger _CRModernMenuBarFontTraits(void) {
+    return _CRFontTraits([NSFont menuBarFontOfSize:0.0]);
 }
 
 /* In whole points, so that the columns are the same at every scale */
@@ -662,7 +674,9 @@ NSEdgeInsets _CRModernMenuInsets(_CRModernMenuStyle style, NSInteger level) {
         entry->_item = item;
         entry->_title = _cr_mm_one_line(item.submenu ? _CRMenuSubmenuTitle(menu, item) : item.title);
         entry->_enabled = item.isEnabled;
-        entry->_titleWidth = _cr_mm_title_width(entry->_title, 1.0); /* (a bar doesn't follow the font of its menu) */
+        /* (a bar doesn't follow the font of its menu) */
+        entry->_titleWidth = ceil(_CRModernMenuStyledTextWidth(entry->_title, _CRModernMenuBarFontSize(),
+                                                               _CRModernMenuBarFontTraits()) - 0.01);
         [all addObject:entry];
     };
     _CRMenuRefreshBegin(nil);
