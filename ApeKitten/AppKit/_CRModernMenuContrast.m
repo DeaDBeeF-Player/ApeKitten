@@ -76,6 +76,7 @@ const _CRModernMenuColors *_CRModernMenuContrastColors(void) {
         .fieldPlaceholder = disabled,
         .marker = highlight,
         .markerBorder = detail,
+        .markerOutline = background, /* its tip can lie on a chosen row, which may have the colour of the border too */
     };
     return &colors;
 }

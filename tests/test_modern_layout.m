@@ -1909,7 +1909,8 @@ static void check_contrast_search(void) {
     CRMarkerTestView *marker = [[CRMarkerTestView alloc] initWithFrame:NSMakeRect(0, 0, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT)];
     Shot shot = shot_of(marker, 2);
     ASSERT_PIXEL(pixel(shot, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT), HIGHLIGHT, 0);
-    ASSERT_PIXEL(pixel(shot, 2 * CR_TEST_ARROW_WIDTH - 1, CR_TEST_ARROW_HEIGHT), DETAIL, 1);
+    ASSERT_PIXEL(pixel(shot, 2 * CR_TEST_ARROW_WIDTH - 1, CR_TEST_ARROW_HEIGHT), BACKGROUND, 1);
+    ASSERT_PIXEL(pixel(shot, 2 * CR_TEST_ARROW_WIDTH - 5, CR_TEST_ARROW_HEIGHT), DETAIL, 1);
     free(shot.pixels);
 }
 
@@ -1939,7 +1940,7 @@ static void check_readable(void) {
                 { c->highlightText, c->openBarItem }, { c->keyText, c->keyBackground }, { c->fieldText, c->fieldBackground },
                 { c->fieldPlaceholder, c->fieldBackground }, { c->fieldSymbol, c->fieldBackground },
                 { c->border, c->menuBackground }, { c->separator, c->menuBackground }, { c->focusOuter, c->focusInner },
-                { c->markerBorder, c->marker == c->markerBorder ? c->markerBorder : c->menuBackground },
+                { c->markerBorder, c->menuBackground },
                 { c->highlight, c->menuBackground }, { c->fieldBorder, c->fieldBackground },
             };
             for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
@@ -1954,6 +1955,52 @@ static void check_readable(void) {
 
 static void test_contrast_is_readable(void) {
     check_readable();
+    _CRModernMenuForceContrast(NULL);
+}
+
+/* The best contrast to a colour which the lines of the arrow have, in a part at its edge */
+static double seen_on(Shot shot, NSRect part, uint32_t below) {
+    double best = 0;
+    for (int y = (int)(NSMinY(part) * shot.scale); y < (int)(NSMaxY(part) * shot.scale); y++) {
+        for (int x = (int)(NSMinX(part) * shot.scale); x < (int)(NSMaxX(part) * shot.scale); x++) {
+            uint32_t p = pixel(shot, x, y);
+            if (p >> 24 == 255) best = MAX(best, contrast(p, below));
+        }
+    }
+    return best;
+}
+
+/* The tip lies on a chosen row or on the background of the menu, the rest beside it: it has to be seen on both */
+static void check_arrow_is_seen(void) {
+    static const Contrast swapped[] = { /* the chosen row has the colours of the text, the other way round */
+        { { 0xFDFDFC, 0x272C2E, 0x272C2E, 0x929595, 0x877B6E, 0x272C2E, 0xFDFDFC, 0xFFFFFF, 0x000000 } },
+        { { 0x303030, 0xF3F3F1, 0xF3F3F1, 0x919190, 0xF3F3F1, 0xF3F3F1, 0x303030, 0x2D2D2D, 0xFFFFFF } },
+    };
+    const NSRect tip = NSMakeRect(0, 8, 9, 8), head = NSMakeRect(8, 0, 8, 12), shaft = NSMakeRect(24, 7, 12, 4);
+    const NSRect parts[] = { tip, head, shaft };
+    CRMarkerTestView *marker = [[CRMarkerTestView alloc] initWithFrame:NSMakeRect(0, 0, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT)];
+    const int themes = sizeof(kWindowsThemes) / sizeof(kWindowsThemes[0]);
+    for (int t = 0; t < themes + 2; t++) {
+        const Contrast theme = t < themes ? kWindowsThemes[t] : swapped[t - themes];
+        force_contrast(theme);
+        for (int scale = 1; scale <= 2; scale++) {
+            Shot shot = shot_of(marker, scale);
+            for (int i = 0; i < 3; i++) {
+                double background = seen_on(shot, parts[i], 0xFF000000u | theme.c[0]);
+                double chosen = seen_on(shot, parts[i], 0xFF000000u | theme.c[5]);
+                if (background < 3 || chosen < 3) {
+                    fprintf(stderr, "  theme %d, scale %d, part %d: %.2f on the background, %.2f on a chosen row\n", t, scale, i,
+                            background, chosen);
+                }
+                ASSERT_TRUE(background >= 3 && chosen >= 3);
+            }
+            free(shot.pixels);
+        }
+    }
+}
+
+static void test_contrast_arrow_is_seen(void) {
+    check_arrow_is_seen();
     _CRModernMenuForceContrast(NULL);
 }
 
@@ -2011,6 +2058,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_contrast_colours_of_the_bar);
     RUN_TEST(test_contrast_colours_of_the_search);
     RUN_TEST(test_contrast_is_readable);
+    RUN_TEST(test_contrast_arrow_is_seen);
     RUN_TEST(test_pictures);
     RUN_TEST(test_pictures_of_sizes);
 }

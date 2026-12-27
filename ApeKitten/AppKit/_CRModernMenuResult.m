@@ -115,8 +115,13 @@ void _CRModernMenuDrawMarker(void) {
     [colors->marker ? _cr_mr_color(colors->marker) : [NSColor controlAccentColor] setFill];
     [path fill];
     [_cr_mr_color(colors->markerBorder) setStroke];
-    path.lineWidth = 2 * CR_MM_MARKER_BORDER;
+    path.lineWidth = (colors->markerOutline ? 4 : 2) * CR_MM_MARKER_BORDER;
     [path stroke];
+    if (colors->markerOutline) {
+        [_cr_mr_color(colors->markerOutline) setStroke];
+        path.lineWidth = 2 * CR_MM_MARKER_BORDER;
+        [path stroke];
+    }
     [NSGraphicsContext restoreGraphicsState];
 }
 

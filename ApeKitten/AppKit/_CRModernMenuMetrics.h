@@ -194,6 +194,7 @@ typedef struct {
     uint32_t fieldText, fieldSymbol, fieldPlaceholder;
     uint32_t marker;             /* the arrow at a search result; 0: the accent colour of the system */
     uint32_t markerBorder;
+    uint32_t markerOutline;      /* around the border, as wide as it; 0: none */
     double shadowOpacity;        /* one layer */
     double shadowOpacityFirst;   /* the first of two */
     double shadowOpacitySecond;
