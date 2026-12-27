@@ -215,6 +215,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSResponder.o \
 	$(BUILD_DIR)/_CREventDispatch.o \
 	$(BUILD_DIR)/_CRKeyEquivalents.o \
+	$(BUILD_DIR)/_CRMenuAccessKeys.o \
+	$(BUILD_DIR)/_CRModernMenuTracker.o \
 	$(BUILD_DIR)/_CRModernMenuLayout.o \
 	$(BUILD_DIR)/_CRModernMenuView.o \
 	$(BUILD_DIR)/_CRMenuSearch.o \
@@ -330,6 +332,8 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_save_panel.o \
 	$(BUILD_DIR)/save_dialog_driver_gtk.o \
 	$(BUILD_DIR)/test_color_panel.o \
+	$(BUILD_DIR)/test_menu_access_keys.o \
+	$(BUILD_DIR)/test_modern_behaviour.o \
 	$(BUILD_DIR)/test_modern_layout.o \
 	$(BUILD_DIR)/test_selection_loop.o \
 	$(BUILD_DIR)/test_styling.o \
@@ -846,6 +850,12 @@ $(BUILD_DIR)/_CREventDispatch.o: ApeKitten/AppKit/_CREventDispatch.m | $(BUILD_D
 $(BUILD_DIR)/_CRKeyEquivalents.o: ApeKitten/AppKit/_CRKeyEquivalents.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRMenuAccessKeys.o: ApeKitten/AppKit/_CRMenuAccessKeys.m ApeKitten/AppKit/_CRMenuAccessKeys.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRModernMenuTracker.o: ApeKitten/AppKit/_CRModernMenuTracker.m ApeKitten/AppKit/_CRModernMenuTracker.h ApeKitten/AppKit/_CRMenuAccessKeys.h ApeKitten/AppKit/_CRModernMenuLayout.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/_CRModernMenuLayout.o: ApeKitten/AppKit/_CRModernMenuLayout.m ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -1123,6 +1133,12 @@ $(BUILD_DIR)/save_dialog_driver_gtk.o: tests/save_dialog_driver_gtk.m tests/save
 
 $(BUILD_DIR)/test_color_panel.o: tests/test_color_panel.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h ApeKitten/AppKit/_CRColorModel.h ApeKitten/AppKit/_CRColorPicker.h ApeKitten/AppKit/_CRColorPanel.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_menu_access_keys.o: tests/test_menu_access_keys.m tests/test_harness.h ApeKitten/AppKit/_CRMenuAccessKeys.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_modern_behaviour.o: tests/test_modern_behaviour.m tests/test_harness.h ApeKitten/AppKit/_CRModernMenuTracker.h ApeKitten/AppKit/_CRModernMenuLayout.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_layout.o: tests/test_modern_layout.m tests/test_harness.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuView.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@

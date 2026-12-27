@@ -218,6 +218,8 @@ extern void run_panels_tests(void);
 extern void run_save_panel_tests(void);
 extern void run_color_panel_tests(void);
 extern void run_modern_layout_tests(void);
+extern void run_modern_behaviour_tests(void);
+extern void run_menu_access_keys_tests(void);
 extern void run_selection_loop_tests(void);
 extern void run_styling_tests(void);
 extern void run_table_attributed_tests(void);
@@ -345,6 +347,8 @@ static const TestSuite g_suites[] = {
     { "savepanel", 0, run_save_panel_tests },
     { "colorpanel", 0, run_color_panel_tests },
     { "modernlayout", 0, run_modern_layout_tests },
+    { "modernbehaviour", 0, run_modern_behaviour_tests },
+    { "menuaccesskeys", 0, run_menu_access_keys_tests },
     { "selectionloop", 0, run_selection_loop_tests },
     { "styling", 0, run_styling_tests },
     { "tableattributed", 0, run_table_attributed_tests },

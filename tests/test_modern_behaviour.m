@@ -1,0 +1,1745 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * How the menus which ApeKitten draws itself behave (_CRModernMenuTracker.h): one test for each rule. There is no window
+ * and no clock: the time is a number (milliseconds here), and what the tracker tells its delegate is written into a log,
+ * which the tests compare. The changes of the highlight are not in the log, they are read from the state.
+ * Suite "modern_behaviour" ("modernbehaviour" on GTK).
+ */
+#import <Cocoa/Cocoa.h>
+#import "test_harness.h"
+#import "../ApeKitten/AppKit/_CRModernMenuTracker.h"
+#import "../ApeKitten/AppKit/_CREvents.h"
+#import "../ApeKitten/AppKit/_CRMenus.h"
+#include <math.h>
+
+#define LEFT_BUTTON CRButtonPrimary
+#define RIGHT_BUTTON CRButtonSecondary
+#define KEY_F10 (CRKeyF1 + 9)
+#define ALT NSEventModifierFlagOption
+#define CTRL NSEventModifierFlagControl
+
+static const _CRModernMenuOptions kOptions = { _CRModernMenuStyleShadow, 0, 0, 0 };
+
+/* --- The delegate: does what the code with the windows does, and writes it down --- */
+
+@interface BehaviourLog : NSObject <_CRModernMenuTrackerDelegate, NSMenuDelegate>
+@property (nonatomic, strong) _CRModernMenuTracker *tracker;
+@property (nonatomic, strong) NSMutableArray<NSString *> *log;
+@property (nonatomic, assign) double now; /* ms */
+@property (nonatomic, assign) BOOL refusesInput, refusesWindows, takesKeys;
+@property (nonatomic, assign) int stateChanges, barChanges, ends;
+@property (nonatomic, assign) CGFloat room;             /* places each menu with at most this height; 0: tells no place */
+@property (nonatomic, copy) void (^whenOpening)(void);
+@property (nonatomic, copy) void (^whenPerforming)(void);
+@end
+
+@implementation BehaviourLog
+- (void)add:(NSString *)line { [self.log addObject:line]; }
+
+/* As a delegate of the menus */
+- (void)menuNeedsUpdate:(NSMenu *)menu { [self add:[@"update " stringByAppendingString:menu.title]]; }
+- (void)menuWillOpen:(NSMenu *)menu { [self add:[@"will " stringByAppendingString:menu.title]]; }
+- (void)menuDidClose:(NSMenu *)menu { [self add:[@"did " stringByAppendingString:menu.title]]; }
+
+- (BOOL)trackerWillBegin:(_CRModernMenuTracker *)tracker {
+    (void)tracker;
+    if (self.refusesInput) return NO;
+    [self add:@"begin"];
+    return YES;
+}
+- (void)tracker:(_CRModernMenuTracker *)tracker didEnd:(_CRModernMenuEnd)reason passPressOn:(BOOL)passPressOn {
+    (void)tracker;
+    NSArray<NSString *> *names = @[ @"performed", @"escape", @"press", @"bar", @"menukey", @"notopened", @"outside" ];
+    self.ends++;
+    [self add:[NSString stringWithFormat:@"end %@%@", names[(NSUInteger)reason], passPressOn ? @" pass" : @""]];
+}
+- (_CRModernMenuLayout *)layoutOf:(NSMenu *)menu {
+    return [[_CRModernMenuLayout alloc] initWithRows:[_CRModernMenuRow rowsOfMenu:menu contextView:nil askDelegate:YES]
+                                             options:kOptions];
+}
+- (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfBarItem:(NSInteger)item {
+    NSMenuItem *menuItem = tracker.barLayout.items[(NSUInteger)item].item;
+    if (menuItem) return [self layoutOf:menuItem.submenu];
+    return [[_CRModernMenuLayout alloc] initWithRows:tracker.barLayout.overflowRows options:kOptions];
+}
+- (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfSubmenuOfRow:(NSInteger)row atLevel:(NSInteger)level {
+    return [self layoutOf:tracker.menus[(NSUInteger)level].layout.rows[(NSUInteger)row].item.submenu];
+}
+- (void)tracker:(_CRModernMenuTracker *)tracker menuWillOpen:(NSMenu *)menu { (void)tracker; _CRMenuWillOpen(menu); }
+- (void)tracker:(_CRModernMenuTracker *)tracker menuDidClose:(NSMenu *)menu { (void)tracker; _CRMenuDidClose(menu); }
+- (BOOL)tracker:(_CRModernMenuTracker *)tracker openMenuAtLevel:(NSInteger)level {
+    if (self.refusesWindows) return NO;
+    [self add:[NSString stringWithFormat:@"open %d", (int)level]];
+    if (self.room > 0) {
+        [tracker menuPlacedAtLevel:level left:NO height:fmin(tracker.menus.lastObject.layout.size.height, self.room)];
+    }
+    if (self.whenOpening) self.whenOpening();
+    return YES;
+}
+- (void)tracker:(_CRModernMenuTracker *)tracker closeMenuAtLevel:(NSInteger)level {
+    (void)tracker;
+    [self add:[NSString stringWithFormat:@"close %d", (int)level]];
+}
+- (void)tracker:(_CRModernMenuTracker *)tracker stateChangedAtLevel:(NSInteger)level {
+    (void)tracker; (void)level;
+    self.stateChanges++;
+}
+- (void)trackerBarStateChanged:(_CRModernMenuTracker *)tracker { (void)tracker; self.barChanges++; }
+- (void)tracker:(_CRModernMenuTracker *)tracker layoutChangedAtLevel:(NSInteger)level resize:(BOOL)resize {
+    (void)tracker;
+    [self add:[NSString stringWithFormat:@"layout %d%@", (int)level, resize ? @" resize" : @""]];
+}
+- (void)tracker:(_CRModernMenuTracker *)tracker focusViewOfRow:(NSInteger)row atLevel:(NSInteger)level {
+    (void)tracker;
+    [self add:[NSString stringWithFormat:@"view %d.%d", (int)level, (int)row]];
+}
+- (void)tracker:(_CRModernMenuTracker *)tracker clearViewOfRow:(NSInteger)row atLevel:(NSInteger)level {
+    (void)tracker;
+    [self add:[NSString stringWithFormat:@"clear %d.%d", (int)level, (int)row]];
+}
+- (void)tracker:(_CRModernMenuTracker *)tracker setTimer:(NSTimeInterval)time {
+    (void)tracker;
+    [self add:time < 0 ? @"timer off" : [NSString stringWithFormat:@"timer %d", (int)lround(time * 1000)]];
+}
+- (void)tracker:(_CRModernMenuTracker *)tracker performItem:(NSMenuItem *)item row:(_CRModernMenuRow *)row {
+    (void)tracker;
+    [self add:[@"perform " stringByAppendingString:item ? item.title : row.title]];
+    if (self.whenPerforming) self.whenPerforming();
+}
+- (BOOL)tracker:(_CRModernMenuTracker *)tracker performKeyEquivalent:(CRKey)key flags:(NSEventModifierFlags)flags {
+    (void)tracker; (void)flags;
+    [self add:key == KEY_F10 ? @"equivalent F10" : [NSString stringWithFormat:@"equivalent %c", (char)key]];
+    return self.takesKeys;
+}
+@end
+
+/* What was told since the last time, without the messages to the delegates of the menus */
+static const char *told(BehaviourLog *f) {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *line in f.log) {
+        if ([line hasPrefix:@"update "] || [line hasPrefix:@"will "] || [line hasPrefix:@"did "]) continue;
+        [lines addObject:line];
+    }
+    [f.log removeAllObjects];
+    return [lines componentsJoinedByString:@", "].UTF8String;
+}
+
+static const char *told_all(BehaviourLog *f) {
+    NSString *all = [f.log componentsJoinedByString:@", "];
+    [f.log removeAllObjects];
+    return all.UTF8String;
+}
+
+#define TOLD(f, expected) ASSERT_STR_EQ(told(f), expected)
+
+/* --- Menus --- */
+
+static NSMenuItem *add(NSMenu *menu, NSString *title) {
+    return [menu addItemWithTitle:title action:@selector(description) keyEquivalent:@""];
+}
+
+static NSMenu *menu_of(NSString *title, NSArray<NSString *> *titles, id<NSMenuDelegate> delegate) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
+    menu.delegate = delegate;
+    for (NSString *item in titles) {
+        if ([item isEqualToString:@"-"]) [menu addItem:[NSMenuItem separatorItem]];
+        else add(menu, item).enabled = ![item hasPrefix:@"!"];
+    }
+    return menu;
+}
+
+static void set_submenu(NSMenu *menu, NSInteger index, NSMenu *submenu) {
+    NSMenuItem *item = [menu itemAtIndex:index];
+    item.action = NULL;
+    item.submenu = submenu;
+}
+
+static NSMenu *bar_menu(NSArray<NSMenu *> *menus) {
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@"Bar"];
+    for (NSMenu *menu in menus) {
+        add(bar, menu.title);
+        set_submenu(bar, bar.numberOfItems - 1, menu);
+    }
+    return bar;
+}
+
+/* File: 0 New, 1 Open, 2 Recent > (0 a.txt, 1 b.txt, 2 More > (0 c.txt)), 3 separator, 4 !Save (disabled), 5 Exit
+   Edit: 0 Undo, 1 Redo
+   View: 0 Zoom > (0 In, 1 Out), 1 Wrap, 2 Tools > (0 Spell) */
+static NSArray<NSMenu *> *menus(BehaviourLog *f) {
+    NSMenu *file = menu_of(@"File", @[ @"New", @"Open", @"Recent", @"-", @"!Save", @"Exit" ], f);
+    NSMenu *recent = menu_of(@"Recent", @[ @"a.txt", @"b.txt", @"More" ], f);
+    set_submenu(recent, 2, menu_of(@"More", @[ @"c.txt" ], f));
+    set_submenu(file, 2, recent);
+    NSMenu *view = menu_of(@"View", @[ @"Zoom", @"Wrap", @"Tools" ], f);
+    set_submenu(view, 0, menu_of(@"Zoom", @[ @"In", @"Out" ], f));
+    set_submenu(view, 2, menu_of(@"Tools", @[ @"Spell" ], f));
+    return @[ file, menu_of(@"Edit", @[ @"Undo", @"Redo" ], f), view ];
+}
+
+static BehaviourLog *g_last;
+
+/* The number of open menus is one for the whole program: a test must not leave its menus open for the next one */
+static void end_last(void) {
+    [g_last.tracker endSession];
+    g_last = nil;
+}
+
+static BehaviourLog *fixture(void) {
+    [NSApplication sharedApplication];
+    end_last();
+    BehaviourLog *f = g_last = [[BehaviourLog alloc] init];
+    f.log = [NSMutableArray array];
+    f.tracker = [[_CRModernMenuTracker alloc] initWithDelegate:f];
+    return f;
+}
+
+static void set_bar(BehaviourLog *f, NSArray<NSMenu *> *menus) {
+    f.tracker.barLayout = [[_CRModernMenuBarLayout alloc] initWithMenu:bar_menu(menus) width:0 askDelegate:NO];
+    [f.log removeAllObjects];
+}
+
+static BehaviourLog *with_bar(void) {
+    BehaviourLog *f = fixture();
+    set_bar(f, menus(f));
+    return f;
+}
+
+static void open_context(BehaviourLog *f, NSMenu *menu, unsigned button, BOOL keyboard) {
+    [f.tracker openContextMenu:menu layout:[f layoutOf:menu] button:button byKeyboard:keyboard time:f.now / 1000];
+}
+
+/* The File menu as a context menu */
+static BehaviourLog *with_context(unsigned button, BOOL keyboard) {
+    BehaviourLog *f = fixture();
+    open_context(f, menus(f)[0], button, keyboard);
+    return f;
+}
+
+/* --- Places --- */
+
+static _CRModernMenuPlace item_at(BehaviourLog *f, NSInteger item, double dx) {
+    NSRect frame = f.tracker.barLayout.items[(NSUInteger)item].frame;
+    return _CRModernMenuPlaceMake(_CRModernMenuPlaceBar, 0, NSMakePoint(NSMidX(frame) + dx, NSMidY(frame)));
+}
+
+static _CRModernMenuPlace row_at(BehaviourLog *f, NSInteger level, NSInteger row, double dx) {
+    _CRModernMenuState *state = f.tracker.menus[(NSUInteger)level];
+    NSRect frame = state.layout.rows[(NSUInteger)row].frame;
+    return _CRModernMenuPlaceMake(_CRModernMenuPlaceMenu, level,
+                                  NSMakePoint(NSMidX(frame) + dx, NSMidY(frame) - state.scrollOffset));
+}
+
+static _CRModernMenuPlace window_at(double x) {
+    return _CRModernMenuPlaceMake(_CRModernMenuPlaceWindow, 0, NSMakePoint(x, 300));
+}
+
+static const _CRModernMenuPlace kOutside = { _CRModernMenuPlaceOutside, 0, { -50, -50 }, NO, { 0, 0 } };
+
+/* --- Input --- */
+
+static void move(BehaviourLog *f, _CRModernMenuPlace place) { [f.tracker pointerMovedTo:place time:f.now / 1000]; }
+static BOOL press(BehaviourLog *f, unsigned button, _CRModernMenuPlace place) {
+    return [f.tracker buttonPressed:button at:place time:f.now / 1000];
+}
+static BOOL release(BehaviourLog *f, unsigned button, _CRModernMenuPlace place) {
+    return [f.tracker buttonReleased:button at:place time:f.now / 1000];
+}
+static void click(BehaviourLog *f, _CRModernMenuPlace place) {
+    press(f, LEFT_BUTTON, place);
+    release(f, LEFT_BUTTON, place);
+}
+/* The pointer comes onto a row: the first place in a menu which has just opened doesn't count */
+static void hover(BehaviourLog *f, NSInteger level, NSInteger row) {
+    move(f, row_at(f, level, row, -3));
+    move(f, row_at(f, level, row, 0));
+}
+static BOOL down_with(BehaviourLog *f, CRKey key, NSEventModifierFlags flags) {
+    return [f.tracker keyPressed:key flags:flags isRepeat:NO time:f.now / 1000];
+}
+static BOOL up(BehaviourLog *f, CRKey key) { return [f.tracker keyReleased:key flags:0 time:f.now / 1000]; }
+static BOOL type(BehaviourLog *f, CRKey key) {
+    BOOL used = down_with(f, key, 0);
+    up(f, key);
+    return used;
+}
+static void type_alt(BehaviourLog *f, CRKey key) {
+    down_with(f, CRKeyOption, ALT);
+    down_with(f, key, ALT);
+    up(f, key);
+    up(f, CRKeyOption);
+}
+static void fire(BehaviourLog *f, double ms) {
+    f.now = ms;
+    [f.tracker timerFiredAtTime:ms / 1000];
+}
+
+static int highlighted(BehaviourLog *f, int level) { return (int)f.tracker.menus[(NSUInteger)level].highlightedRow; }
+static int focused(BehaviourLog *f, int level) { return (int)f.tracker.menus[(NSUInteger)level].focusedRow; }
+static int opened(BehaviourLog *f, int level) { return (int)f.tracker.menus[(NSUInteger)level].openRow; }
+static int depth(BehaviourLog *f) { return (int)f.tracker.menus.count; }
+
+/* --- The bar and the pointer --- */
+
+static void test_a_press_on_the_bar_opens_and_not_the_release(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_TRUE(press(f, LEFT_BUTTON, item_at(f, 0, 0)));
+    TOLD(f, "begin, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    ASSERT_TRUE(f.tracker.active);
+    ASSERT_TRUE(release(f, LEFT_BUTTON, item_at(f, 0, 0)));
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_a_menu_opened_by_the_pointer_has_no_chosen_row(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    ASSERT_EQ(highlighted(f, 0), -1);
+    ASSERT_EQ(focused(f, 0), -1);
+    ASSERT_TRUE(f.tracker.menus[0].accessKeys == nil);
+}
+
+static void test_the_bar_changes_to_another_menu_at_once(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    told(f);
+    move(f, item_at(f, 1, 0));
+    TOLD(f, "close 0, open 0"); /* no timer */
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    ASSERT_EQ(f.tracker.highlightedBarItem, 1);
+    ASSERT_EQ(focused(f, 0), -1);
+}
+
+static void test_without_an_open_menu_the_bar_only_highlights(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_TRUE(![f.tracker pointerMovedTo:item_at(f, 1, 0) time:0]);
+    ASSERT_EQ(f.tracker.highlightedBarItem, 1);
+    ASSERT_EQ(f.tracker.openBarItem, -1);
+    move(f, kOutside);
+    ASSERT_EQ(f.tracker.highlightedBarItem, -1);
+    TOLD(f, "");
+}
+
+static void test_a_gap_between_the_items_changes_nothing(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    told(f);
+    _CRModernMenuPlace gap = _CRModernMenuPlaceMake(_CRModernMenuPlaceBar, 0, NSMakePoint(1, 10));
+    ASSERT_EQ([f.tracker.barLayout itemAtPoint:gap.point], -1);
+    move(f, gap);
+    TOLD(f, "");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    ASSERT_EQ(f.tracker.highlightedBarItem, -1); /* open without the pointer on it: drawn weaker */
+    move(f, item_at(f, 0, 0));
+    ASSERT_EQ(f.tracker.highlightedBarItem, 0);
+    TOLD(f, "");
+}
+
+static void test_a_press_on_the_open_item_closes(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    told(f);
+    ASSERT_TRUE(press(f, LEFT_BUTTON, item_at(f, 0, 0)));
+    TOLD(f, "close 0, end bar");
+    release(f, LEFT_BUTTON, item_at(f, 0, 0));
+    TOLD(f, "");
+    ASSERT_EQ(f.tracker.highlightedBarItem, 0);
+}
+
+static void test_a_press_which_brings_the_pointer_to_another_item_opens_it(void) {
+    BehaviourLog *f = with_bar(); /* no move in between, as with a touch screen */
+    click(f, item_at(f, 0, 0));
+    told(f);
+    click(f, item_at(f, 2, 0));
+    TOLD(f, "close 0, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 2);
+}
+
+static void test_press_drag_and_release_performs(void) {
+    BehaviourLog *f = with_bar();
+    press(f, LEFT_BUTTON, item_at(f, 0, 0));
+    told(f);
+    move(f, row_at(f, 0, 0, 0)); /* (the bar is never covered by a menu, so this is a real move) */
+    ASSERT_EQ(highlighted(f, 0), 0);
+    move(f, row_at(f, 0, 1, 0));
+    release(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
+    TOLD(f, "close 0, end performed, perform Open");
+}
+
+static void test_drag_along_the_bar_and_release_leaves_the_last_menu_open(void) {
+    BehaviourLog *f = with_bar();
+    press(f, LEFT_BUTTON, item_at(f, 0, 0));
+    move(f, item_at(f, 1, 0));
+    told(f);
+    release(f, LEFT_BUTTON, item_at(f, 1, 0));
+    TOLD(f, "");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    click(f, row_at(f, 0, 0, 0));
+    TOLD(f, "close 0, end performed, perform Undo");
+}
+
+static void test_drag_and_release_elsewhere_leaves_the_menu_open(void) {
+    BehaviourLog *f = with_bar();
+    press(f, LEFT_BUTTON, item_at(f, 0, 0));
+    move(f, window_at(300));
+    told(f);
+    release(f, LEFT_BUTTON, window_at(300));
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_an_item_without_a_menu_is_performed_by_a_click(void) {
+    BehaviourLog *f = fixture();
+    NSMenu *bar = bar_menu(menus(f));
+    add(bar, @"Help");
+    f.tracker.barLayout = [[_CRModernMenuBarLayout alloc] initWithMenu:bar width:0 askDelegate:NO];
+    press(f, LEFT_BUTTON, item_at(f, 3, 0));
+    TOLD(f, "");
+    ASSERT_TRUE(f.tracker.barPressed);
+    release(f, LEFT_BUTTON, item_at(f, 3, 0));
+    TOLD(f, "perform Help");
+    /* not when the button is released elsewhere */
+    press(f, LEFT_BUTTON, item_at(f, 3, 0));
+    move(f, window_at(0));
+    ASSERT_TRUE(!f.tracker.barPressed);
+    release(f, LEFT_BUTTON, window_at(0));
+    TOLD(f, "");
+    /* with a menu open: the pointer on it leaves that open, a click closes and performs */
+    click(f, item_at(f, 0, 0));
+    move(f, item_at(f, 3, 0));
+    TOLD(f, "begin, open 0");
+    click(f, item_at(f, 3, 0));
+    TOLD(f, "close 0, end performed, perform Help");
+}
+
+/* --- Rows and the pointer --- */
+
+static void test_a_click_on_a_row_performs_it_on_the_release(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    hover(f, 0, 0);
+    told(f);
+    press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
+    TOLD(f, "");
+    ASSERT_TRUE(f.tracker.menus[0].pressed);
+    release(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
+    TOLD(f, "close 0, end performed, perform New");
+    ASSERT_TRUE(!f.tracker.active);
+}
+
+static void test_a_press_which_left_its_row_performs_nothing(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
+    move(f, row_at(f, 0, 1, 0));
+    ASSERT_TRUE(!f.tracker.menus[0].pressed);
+    told(f);
+    release(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
+    TOLD(f, "");
+    press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
+    move(f, row_at(f, 0, 1, 0));
+    move(f, row_at(f, 0, 0, 0));
+    release(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_disabled_rows_and_separators_do_nothing(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    hover(f, 0, 1);
+    told(f);
+    for (int row = 3; row <= 4; row++) {
+        move(f, row_at(f, 0, row, 0));
+        ASSERT_EQ(highlighted(f, 0), -1);
+        click(f, row_at(f, 0, row, 0));
+        ASSERT_EQ(highlighted(f, 0), -1);
+        TOLD(f, "");
+        ASSERT_EQ(depth(f), 1);
+    }
+}
+
+static void test_a_left_press_outside_only_closes(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    told(f);
+    ASSERT_TRUE(press(f, LEFT_BUTTON, window_at(300)));
+    TOLD(f, "close 0, end press");
+    ASSERT_TRUE(!release(f, LEFT_BUTTON, window_at(300)));
+    TOLD(f, "");
+}
+
+static void test_a_right_press_outside_closes_and_is_passed_on(void) {
+    BehaviourLog *f = with_context(0, NO);
+    told(f);
+    press(f, RIGHT_BUTTON, window_at(300));
+    TOLD(f, "close 0, end press pass");
+    /* outside of the window nobody can get it */
+    f = with_context(0, NO);
+    told(f);
+    press(f, RIGHT_BUTTON, kOutside);
+    TOLD(f, "close 0, end press");
+}
+
+static void test_the_right_button_performs_no_row_but_opens_a_submenu(void) {
+    BehaviourLog *f = with_context(0, NO);
+    hover(f, 0, 0);
+    told(f);
+    press(f, RIGHT_BUTTON, row_at(f, 0, 0, 0));
+    ASSERT_TRUE(!f.tracker.menus[0].pressed);
+    release(f, RIGHT_BUTTON, row_at(f, 0, 0, 0));
+    TOLD(f, "");
+    press(f, RIGHT_BUTTON, row_at(f, 0, 2, 0));
+    release(f, RIGHT_BUTTON, row_at(f, 0, 2, 0));
+    TOLD(f, "timer 400, open 1, timer off");
+}
+
+/* --- Context menus --- */
+
+static void test_the_release_right_after_a_context_menu_opened_does_nothing(void) {
+    BehaviourLog *f = with_context(RIGHT_BUTTON, NO);
+    TOLD(f, "begin, open 0");
+    /* the menu had to move under the pointer: a row is there; the hand shakes a little */
+    ASSERT_TRUE(release(f, RIGHT_BUTTON, row_at(f, 0, 1, 0)));
+    TOLD(f, "");
+    f = with_context(RIGHT_BUTTON, NO);
+    told(f);
+    move(f, row_at(f, 0, 1, 0));
+    move(f, row_at(f, 0, 1, 3));
+    release(f, RIGHT_BUTTON, row_at(f, 0, 1, 3));
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_a_release_after_a_drag_in_a_context_menu_performs(void) {
+    BehaviourLog *f = with_context(RIGHT_BUTTON, NO);
+    told(f);
+    move(f, row_at(f, 0, 0, 0));
+    move(f, row_at(f, 0, 1, 0));
+    release(f, RIGHT_BUTTON, row_at(f, 0, 1, 0));
+    TOLD(f, "close 0, end performed, perform Open");
+    /* on a row with a submenu it opens that */
+    f = with_context(RIGHT_BUTTON, NO);
+    told(f);
+    move(f, row_at(f, 0, 0, 0));
+    move(f, row_at(f, 0, 2, 0));
+    release(f, RIGHT_BUTTON, row_at(f, 0, 2, 0));
+    TOLD(f, "timer 400, open 1, timer off");
+}
+
+static void test_a_context_menu_opened_by_the_keyboard_has_its_first_row_chosen(void) {
+    BehaviourLog *f = with_context(0, YES);
+    ASSERT_EQ(focused(f, 0), 0);
+    f = with_context(RIGHT_BUTTON, NO);
+    ASSERT_EQ(focused(f, 0), -1);
+    ASSERT_EQ(highlighted(f, 0), -1);
+}
+
+static void test_left_and_right_do_nothing_without_a_bar(void) {
+    BehaviourLog *f = with_context(0, YES);
+    told(f);
+    ASSERT_TRUE(type(f, CRKeyRight));
+    ASSERT_TRUE(type(f, CRKeyLeft));
+    TOLD(f, "");
+    ASSERT_EQ(focused(f, 0), 0);
+}
+
+static void test_escape_in_a_context_menu_ends_it(void) {
+    BehaviourLog *f = with_context(0, YES);
+    told(f);
+    type(f, CRKeyEscape);
+    TOLD(f, "close 0, end escape");
+}
+
+static void test_a_context_menu_ends_the_session_before(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    told(f);
+    NSMenu *context = menu_of(@"Context", @[ @"Cut" ], f);
+    open_context(f, context, 0, NO);
+    TOLD(f, "close 0, end outside, begin, open 0");
+    /* the bar is only a part of the window now */
+    press(f, RIGHT_BUTTON, item_at(f, 1, 0));
+    TOLD(f, "close 0, end press pass");
+}
+
+/* --- Submenus and the pointer --- */
+
+static void test_a_submenu_opens_when_the_pointer_rests_for_the_delay(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    told(f);
+    f.now = 1000;
+    move(f, row_at(f, 0, 2, 0));
+    TOLD(f, "timer 1400");
+    f.now = 1200;
+    move(f, row_at(f, 0, 2, 5)); /* within the row: the time goes on */
+    TOLD(f, "");
+    fire(f, 1399);
+    TOLD(f, "timer 1400"); /* too early */
+    fire(f, 1400);
+    TOLD(f, "open 1");
+    ASSERT_EQ(opened(f, 0), 2);
+    ASSERT_EQ(highlighted(f, 0), 2);
+    ASSERT_EQ(focused(f, 1), -1);
+}
+
+static void test_the_delay_is_the_one_of_the_system(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_DOUBLE_EQ(f.tracker.submenuDelay, 0.4, 0);
+    f.tracker.submenuDelay = 0.1;
+    click(f, item_at(f, 0, 0));
+    told(f);
+    move(f, row_at(f, 0, 2, 0));
+    TOLD(f, "timer 100");
+}
+
+static void test_leaving_the_row_before_the_delay_opens_nothing(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    move(f, row_at(f, 0, 2, 0));
+    told(f);
+    move(f, row_at(f, 0, 1, 0));
+    TOLD(f, "timer off");
+    move(f, row_at(f, 0, 2, 0));
+    move(f, row_at(f, 0, 3, 0)); /* a separator */
+    TOLD(f, "timer 400, timer off");
+    move(f, row_at(f, 0, 2, 0));
+    move(f, kOutside);
+    TOLD(f, "timer 400, timer off");
+}
+
+static void test_a_click_on_the_row_opens_its_submenu_at_once(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    move(f, row_at(f, 0, 2, 0));
+    told(f);
+    press(f, LEFT_BUTTON, row_at(f, 0, 2, 0));
+    TOLD(f, "");
+    release(f, LEFT_BUTTON, row_at(f, 0, 2, 0));
+    TOLD(f, "open 1, timer off");
+    click(f, row_at(f, 0, 2, 0)); /* again: it stays */
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 2);
+}
+
+/* File > Recent is open, by the pointer, at 400 ms; the pointer is on the row "Recent" */
+static BehaviourLog *with_submenu(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    move(f, row_at(f, 0, 2, 0));
+    fire(f, 400);
+    told(f);
+    return f;
+}
+
+static void test_a_submenu_closes_the_delay_after_the_pointer_went_to_another_row(void) {
+    BehaviourLog *f = with_submenu();
+    f.now = 1000;
+    hover(f, 0, 1);
+    TOLD(f, "timer 1400");
+    ASSERT_EQ(highlighted(f, 0), 1);
+    ASSERT_EQ(opened(f, 0), 2);
+    fire(f, 1400);
+    TOLD(f, "close 1");
+    ASSERT_EQ(opened(f, 0), -1);
+    ASSERT_EQ(highlighted(f, 0), 1);
+}
+
+static void test_each_row_on_the_way_begins_the_delay_anew(void) {
+    BehaviourLog *f = with_submenu();
+    f.now = 1000;
+    hover(f, 0, 1);
+    f.now = 1300;
+    move(f, row_at(f, 0, 0, 0));
+    TOLD(f, "timer 1400, timer 1700");
+}
+
+static void test_the_way_back_within_the_delay_keeps_the_submenu(void) {
+    BehaviourLog *f = with_submenu();
+    hover(f, 0, 1);
+    TOLD(f, "timer 800");
+    move(f, row_at(f, 0, 2, 0)); /* onto its row */
+    TOLD(f, "timer off");
+    move(f, row_at(f, 0, 1, 0));
+    move(f, row_at(f, 1, 0, 0)); /* into the submenu */
+    TOLD(f, "timer 800, timer off");
+    ASSERT_EQ(depth(f), 2);
+}
+
+static void test_the_row_stays_highlighted_while_the_pointer_is_in_its_submenu(void) {
+    BehaviourLog *f = with_submenu();
+    hover(f, 1, 0);
+    ASSERT_EQ(opened(f, 0), 2);
+    ASSERT_EQ(highlighted(f, 0), -1); /* the view draws the open row as if the pointer were on it */
+    ASSERT_EQ(highlighted(f, 1), 0);
+    TOLD(f, "");
+}
+
+static void test_from_one_submenu_to_another(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 2, 0));
+    move(f, row_at(f, 0, 0, 0));
+    fire(f, 400);
+    told(f);
+    f.now = 1000;
+    hover(f, 0, 2);
+    TOLD(f, "timer 1400");
+    fire(f, 1400);
+    TOLD(f, "close 1, open 1");
+    ASSERT_EQ(opened(f, 0), 2);
+}
+
+static void test_the_pointer_in_an_inner_menu_keeps_all_menus_before_it(void) {
+    BehaviourLog *f = with_submenu();
+    hover(f, 1, 2);
+    fire(f, 800);
+    TOLD(f, "timer 800, open 2");
+    hover(f, 0, 1);
+    TOLD(f, "timer 1200");
+    move(f, row_at(f, 2, 0, 0));
+    TOLD(f, "timer off");
+    ASSERT_EQ(depth(f), 3);
+    /* and all of them close when the time is over */
+    move(f, row_at(f, 0, 1, 0));
+    told(f);
+    fire(f, 1200);
+    TOLD(f, "close 2, close 1");
+}
+
+static void test_leaving_the_menus(void) {
+    /* from the first menu the submenu closes after the delay, from the submenu it stays */
+    BehaviourLog *f = with_submenu();
+    hover(f, 0, 2);
+    move(f, kOutside);
+    TOLD(f, "timer 800");
+    fire(f, 800);
+    TOLD(f, "close 1");
+    f = with_submenu();
+    hover(f, 1, 0);
+    move(f, kOutside);
+    TOLD(f, "");
+    ASSERT_EQ(highlighted(f, 1), -1);
+    ASSERT_EQ(depth(f), 2);
+}
+
+static void test_from_the_row_to_a_separator_the_submenu_closes_after_the_delay(void) {
+    BehaviourLog *f = with_submenu();
+    move(f, row_at(f, 0, 2, 3));
+    move(f, row_at(f, 0, 3, 0));
+    TOLD(f, "timer 800");
+}
+
+static void test_a_row_of_a_submenu_is_performed_with_all_menus_closed(void) {
+    BehaviourLog *f = with_submenu();
+    hover(f, 1, 1);
+    click(f, row_at(f, 1, 1, 0));
+    TOLD(f, "close 1, close 0, end performed, perform b.txt");
+}
+
+static void test_a_search_result_may_open_a_submenu(void) {
+    BehaviourLog *f = fixture();
+    NSMenu *context = menu_of(@"Context", @[ @"Lists" ], f);
+    set_submenu(context, 0, menu_of(@"Lists", @[ @"One" ], f));
+    _CRModernMenuRow *row = [_CRModernMenuRow rowWithTitle:@"Lists" path:@"Context" shortcut:nil enabled:YES];
+    row.item = [context itemAtIndex:0];
+    [f.tracker openContextMenu:nil layout:[[_CRModernMenuLayout alloc] initWithRows:@[ row ] options:kOptions]
+                        button:0 byKeyboard:NO time:0];
+    told(f);
+    hover(f, 0, 0);
+    TOLD(f, "timer 400");
+    click(f, row_at(f, 0, 0, 0));
+    TOLD(f, "open 1, timer off");
+    type(f, CRKeyRight);
+    ASSERT_EQ(focused(f, 1), 0);
+    type(f, CRKeyLeft);
+    TOLD(f, "close 1");
+    ASSERT_EQ(focused(f, 0), 0);
+}
+
+/* --- A pointer which lies still --- */
+
+static void test_a_pointer_which_lies_still_does_not_take_the_highlight_back(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    hover(f, 0, 0);
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 1);
+    ASSERT_EQ(highlighted(f, 0), -1);
+    move(f, row_at(f, 0, 0, 0));
+    ASSERT_EQ(focused(f, 0), 1);
+    ASSERT_EQ(highlighted(f, 0), -1);
+    /* one point is enough */
+    move(f, row_at(f, 0, 0, 1));
+    ASSERT_EQ(focused(f, 0), -1);
+    ASSERT_EQ(highlighted(f, 0), 0);
+}
+
+static void test_a_menu_which_opens_under_the_pointer_highlights_nothing(void) {
+    BehaviourLog *f = with_bar();
+    move(f, window_at(20));
+    type_alt(f, 'f');
+    move(f, row_at(f, 0, 1, 0)); /* the menu is there now */
+    ASSERT_EQ(focused(f, 0), 0);
+    ASSERT_EQ(highlighted(f, 0), -1);
+    /* with places on the screen it is certain, also for a real move */
+    f = with_bar();
+    type_alt(f, 'f');
+    _CRModernMenuPlace place = window_at(20);
+    place.hasScreenPoint = YES;
+    place.screenPoint = NSMakePoint(500, 400);
+    move(f, place);
+    type(f, CRKeyRight);
+    _CRModernMenuPlace inside = row_at(f, 0, 1, 0);
+    inside.hasScreenPoint = YES;
+    inside.screenPoint = place.screenPoint;
+    move(f, inside);
+    ASSERT_EQ(highlighted(f, 0), -1);
+    type(f, CRKeyRight);
+    inside.screenPoint.x++;
+    move(f, inside);
+    ASSERT_EQ(highlighted(f, 0), 1);
+}
+
+static void test_the_first_move_away_from_a_row_counts_after_its_submenu_opened(void) {
+    BehaviourLog *f = with_submenu();
+    move(f, item_at(f, 1, 0));
+    TOLD(f, "close 1, close 0, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    f = with_submenu();
+    move(f, window_at(300));
+    TOLD(f, "timer 800");
+    ASSERT_EQ(highlighted(f, 0), -1);
+}
+
+static void test_a_menu_which_scrolls_under_the_pointer_keeps_the_highlight(void) {
+    BehaviourLog *f = fixture();
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (int i = 0; i < 40; i++) [titles addObject:[NSString stringWithFormat:@"Row %d", i]];
+    f.room = 200;
+    open_context(f, menu_of(@"Long", titles, f), 0, NO);
+    hover(f, 0, 0);
+    _CRModernMenuPlace place = row_at(f, 0, 0, 0);
+    type(f, CRKeyUp);
+    ASSERT_EQ(focused(f, 0), 39);
+    ASSERT_TRUE(f.tracker.menus[0].scrollOffset > 0);
+    move(f, place);
+    ASSERT_EQ(focused(f, 0), 39);
+    ASSERT_EQ(highlighted(f, 0), -1);
+}
+
+/* --- Keys in a menu --- */
+
+static void test_down_and_up_go_around_and_skip_what_cannot_be_chosen(void) {
+    BehaviourLog *f = with_context(0, YES);
+    int down[] = { 1, 2, 5, 0 }, back[] = { 5, 2, 1, 0 };
+    for (int i = 0; i < 4; i++) {
+        ASSERT_TRUE(type(f, CRKeyDown));
+        ASSERT_EQ(focused(f, 0), down[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+        type(f, CRKeyUp);
+        ASSERT_EQ(focused(f, 0), back[i]);
+    }
+    /* a menu opened by the pointer: the first one, or the last one */
+    f = with_context(0, NO);
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 0);
+    f = with_context(0, NO);
+    type(f, CRKeyUp);
+    ASSERT_EQ(focused(f, 0), 5);
+}
+
+static void test_the_keyboard_goes_on_from_the_row_with_the_pointer(void) {
+    BehaviourLog *f = with_context(0, NO);
+    hover(f, 0, 1);
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 2);
+}
+
+static void test_enter_and_space_perform_on_the_release(void) {
+    CRKey keys[] = { CRKeyReturn, CRKeyKeypadEnter, ' ' };
+    for (int i = 0; i < 3; i++) {
+        BehaviourLog *f = with_context(0, YES);
+        told(f);
+        ASSERT_TRUE(down_with(f, keys[i], 0));
+        TOLD(f, "");
+        ASSERT_TRUE(up(f, keys[i]));
+        TOLD(f, "close 0, end performed, perform New");
+    }
+}
+
+static void test_a_held_enter_which_opened_a_menu_performs_nothing(void) {
+    BehaviourLog *f = with_bar();
+    type(f, KEY_F10);
+    down_with(f, CRKeyReturn, 0);
+    told(f);
+    [f.tracker keyPressed:CRKeyReturn flags:0 isRepeat:YES time:0.5];
+    up(f, CRKeyReturn);
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_another_key_takes_enter_back(void) {
+    BehaviourLog *f = with_context(0, YES);
+    down_with(f, CRKeyReturn, 0);
+    down_with(f, CRKeyDown, 0);
+    told(f);
+    up(f, CRKeyReturn);
+    TOLD(f, "");
+}
+
+static void test_right_opens_a_submenu_at_once_with_its_first_row(void) {
+    CRKey keys[] = { CRKeyRight, CRKeyReturn, ' ' };
+    for (int i = 0; i < 3; i++) {
+        BehaviourLog *f = with_context(0, YES);
+        type(f, CRKeyDown);
+        type(f, CRKeyDown);
+        told(f);
+        type(f, keys[i]);
+        TOLD(f, "open 1");
+        ASSERT_EQ(opened(f, 0), 2);
+        ASSERT_EQ(focused(f, 0), -1);
+        ASSERT_EQ(focused(f, 1), 0);
+    }
+}
+
+static void test_left_and_escape_close_a_submenu_and_go_to_its_row(void) {
+    CRKey keys[] = { CRKeyLeft, CRKeyEscape };
+    for (int i = 0; i < 2; i++) {
+        BehaviourLog *f = with_context(0, YES);
+        type(f, CRKeyDown);
+        type(f, CRKeyDown);
+        type(f, CRKeyRight);
+        told(f);
+        type(f, keys[i]);
+        TOLD(f, "close 1");
+        ASSERT_EQ(focused(f, 0), 2);
+        ASSERT_EQ(opened(f, 0), -1);
+    }
+}
+
+static void test_the_keys_are_the_same_when_a_submenu_opened_to_the_left(void) {
+    BehaviourLog *f = with_context(0, YES);
+    type(f, CRKeyDown);
+    type(f, CRKeyDown);
+    type(f, CRKeyRight);
+    [f.tracker menuPlacedAtLevel:1 left:YES height:f.tracker.menus[1].layout.size.height];
+    ASSERT_TRUE(f.tracker.menus[1].opensLeft);
+    told(f);
+    type(f, CRKeyLeft);
+    TOLD(f, "close 1");
+    type(f, CRKeyRight);
+    TOLD(f, "open 1");
+}
+
+static void test_right_in_a_submenu_opened_by_the_pointer_chooses_its_first_row(void) {
+    BehaviourLog *f = with_submenu();
+    type(f, CRKeyRight);
+    TOLD(f, "");
+    ASSERT_EQ(focused(f, 1), 0);
+}
+
+static void test_a_key_stops_the_timers(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    move(f, row_at(f, 0, 2, 0));
+    told(f);
+    type(f, CRKeyDown);
+    TOLD(f, "timer off");
+    /* what is about to close does so at once */
+    f = with_submenu();
+    hover(f, 0, 1);
+    told(f);
+    type(f, CRKeyDown);
+    TOLD(f, "close 1, timer off");
+    ASSERT_EQ(focused(f, 0), 2);
+}
+
+static void test_tab_and_unknown_keys_are_used_up(void) {
+    BehaviourLog *f = with_context(0, YES);
+    told(f);
+    ASSERT_TRUE(type(f, CRKeyTab));
+    ASSERT_TRUE(type(f, 'x'));
+    ASSERT_TRUE(type(f, CRKeyF1));
+    ASSERT_TRUE(down_with(f, 's', CTRL));
+    ASSERT_TRUE(!down_with(f, CRKeyF1 + 3, ALT)); /* Alt+F4 is the system's */
+    TOLD(f, "");
+    ASSERT_EQ(focused(f, 0), 0);
+}
+
+static void test_home_and_end_in_a_menu_which_has_room(void) {
+    BehaviourLog *f = with_context(0, YES);
+    type(f, CRKeyEnd);
+    ASSERT_EQ(focused(f, 0), 5);
+    type(f, CRKeyHome);
+    ASSERT_EQ(focused(f, 0), 0);
+    type(f, CRKeyPageDown);
+    ASSERT_EQ(focused(f, 0), 0);
+}
+
+/* 40 rows of 32 points, of which about 6 show */
+static BehaviourLog *with_long_menu(void) {
+    BehaviourLog *f = fixture();
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (int i = 0; i < 40; i++) [titles addObject:[NSString stringWithFormat:@"Row %d", i]];
+    NSMenu *menu = menu_of(@"Long", titles, f);
+    set_submenu(menu, 1, menu_of(@"Sub", @[ @"One" ], f));
+    f.room = 198; /* 192 of rows */
+    open_context(f, menu, 0, YES);
+    return f;
+}
+
+static void test_a_menu_without_room_scrolls(void) {
+    BehaviourLog *f = with_long_menu();
+    TOLD(f, "begin, open 0, layout 0");
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].layout.size.height, 198, 0);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 0, 0);
+    ASSERT_EQ(focused(f, 0), 0);
+    /* a row which isn't visible scrolls into sight */
+    for (int i = 0; i < 6; i++) type(f, CRKeyDown);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 32, 0);
+    type(f, CRKeyUp);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 32, 0);
+    /* with more room it shows more */
+    [f.tracker menuPlacedAtLevel:0 left:NO height:390];
+    TOLD(f, "layout 0");
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].layout.size.height, 390, 0);
+    ASSERT_EQ(focused(f, 0), 5);
+    [f.tracker menuPlacedAtLevel:0 left:NO height:390];
+    TOLD(f, "");
+}
+
+static void test_page_keys_scroll_a_long_menu_and_keep_the_chosen_row(void) {
+    BehaviourLog *f = with_long_menu();
+    type(f, CRKeyPageDown);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 192, 0);
+    type(f, CRKeyEnd);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 40 * 32 - 192, 0);
+    type(f, CRKeyPageUp);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 40 * 32 - 2 * 192, 0);
+    ASSERT_EQ(focused(f, 0), 0);
+    type(f, CRKeyDown); /* it comes back into sight */
+    ASSERT_EQ(focused(f, 0), 1);
+    ASSERT_TRUE(f.tracker.menus[0].scrollOffset <= 32);
+    type(f, CRKeyEnd);
+    type(f, CRKeyHome);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 0, 0);
+}
+
+static void test_the_wheel_scrolls_and_highlights_what_comes_under_the_pointer(void) {
+    BehaviourLog *f = with_long_menu();
+    hover(f, 0, 0);
+    ASSERT_EQ(highlighted(f, 0), 0);
+    _CRModernMenuPlace place = row_at(f, 0, 0, 0);
+    ASSERT_TRUE([f.tracker wheelTurnedBy:2 at:place time:0]);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 96, 0);
+    ASSERT_EQ(highlighted(f, 0), 3);
+    ASSERT_EQ(focused(f, 0), -1);
+    /* over nothing which scrolls it does nothing */
+    told(f);
+    [f.tracker wheelTurnedBy:2 at:window_at(0) time:0];
+    TOLD(f, "");
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 96, 0);
+}
+
+/* --- Keys on the bar --- */
+
+static void test_alt_alone_goes_to_the_bar_and_shows_the_keys(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_TRUE(!down_with(f, CRKeyOption, ALT));
+    TOLD(f, "");
+    ASSERT_TRUE(up(f, CRKeyOption));
+    TOLD(f, "begin");
+    ASSERT_EQ(f.tracker.focusedBarItem, 0);
+    ASSERT_STR_EQ([f.tracker.barAccessKeys componentsJoinedByString:@" "].UTF8String, "F E V");
+    /* and again: back to the window */
+    down_with(f, CRKeyOption, ALT);
+    up(f, CRKeyOption);
+    TOLD(f, "end menukey");
+    ASSERT_EQ(f.tracker.focusedBarItem, -1);
+    ASSERT_TRUE(f.tracker.barAccessKeys == nil);
+}
+
+static void test_f10_does_the_same_as_alt(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_TRUE(down_with(f, KEY_F10, 0));
+    TOLD(f, "equivalent F10, begin");
+    ASSERT_EQ(f.tracker.focusedBarItem, 0);
+    ASSERT_TRUE(f.tracker.barAccessKeys != nil);
+    down_with(f, KEY_F10, 0);
+    TOLD(f, "end menukey");
+    ASSERT_TRUE(!down_with(f, KEY_F10, NSEventModifierFlagShift)); /* that is the context menu */
+}
+
+static void test_alt_with_a_key_or_a_click_between_is_not_alone(void) {
+    BehaviourLog *f = with_bar();
+    down_with(f, CRKeyOption, ALT);
+    down_with(f, 'x', ALT);
+    up(f, 'x');
+    ASSERT_TRUE(!up(f, CRKeyOption));
+    down_with(f, CRKeyOption, ALT);
+    down_with(f, CRKeyShift, ALT | NSEventModifierFlagShift); /* changes the keyboard layout */
+    up(f, CRKeyShift);
+    ASSERT_TRUE(!up(f, CRKeyOption));
+    down_with(f, CRKeyControl, CTRL);
+    down_with(f, CRKeyOption, CTRL | ALT); /* AltGr */
+    ASSERT_TRUE(!up(f, CRKeyOption));
+    down_with(f, CRKeyOption, ALT);
+    ASSERT_TRUE(!press(f, LEFT_BUTTON, window_at(0)));
+    release(f, LEFT_BUTTON, window_at(0));
+    ASSERT_TRUE(!up(f, CRKeyOption));
+    down_with(f, CRKeyOption, ALT);
+    [f.tracker wheelTurnedBy:1 at:window_at(0) time:0];
+    ASSERT_TRUE(!up(f, CRKeyOption));
+    down_with(f, CRKeyOption, ALT); /* Alt+Tab: the window doesn't see the release */
+    [f.tracker endSession];
+    ASSERT_TRUE(!up(f, CRKeyOption));
+    TOLD(f, "");
+    /* a held Alt is pressed again and again */
+    down_with(f, CRKeyOption, ALT);
+    [f.tracker keyPressed:CRKeyOption flags:ALT isRepeat:YES time:0];
+    ASSERT_TRUE(up(f, CRKeyOption));
+    TOLD(f, "begin");
+}
+
+static void test_alt_goes_to_the_item_used_last(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 1, 0));
+    press(f, LEFT_BUTTON, window_at(0));
+    type(f, KEY_F10);
+    ASSERT_EQ(f.tracker.focusedBarItem, 1);
+}
+
+static void test_alt_and_a_letter_opens_that_menu_with_its_keys(void) {
+    BehaviourLog *f = with_bar();
+    down_with(f, CRKeyOption, ALT);
+    ASSERT_TRUE(down_with(f, 'e', ALT));
+    TOLD(f, "equivalent e, begin, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    ASSERT_EQ(focused(f, 0), 0);
+    ASSERT_STR_EQ([f.tracker.menus[0].accessKeys componentsJoinedByString:@" "].UTF8String, "U R");
+    up(f, 'e');
+    up(f, CRKeyOption); /* the release of this Alt ends nothing */
+    TOLD(f, "");
+    ASSERT_TRUE(f.tracker.active);
+    /* a letter which no item has is the window's */
+    f = with_bar();
+    ASSERT_TRUE(!down_with(f, 'q', ALT));
+    ASSERT_TRUE(!down_with(f, 'e', 0));
+    ASSERT_TRUE(!down_with(f, 'e', ALT | CTRL));
+    TOLD(f, "");
+}
+
+static void test_a_key_equivalent_of_the_program_goes_first(void) {
+    BehaviourLog *f = with_bar();
+    f.takesKeys = YES;
+    ASSERT_TRUE(down_with(f, 'f', ALT));
+    ASSERT_TRUE(down_with(f, KEY_F10, 0));
+    TOLD(f, "equivalent f, equivalent F10");
+    ASSERT_TRUE(!f.tracker.active);
+}
+
+static void test_left_and_right_on_the_bar_go_around_its_ends(void) {
+    BehaviourLog *f = with_bar();
+    type(f, KEY_F10);
+    told(f);
+    type(f, CRKeyLeft);
+    ASSERT_EQ(f.tracker.focusedBarItem, 2);
+    type(f, CRKeyRight);
+    ASSERT_EQ(f.tracker.focusedBarItem, 0);
+    type(f, CRKeyRight);
+    ASSERT_EQ(f.tracker.focusedBarItem, 1);
+    TOLD(f, ""); /* no menu opens */
+}
+
+static void test_down_enter_and_space_on_the_bar_open_with_the_first_row(void) {
+    CRKey keys[] = { CRKeyDown, CRKeyReturn, ' ' };
+    for (int i = 0; i < 3; i++) {
+        BehaviourLog *f = with_bar();
+        type(f, KEY_F10);
+        told(f);
+        type(f, keys[i]);
+        TOLD(f, "open 0");
+        ASSERT_EQ(focused(f, 0), 0);
+        ASSERT_EQ(f.tracker.focusedBarItem, -1);
+        ASSERT_EQ(f.tracker.openBarItem, 0);
+    }
+}
+
+static void test_a_letter_on_the_bar_opens_the_item(void) {
+    BehaviourLog *f = with_bar();
+    type(f, KEY_F10);
+    told(f);
+    type(f, 'v');
+    TOLD(f, "open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 2);
+    ASSERT_TRUE(f.tracker.menus[0].accessKeys != nil);
+}
+
+static void test_a_letter_in_a_menu_performs_or_opens_the_row(void) {
+    BehaviourLog *f = with_bar();
+    type_alt(f, 'f');
+    ASSERT_STR_EQ([f.tracker.menus[0].accessKeys componentsJoinedByString:@"|"].UTF8String, "N|O|R|||E");
+    told(f);
+    type(f, 's'); /* disabled */
+    TOLD(f, "");
+    type(f, 'r');
+    TOLD(f, "open 1");
+    ASSERT_EQ(focused(f, 1), 0);
+    ASSERT_TRUE(f.tracker.menus[1].accessKeys != nil);
+    type(f, 'b');
+    TOLD(f, "close 1, close 0, end performed, perform b.txt");
+}
+
+static void test_the_arrows_and_the_mouse_hide_the_keys(void) {
+    BehaviourLog *f = with_bar();
+    type_alt(f, 'f');
+    type(f, CRKeyDown);
+    ASSERT_TRUE(f.tracker.menus[0].accessKeys == nil);
+    ASSERT_TRUE(f.tracker.barAccessKeys == nil);
+    told(f);
+    type(f, 'n'); /* and then the letters do nothing */
+    TOLD(f, "");
+    f = with_bar();
+    type_alt(f, 'f');
+    press(f, LEFT_BUTTON, row_at(f, 0, 4, 0));
+    ASSERT_TRUE(f.tracker.menus[0].accessKeys == nil);
+}
+
+static void test_right_and_left_in_the_first_menu_change_the_menu(void) {
+    BehaviourLog *f = with_bar();
+    type_alt(f, 'f');
+    told(f);
+    type(f, CRKeyRight);
+    TOLD(f, "close 0, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    ASSERT_EQ(focused(f, 0), 0);
+    type(f, CRKeyLeft);
+    type(f, CRKeyLeft);
+    ASSERT_EQ(f.tracker.openBarItem, 2);
+}
+
+static void test_right_on_a_plain_row_of_a_submenu_goes_to_the_next_menu(void) {
+    BehaviourLog *f = with_bar();
+    type_alt(f, 'v');
+    type(f, CRKeyRight);
+    ASSERT_EQ(depth(f), 2);
+    told(f);
+    type(f, CRKeyRight);
+    TOLD(f, "close 1, close 0, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+}
+
+static void test_escape_goes_back_step_by_step(void) {
+    BehaviourLog *f = with_bar();
+    type_alt(f, 'v');
+    type(f, CRKeyRight);
+    told(f);
+    type(f, CRKeyEscape);
+    TOLD(f, "close 1");
+    ASSERT_EQ(focused(f, 0), 0);
+    type(f, CRKeyEscape);
+    TOLD(f, "close 0");
+    ASSERT_EQ(f.tracker.focusedBarItem, 2);
+    ASSERT_TRUE(f.tracker.active);
+    type(f, CRKeyEscape);
+    TOLD(f, "end escape");
+}
+
+static void test_alt_or_f10_with_a_menu_open_closes_everything(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    told(f);
+    down_with(f, CRKeyOption, ALT);
+    up(f, CRKeyOption);
+    TOLD(f, "close 0, end menukey");
+    f = with_context(0, NO);
+    told(f);
+    type(f, KEY_F10);
+    TOLD(f, "close 0, end menukey");
+}
+
+static void test_a_press_ends_the_mode_of_the_bar_and_is_passed_on(void) {
+    BehaviourLog *f = with_bar();
+    type(f, KEY_F10);
+    told(f);
+    press(f, LEFT_BUTTON, window_at(300));
+    TOLD(f, "end press pass"); /* no menu was open: nothing takes the press */
+}
+
+static void test_the_focus_frame_needs_the_keyboard(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    hover(f, 0, 0);
+    ASSERT_EQ(focused(f, 0), -1);
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 1);
+    move(f, row_at(f, 0, 0, 5));
+    ASSERT_EQ(focused(f, 0), -1);
+}
+
+static void test_the_program_can_open_a_menu_as_with_the_keyboard(void) {
+    BehaviourLog *f = with_bar();
+    ASSERT_TRUE([f.tracker openBarItem:1 time:0]);
+    TOLD(f, "begin, open 0");
+    ASSERT_EQ(focused(f, 0), 0);
+    ASSERT_TRUE([f.tracker openBarItem:2 time:0]);
+    TOLD(f, "close 0, open 0");
+    ASSERT_TRUE(![f.tracker openBarItem:7 time:0]);
+}
+
+/* --- Menus with nothing in them --- */
+
+static void test_a_menu_with_only_disabled_rows(void) {
+    BehaviourLog *f = fixture();
+    open_context(f, menu_of(@"Grey", @[ @"!One", @"!Two" ], f), 0, YES);
+    TOLD(f, "begin, open 0");
+    CRKey keys[] = { CRKeyDown, CRKeyUp, CRKeyHome, CRKeyEnd, CRKeyReturn, ' ', CRKeyRight, CRKeyLeft };
+    for (int i = 0; i < 8; i++) {
+        type(f, keys[i]);
+        ASSERT_EQ(focused(f, 0), -1);
+    }
+    TOLD(f, "");
+    type(f, CRKeyEscape);
+    TOLD(f, "close 0, end escape");
+}
+
+static void test_an_empty_menu_does_not_open(void) {
+    BehaviourLog *f = fixture();
+    open_context(f, menu_of(@"Empty", @[], f), 0, YES);
+    TOLD(f, "");
+    ASSERT_TRUE(!f.tracker.active);
+
+    NSArray<NSMenu *> *all = menus(f);
+    set_bar(f, @[ all[0], menu_of(@"Empty", @[], f), all[1] ]);
+    click(f, item_at(f, 1, 0));
+    TOLD(f, "");
+    ASSERT_TRUE(!f.tracker.active);
+    /* the pointer on the way leaves the open one open */
+    click(f, item_at(f, 0, 0));
+    told(f);
+    move(f, item_at(f, 1, 0));
+    TOLD(f, "");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    /* the keyboard goes to the item, and on from there */
+    type(f, CRKeyRight);
+    TOLD(f, "close 0");
+    ASSERT_EQ(f.tracker.focusedBarItem, 1);
+    type(f, CRKeyDown);
+    TOLD(f, "");
+    type(f, CRKeyRight);
+    ASSERT_EQ(f.tracker.focusedBarItem, 2);
+    type(f, CRKeyReturn);
+    TOLD(f, "open 0");
+}
+
+static void test_an_empty_submenu_does_not_open(void) {
+    BehaviourLog *f = fixture();
+    NSMenu *menu = menu_of(@"Context", @[ @"Sub", @"Other" ], f);
+    set_submenu(menu, 0, menu_of(@"Sub", @[], f));
+    open_context(f, menu, 0, YES);
+    told(f);
+    type(f, CRKeyRight);
+    click(f, row_at(f, 0, 0, 0));
+    TOLD(f, "timer 400, timer off");
+    ASSERT_EQ(opened(f, 0), -1);
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_a_bar_without_items(void) {
+    BehaviourLog *f = fixture();
+    set_bar(f, @[]);
+    down_with(f, CRKeyOption, ALT);
+    ASSERT_TRUE(!up(f, CRKeyOption));
+    ASSERT_TRUE(!type(f, KEY_F10));
+    ASSERT_TRUE(!press(f, LEFT_BUTTON, _CRModernMenuPlaceMake(_CRModernMenuPlaceBar, 0, NSMakePoint(20, 10))));
+    f.tracker.barLayout = nil;
+    ASSERT_TRUE(!type(f, KEY_F10));
+    TOLD(f, "");
+}
+
+static void test_a_disabled_item_of_the_bar_is_passed_over(void) {
+    BehaviourLog *f = fixture();
+    NSMenu *bar = bar_menu(menus(f));
+    [bar itemAtIndex:1].enabled = NO;
+    f.tracker.barLayout = [[_CRModernMenuBarLayout alloc] initWithMenu:bar width:0 askDelegate:NO];
+    click(f, item_at(f, 1, 0));
+    TOLD(f, "");
+    ASSERT_EQ(f.tracker.highlightedBarItem, -1);
+    ASSERT_TRUE(!down_with(f, 'e', ALT));
+    click(f, item_at(f, 0, 0));
+    told(f);
+    move(f, item_at(f, 1, 0));
+    click(f, item_at(f, 1, 0));
+    TOLD(f, "");
+    type(f, CRKeyRight);
+    ASSERT_EQ(f.tracker.openBarItem, 2);
+}
+
+static void test_the_item_for_what_does_not_fit_opens_its_rows(void) {
+    BehaviourLog *f = with_bar();
+    NSRect frame = f.tracker.barLayout.items[1].frame;
+    f.tracker.barLayout = [f.tracker.barLayout layoutWithWidth:NSMaxX(frame) + 10];
+    NSInteger last = (NSInteger)f.tracker.barLayout.items.count - 1;
+    ASSERT_TRUE(f.tracker.barLayout.items[(NSUInteger)last].item == nil);
+    click(f, item_at(f, last, 0));
+    TOLD(f, "begin, open 0");
+    ASSERT_TRUE(f.tracker.menus[0].menu == nil);
+    click(f, row_at(f, 0, 0, 0));
+    ASSERT_EQ(depth(f), 2);
+}
+
+/* --- A row with a view: the search field --- */
+
+static _CRModernMenuLayout *search_layout(NSArray<NSString *> *results) {
+    NSMutableArray<_CRModernMenuRow *> *rows = [NSMutableArray array];
+    [rows addObject:[_CRModernMenuRow rowWithView:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)] height:40]];
+    for (NSString *title in results) {
+        [rows addObject:[_CRModernMenuRow rowWithTitle:title path:nil shortcut:nil enabled:![title hasPrefix:@"!"]]];
+    }
+    return [[_CRModernMenuLayout alloc] initWithRows:rows options:kOptions];
+}
+
+static BehaviourLog *with_search(void) {
+    BehaviourLog *f = fixture();
+    [f.tracker openContextMenu:nil layout:search_layout(@[ @"One", @"Two" ]) button:0 byKeyboard:NO time:0];
+    return f;
+}
+
+static void test_the_field_has_the_focus_when_its_menu_opens(void) {
+    BehaviourLog *f = with_search();
+    TOLD(f, "begin, open 0, view 0.0");
+    ASSERT_EQ(focused(f, 0), -1);
+    ASSERT_TRUE(f.tracker.menus[0].accessKeys == nil);
+}
+
+static void test_the_field_gets_what_is_typed(void) {
+    BehaviourLog *f = with_search();
+    told(f);
+    CRKey keys[] = { 'a', ' ', 0x444, CRKeyBackspace, CRKeyDelete, CRKeyHome, CRKeyEnd };
+    for (int i = 0; i < 7; i++) ASSERT_TRUE(!type(f, keys[i]));
+    ASSERT_TRUE(!down_with(f, 'v', CTRL));
+    ASSERT_TRUE(type(f, CRKeyReturn)); /* no row is chosen */
+    ASSERT_TRUE(type(f, CRKeyTab));
+    TOLD(f, "");
+    /* also when a row is chosen, which is given up */
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 1);
+    ASSERT_TRUE(!type(f, 'b'));
+    ASSERT_EQ(focused(f, 0), -1);
+}
+
+static void test_left_and_right_are_the_fields_while_it_has_text(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    [f.tracker replaceLayout:search_layout(@[ @"One" ]) atLevel:0 time:0];
+    f.tracker.viewHasText = YES;
+    told(f);
+    ASSERT_TRUE(!type(f, CRKeyLeft));
+    ASSERT_TRUE(!type(f, CRKeyRight));
+    TOLD(f, "");
+    f.tracker.viewHasText = NO;
+    ASSERT_TRUE(type(f, CRKeyRight));
+    TOLD(f, "close 0, open 0");
+}
+
+static void test_up_and_down_go_from_the_field_to_the_rows_and_back(void) {
+    BehaviourLog *f = with_search();
+    int down[] = { 1, 2, -1, 1 };
+    for (int i = 0; i < 4; i++) {
+        ASSERT_TRUE(type(f, CRKeyDown));
+        ASSERT_EQ(focused(f, 0), down[i]);
+    }
+    type(f, CRKeyUp);
+    ASSERT_EQ(focused(f, 0), -1);
+    type(f, CRKeyUp);
+    ASSERT_EQ(focused(f, 0), 2);
+    told(f);
+    type(f, CRKeyReturn);
+    TOLD(f, "close 0, end performed, perform Two");
+}
+
+static void test_escape_empties_the_field_first(void) {
+    BehaviourLog *f = with_search();
+    f.tracker.viewHasText = YES;
+    told(f);
+    type(f, CRKeyEscape);
+    TOLD(f, "clear 0.0");
+    type(f, CRKeyEscape);
+    TOLD(f, "close 0, end escape");
+}
+
+static void test_the_rows_can_be_replaced_while_the_menu_is_open(void) {
+    BehaviourLog *f = with_search();
+    hover(f, 0, 1);
+    type(f, CRKeyDown);
+    told(f);
+    [f.tracker replaceLayout:search_layout(@[ @"Three", @"Four", @"Five" ]) atLevel:0 time:0];
+    TOLD(f, "layout 0 resize");
+    ASSERT_EQ(focused(f, 0), -1);
+    ASSERT_EQ(highlighted(f, 0), -1);
+    move(f, row_at(f, 0, 1, 0)); /* the pointer lies still */
+    ASSERT_EQ(highlighted(f, 0), -1);
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 1);
+    [f.tracker replaceLayout:search_layout(@[ @"!No results" ]) atLevel:0 time:0];
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), -1);
+    [f.tracker replaceLayout:search_layout(@[ @"!No results" ]) atLevel:3 time:0]; /* no such menu */
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_the_mouse_in_the_field_is_the_fields(void) {
+    BehaviourLog *f = with_search();
+    told(f);
+    move(f, row_at(f, 0, 0, 0));
+    ASSERT_TRUE(!press(f, LEFT_BUTTON, row_at(f, 0, 0, 0)));
+    ASSERT_TRUE(![f.tracker pointerMovedTo:row_at(f, 0, 1, 0) time:0]); /* selects text */
+    ASSERT_TRUE(!release(f, LEFT_BUTTON, row_at(f, 0, 1, 0)));
+    ASSERT_TRUE([f.tracker pointerMovedTo:row_at(f, 0, 1, 5) time:0]);
+    TOLD(f, "");
+}
+
+/* --- The end, and the order of what is told --- */
+
+static void test_everything_ends_once_and_without_timers(void) {
+    BehaviourLog *f = with_submenu();
+    hover(f, 0, 1);
+    told(f);
+    [f.tracker endSession];
+    TOLD(f, "close 1, close 0, timer off, end outside");
+    [f.tracker endSession];
+    fire(f, 5000);
+    type(f, CRKeyReturn);
+    release(f, LEFT_BUTTON, window_at(0));
+    TOLD(f, "");
+    ASSERT_EQ(f.ends, 1);
+    ASSERT_EQ(depth(f), 0);
+    ASSERT_EQ(f.tracker.openBarItem, -1);
+}
+
+static void test_the_delegates_hear_it_in_the_order_of_appkit(void) {
+    BehaviourLog *f = with_bar();
+    press(f, LEFT_BUTTON, item_at(f, 0, 0));
+    release(f, LEFT_BUTTON, item_at(f, 0, 0));
+    ASSERT_STR_EQ(told_all(f), "update File, begin, will File, open 0");
+    move(f, row_at(f, 0, 2, 0));
+    fire(f, 400);
+    ASSERT_STR_EQ(told_all(f), "timer 400, update Recent, will Recent, open 1");
+    move(f, item_at(f, 1, 0));
+    ASSERT_STR_EQ(told_all(f), "update Edit, close 1, did Recent, close 0, did File, will Edit, open 0");
+    click(f, row_at(f, 0, 0, 0));
+    ASSERT_STR_EQ(told_all(f), "close 0, did Edit, end performed, perform Undo"); /* closed before the action */
+    ASSERT_TRUE(!_CRMenuIsOpen());
+}
+
+static void test_the_action_runs_after_the_end_and_may_open_a_menu(void) {
+    BehaviourLog *f = with_context(0, YES);
+    told(f);
+    __weak BehaviourLog *weak = f;
+    NSMenu *next = menu_of(@"Next", @[ @"Cut" ], f);
+    __block BOOL active = YES;
+    f.whenPerforming = ^{
+        active = weak.tracker.active;
+        weak.whenPerforming = nil;
+        open_context(weak, next, 0, YES);
+    };
+    type(f, CRKeyReturn);
+    ASSERT_TRUE(!active);
+    TOLD(f, "close 0, end performed, perform New, begin, open 0");
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_input_while_a_menu_opens_waits_until_it_is_open(void) {
+    BehaviourLog *f = with_bar();
+    __weak BehaviourLog *weak = f;
+    f.whenOpening = ^{ [weak.tracker endSession]; }; /* the session breaks */
+    press(f, LEFT_BUTTON, item_at(f, 0, 0));
+    TOLD(f, "begin, open 0, close 0, end outside");
+    ASSERT_TRUE(!f.tracker.active);
+}
+
+static void test_what_cannot_be_opened(void) {
+    BehaviourLog *f = with_bar();
+    f.refusesInput = YES;
+    press(f, LEFT_BUTTON, item_at(f, 0, 0));
+    TOLD(f, "");
+    ASSERT_TRUE(!type(f, KEY_F10));
+    told(f);
+    f.refusesInput = NO;
+    f.refusesWindows = YES;
+    press(f, LEFT_BUTTON, item_at(f, 0, 0));
+    ASSERT_STR_EQ(told_all(f), "update File, begin, will File, did File, end notopened");
+    /* a submenu: the rest stays */
+    f = with_context(0, YES);
+    type(f, CRKeyDown);
+    type(f, CRKeyDown);
+    f.refusesWindows = YES;
+    type(f, CRKeyRight);
+    ASSERT_EQ(depth(f), 1);
+    ASSERT_EQ(opened(f, 0), -1);
+    ASSERT_EQ(focused(f, 0), 2);
+}
+
+static void test_the_views_hear_only_of_changes(void) {
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
+    hover(f, 0, 0);
+    int menu = f.stateChanges, bar = f.barChanges;
+    for (int i = 0; i < 20; i++) move(f, row_at(f, 0, 0, i));
+    ASSERT_EQ(f.stateChanges, menu);
+    ASSERT_EQ(f.barChanges, bar);
+    move(f, row_at(f, 0, 1, 0));
+    ASSERT_EQ(f.stateChanges, menu + 1);
+}
+
+static void test_a_new_layout_of_the_bar_keeps_the_open_menu(void) {
+    BehaviourLog *f = fixture();
+    NSMenu *bar = bar_menu(menus(f));
+    f.tracker.barLayout = [[_CRModernMenuBarLayout alloc] initWithMenu:bar width:0 askDelegate:NO];
+    click(f, item_at(f, 1, 0));
+    told(f);
+    NSMenuItem *first = [bar itemAtIndex:0];
+    [bar removeItem:first];
+    f.tracker.barLayout = [[_CRModernMenuBarLayout alloc] initWithMenu:bar width:0 askDelegate:NO];
+    TOLD(f, "");
+    ASSERT_EQ(f.tracker.openBarItem, 0);
+    [bar removeItemAtIndex:0];
+    f.tracker.barLayout = [[_CRModernMenuBarLayout alloc] initWithMenu:bar width:0 askDelegate:NO];
+    TOLD(f, "close 0, end outside");
+}
+
+static void test_the_events_of_a_window_are_understood(void) {
+    BehaviourLog *f = with_bar();
+    /* (as _CRWindowFlagsChanged makes it) */
+    NSEvent *alt = [[NSEvent alloc] init];
+    alt.type = NSEventTypeFlagsChanged;
+    alt.keyCode = 58;
+    alt.modifierFlags = ALT;
+    [f.tracker keyEvent:alt time:0];
+    alt.modifierFlags = 0;
+    ASSERT_TRUE([f.tracker keyEvent:alt time:0]);
+    TOLD(f, "begin");
+    CRKey keys[] = { CRKeyDown, CRKeyEnd, CRKeyHome, CRKeyReturn };
+    for (int i = 0; i < 4; i++) {
+        ASSERT_TRUE([f.tracker keyEvent:_CRMakeKeyEvent(NSEventTypeKeyDown, keys[i], 0, 0) time:0]);
+        ASSERT_TRUE([f.tracker keyEvent:_CRMakeKeyEvent(NSEventTypeKeyUp, keys[i], 0, 0) time:0]);
+    }
+    TOLD(f, "open 0, close 0, end performed, perform New");
+    [f.tracker keyEvent:_CRMakeKeyEvent(NSEventTypeKeyDown, 'E', 0, ALT) time:0];
+    TOLD(f, "equivalent e, begin, open 0");
+    ASSERT_EQ(f.tracker.openBarItem, 1);
+    [f.tracker keyEvent:_CRMakeKeyEvent(NSEventTypeKeyDown, KEY_F10, 0, 0) time:0];
+    TOLD(f, "close 0, end menukey");
+}
+
+/* The last test: each menu of all the tests before which was told to open was told to close too */
+static void test_no_menu_counts_as_open_after_all_sessions(void) {
+    end_last();
+    ASSERT_TRUE(!_CRMenuIsOpen());
+}
+
+void run_modern_behaviour_tests(void) {
+    RUN_TEST(test_a_press_on_the_bar_opens_and_not_the_release);
+    RUN_TEST(test_a_menu_opened_by_the_pointer_has_no_chosen_row);
+    RUN_TEST(test_the_bar_changes_to_another_menu_at_once);
+    RUN_TEST(test_without_an_open_menu_the_bar_only_highlights);
+    RUN_TEST(test_a_gap_between_the_items_changes_nothing);
+    RUN_TEST(test_a_press_on_the_open_item_closes);
+    RUN_TEST(test_a_press_which_brings_the_pointer_to_another_item_opens_it);
+    RUN_TEST(test_press_drag_and_release_performs);
+    RUN_TEST(test_drag_along_the_bar_and_release_leaves_the_last_menu_open);
+    RUN_TEST(test_drag_and_release_elsewhere_leaves_the_menu_open);
+    RUN_TEST(test_an_item_without_a_menu_is_performed_by_a_click);
+    RUN_TEST(test_a_click_on_a_row_performs_it_on_the_release);
+    RUN_TEST(test_a_press_which_left_its_row_performs_nothing);
+    RUN_TEST(test_disabled_rows_and_separators_do_nothing);
+    RUN_TEST(test_a_left_press_outside_only_closes);
+    RUN_TEST(test_a_right_press_outside_closes_and_is_passed_on);
+    RUN_TEST(test_the_right_button_performs_no_row_but_opens_a_submenu);
+    RUN_TEST(test_the_release_right_after_a_context_menu_opened_does_nothing);
+    RUN_TEST(test_a_release_after_a_drag_in_a_context_menu_performs);
+    RUN_TEST(test_a_context_menu_opened_by_the_keyboard_has_its_first_row_chosen);
+    RUN_TEST(test_left_and_right_do_nothing_without_a_bar);
+    RUN_TEST(test_escape_in_a_context_menu_ends_it);
+    RUN_TEST(test_a_context_menu_ends_the_session_before);
+    RUN_TEST(test_a_submenu_opens_when_the_pointer_rests_for_the_delay);
+    RUN_TEST(test_the_delay_is_the_one_of_the_system);
+    RUN_TEST(test_leaving_the_row_before_the_delay_opens_nothing);
+    RUN_TEST(test_a_click_on_the_row_opens_its_submenu_at_once);
+    RUN_TEST(test_a_submenu_closes_the_delay_after_the_pointer_went_to_another_row);
+    RUN_TEST(test_each_row_on_the_way_begins_the_delay_anew);
+    RUN_TEST(test_the_way_back_within_the_delay_keeps_the_submenu);
+    RUN_TEST(test_the_row_stays_highlighted_while_the_pointer_is_in_its_submenu);
+    RUN_TEST(test_from_one_submenu_to_another);
+    RUN_TEST(test_the_pointer_in_an_inner_menu_keeps_all_menus_before_it);
+    RUN_TEST(test_leaving_the_menus);
+    RUN_TEST(test_from_the_row_to_a_separator_the_submenu_closes_after_the_delay);
+    RUN_TEST(test_a_row_of_a_submenu_is_performed_with_all_menus_closed);
+    RUN_TEST(test_a_search_result_may_open_a_submenu);
+    RUN_TEST(test_a_pointer_which_lies_still_does_not_take_the_highlight_back);
+    RUN_TEST(test_a_menu_which_opens_under_the_pointer_highlights_nothing);
+    RUN_TEST(test_the_first_move_away_from_a_row_counts_after_its_submenu_opened);
+    RUN_TEST(test_a_menu_which_scrolls_under_the_pointer_keeps_the_highlight);
+    RUN_TEST(test_down_and_up_go_around_and_skip_what_cannot_be_chosen);
+    RUN_TEST(test_the_keyboard_goes_on_from_the_row_with_the_pointer);
+    RUN_TEST(test_enter_and_space_perform_on_the_release);
+    RUN_TEST(test_a_held_enter_which_opened_a_menu_performs_nothing);
+    RUN_TEST(test_another_key_takes_enter_back);
+    RUN_TEST(test_right_opens_a_submenu_at_once_with_its_first_row);
+    RUN_TEST(test_left_and_escape_close_a_submenu_and_go_to_its_row);
+    RUN_TEST(test_the_keys_are_the_same_when_a_submenu_opened_to_the_left);
+    RUN_TEST(test_right_in_a_submenu_opened_by_the_pointer_chooses_its_first_row);
+    RUN_TEST(test_a_key_stops_the_timers);
+    RUN_TEST(test_tab_and_unknown_keys_are_used_up);
+    RUN_TEST(test_home_and_end_in_a_menu_which_has_room);
+    RUN_TEST(test_a_menu_without_room_scrolls);
+    RUN_TEST(test_page_keys_scroll_a_long_menu_and_keep_the_chosen_row);
+    RUN_TEST(test_the_wheel_scrolls_and_highlights_what_comes_under_the_pointer);
+    RUN_TEST(test_alt_alone_goes_to_the_bar_and_shows_the_keys);
+    RUN_TEST(test_f10_does_the_same_as_alt);
+    RUN_TEST(test_alt_with_a_key_or_a_click_between_is_not_alone);
+    RUN_TEST(test_alt_goes_to_the_item_used_last);
+    RUN_TEST(test_alt_and_a_letter_opens_that_menu_with_its_keys);
+    RUN_TEST(test_a_key_equivalent_of_the_program_goes_first);
+    RUN_TEST(test_left_and_right_on_the_bar_go_around_its_ends);
+    RUN_TEST(test_down_enter_and_space_on_the_bar_open_with_the_first_row);
+    RUN_TEST(test_a_letter_on_the_bar_opens_the_item);
+    RUN_TEST(test_a_letter_in_a_menu_performs_or_opens_the_row);
+    RUN_TEST(test_the_arrows_and_the_mouse_hide_the_keys);
+    RUN_TEST(test_right_and_left_in_the_first_menu_change_the_menu);
+    RUN_TEST(test_right_on_a_plain_row_of_a_submenu_goes_to_the_next_menu);
+    RUN_TEST(test_escape_goes_back_step_by_step);
+    RUN_TEST(test_alt_or_f10_with_a_menu_open_closes_everything);
+    RUN_TEST(test_a_press_ends_the_mode_of_the_bar_and_is_passed_on);
+    RUN_TEST(test_the_focus_frame_needs_the_keyboard);
+    RUN_TEST(test_the_program_can_open_a_menu_as_with_the_keyboard);
+    RUN_TEST(test_a_menu_with_only_disabled_rows);
+    RUN_TEST(test_an_empty_menu_does_not_open);
+    RUN_TEST(test_an_empty_submenu_does_not_open);
+    RUN_TEST(test_a_bar_without_items);
+    RUN_TEST(test_a_disabled_item_of_the_bar_is_passed_over);
+    RUN_TEST(test_the_item_for_what_does_not_fit_opens_its_rows);
+    RUN_TEST(test_the_field_has_the_focus_when_its_menu_opens);
+    RUN_TEST(test_the_field_gets_what_is_typed);
+    RUN_TEST(test_left_and_right_are_the_fields_while_it_has_text);
+    RUN_TEST(test_up_and_down_go_from_the_field_to_the_rows_and_back);
+    RUN_TEST(test_escape_empties_the_field_first);
+    RUN_TEST(test_the_rows_can_be_replaced_while_the_menu_is_open);
+    RUN_TEST(test_the_mouse_in_the_field_is_the_fields);
+    RUN_TEST(test_everything_ends_once_and_without_timers);
+    RUN_TEST(test_the_delegates_hear_it_in_the_order_of_appkit);
+    RUN_TEST(test_the_action_runs_after_the_end_and_may_open_a_menu);
+    RUN_TEST(test_input_while_a_menu_opens_waits_until_it_is_open);
+    RUN_TEST(test_what_cannot_be_opened);
+    RUN_TEST(test_the_views_hear_only_of_changes);
+    RUN_TEST(test_a_new_layout_of_the_bar_keeps_the_open_menu);
+    RUN_TEST(test_the_events_of_a_window_are_understood);
+    RUN_TEST(test_no_menu_counts_as_open_after_all_sessions);
+}
