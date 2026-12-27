@@ -65,7 +65,8 @@ NS_SWIFT_NAME(Bundle)
    "Hide Toolbar", "Undo"). A program has no bundle which tells its languages, so a translated program says which one it
    is in: "de", "pt_BR". Until then, and with nil, the texts are English, as those of AppKit are in a program without
    translations. Call it on the main thread before the user interface is made: a text which is there already does not
-   change. NO: there is no translation to this language, the texts are English. */
+   change. NO: there is no translation to this language, the texts are English.
+   On Windows the language, with a translation here or without one, also gives NSApplication.userInterfaceLayoutDirection. */
 @interface NSBundle (CRLocalization)
 + (BOOL)crUseLanguage:(nullable NSString *)language;
 @end

@@ -394,6 +394,7 @@ CGFloat _CRModernMenuBorder(_CRModernMenuStyle style) {
 - (instancetype)layoutWithHeight:(CGFloat)height {
     _CRModernMenuOptions options = { _style, _size.width, _size.width, height };
     _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:_baseRows options:options font:_font];
+    layout.rightToLeft = _rightToLeft;
     [layout showAlternatesForModifiers:_shownModifiers];
     return layout;
 }
@@ -413,6 +414,11 @@ CGFloat _CRModernMenuBorder(_CRModernMenuStyle style) {
     }
     if (changed) _rows = [rows copy];
     return changed;
+}
+
+- (NSRect)mirrored:(NSRect)rect {
+    if (_rightToLeft) rect.origin.x = _size.width - NSMaxX(rect);
+    return rect;
 }
 
 - (CGFloat)scaled:(CGFloat)points {
@@ -597,7 +603,8 @@ CGFloat _CRModernMenuBorder(_CRModernMenuStyle style) {
     CGFloat height = rows.size.height * rows.size.height / _contentHeight;
     height = fmin(fmax(height, CR_MM_SCROLL_BAR_MIN), rows.size.height);
     CGFloat y = NSMinY(rows) + (rows.size.height - height) * [self clampedScrollOffset:offset] / maximum;
-    return NSMakeRect(NSMaxX(rows) - CR_MM_SCROLL_BAR_MARGIN - CR_MM_SCROLL_BAR_WIDTH, y, CR_MM_SCROLL_BAR_WIDTH, height);
+    return [self mirrored:NSMakeRect(NSMaxX(rows) - CR_MM_SCROLL_BAR_MARGIN - CR_MM_SCROLL_BAR_WIDTH, y,
+                                     CR_MM_SCROLL_BAR_WIDTH, height)];
 }
 @end
 
@@ -697,6 +704,10 @@ NSEdgeInsets _CRModernMenuInsets(_CRModernMenuStyle style, NSInteger level) {
     if (more) [shown addObject:[more _copyAtX:x]];
     _items = [shown copy];
     _size = NSMakeSize(width > 0.0 ? width : needed, CR_MM_BAR_HEIGHT);
+    _rightToLeft = menu.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft;
+    if (_rightToLeft) {
+        for (_CRModernMenuBarItem *entry in _items) entry->_frame.origin.x = _size.width - NSMaxX(entry->_frame);
+    }
     return self;
 }
 

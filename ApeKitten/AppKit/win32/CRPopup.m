@@ -42,7 +42,8 @@
 @interface _CRWin32PopupState : NSObject {
 @public
     NSEdgeInsets insets;
-    CRPopupSide side;
+    CRPopupSide side; /* without CRPopupSideMirrored: */
+    BOOL mirrored;
     CRPopupPlacement placement;
     NSRect rect, area; /* what it is beside, and where it has to stay: pixels of the screen */
     NSRect shownPart;  /* points of the popup, Y down; empty: all of it */
@@ -240,7 +241,8 @@ static BOOL _cr_place(_CRWin32Window *w, NSSize size, NSRect area) {
     double scale = _cr_win32_window_scale(w);
     NSSize visible = NSMakeSize((size.width - p->insets.left - p->insets.right) * scale,
                                 (size.height - p->insets.top - p->insets.bottom) * scale);
-    NSRect frame = _CRPopupPlaceInArea(p->rect, visible, p->side, area, &p->placement);
+    NSRect frame = _CRPopupPlaceInArea(p->rect, visible, p->mirrored ? p->side | CRPopupSideMirrored : p->side, area,
+                                       &p->placement);
     /* (whole points, as the size of the window is given in them; one which opened upwards still reaches the rectangle) */
     p->placement.height = floor(p->placement.height / scale + 0.01);
     p->placement.room = floor(p->placement.room / scale + 0.01);
@@ -268,7 +270,8 @@ BOOL _crb_popup_show(CRWindowPeer peer, CRWindowPeer parentPeer, CRViewPeer pare
     POINT origin = { 0, 0 };
     ClientToScreen(parent->hwnd, &origin);
     p->rect = NSMakeRect(origin.x + r.left, origin.y + r.top, MAX(r.right - r.left, 0), MAX(r.bottom - r.top, 0));
-    p->side = side;
+    p->mirrored = (side & CRPopupSideMirrored) != 0;
+    p->side = side & ~CRPopupSideMirrored;
     p->insets = insets;
 
     /* on the monitor of what it is beside, in the scale of that one: the parent may have another */

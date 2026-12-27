@@ -31,6 +31,9 @@ extern NSString *_CRLocalized(NSString *text) __attribute__((format_arg(1)));
    the translators see. */
 extern NSString *_CRLocalizedContext(const char *context, NSString *text) __attribute__((format_arg(2)));
 
+/* The language which the program has chosen is written from right to left, whether ApeKitten has a translation to it or not */
+extern BOOL _CRLanguageIsRightToLeft(void);
+
 #ifdef __cplusplus
 }
 #endif

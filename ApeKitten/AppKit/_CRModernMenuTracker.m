@@ -1175,7 +1175,7 @@ typedef struct {
     switch (key) {
         case CRKeyLeft:
         case CRKeyRight: {
-            NSInteger item = [_barLayout itemAfter:_focusedBarItem right:key == CRKeyRight];
+            NSInteger item = [_barLayout itemAfter:_focusedBarItem right:(key == CRKeyRight) != _barLayout.rightToLeft];
             if (item >= 0) [self _focusBarItem:item];
             return YES;
         }
@@ -1218,10 +1218,10 @@ typedef struct {
     return YES;
 }
 
-/* The next menu of the bar, or the one before; without a bar nothing */
-- (void)_goAlongBar:(BOOL)right {
+/* The next menu of the bar (in the order of its items), or the one before; without a bar nothing */
+- (void)_goAlongBar:(BOOL)forwards {
     if (_context || !_barLayout) return;
-    NSInteger item = [_barLayout itemAfter:_openBarItem right:right];
+    NSInteger item = [_barLayout itemAfter:_openBarItem right:forwards];
     if (item < 0 || item == _openBarItem) return;
     if (![self _openBarItem:item byKeyboard:YES]) [self _focusBarItem:item];
 }
@@ -1285,21 +1285,25 @@ typedef struct {
             [state _scrollToRow:row];
             return YES;
         }
+        case CRKeyLeft:
         case CRKeyRight: {
+            /* Into a submenu, or back; in a menu from right to left the other way round. Along the bar by its own direction. */
+            BOOL alongBar = (key == CRKeyRight) != _barLayout.rightToLeft;
+            if ((key == CRKeyRight) == state->_layout.rightToLeft) {
+                if (level > 0) [self _closeBackToRowAtLevel:level];
+                else [self _goAlongBar:alongBar];
+                return YES;
+            }
             _CRModernMenuRow *row = [state _rowAt:current];
             if (row && _cr_mt_opens_submenu(row)) {
                 [self _openSubmenuOfRow:current atLevel:level byKeyboard:YES];
             } else if (level > 0 && current < 0 && [state _stopAfter:-1 down:YES] >= 0 && !inView) {
                 [self _chooseFirstRowAtLevel:level]; /* the pointer has opened it */
             } else {
-                [self _goAlongBar:YES];
+                [self _goAlongBar:alongBar];
             }
             return YES;
         }
-        case CRKeyLeft:
-            if (level > 0) [self _closeBackToRowAtLevel:level];
-            else [self _goAlongBar:NO];
-            return YES;
         case CRKeyReturn:
         case CRKeyKeypadEnter:
         case ' ':

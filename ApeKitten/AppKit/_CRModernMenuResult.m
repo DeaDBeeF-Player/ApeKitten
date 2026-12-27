@@ -125,13 +125,31 @@ void _CRModernMenuDrawMarker(void) {
     [NSGraphicsContext restoreGraphicsState];
 }
 
+/* The same pointing to the right */
+static NSArray<NSValue *> *_cr_mr_turned_outline(void) {
+    NSMutableArray<NSValue *> *corners = [NSMutableArray array];
+    for (NSValue *corner in _CRModernMenuMarkerOutline()) {
+        NSPoint point = corner.pointValue;
+        [corners addObject:[NSValue valueWithPoint:NSMakePoint(CR_MM_MARKER_WIDTH - point.x, point.y)]];
+    }
+    return corners;
+}
+
 @interface _CRModernMenuMarkerView : NSView
+@property (nonatomic) BOOL pointsRight;
 @end
 @implementation _CRModernMenuMarkerView
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    CGContextSaveGState(c);
+    if (_pointsRight) {
+        CGContextTranslateCTM(c, CR_MM_MARKER_WIDTH, 0.0);
+        CGContextScaleCTM(c, -1.0, 1.0);
+    }
     _CRModernMenuDrawMarker();
+    CGContextRestoreGState(c);
 }
 @end
 
@@ -166,7 +184,7 @@ void _CRModernMenuDrawMarker(void) {
     __weak _CRPopupSession *_session;
     __weak _CRModernMenuBarView *_bar;
     BOOL _transparent, _dark;
-    _CRModernMenuLayout * (^_makeLayout)(NSArray<_CRModernMenuRow *> *rows);
+    _CRModernMenuLayout * (^_makeLayout)(NSMenu *menu, NSArray<_CRModernMenuRow *> *rows);
     _CRMenuSearchResult *_result;
     NSMutableArray<_CRModernMenuResultLevel *> *_levels;
     _CRModernMenuMarkerView *_marker;
@@ -181,7 +199,7 @@ void _CRModernMenuDrawMarker(void) {
 - (instancetype)initWithSession:(_CRPopupSession *)session
                             bar:(_CRModernMenuBarView *)bar
                     transparent:(BOOL)transparent
-                         layout:(_CRModernMenuLayout * (^)(NSArray<_CRModernMenuRow *> *))layout {
+                         layout:(_CRModernMenuLayout * (^)(NSMenu *, NSArray<_CRModernMenuRow *> *))layout {
     self = [super init];
     if (!self) return nil;
     _session = session;
@@ -295,7 +313,7 @@ void _CRModernMenuDrawMarker(void) {
         level->_menu = owners[i].submenu;
         level->_hovered = -1;
         if (!level->_menu) return;
-        level->_layout = _makeLayout([_CRModernMenuRow rowsOfMenu:level->_menu contextView:nil askDelegate:YES]);
+        level->_layout = _makeLayout(level->_menu, [_CRModernMenuRow rowsOfMenu:level->_menu contextView:nil askDelegate:YES]);
         if (change != _change) return;
         [_levels addObject:level];
         _CRMenuWillOpen(level->_menu);
@@ -309,7 +327,7 @@ void _CRModernMenuDrawMarker(void) {
 - (void)update {
     if (!_result || _opening) return;
     for (_CRModernMenuResultLevel *level in _levels) {
-        level->_layout = _makeLayout([_CRModernMenuRow rowsOfMenu:level->_menu contextView:nil askDelegate:NO]);
+        level->_layout = _makeLayout(level->_menu, [_CRModernMenuRow rowsOfMenu:level->_menu contextView:nil askDelegate:NO]);
         level->_hovered = -1;
     }
     _pressedLevel = _pressedRow = -1;
@@ -325,7 +343,14 @@ static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMen
         return shown; /* it is that one */
     }
     _CRModernMenuOptions options = { layout.style, width, width, room.height };
-    return [[_CRModernMenuLayout alloc] initWithRows:layout.baseRows options:options];
+    _CRModernMenuLayout *fitting = [[_CRModernMenuLayout alloc] initWithRows:layout.baseRows options:options];
+    fitting.rightToLeft = layout.rightToLeft;
+    return fitting;
+}
+
+static NSRect _cr_mr_mirrored(NSRect rect, NSRect area) {
+    rect.origin.x = NSMinX(area) + NSMaxX(area) - NSMaxX(rect);
+    return rect;
 }
 
 - (BOOL)_place {
@@ -361,8 +386,14 @@ static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMen
             [_session convertRectToPieces:bar.barLayout.items[(NSUInteger)item].frame fromView:bar],
             _session.popups.firstObject.placement.above,
         };
+        BOOL mirrored = bar.barLayout.rightToLeft; /* (the rows are as wide as their menus) */
+        if (mirrored) {
+            room.search = _cr_mr_mirrored(room.search, area);
+            room.title = _cr_mr_mirrored(room.title, area);
+        }
         placed = _CRModernMenuPlaceResult(room, sizes, rows, count, frames);
         for (NSUInteger i = 0; placed && i < count; i++) {
+            if (mirrored) frames[i] = _cr_mr_mirrored(frames[i], area);
             NSEdgeInsets insets = _levels[i]->_view.insets;
             [_levels[i]->_view setFrame:NSMakeRect(frames[i].origin.x - insets.left, frames[i].origin.y - insets.top,
                                                    sizes[i].width + insets.left + insets.right,
@@ -406,13 +437,17 @@ static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMen
                 initWithFrame:NSMakeRect(0.0, 0.0, CR_MM_MARKER_WIDTH, CR_MM_MARKER_HEIGHT)];
         }
         /* at the edge of the screen it lies over the menu, and is still all there */
-        CGFloat x = NSMinX(menu.frame) + NSMaxX(inside) - CR_MM_MARKER_OVERLAP;
-        NSRect frame = NSMakeRect(MIN(x, NSMaxX(area) - CR_MM_MARKER_WIDTH),
+        CGFloat x = MIN(NSMinX(menu.frame) + NSMaxX(inside) - CR_MM_MARKER_OVERLAP, NSMaxX(area) - CR_MM_MARKER_WIDTH);
+        _marker.pointsRight = _bar.barLayout.rightToLeft;
+        if (_marker.pointsRight) {
+            x = MAX(NSMinX(menu.frame) + NSMinX(inside) + CR_MM_MARKER_OVERLAP - CR_MM_MARKER_WIDTH, NSMinX(area));
+        }
+        NSRect frame = NSMakeRect(x,
                                   floor(NSMinY(menu.frame) + middle - CR_MM_MARKER_HEIGHT / 2), CR_MM_MARKER_WIDTH,
                                   CR_MM_MARKER_HEIGHT);
         _CRPopupPiece *marker = [[_CRPopupPiece alloc] initWithView:_marker frame:frame insets:NSEdgeInsetsMake(0, 0, 0, 0)];
         marker.hasMouse = NO;
-        marker.outline = _CRModernMenuMarkerOutline();
+        marker.outline = _marker.pointsRight ? _cr_mr_turned_outline() : _CRModernMenuMarkerOutline();
         [pieces addObject:marker];
     }
     _session.pieces = pieces;

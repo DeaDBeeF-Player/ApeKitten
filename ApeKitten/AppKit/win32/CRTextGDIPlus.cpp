@@ -508,25 +508,34 @@ void _cr_gp_font_metrics(const char *family, double size, int traits, double *li
 
 namespace {
 
-/* The UTF-16 of the bytes (malloc, NUL-terminated); *count its length, 0 for nothing */
-wchar_t *run_text(const char *utf8, size_t byte_len, int *count) {
+/* The UTF-16 of the bytes (malloc, NUL-terminated); *count its length, 0 for nothing. *right_to_left: the run was embedded as
+   a text from right to left (_crb_text.h); the two characters which say so are left out, as the format says it. */
+wchar_t *run_text(const char *utf8, size_t byte_len, int *count, bool *right_to_left) {
     *count = 0;
+    *right_to_left = false;
     if (!utf8 || !byte_len || byte_len > 0x7fffffff) return NULL;
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8, (int)byte_len, NULL, 0);
     if (n <= 0) return NULL;
     wchar_t *text = (wchar_t *)calloc((size_t)n + 1, sizeof(wchar_t));
     if (!text) return NULL;
     *count = MultiByteToWideChar(CP_UTF8, 0, utf8, (int)byte_len, text, n);
+    if (*count > 2 && text[0] == 0x202B && text[*count - 1] == 0x202C) {
+        *right_to_left = true;
+        *count -= 2;
+        memmove(text, text + 1, (size_t)*count * sizeof(wchar_t));
+        text[*count] = 0;
+    }
     return text;
 }
 
 /* The format of a run: no wrapping, no trimming, trailing spaces count, and no tab stops of the layouts (a tab is not
    a thing a run holds) */
-Gdiplus::StringFormat *run_format(void) {
+Gdiplus::StringFormat *run_format(bool right_to_left) {
     Gdiplus::StringFormat *format = typographic_format();
     if (!format) return NULL;
     format->SetFormatFlags(format->GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap
-                           | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+                           | Gdiplus::StringFormatFlagsMeasureTrailingSpaces
+                           | (right_to_left ? Gdiplus::StringFormatFlagsDirectionRightToLeft : 0));
     format->SetTrimming(Gdiplus::StringTrimmingNone);
     format->SetAlignment(Gdiplus::StringAlignmentNear);
     return format;
@@ -569,12 +578,13 @@ void _cr_gp_run_metrics(const char *family, double size, int traits, double *asc
 
 double _cr_gp_run_measure(const char *family, double size, int traits, const char *utf8, size_t byte_len) {
     int count;
-    wchar_t *text = run_text(utf8, byte_len, &count);
+    bool right_to_left;
+    wchar_t *text = run_text(utf8, byte_len, &count, &right_to_left);
     if (!text) return 0;
     double width = 0;
     if (ensure_gdiplus()) {
         Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), traits);
-        Gdiplus::StringFormat *format = run_format();
+        Gdiplus::StringFormat *format = run_format(right_to_left);
         if (font && format) width = natural_width(text, count, font, format, 1.0);
         delete format;
         delete font;
@@ -586,11 +596,12 @@ double _cr_gp_run_measure(const char *family, double size, int traits, const cha
 void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const char *family, double size, int traits,
                      const double rgba[4], const char *utf8, size_t byte_len) {
     int count;
-    wchar_t *text = run_text(utf8, byte_len, &count);
+    bool right_to_left;
+    wchar_t *text = run_text(utf8, byte_len, &count, &right_to_left);
     if (!text) return;
     if (ensure_gdiplus()) {
         Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), traits);
-        Gdiplus::StringFormat *format = run_format();
+        Gdiplus::StringFormat *format = run_format(right_to_left);
         Gdiplus::Graphics *g = font && format ? (Gdiplus::Graphics *)_cr_gfx_begin_text(c) : NULL;
         if (g) {
             InterlockedExchange(&g_last_drawn, setup_text(g, _cr_gfx_target_opaque(c) != 0, _cr_gfx_text_flags(c)));
@@ -599,9 +610,13 @@ void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const cha
             Gdiplus::SolidBrush brush(Gdiplus::Color(k[3], k[0], k[1], k[2]));
             Gdiplus::PointF top((Gdiplus::REAL)x, (Gdiplus::REAL)(baseline_y - run_ascent(font)));
             bool slant = needs_slant(font, traits);
+            /* (from right to left the text begins at the right edge of its rectangle, which is as wide as the text) */
+            float room = right_to_left ? natural_width(text, count, font, format, 1.0) : 1e5f;
+            Gdiplus::RectF place(top.X, top.Y, room, 1e4f);
             if (slant || skewed(c)) {
-                fill_sheared_text(g, text, count, font, Gdiplus::RectF(top.X, top.Y, 1e5f, 1e4f), format, &brush,
-                                  baseline_y, slant ? 0.2f : 0.0f);
+                fill_sheared_text(g, text, count, font, place, format, &brush, baseline_y, slant ? 0.2f : 0.0f);
+            } else if (right_to_left) {
+                g->DrawString(text, count, font, place, format, &brush);
             } else {
                 g->DrawString(text, count, font, top, format, &brush);
             }

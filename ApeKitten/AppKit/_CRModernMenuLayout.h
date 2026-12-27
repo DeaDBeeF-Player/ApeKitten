@@ -126,6 +126,12 @@ typedef struct {
                      options:(_CRModernMenuOptions)options
                         font:(nullable NSFont *)font;
 
+/* The rows are read from right to left. NO at first. The columns below stay the same numbers: they are then distances from
+   the right edge of the menu (-mirrored:). */
+@property (nonatomic) BOOL rightToLeft;
+/* A rectangle of the menu measured from its left edge: where it is in this menu */
+- (NSRect)mirrored:(NSRect)rect;
+
 /* The size of the font as a part of that of +menuFontOfSize:0, but not less than CR_MM_FACTOR_MIN. 1: the sizes are those
    of the metrics. */
 @property (nonatomic, readonly) CGFloat factor;
@@ -177,7 +183,7 @@ typedef struct {
 - (CGFloat)scrollOffset:(CGFloat)offset byNotches:(CGFloat)notches;
 /* The nearest offset at which the whole row shows; at the first and the last one of rowAfter: also what is beyond it */
 - (CGFloat)scrollOffset:(CGFloat)offset toShowRow:(NSInteger)row;
-/* The mark at the right edge which shows what part of the menu is visible; empty when the menu doesn't scroll */
+/* The mark at the right edge (rightToLeft: the left one) which shows what part of the menu is visible; empty when the menu doesn't scroll */
 - (NSRect)scrollBarAtOffset:(CGFloat)offset;
 @end
 
@@ -207,11 +213,13 @@ extern NSEdgeInsets _CRModernMenuInsets(_CRModernMenuStyle style, NSInteger leve
 @property (nonatomic, readonly, copy) NSArray<_CRModernMenuBarItem *> *items;
 @property (nonatomic, readonly) NSSize size;
 - (NSArray<_CRModernMenuRow *> *)overflowRows;
+/* The first item is at the right end: the direction of the menu */
+@property (nonatomic, readonly) BOOL rightToLeft;
 
 /* The item at a point, -1 for none */
 - (NSInteger)itemAtPoint:(NSPoint)point;
-/* The next item for Right (or Left), around the ends, disabled ones skipped; item -1: the first one (the last one). -1 if
-   there is none. */
+/* The next item for Right (or Left; in a bar from right to left the other way round), around the ends, disabled ones skipped;
+   item -1: the first one (the last one). -1 if there is none. */
 - (NSInteger)itemAfter:(NSInteger)item right:(BOOL)right;
 @end
 

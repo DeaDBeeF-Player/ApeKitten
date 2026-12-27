@@ -64,6 +64,14 @@ static NSColor *_cr_ms_color(uint32_t argb) {
     [self coloursChanged];
 }
 
+- (void)setRightToLeft:(BOOL)rightToLeft {
+    if (rightToLeft == _rightToLeft) return;
+    _rightToLeft = rightToLeft;
+    _field.alignment = rightToLeft ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    [self _placeField];
+    [self setNeedsDisplay:YES];
+}
+
 - (void)setComposing:(BOOL)composing {
     if (composing == _composing) return;
     _composing = composing;
@@ -83,15 +91,22 @@ static NSColor *_cr_ms_color(uint32_t argb) {
                       fmax(size.width - 2 * CR_MM_HIGHLIGHT_MARGIN_X, 0.0), CR_MM_SEARCH_FIELD_HEIGHT);
 }
 
+- (NSRect)_mirrored:(NSRect)rect {
+    if (_rightToLeft) rect.origin.x = self.bounds.size.width - NSMaxX(rect);
+    return rect;
+}
+
+/* (the magnifier itself is not turned) */
 - (NSRect)_iconRect {
     NSRect box = [self _box];
-    return NSMakeRect(NSMinX(box) + CR_MM_ROW_PADDING_X, floor(NSMidY(box) - CR_MM_SEARCH_ICON / 2), CR_MM_SEARCH_ICON,
-                      CR_MM_SEARCH_ICON);
+    return [self _mirrored:NSMakeRect(NSMinX(box) + CR_MM_ROW_PADDING_X, floor(NSMidY(box) - CR_MM_SEARCH_ICON / 2),
+                                      CR_MM_SEARCH_ICON, CR_MM_SEARCH_ICON)];
 }
 
 - (NSRect)_buttonRect {
     NSRect box = [self _box];
-    return NSMakeRect(NSMaxX(box) - CR_MM_SEARCH_CLEAR_WIDTH, NSMinY(box), CR_MM_SEARCH_CLEAR_WIDTH, box.size.height);
+    return [self _mirrored:NSMakeRect(NSMaxX(box) - CR_MM_SEARCH_CLEAR_WIDTH, NSMinY(box), CR_MM_SEARCH_CLEAR_WIDTH,
+                                      box.size.height)];
 }
 
 - (NSRect)clearButtonRect {
@@ -100,9 +115,10 @@ static NSColor *_cr_ms_color(uint32_t argb) {
 
 - (void)_placeField {
     NSRect box = [self _box];
-    CGFloat x = NSMaxX([self _iconRect]) + CR_MM_SEARCH_ICON_GAP;
-    _field.frame = NSMakeRect(x, floor(NSMidY(box) - CR_MM_SEARCH_TEXT_HEIGHT / 2),
-                              fmax(NSMinX([self _buttonRect]) - x, 1.0), CR_MM_SEARCH_TEXT_HEIGHT);
+    CGFloat x = NSMinX(box) + CR_MM_ROW_PADDING_X + CR_MM_SEARCH_ICON + CR_MM_SEARCH_ICON_GAP;
+    CGFloat end = NSMaxX(box) - CR_MM_SEARCH_CLEAR_WIDTH;
+    _field.frame = [self _mirrored:NSMakeRect(x, floor(NSMidY(box) - CR_MM_SEARCH_TEXT_HEIGHT / 2), fmax(end - x, 1.0),
+                                              CR_MM_SEARCH_TEXT_HEIGHT)];
 }
 
 - (void)setFrameSize:(NSSize)size {
@@ -209,7 +225,8 @@ static NSColor *_cr_ms_color(uint32_t argb) {
         NSRect text = _field.frame;
         NSSize size = [placeholder sizeWithAttributes:attributes];
         /* (behind the text cursor, which would cover the edge of the first letter) */
-        [placeholder drawAtPoint:NSMakePoint(NSMinX(text) + 2, floor(NSMidY(text) - size.height / 2))
+        CGFloat x = _rightToLeft ? floor(NSMaxX(text) - 2 - size.width) : NSMinX(text) + 2;
+        [placeholder drawAtPoint:NSMakePoint(x, floor(NSMidY(text) - size.height / 2))
                  withAttributes:attributes];
     }
 

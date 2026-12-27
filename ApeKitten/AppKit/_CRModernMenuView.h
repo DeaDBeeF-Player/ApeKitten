@@ -43,7 +43,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* The mouse button is held on the highlighted row */
 @property (nonatomic, assign) BOOL pressed;
 
-/* The access key of each row, "" for none; shown left of the rows. nil: not shown. */
+/* The access key of each row, "" for none; shown before the rows (left of them, or right in a menu from right to left). nil:
+   not shown. */
 @property (nullable, nonatomic, copy) NSArray<NSString *> *accessKeys;
 
 @property (nonatomic, assign) CGFloat scrollOffset; /* kept within what the layout allows */

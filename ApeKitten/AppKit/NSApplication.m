@@ -306,6 +306,9 @@ void _CRApplicationSessionDidEnd(void) {
     _CRMenuBarsNeedRebuild();
 }
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+- (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection {
+    return _crb_app_is_right_to_left() ? NSUserInterfaceLayoutDirectionRightToLeft : NSUserInterfaceLayoutDirectionLeftToRight;
+}
 
 static NSImage *g_iconImage = nil;
 

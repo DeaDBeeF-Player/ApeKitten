@@ -72,7 +72,9 @@ extern CGFloat _crb_text_measure_drawn_run(CGContextRef context, NSString *famil
 
 /* Draws the run with the left end of its baseline at (x, baselineY) of the user space of the context, whose y axis
    points down (the contract of _crb_text_draw: the same transform, scale, smoothing and colour handling; rgba is not
-   premultiplied). The glyphs of letters without descenders end at baselineY. */
+   premultiplied). The glyphs of letters without descenders end at baselineY.
+   A run between U+202B and U+202C (the whole of it) is a text from right to left, also where its signs and spaces are;
+   neither of the two is drawn or measured. */
 extern void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size,
                                CRFontTraits traits, const CGFloat rgba[_Nonnull 4], const char *_Nullable utf8,
                                size_t byteLength);

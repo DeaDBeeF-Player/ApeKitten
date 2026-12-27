@@ -35,9 +35,10 @@ typedef struct {
     GtkWidget *window;
     void *nsWindow;
     NSEdgeInsets insets;
-    CRPopupSide side;
+    CRPopupSide side;      /* without CRPopupSideMirrored: */
+    BOOL mirrored;
     CRPopupPlacement placement;
-    GdkRectangle rect;     /* what it is beside: on the screen, on Wayland in the parent */
+    GdkRectangle rect;    /* what it is beside: on the screen, on Wayland in the parent */
     GdkRectangle area;     /* X11: of the monitor */
     NSRect shownPart;
     /* One which lies over its parent (_crb_popup_show_over) */
@@ -394,7 +395,8 @@ static NSSize _cr_visible_size(_CRPopup *p, NSSize size) {
 /* X11: the place is worked out here and the window put there. The area is the one given. */
 static void _cr_popup_place_on_screen(_CRPopup *p, NSSize size, NSRect area) {
     NSRect rect = NSMakeRect(p->rect.x, p->rect.y, p->rect.width, p->rect.height);
-    NSRect frame = _CRPopupPlaceInArea(rect, _cr_visible_size(p, size), p->side, area, &p->placement);
+    CRPopupSide side = p->mirrored ? p->side | CRPopupSideMirrored : p->side;
+    NSRect frame = _CRPopupPlaceInArea(rect, _cr_visible_size(p, size), side, area, &p->placement);
     p->placed = YES;
     _CRPopupPlaced(p->nsWindow, p->placement); /* (gives the window its size) */
     gtk_window_move(GTK_WINDOW(p->window), (int)(frame.origin.x - p->insets.left), (int)(frame.origin.y - p->insets.top));
@@ -420,11 +422,12 @@ static void _cr_popup_place_by_compositor(_CRPopup *p) {
     g_signal_connect(gdk, "moved-to-rect", G_CALLBACK(_cr_moved_to_rect_cb), p);
     if (p->side != CRPopupSideBelow) {
         /* (a rectangle without a width would count as one of 1) */
-        GdkGravity corner = p->rect.width > 0 ? GDK_GRAVITY_NORTH_EAST : GDK_GRAVITY_NORTH_WEST;
-        gdk_window_move_to_rect(gdk, &p->rect, corner, GDK_GRAVITY_NORTH_WEST,
+        GdkGravity corner = p->rect.width > 0 && !p->mirrored ? GDK_GRAVITY_NORTH_EAST : GDK_GRAVITY_NORTH_WEST;
+        gdk_window_move_to_rect(gdk, &p->rect, corner, p->mirrored ? GDK_GRAVITY_NORTH_EAST : GDK_GRAVITY_NORTH_WEST,
                                 GDK_ANCHOR_FLIP_X | GDK_ANCHOR_SLIDE | GDK_ANCHOR_RESIZE_Y, 0, 0);
     } else {
-        gdk_window_move_to_rect(gdk, &p->rect, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST,
+        gdk_window_move_to_rect(gdk, &p->rect, p->mirrored ? GDK_GRAVITY_SOUTH_EAST : GDK_GRAVITY_SOUTH_WEST,
+                                p->mirrored ? GDK_GRAVITY_NORTH_EAST : GDK_GRAVITY_NORTH_WEST,
                                 GDK_ANCHOR_FLIP_Y | GDK_ANCHOR_SLIDE_X | GDK_ANCHOR_RESIZE_Y, 0, 0);
     }
 }
@@ -449,7 +452,8 @@ BOOL _crb_popup_show(CRWindowPeer peer, CRWindowPeer parentPeer, CRViewPeer pare
     double x = rect.origin.x, y = (content ? _cr_gtk_height(content) : gtk_widget_get_allocated_height(parent)) - NSMaxY(rect);
     if (content && !_cr_gtk_translate_point(content, parent, x, y, &x, &y)) return NO;
     p->rect = (GdkRectangle){ (int)floor(x), (int)floor(y), (int)ceil(rect.size.width), (int)ceil(rect.size.height) };
-    p->side = side;
+    p->mirrored = (side & CRPopupSideMirrored) != 0;
+    p->side = side &= ~CRPopupSideMirrored;
     p->insets = insets;
 
     gtk_window_set_transient_for(GTK_WINDOW(w), GTK_WINDOW(parent)); /* (and into the group of the parent) */
@@ -600,7 +604,8 @@ BOOL _crb_popup_resize(CRWindowPeer peer, NSSize size) {
     if (_cr_gtk_is_wayland(p->window)) {
         /* The surface keeps its top left corner; nothing tells whether there is room for more than it was opened with */
         NSSize visible = _cr_visible_size(p, size);
-        if (p->placement.above || p->placement.left || size.width > p->width || visible.height > p->placement.room) return NO;
+        if (p->placement.above || size.width > p->width || visible.height > p->placement.room) return NO;
+        if (p->mirrored ? size.width != p->width : p->placement.left) return NO; /* (the right edge would move) */
         p->placement.height = visible.height;
         _CRPopupPlaced(p->nsWindow, p->placement);
         return YES;

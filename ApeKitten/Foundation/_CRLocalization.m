@@ -10,6 +10,26 @@
  */
 #import "_CRLocalization.h"
 
+/* --- The direction of the language --- */
+
+static BOOL g_rightToLeft;
+
+BOOL _CRLanguageIsRightToLeft(void) { return g_rightToLeft; }
+
+/* "he", "ar_EG", "pa-Arab": by the script when it is named, else by the language */
+static void _cr_take_direction(NSString *language) {
+    NSArray<NSString *> *parts = [[language.lowercaseString stringByReplacingOccurrencesOfString:@"_" withString:@"-"]
+        componentsSeparatedByString:@"-"];
+    NSString *code = parts.firstObject;
+    g_rightToLeft = [@[ @"ar", @"arc", @"ckb", @"dv", @"fa", @"he", @"iw", @"ks", @"nqo", @"ps", @"sd", @"syr", @"ug", @"ur",
+                        @"yi" ] containsObject:code ?: @""];
+    for (NSString *part in parts) {
+        if (part == code || part.length != 4) continue; /* a script has four letters */
+        g_rightToLeft = [@[ @"arab", @"hebr", @"nkoo", @"syrc", @"thaa" ] containsObject:part];
+        break;
+    }
+}
+
 #if CR_LOCALIZATION
 
 #ifndef TINYTEXT_STATIC /* (a build may define it for all its files) */
@@ -41,6 +61,7 @@ NSString *_CRLocalizedContext(const char *context, NSString *text) {
 @implementation NSBundle (CRLocalization)
 
 + (BOOL)crUseLanguage:(NSString *)language {
+    _cr_take_direction(language);
     g_translated = language.length > 0 && tinytext_init_table(_CRTranslations, language.UTF8String) == 0;
     return g_translated;
 }
@@ -61,7 +82,7 @@ NSString *_CRLocalizedContext(const char *context, NSString *text) {
 @implementation NSBundle (CRLocalization)
 
 + (BOOL)crUseLanguage:(NSString *)language {
-    (void)language;
+    _cr_take_direction(language);
     return NO;
 }
 

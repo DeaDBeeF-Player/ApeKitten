@@ -240,7 +240,7 @@ static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMe
         _CRModernMenuState *state = _tracker.menus[level];
         if (!state.menu || [self _keepsResultsOfMenu:state.menu]) continue;
         _CRModernMenuLayout *layout = [self _layoutOfMenu:state.menu atLevel:(NSInteger)level askDelegate:NO];
-        if (_cr_mc_same_rows(state.layout.baseRows, layout.baseRows)) continue;
+        if (_cr_mc_same_rows(state.layout.baseRows, layout.baseRows) && state.layout.rightToLeft == layout.rightToLeft) continue;
         if (layout.rows.count == 0) {
             [_tracker endSession];
             return;
@@ -500,13 +500,20 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     return font;
 }
 
-- (_CRModernMenuLayout *)_layoutOfRows:(NSArray<_CRModernMenuRow *> *)rows
-                          minimumWidth:(CGFloat)minimumWidth
-                                  font:(NSFont *)font {
-    return [self _layoutOfRows:rows minimumWidth:minimumWidth maximumRows:0 font:font];
+static BOOL _cr_mc_reads_left(NSMenu *menu) {
+    return menu.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft;
 }
 
 - (_CRModernMenuLayout *)_layoutOfRows:(NSArray<_CRModernMenuRow *> *)rows
+                                ofMenu:(NSMenu *)menu
+                          minimumWidth:(CGFloat)minimumWidth
+                                  font:(NSFont *)font {
+    return [self _layoutOfRows:rows ofMenu:menu minimumWidth:minimumWidth maximumRows:0 font:font];
+}
+
+/* menu: gives the direction (that of the bar for what doesn't fit into it) */
+- (_CRModernMenuLayout *)_layoutOfRows:(NSArray<_CRModernMenuRow *> *)rows
+                                ofMenu:(NSMenu *)menu
                           minimumWidth:(CGFloat)minimumWidth
                            maximumRows:(NSInteger)maximumRows
                                   font:(NSFont *)font {
@@ -515,9 +522,12 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     NSScreen *screen = _window.screen;
     if (screen) options.maximumWidth = screen.visibleFrame.size.width;
     _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:rows options:options font:font];
-    if (maximumRows <= 0 || (NSUInteger)maximumRows >= rows.count) return layout;
-    options.maximumHeight = [layout heightWithRows:maximumRows];
-    return [[_CRModernMenuLayout alloc] initWithRows:rows options:options font:font];
+    if (maximumRows > 0 && (NSUInteger)maximumRows < rows.count) {
+        options.maximumHeight = [layout heightWithRows:maximumRows];
+        layout = [[_CRModernMenuLayout alloc] initWithRows:rows options:options font:font];
+    }
+    layout.rightToLeft = _cr_mc_reads_left(menu);
+    return layout;
 }
 
 - (_CRModernMenuLayout *)_layoutOfMenu:(NSMenu *)menu atLevel:(NSInteger)level askDelegate:(BOOL)askDelegate {
@@ -528,7 +538,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu
                                                          contextView:_cr_mc_action_view(_contextView)
                                                          askDelegate:askDelegate];
-    return [self _layoutOfRows:rows minimumWidth:0.0 font:[self _fontOfMenu:menu atLevel:level]];
+    return [self _layoutOfRows:rows ofMenu:menu minimumWidth:0.0 font:[self _fontOfMenu:menu atLevel:level]];
 }
 
 - (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfBarItem:(NSInteger)index {
@@ -536,7 +546,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     if (index < 0 || index >= (NSInteger)bar.items.count) return nil;
     _CRModernMenuBarItem *item = bar.items[(NSUInteger)index];
     if (item.item) return [self _layoutOfMenu:item.item.submenu atLevel:0 askDelegate:YES];
-    return [self _layoutOfRows:[bar overflowRows] minimumWidth:0.0 font:nil];
+    return [self _layoutOfRows:[bar overflowRows] ofMenu:_barMenu minimumWidth:0.0 font:nil];
 }
 
 - (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfSubmenuOfRow:(NSInteger)row atLevel:(NSInteger)level {
@@ -572,6 +582,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     NSView *beside;
     NSRect rect;
     CRPopupSide side = CRPopupSideRight;
+    BOOL readsLeft; /* the menu it opens from, or the bar */
     CGFloat aboveRows = menus[(NSUInteger)level].layout.rows.firstObject.frame.origin.y;
     if (level > 0) {
         _CRModernMenuView *owner = _views[(NSUInteger)level - 1];
@@ -582,10 +593,12 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
         rect.origin.x = menu.origin.x + CR_MM_SUBMENU_OVERLAP;
         rect.size.width = menu.size.width - 2 * CR_MM_SUBMENU_OVERLAP;
         beside = owner;
+        readsLeft = owner.menuLayout.rightToLeft;
     } else if (_contextMenu) {
         beside = _contextView;
         rect = _contextRect;
         side = _contextSide;
+        readsLeft = menus[0].layout.rightToLeft;
         if (side == CRPopupSideAtPoint && !_contextByKeyboard) {
             /* As on macOS: beside the pointer, with the first row beginning at its height, so it is on no row */
             rect.size.width = 1.0;
@@ -599,7 +612,9 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
         rect.origin.y = 0.0;
         rect.size.height = CR_MM_BAR_HEIGHT;
         side = CRPopupSideBelow;
+        readsLeft = _bar.barLayout.rightToLeft;
     }
+    if (readsLeft) side |= CRPopupSideMirrored;
     _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:menus[(NSUInteger)level].layout level:level];
     view.dark = [self _isDark];
     if ([self _isSearchView:view]) [self _makeRoomForResults:view];
@@ -693,7 +708,8 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     NSArray<_CRModernMenuRow *> *rows = _search.rows;
     for (_CRModernMenuRow *row in rows) row.opensOnRequest = row.representedObject && _session.canShowPieces;
     CGFloat width = _search.width > 0.0 ? _search.width : CR_MM_SEARCH_WIDTH;
-    _CRModernMenuLayout *layout = [self _layoutOfRows:rows minimumWidth:width font:nil];
+    _CRModernMenuLayout *layout = [self _layoutOfRows:rows ofMenu:_search.menu minimumWidth:width font:nil];
+    _search.bar.rightToLeft = layout.rightToLeft;
     if (_search.width <= 0.0) {
         _search.width = layout.size.width; /* from now on */
         return layout;
@@ -702,7 +718,10 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     if (missing > 0.0) rows = [rows arrayByAddingObject:[_CRModernMenuRow spaceRowWithHeight:missing]];
     if (missing <= 0.0 && layout.size.width <= width) return layout;
     _CRModernMenuOptions options = { layout.style, width, width, 0.0 };
-    return [[_CRModernMenuLayout alloc] initWithRows:rows options:options];
+    BOOL readsLeft = layout.rightToLeft;
+    layout = [[_CRModernMenuLayout alloc] initWithRows:rows options:options];
+    layout.rightToLeft = readsLeft;
+    return layout;
 }
 
 /* askDelegate: the menu opens. The other menus are brought up to date before the rows of this one are read, and before the
@@ -804,8 +823,8 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
             initWithSession:_session
                         bar:_bar
                 transparent:_style == _CRModernMenuStyleShadow
-                     layout:^(NSArray<_CRModernMenuRow *> *rows) {
-                         return [weakSelf _layoutOfRows:rows minimumWidth:0.0 font:nil];
+                     layout:^(NSMenu *menu, NSArray<_CRModernMenuRow *> *rows) {
+                         return [weakSelf _layoutOfRows:rows ofMenu:menu minimumWidth:0.0 font:nil];
                      }];
         _shownResult.dark = [self _isDark];
     }
@@ -1030,6 +1049,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     _tracker.isList = opening.maximumRows > 0;
     if (![_tracker openContextMenu:menu
                             layout:[self _layoutOfRows:rows
+                                                ofMenu:menu
                                           minimumWidth:opening.minimumWidth
                                            maximumRows:opening.maximumRows
                                                   font:[self _fontOfMenu:menu atLevel:0]]

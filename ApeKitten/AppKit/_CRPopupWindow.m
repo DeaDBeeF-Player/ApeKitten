@@ -61,6 +61,16 @@ static CGFloat _cr_slide(CGFloat start, CGFloat length, CGFloat areaStart, CGFlo
 }
 
 NSRect _CRPopupPlaceInArea(NSRect rect, NSSize size, CRPopupSide side, NSRect area, CRPopupPlacement *placement) {
+    if (side & CRPopupSideMirrored) {
+        /* the other rules, seen in a mirror */
+        side &= ~CRPopupSideMirrored;
+        rect.origin.x = NSMinX(area) + NSMaxX(area) - NSMaxX(rect);
+        NSRect frame = _CRPopupPlaceInArea(rect, size, side, area, placement);
+        if (side != CRPopupSideBelow) placement->left = !placement->left;
+        /* (one which is wider than the area: its beginning is to be seen) */
+        frame.origin.x = NSMinX(area) + NSMaxX(area) - NSMaxX(frame);
+        return frame;
+    }
     CGFloat left = NSMinX(area), right = NSMaxX(area), top = NSMinY(area), bottom = NSMaxY(area);
     CGFloat x, y, height;
     memset(placement, 0, sizeof(*placement));

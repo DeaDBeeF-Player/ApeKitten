@@ -16,6 +16,8 @@
 /* Once, when the application object is made: starts the toolkit, with its defaults for a program, and makes the main
    dispatch queue run in its loop. NO if there is no display. */
 extern BOOL _crb_app_init(void);
+/* The user interface begins at the right: the language is written from right to left */
+extern BOOL _crb_app_is_right_to_left(void);
 /* The event loop of -run: returns after _crb_app_stop */
 extern void _crb_app_run(void);
 extern BOOL _crb_app_is_running(void);

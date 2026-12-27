@@ -360,6 +360,19 @@ static BOOL _cr_run_modern_context_menu(NSMenu *menu, NSView *view, const NSPoin
 
 @implementation NSMenu {
     NSMutableArray<NSMenuItem *> *_items;
+    BOOL _hasDirection; /* its own one */
+    NSUserInterfaceLayoutDirection _direction;
+}
+
+- (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection {
+    return _hasDirection ? _direction : [NSApplication sharedApplication].userInterfaceLayoutDirection;
+}
+
+- (void)setUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)direction {
+    if (_hasDirection && direction == _direction) return;
+    _hasDirection = YES;
+    _direction = direction;
+    _cr_main_menu_changed(self);
 }
 
 - (instancetype)init {
@@ -382,6 +395,8 @@ static BOOL _cr_run_modern_context_menu(NSMenu *menu, NSView *view, const NSPoin
     copy->_toolTip = _toolTip;
     copy->_delegate = _delegate;
     copy->_autoenablesItems = _autoenablesItems;
+    copy->_hasDirection = _hasDirection;
+    copy->_direction = _direction;
     for (NSMenuItem *item in _items) [copy addItem:[item copy]];
     return copy;
 }

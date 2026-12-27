@@ -331,6 +331,29 @@ static void test_text_runs_utf8_runs(void) {
 #endif
 }
 
+/* The two characters around a text from right to left take no room, and x is its left end too. (The container of GTK has no
+   Hebrew font: the letters are boxes with their numbers there, which are ink as well.) */
+static void test_text_runs_from_right_to_left(void) {
+    const char *letters = "\xD7\x94\xD7\x94", *embedded = "\xE2\x80\xAB" "\xD7\x94\xD7\x94" "\xE2\x80\xAC";
+    CGFloat width = measure(20, NO, letters);
+    ASSERT_TRUE(width > 8);
+    ASSERT_DOUBLE_EQ(measure(20, NO, embedded), width, 0.5);
+    Canvas c = canvas_make(1);
+    draw(c, 30, 40, 20, NO, kBlack, embedded);
+    int left = -1, right = -1;
+    for (int x = 0; x < CanvasW; x++) {
+        for (int y = 0; y < CanvasH; y++) {
+            if (!is_ink(canvas_pixel(c, x, y))) continue;
+            if (left < 0) left = x;
+            right = x;
+            break;
+        }
+    }
+    canvas_free(c);
+    ASSERT_TRUE(left >= 30 && left <= 34);
+    ASSERT_TRUE(right >= 30 + width - 5 && right <= 30 + width + 1);
+}
+
 static void test_text_runs_byte_length_limits_the_run(void) {
     ASSERT_DOUBLE_EQ(_crb_text_measure_run(family(), 16, NO, "1234567890", 5), measure(16, NO, "12345"), 0.001);
 }
@@ -443,6 +466,7 @@ void run_text_runs_tests(void) {
     RUN_TEST(test_text_runs_colour_and_alpha);
     RUN_TEST(test_text_runs_context_alpha_applies);
     RUN_TEST(test_text_runs_utf8_runs);
+    RUN_TEST(test_text_runs_from_right_to_left);
     RUN_TEST(test_text_runs_byte_length_limits_the_run);
     RUN_TEST(test_text_runs_very_long_run);
     RUN_TEST(test_text_runs_ink_is_within_the_metrics);

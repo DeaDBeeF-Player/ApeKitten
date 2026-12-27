@@ -48,11 +48,13 @@ extern void _CRModernMenuDrawMarker(void);
 
 @interface _CRModernMenuResult : NSObject
 
-/* layout: makes the layout of a menu with these rows */
+/* layout: makes the layout of the menu with these rows. With a bar from right to left everything is on the other side: the
+   places of the menus, and the arrow, which is left of its row and points to the right. */
 - (instancetype)initWithSession:(_CRPopupSession *)session
                             bar:(_CRModernMenuBarView *)bar
                     transparent:(BOOL)transparent
-                         layout:(_CRModernMenuLayout * (^)(NSArray<_CRModernMenuRow *> *rows))layout NS_DESIGNATED_INITIALIZER;
+                         layout:(_CRModernMenuLayout * (^)(NSMenu *menu, NSArray<_CRModernMenuRow *> *rows))layout
+    NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 /* Shows it instead of the one before. Menus which are open already stay; the delegates of the others hear what they hear

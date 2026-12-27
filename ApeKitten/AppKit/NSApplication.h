@@ -29,6 +29,11 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
     NSTerminateLater = 2
 } NS_SWIFT_NAME(NSApplication.TerminateReply);
 
+typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutDirection) {
+    NSUserInterfaceLayoutDirectionLeftToRight = 0,
+    NSUserInterfaceLayoutDirectionRightToLeft = 1
+};
+
 @protocol NSApplicationDelegate <NSObject>
 @optional
 - (void)applicationWillFinishLaunching:(NSNotification *)notification;
@@ -75,6 +80,11 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 /* The appearance of the whole application: NSAppearanceNameAqua (light), NSAppearanceNameDarkAqua (dark), nil for the
    system's (the desktop's dark preference). It switches the GTK theme variant of every window of the program. */
 @property (nullable, nonatomic, strong) NSAppearance *appearance;
+/* On Linux the direction of the toolkit, which follows the language of the desktop; on Windows that of the language which the
+   program has chosen (+[NSBundle crUseLanguage:]), left to right without one.
+   APEKITTEN STUB: only the menus of CRModernMenu.h follow it; the frames of the views in a window are never mirrored
+   (docs/STUBS.md) */
+@property (nonatomic, readonly) NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
 @property (nullable, nonatomic, readonly, strong) NSEvent *currentEvent;
 /* The icon of the program: on Windows the icon of every window (title bar, task bar, Alt+Tab), in the sizes the
    system asks for, also of the windows made later. nil (the default) takes the icon of the program's file. On Linux the

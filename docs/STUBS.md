@@ -165,6 +165,16 @@ Only the menus which ApeKitten draws itself follow it, when they are opened with
 not with its family and weight. As in AppKit, submenus without a font of their own have that of the menu they are in. The
 menus of the toolkits and of Windows keep the font of the system. The property is nil where AppKit answers the default font.
 
+### `ApeKitten/AppKit/NSApplication.h`, `ApeKitten/AppKit/NSMenu.h`: `userInterfaceLayoutDirection`
+
+The direction of a menu is followed only by the menus which ApeKitten draws itself. Those of the toolkit follow the language
+of the desktop as a whole, and those of Windows are always from left to right.
+`NSApplication` answers the direction of the toolkit (GTK), or that of the language which was given to
+`+[NSBundle crUseLanguage:]` (Windows). Nothing else asks for it: `NSView` and `NSCell` have no such property, the frames of
+views are not mirrored, and leading and trailing anchors are left and right. In a search result in a script from right to left
+the matching letters are not bold. On Windows what is typed into the search field begins at its left, beside the placeholder at
+the right: an `EDIT` takes its alignment when it is created, so this is so for every text field which gets another alignment.
+
 ### `ApeKitten/AppKit/NSMenu.h`: `alternate` of `NSMenuItem`
 
 Only the menus which ApeKitten draws itself show an alternate item in the place of the item before it, while the keys for it

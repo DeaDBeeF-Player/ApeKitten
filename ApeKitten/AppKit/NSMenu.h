@@ -7,6 +7,7 @@
 #define APEKITTEN_APPKIT_NSMENU_H
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -90,6 +91,10 @@ typedef NS_ENUM(NSInteger, NSMenuItemImageVisibility) {
 @property (nonatomic, assign) BOOL autoenablesItems;
 /* APEKITTEN STUB: only its size counts, and only in the menus of CRModernMenu.h without a menu bar (docs/STUBS.md) */
 @property (null_unspecified, nonatomic, strong) NSFont *font;
+/* That of the application until it is set; a submenu does not take over the one of the menu it is in. That of the main menu
+   is the direction of the menu bar.
+   APEKITTEN STUB: only the menus of CRModernMenu.h follow it (docs/STUBS.md) */
+@property (nonatomic) NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray NS_SWIFT_NAME(items);
 
 - (instancetype)initWithTitle:(NSString *)title NS_DESIGNATED_INITIALIZER;

@@ -33,9 +33,12 @@
 typedef NS_ENUM(NSInteger, CRPopupSide) {
     CRPopupSideBelow,   /* below or above, the left edges in line (moved to the left as far as the screen needs it) */
     CRPopupSideRight,   /* right or left of it, the top edges in line (moved up as far as the screen needs it) */
-    CRPopupSideAtPoint  /* the top left corner at the rectangle's top right one, or the top right corner at its top left one.
+    CRPopupSideAtPoint, /* the top left corner at the rectangle's top right one, or the top right corner at its top left one.
                            The rectangle has no height, and no width or that of the pointer. Moved up as far as the screen
                            needs it, never above the point. */
+    CRPopupSideMirrored = 16 /* with one of those above (|): left and right change places, for menus which are read from right
+                                to left. Below: the right edges in line. Right: left of it, if there is room. AtPoint: the top
+                                right corner first. */
 };
 
 /* Where a popup is */

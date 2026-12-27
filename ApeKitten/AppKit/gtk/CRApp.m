@@ -389,6 +389,11 @@ BOOL _cr_menu_has_focus(void) {
 }
 #endif
 
+/* (GTK takes it from its own translation to the language of the desktop) */
+BOOL _crb_app_is_right_to_left(void) {
+    return gtk_widget_get_default_direction() == GTK_TEXT_DIR_RTL;
+}
+
 BOOL _crb_app_is_active(void) {
     GList *toplevels = gtk_window_list_toplevels();
     BOOL active = NO;

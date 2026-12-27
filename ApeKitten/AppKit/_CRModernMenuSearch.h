@@ -28,6 +28,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL dark;
 /* The theme has other colours now, also when it is as dark as before */
 - (void)coloursChanged;
+/* The magnifier and the beginning of the text are at the right, the button at the left. NO at first. */
+@property (nonatomic, assign) BOOL rightToLeft;
 /* An input method shows its text in the field */
 @property (nonatomic, assign) BOOL composing;
 /* What is to be seen in the empty field, nil when it is not. Drawn here: the field always has the focus, and GTK 3 shows

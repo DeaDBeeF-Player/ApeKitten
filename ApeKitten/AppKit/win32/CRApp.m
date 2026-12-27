@@ -11,6 +11,7 @@
 
 #import "_cr_win32_ui.h"
 #import "../backend/_crb_app.h"
+#import "../../Foundation/_CRLocalization.h"
 #include <commctrl.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -254,6 +255,11 @@ BOOL _crb_app_modal_wait(void) {
 /* (a message which was sent, not posted, does not make GetMessage return) */
 void _crb_app_modal_wake(void) {
     if (g_appWindow) PostMessageW(g_appWindow, WM_NULL, 0, 0);
+}
+
+/* Not the language of Windows: the program may have no translation to it, and is then left to right */
+BOOL _crb_app_is_right_to_left(void) {
+    return _CRLanguageIsRightToLeft();
 }
 
 /* (NULL while a window of another program is the active one) */

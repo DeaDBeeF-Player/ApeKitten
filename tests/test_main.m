@@ -243,6 +243,7 @@ extern void run_modern_open_tests(void);
 extern void run_modern_animation_tests(void);
 extern void run_modern_field_tests(void);
 extern void run_modern_result_tests(void);
+extern void run_modern_direction_tests(void);
 extern void run_modern_context_tests(void);
 extern void run_modern_item_views_tests(void);
 #if CR_GTK == 3
@@ -381,6 +382,7 @@ static const TestSuite g_suites[] = {
     { "modernanimation", 0, run_modern_animation_tests },
     { "modernfield", 0, run_modern_field_tests },
     { "modernresult", 0, run_modern_result_tests },
+    { "moderndirection", 0, run_modern_direction_tests },
     { "moderncontext", 0, run_modern_context_tests },
     { "modernitemviews", 0, run_modern_item_views_tests },
     { "hidpi", 0, run_hidpi_tests },

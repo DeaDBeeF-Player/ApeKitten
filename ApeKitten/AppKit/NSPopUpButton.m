@@ -165,6 +165,7 @@
 - (NSMenu *)_modernList:(NSMenuItem **)chosen {
     NSMenu *list = [[NSMenu alloc] initWithTitle:@""];
     list.font = _itemsMenu.font ?: self.font;
+    list.userInterfaceLayoutDirection = _itemsMenu.userInterfaceLayoutDirection;
     NSInteger selected = _pullsDown ? -1 : self.indexOfSelectedItem;
     NSMenuItem *title = _pullsDown ? [_itemsMenu itemAtIndex:0] : nil;
     __block NSMenuItem *selectedRow = nil;
