@@ -33,6 +33,7 @@ static void pump(void) { cr_test_pump_steps_until_quiet(40, 1000); }
 /* --- The program --- */
 
 static NSMutableArray<NSString *> *g_told;
+static void (*g_fill)(NSMenu *menu); /* what the delegate does with a menu which opens */
 
 @interface CRResultTestTarget : NSObject <NSMenuDelegate>
 @end
@@ -42,7 +43,10 @@ static NSMutableArray<NSString *> *g_told;
     if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return ![item.title hasSuffix:@"off"]; }
-- (void)menuNeedsUpdate:(NSMenu *)menu { [g_told addObject:[@"update " stringByAppendingString:menu.title]]; }
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    [g_told addObject:[@"update " stringByAppendingString:menu.title]];
+    if (g_fill) g_fill(menu);
+}
 - (void)menuWillOpen:(NSMenu *)menu { [g_told addObject:[@"open " stringByAppendingString:menu.title]]; }
 - (void)menuDidClose:(NSMenu *)menu { [g_told addObject:[@"close " stringByAppendingString:menu.title]]; }
 @end
@@ -438,6 +442,49 @@ static void test_result_the_program_changes_the_menus(void) {
     end_program(p);
 }
 
+/* Outer, Middle and Inner are filled when they open, with new items and new submenus each time */
+static void fill_anew(NSMenu *menu) {
+    NSArray<NSString *> *titles = @[ @"Outer", @"Middle", @"Inner" ];
+    NSUInteger index = [titles indexOfObject:menu.title];
+    if (index == NSNotFound) return;
+    [menu removeAllItems];
+    if (index < 2) {
+        add_menu(menu, titles[index + 1], menu.delegate);
+    } else {
+        add(menu, @"  Before", menu.delegate);
+        add(menu, @"  Zebra", menu.delegate);
+        add(menu, @"  Zeppelin", menu.delegate);
+    }
+}
+
+static void test_result_in_menus_filled_when_they_open(void) {
+    g_fill = fill_anew;
+    Program p = search("zeb");
+    down(p);
+    ASSERT_EQ((int)shown(p).count, 4);
+    ASSERT_STR_EQ(title_of(shown(p)[3], shown(p)[3].highlightedRow).UTF8String, "  Zebra");
+    ASSERT_TRUE(well_placed(p));
+    /* the program fills one again while it is shown: another submenu is there now */
+    fill_anew(p.outer);
+    pump();
+    ASSERT_EQ((int)shown(p).count, 0);
+    end_program(p);
+
+    /* from one result to another, and performing it */
+    p = search("ze");
+    down(p);
+    ASSERT_EQ((int)shown(p).count, 4);
+    down(p);
+    ASSERT_EQ((int)shown(p).count, 4);
+    ASSERT_STR_EQ(title_of(shown(p)[3], shown(p)[3].highlightedRow).UTF8String, "  Zeppelin");
+    key(p, UserKeyReturn);
+    pump();
+    ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+    ASSERT_STR_EQ(g_told.lastObject.UTF8String, "do   Zeppelin");
+    end_program(p);
+    g_fill = NULL;
+}
+
 /* --- The pointer --- */
 
 static void test_result_under_the_pointer(void) {
@@ -769,6 +816,7 @@ void run_modern_result_tests(void) {
     RUN_TEST(test_result_typing_closes);
     RUN_TEST(test_result_escape_twice);
     RUN_TEST(test_result_the_program_changes_the_menus);
+    RUN_TEST(test_result_in_menus_filled_when_they_open);
     RUN_TEST(test_result_under_the_pointer);
     RUN_TEST(test_result_with_a_submenu_under_the_pointer);
     RUN_TEST(test_result_pointer_goes_into_the_menus);

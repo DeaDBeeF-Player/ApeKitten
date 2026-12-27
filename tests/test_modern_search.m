@@ -605,6 +605,54 @@ static void test_performing_a_result(void) {
     ASSERT_TRUE(!_CRMenuSearchPerform(three));
 }
 
+/* A delegate which fills its menu anew: the result is the new item, or none if it isn't clear which one */
+static void test_a_result_whose_menu_was_filled_again(void) {
+    MSTarget *target = [[MSTarget alloc] init];
+    NSMenu *bar = bar_with(@[ @"One" ], target);
+    NSMenu *menu = [bar itemAtIndex:0].submenu;
+    NSMenu *sub = add_menu(menu, @"  Sub");
+    add(sub, @"  Same", target).tag = 1;
+    add(sub, @"Between", target);
+    add(sub, @"  Same", target).tag = 2;
+    NSArray<_CRMenuSearchResult *> *same = search(bar, @"same");
+    ASSERT_EQ(same.count, 2);
+
+    /* the menus and their items are others, and there is one more */
+    [menu removeAllItems];
+    sub = add_menu(menu, @"  Sub");
+    add(sub, @"New", target);
+    add(sub, @"  Same", target).tag = 3;
+    add(sub, @"  Same", target).tag = 4;
+    ASSERT_TRUE(_CRMenuSearchPerform(same[0]));
+    ASSERT_EQ(same[0].item.tag, 3);
+    ASSERT_TRUE(_CRMenuSearchPerform(same[1]));
+    ASSERT_EQ(same[1].item.tag, 4);
+    ASSERT_EQ(target->performed, 2);
+
+    /* one of two: which? */
+    [sub removeAllItems];
+    add(sub, @"  Same", target);
+    ASSERT_TRUE(!_CRMenuSearchPerform(same[0]));
+    ASSERT_TRUE(!_CRMenuSearchPerform(same[1]));
+    /* the same title with another action is another command */
+    [sub removeAllItems];
+    for (int i = 0; i < 2; i++) add(sub, @"  Same", target).action = @selector(menuWillOpen:);
+    ASSERT_TRUE(!_CRMenuSearchPerform(same[0]));
+    ASSERT_EQ(target->performed, 2);
+}
+
+/* Spaces which set a row off from those above it in its menu are not part of the result */
+static void test_a_title_with_spaces_at_its_ends(void) {
+    MSTarget *target = [[MSTarget alloc] init];
+    NSMenu *bar = bar_with(@[ @"One" ], target);
+    NSMenu *sub = add_menu([bar itemAtIndex:0].submenu, @" Sub ");
+    add(sub, @"  Simple Two ", target);
+    ASSERT_FOUND(bar, @"two", "Sub > Simple Two");
+    NSRange bold = search(bar, @"two").firstObject.titleRanges.firstObject.rangeValue;
+    ASSERT_EQ(bold.location, 7);
+    ASSERT_EQ(bold.length, 3);
+}
+
 static void test_a_disabled_result_is_not_performed(void) {
     MSTarget *target = [[MSTarget alloc] init];
     NSMenu *bar = bar_with(@[ @"One" ], target);
@@ -697,6 +745,8 @@ void run_modern_search_tests(void) {
     RUN_TEST(test_delegates_are_asked_once_per_index);
     RUN_TEST(test_no_menu_bar_is_built_again);
     RUN_TEST(test_performing_a_result);
+    RUN_TEST(test_a_result_whose_menu_was_filled_again);
+    RUN_TEST(test_a_title_with_spaces_at_its_ends);
     RUN_TEST(test_a_disabled_result_is_not_performed);
     RUN_TEST(test_a_result_of_a_replaced_main_menu_is_not_performed);
     RUN_TEST(test_texts);

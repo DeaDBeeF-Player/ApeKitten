@@ -20,11 +20,14 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /* A row of the menus which was found. What it says is how the item was when the index was made: it stays valid when the
-   item changes, leaves its menu or goes away. */
+   item changes, leaves its menu or goes away. When a delegate has filled a menu anew since then (it is asked again when
+   the menu opens), the functions below take the new item with the same title and action for the old one, unless there are
+   more or fewer of these now. */
 @interface _CRMenuSearchResult : NSObject
-/* For its action and its submenu see _CRMenuSearchPerform and _CRMenuSearchSubmenu */
+/* The one which was in the menu when a function below last looked. For its action and its submenu see
+   _CRMenuSearchPerform and _CRMenuSearchSubmenu. */
 @property (nonatomic, readonly) NSMenuItem *item;
-/* As the menu shows it: for an item without a title the one of its submenu */
+/* As the menu shows it, but without white space at the ends: for an item without a title the one of its submenu */
 @property (nonatomic, readonly, copy) NSString *title;
 /* The titles of the submenus the item is in, the outer one first, without the menu of the bar: @[ @"UI Layouts" ].
    Empty for an item directly in a menu of the bar. */
@@ -84,8 +87,13 @@ extern BOOL _CRMenuSearchPerform(_CRMenuSearchResult *result);
 extern NSMenu *_Nullable _CRMenuSearchSubmenu(_CRMenuSearchResult *result);
 
 /* The items whose submenus lead to the result, that of the bar first: opened one after the other, the last one shows the row
-   of result.item. nil when the user can't get to it any more (see above); the result itself may be disabled. */
-extern NSArray<NSMenuItem *> *_Nullable _CRMenuSearchOwners(_CRMenuSearchResult *result);
+   of result.item. Each is to be asked for when the submenu of the one before is open, since that may have filled it anew.
+   nil when the user can't get to its submenu any more. */
+extern NSUInteger _CRMenuSearchOwnerCount(_CRMenuSearchResult *result);
+extern NSMenuItem *_Nullable _CRMenuSearchOwner(_CRMenuSearchResult *result, NSUInteger index);
+
+/* NO when the user can't get to the result any more (see above); it may be disabled */
+extern BOOL _CRMenuSearchIsReachable(_CRMenuSearchResult *result);
 
 /* Whether a title begins with what was typed, compared as the search compares: without case and accents. NO for no text. */
 extern BOOL _CRMenuTitleBeginsWith(NSString *title, NSString *typed);

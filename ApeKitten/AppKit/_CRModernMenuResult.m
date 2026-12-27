@@ -276,23 +276,26 @@ static NSArray<NSValue *> *_cr_mr_turned_outline(void) {
 }
 
 - (BOOL)showResult:(_CRMenuSearchResult *)result {
-    NSArray<NSMenuItem *> *owners = _CRMenuSearchOwners(result);
-    if (owners.count == 0 || !_session.canShowPieces) {
+    NSUInteger count = _CRMenuSearchOwnerCount(result);
+    if (count == 0 || !_CRMenuSearchOwner(result, 0) || !_session.canShowPieces) {
         [self close];
         return NO;
     }
     NSUInteger change = ++_change, same = 0;
     _result = result;
-    while (same < _levels.count && same < owners.count && _levels[same]->_owner == owners[same] &&
-           _levels[same]->_menu == owners[same].submenu) same++;
+    while (same < _levels.count && same < count) {
+        NSMenuItem *owner = _CRMenuSearchOwner(result, same);
+        if (!owner || _levels[same]->_owner != owner || _levels[same]->_menu != owner.submenu) break;
+        same++;
+    }
     for (_CRModernMenuResultLevel *level in _levels) level->_hovered = -1;
     _pressedLevel = _pressedRow = -1;
     _opening = YES;
     [self _closeFrom:same];
-    if (change == _change) [self _openMenusOf:owners from:same];
+    if (change == _change) [self _openMenusFrom:same count:count];
     _opening = NO;
     if (change != _change) return NO; /* the program has closed the menus */
-    if (_levels.count != owners.count || !_CRMenuSearchOwners(result) || ![self _findRows]) {
+    if (_levels.count != count || !_CRMenuSearchIsReachable(result) || ![self _findRows]) {
         [self close];
         return NO;
     }
@@ -305,14 +308,14 @@ static NSArray<NSValue *> *_cr_mr_turned_outline(void) {
     return change == _change;
 }
 
-- (void)_openMenusOf:(NSArray<NSMenuItem *> *)owners from:(NSUInteger)first {
+- (void)_openMenusFrom:(NSUInteger)first count:(NSUInteger)count {
     NSUInteger change = _change;
-    for (NSUInteger i = first; i < owners.count && change == _change; i++) {
+    for (NSUInteger i = first; i < count && change == _change; i++) {
         _CRModernMenuResultLevel *level = [[_CRModernMenuResultLevel alloc] init];
-        level->_owner = owners[i];
-        level->_menu = owners[i].submenu;
+        level->_owner = _CRMenuSearchOwner(_result, i); /* (now: the delegate of the menu before may have replaced it) */
+        level->_menu = level->_owner.submenu;
         level->_hovered = -1;
-        if (!level->_menu) return;
+        if (!level->_menu) return; /* (then the result isn't there) */
         level->_layout = _makeLayout(level->_menu, [_CRModernMenuRow rowsOfMenu:level->_menu contextView:nil askDelegate:YES]);
         if (change != _change) return;
         [_levels addObject:level];
@@ -326,12 +329,20 @@ static NSArray<NSValue *> *_cr_mr_turned_outline(void) {
 
 - (void)update {
     if (!_result || _opening) return;
+    NSUInteger index = 0;
+    BOOL there = _CRMenuSearchIsReachable(_result);
     for (_CRModernMenuResultLevel *level in _levels) {
+        NSMenuItem *owner = there ? _CRMenuSearchOwner(_result, index++) : nil;
+        if (!owner || owner.submenu != level->_menu) {
+            [self close];
+            return;
+        }
+        level->_owner = owner;
         level->_layout = _makeLayout(level->_menu, [_CRModernMenuRow rowsOfMenu:level->_menu contextView:nil askDelegate:NO]);
         level->_hovered = -1;
     }
     _pressedLevel = _pressedRow = -1;
-    if (!_CRMenuSearchOwners(_result) || ![self _findRows]) [self close];
+    if (![self _findRows]) [self close];
     else if (!NSIsEmptyRect(_session.piecesArea)) [self _place];
 }
 
