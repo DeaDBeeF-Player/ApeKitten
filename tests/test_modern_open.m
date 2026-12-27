@@ -221,6 +221,57 @@ static void test_open_bar_in_the_window(void) {
     end_program(p);
 }
 
+static gboolean bar_draws_cb(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    (void)widget;
+    GdkRectangle clip, *painted = data;
+    if (gdk_cairo_get_clip_rectangle(cr, &clip)) gdk_rectangle_union(painted, &clip, painted);
+    return FALSE;
+}
+
+/* Was the item painted since the last time? */
+static BOOL painted_item(Program p, int item, GdkRectangle *painted) {
+    pump();
+    NSRect all = NSMakeRect(painted->x, painted->y, painted->width, painted->height);
+    *painted = (GdkRectangle){ 0, 0, 0, 0 };
+    return NSContainsRect(all, menu_of(p).bar.barLayout.items[(NSUInteger)item].frame);
+}
+
+/* On a desktop where GTK draws the title bar the menu bar is below that, not at the top of the GdkWindow */
+static void test_open_bar_below_a_title_bar_is_painted(void) {
+    Program p = make_program(YES);
+    GtkWidget *w = [p.window _gtkWindowWidget];
+    [p.window orderOut:nil];
+    gtk_widget_unrealize(w);
+    GtkWidget *title = gtk_header_bar_new();
+    gtk_widget_set_size_request(title, -1, 60);
+    gtk_widget_show(title);
+    gtk_window_set_titlebar(GTK_WINDOW(w), title);
+    render_make_key(p.window);
+    pump();
+    GtkWidget *bar = [menu_of(p).bar _gtkWidget];
+    GtkAllocation at;
+    gtk_widget_get_allocation(bar, &at);
+    ASSERT_TRUE(at.y >= 60);
+    GdkRectangle painted = { 0, 0, 0, 0 };
+    gulong handler = g_signal_connect(bar, "draw", G_CALLBACK(bar_draws_cb), &painted);
+    on_bar(p, 0, MOVE);
+    ASSERT_TRUE(painted_item(p, 0, &painted));
+    click_bar(p, 0);
+    ASSERT_TRUE(painted_item(p, 0, &painted));
+    on_bar(p, 1, MOVE); /* Edit opens: both items change */
+    ASSERT_EQ((int)menu_of(p).bar.openItem, 1);
+    pump();
+    GdkRectangle both = painted;
+    ASSERT_TRUE(painted_item(p, 0, &painted));
+    painted = both;
+    ASSERT_TRUE(painted_item(p, 1, &painted));
+    key(p, GDK_KEY_Escape);
+    key(p, GDK_KEY_Escape);
+    ASSERT_TRUE(painted_item(p, 1, &painted));
+    g_signal_handler_disconnect(bar, handler);
+    end_program(p);
+}
+
 static void test_open_bar_comes_and_goes(void) {
     Program p = make_program(YES);
     NSMenu *menu = NSApp.mainMenu;
@@ -715,6 +766,7 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_switched_off);
 #if CR_GTK == 3
     RUN_TEST(test_open_bar_in_the_window);
+    RUN_TEST(test_open_bar_below_a_title_bar_is_painted);
     RUN_TEST(test_open_bar_comes_and_goes);
     RUN_TEST(test_open_bar_keeps_the_toolbar_and_a_new_content);
     RUN_TEST(test_open_by_a_press);
