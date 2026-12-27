@@ -450,6 +450,13 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
                  : _CRModernMenuStylePlain;
 }
 
+/* Where the search for the target of an item begins. The menu of a status item is opened from a window which is none of
+   the program's: its actions go where those of the menu bar go. */
+static NSView *_cr_mc_action_view(NSView *contextView) {
+    NSWindow *window = contextView.window;
+    return !window || [window _crIsListed] ? contextView : nil;
+}
+
 /* The font for a menu which is, or is going to be, tracker.menus[level]: its own, else that of the menu it is in. nil, the
    default, for the menus of a bar. */
 - (NSFont *)_fontOfMenu:(NSMenu *)menu atLevel:(NSInteger)level {
@@ -474,7 +481,9 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     BOOL searches = askDelegate ? _bar && menu == _CRModernMenuSearchMenu() : menu == _search.menu;
     if (searches) return [self _layoutOfSearchMenu:menu askDelegate:askDelegate];
     /* (the delegate may set the font) */
-    NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:_contextView askDelegate:askDelegate];
+    NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu
+                                                         contextView:_cr_mc_action_view(_contextView)
+                                                         askDelegate:askDelegate];
     return [self _layoutOfRows:rows minimumWidth:0.0 font:[self _fontOfMenu:menu atLevel:level]];
 }
 
@@ -949,7 +958,8 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     _contextRect = rect;
     _contextSide = opening.side;
     _contextByKeyboard = opening.byKeyboard;
-    NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:view askDelegate:YES];
+    NSView *actionView = _cr_mc_action_view(view);
+    NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:actionView askDelegate:YES];
     if (rows.count == 0) return NO;
     if (![_tracker openContextMenu:menu
                             layout:[self _layoutOfRows:rows
@@ -967,7 +977,9 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     [_tracker endSession];
     NSMenuItem *chosen = _chosen;
     _chosen = nil;
-    if (chosen) _CRMenuItemPerform(chosen, view);
+    if (!chosen) return YES;
+    _CRContextMenuDidClose(); /* (before the action, also when there is no view) */
+    _CRMenuItemPerform(chosen, actionView);
     return YES;
 }
 

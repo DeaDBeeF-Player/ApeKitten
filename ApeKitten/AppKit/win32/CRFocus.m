@@ -101,7 +101,7 @@ static LRESULT CALLBACK _cr_press_hook(int code, WPARAM wparam, LPARAM lparam) {
     return CallNextHookEx(NULL, code, wparam, lparam);
 }
 
-static BOOL _cr_click_takes_focus(_CRWin32Control *peer) {
+BOOL _cr_win32_click_takes_focus(_CRWin32Control *peer) {
     NSView *view = _cr_win32_view_nsview(peer);
     return GetFocus() == peer->hwnd || !view || _CRViewAcceptsFocusByItself(view);
 }
@@ -109,8 +109,8 @@ static BOOL _cr_click_takes_focus(_CRWin32Control *peer) {
 /* The system's controls take the focus when they are pressed, and have no setting for it */
 LRESULT _cr_win32_press(_CRWin32Control *peer, UINT message, WPARAM wparam, LPARAM lparam) {
     HWND hwnd = peer->hwnd, before = g_pressed;
-    HHOOK hook = _cr_click_takes_focus(peer) ? NULL
-                                             : SetWindowsHookExW(WH_CBT, _cr_press_hook, NULL, GetCurrentThreadId());
+    HHOOK hook = _cr_win32_click_takes_focus(peer)
+                     ? NULL : SetWindowsHookExW(WH_CBT, _cr_press_hook, NULL, GetCurrentThreadId());
     g_pressed = hook ? hwnd : NULL;
     LRESULT result = DefSubclassProc(hwnd, message, wparam, lparam);
     g_pressed = before;
@@ -134,7 +134,7 @@ BOOL _cr_win32_popup_borrows_focus(_CRWin32Control *peer, UINT message, WPARAM w
     switch (message) {
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK:
-            if (_cr_click_takes_focus(peer)) return NO;
+            if (_cr_win32_click_takes_focus(peer)) return NO;
             g_borrower = hwnd;
             *result = DefSubclassProc(hwnd, message, wparam, lparam);
             if (!SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0)) PostMessageW(hwnd, CR_WM_GIVE_FOCUS_BACK, 0, 0);

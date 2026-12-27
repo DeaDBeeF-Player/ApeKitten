@@ -12,11 +12,14 @@
 
 #import "_cr_win32_ui.h"
 #import "../_CRMenus.h"
+#import "../_CRModernMenu.h"
+#import "../_CRModernMenuController.h"
 #import "../backend/_crb_status.h"
 #include <shellapi.h>
 #include <shellscalingapi.h>
 #include <stdlib.h>
 #include <wchar.h>
+#undef interface /* (a macro of the system's headers) */
 
 struct _CRStatusPeerStruct {
     CRStatusPeer next;
@@ -40,6 +43,26 @@ static WINBOOL _cr_notify_icon(DWORD message, void *data) {
 }
 
 WINBOOL (*_cr_win32_notify_icon)(DWORD message, void *data) = _cr_notify_icon;
+
+static HRESULT _cr_notify_icon_rect(const void *icon, RECT *rect) {
+    return Shell_NotifyIconGetRect(icon, rect);
+}
+
+HRESULT (*_cr_win32_notify_icon_rect)(const void *icon, RECT *rect) = _cr_notify_icon_rect;
+
+/* A modern menu needs a window it belongs to, which is there and is the active one. This one shows nothing, and is none of
+   the program's windows. */
+@interface _CRStatusMenuOwner : NSWindow
+@end
+
+@implementation _CRStatusMenuOwner
+- (BOOL)_crIsListed { return NO; }
+- (BOOL)_crKeepsApplicationOpen { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+- (CRWindowPeer)_crCreatePeerOfSize:(NSSize)size {
+    return _cr_win32_popup_peer_create((__bridge void *)self, size, YES, nil);
+}
+@end
 
 /* --- The icon --- */
 
@@ -101,9 +124,50 @@ static void _cr_remove(CRStatusPeer peer) {
 
 /* --- Clicks --- */
 
-static void _cr_open_menu(NSStatusItem *item, POINT point) {
+/* Where the icon is on the screen; NO if the system does not tell */
+static BOOL _cr_icon_rect(CRStatusPeer peer, RECT *rect) {
+    NOTIFYICONIDENTIFIER icon = { .cbSize = sizeof(icon), .hWnd = g_window, .uID = peer->number };
+    return SUCCEEDED(_cr_win32_notify_icon_rect(&icon, rect)) && !IsRectEmpty(rect);
+}
+
+/* Runs the menu as a modern one, beside the icon: above or below it, in the part of the screen which the taskbar leaves
+   free, so beside a taskbar at any edge. NO: it was not shown. */
+static BOOL _cr_run_modern_menu(NSMenu *menu, const RECT *icon, BOOL byKeyboard) {
+    _CRStatusMenuOwner *owner = [[_CRStatusMenuOwner alloc] initWithContentRect:NSMakeRect(0, 0, 1, 1)
+                                                                      styleMask:NSWindowStyleMaskBorderless
+                                                                        backing:NSBackingStoreBuffered
+                                                                          defer:NO];
+    owner.releasedWhenClosed = NO;
+    _CRWin32Window *w = _cr_win32_window_peer(owner);
+    if (!w || !w->hwnd) return NO;
+    HWND hwnd = w->hwnd;
+    SetWindowPos(hwnd, NULL, icon->left, icon->top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    /* As the system asks for with every menu of an icon: a press elsewhere closes it because this window is no longer the
+       active one then */
+    SetForegroundWindow(hwnd);
+    NSView *view = owner.contentView;
+    double scale = _cr_win32_window_scale(w);
+    CGFloat width = (icon->right - icon->left) / scale, height = (icon->bottom - icon->top) / scale;
+    /* (from the top left corner of the window, which is no larger than a point) */
+    CGFloat y = view.isFlipped ? 0 : view.bounds.size.height - height;
+    _CRModernMenuOpening opening = { CRPopupSideBelow, 0, byKeyboard, 0.0 };
+    BOOL shown = _CRModernMenuRun(menu, view, NSMakeRect(0, y, width, height), opening);
+    /* Another window of the program does not come forward because this one goes */
+    if (GetForegroundWindow() == hwnd) SetForegroundWindow(g_window);
+    if (w->hwnd) ShowWindow(w->hwnd, SW_HIDE);
+    return shown;
+}
+
+static void _cr_open_menu(CRStatusPeer peer, NSStatusItem *item, POINT point, BOOL byKeyboard) {
     NSMenu *menu = _CRStatusItemMenu(item);
     if (!menu) return;
+    if (_CRModernMenusInUse()) {
+        RECT icon;
+        if (!_cr_icon_rect(peer, &icon)) SetRect(&icon, point.x, point.y, point.x, point.y);
+        __block BOOL shown = NO;
+        _CRContextMenuRun(menu, ^{ shown = menu.numberOfItems == 0 || _cr_run_modern_menu(menu, &icon, byKeyboard); });
+        if (shown) return;
+    }
     /* without this and the message after it the menu stays open when the user clicks elsewhere */
     SetForegroundWindow(g_window);
     _cr_win32_menu_popup_at(menu, g_window, point);
@@ -146,11 +210,11 @@ static void _cr_clicked(CRStatusPeer peer, UINT event, POINT point) {
         return;
     }
     if (event == WM_CONTEXTMENU) {
-        _cr_open_menu(item, point);
+        _cr_open_menu(peer, item, point, NO);
         return;
     }
     BOOL sent = _CRStatusItemClicked(item, primary ? CRButtonPrimary : CRButtonMiddle, 1, _cr_win32_modifiers());
-    if (!sent && primary) _cr_open_menu(item, point);
+    if (!sent && primary) _cr_open_menu(peer, item, point, event == NIN_KEYSELECT);
 }
 
 static LRESULT CALLBACK _cr_status_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {

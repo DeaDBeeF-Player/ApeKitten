@@ -232,6 +232,10 @@ msgstr "&Salin"
 msgid "&Paste"
 msgstr "Tem&pel"
 
+#: ApeKitten/AppKit/win32/CRTextField.m
+msgid "&Delete"
+msgstr "&Hapus"
+
 #: ApeKitten/AppKit/win32/CRTextView.m
 msgid "Select &All"
 msgstr "Pilih Semu&a"

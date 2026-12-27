@@ -260,7 +260,8 @@ void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v);
 void _cr_win32_window_set_cursor(_CRWin32Window *w, NSString *name);
 /* The window is painted again soon (InvalidateRect, but for a layered popup too) */
 void _cr_win32_window_invalidate(_CRWin32Window *w);
-/* The peer of a popup window (_crb_popup_window_create), not shown; popup is for the ivar of that name. NULL: no window. */
+/* The peer of a popup window (_crb_popup_window_create), not shown; popup is for the ivar of that name. NULL: no window.
+   Without a popup it is one which can be the active window; a layered one is not to be seen until it is given a picture. */
 CRWindowPeer _cr_win32_popup_peer_create(void *window, NSSize size, BOOL layered, id popup);
 /* The scale of a popup from now on */
 void _cr_win32_popup_set_scale(_CRWin32Window *w, double scale);
@@ -281,6 +282,9 @@ BOOL _cr_win32_popup_has_mouse_at(_CRWin32Window *w, LPARAM lparam);
 /* The EDIT of a text field has painted itself: the caret and the selection come over it if the field has the keys in a
    popup. dc: its client area. */
 void _cr_win32_popup_field_painted(_CRWin32View *v, HWND edit, HDC dc);
+/* What an input method has composed so far in a window, or (result) what it has made of it; cursor: the place in it. nil:
+   nothing. The tests put their own in its place, as Wine has no input method. */
+extern NSString *(*_cr_win32_composition_text)(HWND hwnd, BOOL result, int *cursor);
 /* The HWND of a window, or of a popup, is about to go */
 void _cr_win32_popup_window_goes(_CRWin32Window *w);
 
@@ -340,6 +344,8 @@ void _cr_win32_menu_popup_at(NSMenu *menu, HWND owner, POINT point);
 /* Shell_NotifyIconW (data: a NOTIFYICONDATAW); the tests put their own in its place, so that none of them puts an icon
    into the taskbar of the computer it runs on */
 extern WINBOOL (*_cr_win32_notify_icon)(DWORD message, void *data);
+/* The same for Shell_NotifyIconGetRect (icon: a NOTIFYICONIDENTIFIER) */
+extern HRESULT (*_cr_win32_notify_icon_rect)(const void *icon, RECT *rect);
 /* The class of the window (never shown) which gets the messages of the icons, and the message of a click */
 #define CR_STATUS_WINDOW_CLASS L"ApeKittenStatus"
 #define CR_WM_STATUS (WM_APP + 40)

@@ -14,7 +14,10 @@
  * whole (UpdateLayeredWindow). The system asks such a window for no WM_PAINT and does not show its child windows: a native
  * control in it is painted into the back buffer (_cr_win32_native_paint_picture). One which is not transparent is painted
  * as any window, and its child windows show. The text field of a popup never gets the focus of the system, which would
- * make the popup the active window: it is sent the keys, and its caret and its selection are drawn here.
+ * make the popup the active window: it is sent the keys, the mouse places its caret, and its caret and its selection are
+ * drawn here. An input method works for the window which has the focus, so its messages come there: what it composes is
+ * drawn in the field and its result goes there. While no popup has a field, that window has no input method: what is typed
+ * chooses rows.
  *
  * During the session the owner has the mouse capture, and every message of the mouse and the keyboard which comes to a
  * window of the program goes to _cr_win32_popup_message first. The keyboard focus stays where it is. A button which goes
@@ -28,8 +31,10 @@
 #import "../backend/_crb_popup.h"
 #import "../backend/_crb_theme.h"
 #include <dwmapi.h>
+#include <imm.h>
 #include <math.h>
 #include <shellscalingapi.h>
+#include <wctype.h>
 #include <windowsx.h>
 #undef interface /* (a macro of the system's headers) */
 
@@ -54,6 +59,8 @@
 }
 @end
 
+typedef enum { _CRMousePress, _CRMouseRelease, _CRMouseMove, _CRMouseWheel } _CRMouseKind;
+
 static struct {
     BOOL open;
     POINT ownerAt;        /* the client area of the owner when the session began */
@@ -68,6 +75,14 @@ static _CRWin32Window *g_owner;
 static NSMutableArray<_CRWin32Window *> *g_popups;
 static _CRWin32Window *g_press; /* the popup whose views got a press: it gets the rest of it too */
 static _CRWin32Window *g_hover; /* the popup whose views have the pointer */
+
+static void _cr_input_method_begins(void);
+static void _cr_input_method_follows(void);
+static void _cr_input_method_ends(void);
+static BOOL _cr_field_pressed(_CRWin32Window *found, UINT message, POINT screen);
+static BOOL _cr_field_is_dragged(_CRMouseKind kind, WPARAM held, unsigned button, POINT screen);
+static BOOL _cr_is_over_field(_CRWin32Window *found, POINT screen);
+static void _cr_forget_drag(void);
 
 static _CRWin32PopupState *_cr_state(_CRWin32Window *w) {
     return w->popup;
@@ -293,6 +308,10 @@ static void _cr_forget(_CRWin32Window *w) {
     if (g_press == w) g_press = nil;
     if (g_hover == w) g_hover = nil;
     [g_popups removeObject:w];
+    if (w->focus) {
+        _cr_forget_drag();
+        _cr_input_method_follows();
+    }
 }
 
 void _crb_popup_hide(CRWindowPeer peer) {
@@ -329,6 +348,7 @@ BOOL _crb_popup_session_begin(CRWindowPeer ownerPeer) {
     g.ownerAt = (POINT){ 0, 0 };
     g.passOn = NO;
     ClientToScreen(owner->hwnd, &g.ownerAt);
+    _cr_input_method_begins();
     SetCapture(owner->hwnd); /* (before the session is open: that another window loses it does not end it) */
     g_owner = owner;
     g.open = YES;
@@ -338,6 +358,8 @@ BOOL _crb_popup_session_begin(CRWindowPeer ownerPeer) {
 void _crb_popup_session_end(BOOL passOn) {
     if (!g.open) return;
     _CRWin32Window *owner = g_owner;
+    _cr_input_method_ends();
+    _cr_forget_drag();
     g.open = NO;
     g.passOn = passOn;
     g_owner = nil;
@@ -363,8 +385,6 @@ void _crb_popup_stop(void) {
 }
 
 /* --- The mouse --- */
-
-typedef enum { _CRMousePress, _CRMouseRelease, _CRMouseMove, _CRMouseWheel } _CRMouseKind;
 
 /* What a message of the mouse is, and its button: of a move one which is down, 0 if none is */
 static _CRMouseKind _cr_mouse_kind(UINT message, WPARAM wparam, unsigned *button) {
@@ -524,6 +544,7 @@ static void _cr_take_mouse(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
         _cr_post_press(owner, message, wparam, screen);
         return;
     }
+    if (g.open && _cr_field_is_dragged(kind, wparam, mouse.button, screen)) return;
     /* (the release goes to the view which has the press in any case: it would wait for it) */
     if (press) {
         if (!taken || kind == _CRMouseRelease) _cr_give(press, message, wparam, screen);
@@ -536,8 +557,11 @@ static void _cr_take_mouse(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
         /* (the system asks for no cursor while a window has the capture) */
         if (!given) SetCursor(LoadCursorW(NULL, MAKEINTRESOURCEW(32512))); /* IDC_ARROW */
     }
-    if (!given) return;
+    if (!given || (kind == _CRMousePress && _cr_field_pressed(found, message, screen))) return;
     _cr_give(found, message, wparam, screen);
+    if (kind == _CRMouseMove && g.open && _cr_is_over_field(found, screen)) {
+        SetCursor(LoadCursorW(NULL, MAKEINTRESOURCEW(32513))); /* IDC_IBEAM */
+    }
     if (kind == _CRMousePress && g.open && found->pressActive) g_press = found;
 }
 
@@ -598,18 +622,400 @@ static int _cr_character_x(HWND edit, HDC dc, const WCHAR *text, int length, int
     return area.left;
 }
 
+/* The text of the EDIT, which lives as long as the pool */
+static const WCHAR *_cr_text_of(HWND edit, int *length) {
+    int room = GetWindowTextLengthW(edit) + 1;
+    NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)room * sizeof(WCHAR)];
+    WCHAR *text = buffer.mutableBytes;
+    *length = GetWindowTextW(edit, text, room);
+    return text;
+}
+
+static HGDIOBJ _cr_take_font(HWND edit, HDC dc) {
+    HFONT font = (HFONT)SendMessageW(edit, WM_GETFONT, 0, 0);
+    return font ? SelectObject(dc, font) : NULL;
+}
+
+/* --- The mouse in the field: its EDIT would take the capture and the focus for it --- */
+
+static struct {
+    BOOL on, byWords;
+    int from, to; /* what the press has selected: it stays selected */
+    int anchor;   /* where the last selection by the mouse began */
+} g_drag;
+
+static void _cr_forget_drag(void) {
+    memset(&g_drag, 0, sizeof(g_drag));
+}
+
+static BOOL _cr_is_over_field(_CRWin32Window *found, POINT screen) {
+    _CRWin32View *field = _cr_text_field();
+    RECT r;
+    return field && _cr_win32_view_window(field) == found && GetWindowRect(field->hwnd, &r) && PtInRect(&r, screen);
+}
+
+/* The place between two characters which is nearest to the point; under: the character which is there */
+static int _cr_index_at(HWND edit, POINT screen, int *under) {
+    int length, best = 0, least = INT_MAX;
+    const WCHAR *text = _cr_text_of(edit, &length);
+    ScreenToClient(edit, &screen);
+    HDC dc = GetDC(edit);
+    HGDIOBJ oldFont = _cr_take_font(edit, dc);
+    *under = 0;
+    for (int i = 0; i <= length; i++) {
+        if (i > 0 && i < length && IS_LOW_SURROGATE(text[i])) continue;
+        int x = _cr_character_x(edit, dc, text, length, i), distance = abs(x - (int)screen.x);
+        if (distance < least) {
+            least = distance;
+            best = i;
+        }
+        if (i < length && x <= screen.x) *under = i;
+    }
+    if (oldFont) SelectObject(dc, oldFont);
+    ReleaseDC(edit, dc);
+    return best;
+}
+
+/* Blanks, signs and the letters of words */
+static int _cr_character_kind(WCHAR c) {
+    return iswspace(c) ? 0 : iswpunct(c) && c != '_' ? 1 : 2;
+}
+
+static void _cr_word_at(HWND edit, int index, int *from, int *to) {
+    int length;
+    const WCHAR *text = _cr_text_of(edit, &length);
+    *from = *to = MIN(index, length);
+    if (index >= length) return;
+    int kind = _cr_character_kind(text[index]);
+    while (*from > 0 && _cr_character_kind(text[*from - 1]) == kind) --*from;
+    while (*to < length && _cr_character_kind(text[*to]) == kind) ++*to;
+}
+
+/* The caret is at `to`, which may be before `from` */
+static void _cr_select(HWND edit, int from, int to) {
+    SendMessageW(edit, EM_SETSEL, (WPARAM)from, (LPARAM)to);
+    SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+    _cr_caret_restarts();
+    _cr_caret_changed();
+}
+
+static void _cr_input_method_completes(void);
+
+/* YES: the press was in the field */
+static BOOL _cr_field_pressed(_CRWin32Window *found, UINT message, POINT screen) {
+    if ((message != WM_LBUTTONDOWN && message != WM_LBUTTONDBLCLK) || !_cr_is_over_field(found, screen)) return NO;
+    _cr_input_method_completes(); /* (which changes the text, so the program may do anything) */
+    _CRWin32View *field = g.open ? _cr_text_field() : nil;
+    if (!field) return YES;
+    int under, at = _cr_index_at(field->hwnd, screen, &under);
+    g_drag.on = YES;
+    g_drag.byWords = message == WM_LBUTTONDBLCLK;
+    if (g_drag.byWords) {
+        _cr_word_at(field->hwnd, under, &g_drag.from, &g_drag.to);
+        g_drag.anchor = g_drag.from;
+        _cr_select(field->hwnd, g_drag.from, g_drag.to);
+        return YES;
+    }
+    if (_cr_win32_modifiers() & NSEventModifierFlagShift) {
+        /* (the keys may have changed the selection since the last press) */
+        DWORD from = 0, to = 0;
+        SendMessageW(field->hwnd, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
+        if (g_drag.anchor != (int)from && g_drag.anchor != (int)to) g_drag.anchor = (int)from;
+    } else {
+        g_drag.anchor = at;
+    }
+    g_drag.from = g_drag.to = g_drag.anchor;
+    _cr_select(field->hwnd, g_drag.anchor, at);
+    return YES;
+}
+
+/* YES: the message belongs to a press in the field */
+static BOOL _cr_field_is_dragged(_CRMouseKind kind, WPARAM held, unsigned button, POINT screen) {
+    if (!g_drag.on || (kind != _CRMouseMove && kind != _CRMouseRelease)) return NO;
+    if (kind == _CRMouseRelease || !(held & MK_LBUTTON)) {
+        if (kind == _CRMouseMove || button == CRButtonPrimary) g_drag.on = NO;
+        return kind == _CRMouseRelease;
+    }
+    _CRWin32View *field = _cr_text_field();
+    if (!field) return YES;
+    int under, at = _cr_index_at(field->hwnd, screen, &under), from = at, to = at;
+    if (g_drag.byWords) _cr_word_at(field->hwnd, under, &from, &to);
+    if (from < g_drag.from) _cr_select(field->hwnd, g_drag.to, from);
+    else _cr_select(field->hwnd, g_drag.from, MAX(to, g_drag.to));
+    return YES;
+}
+
+/* --- Input methods --- */
+
+static struct {
+    HWND window;    /* had the focus when the session began: the input method works for it, NULL: none */
+    HIMC context;   /* its own */
+    BOOL given;     /* it has an input method now, as there is a text field */
+    BOOL composing;
+} g_ime;
+
+static NSString *g_composition; /* what is composed now, nil: nothing */
+static int g_compositionCursor;
+
+static NSString *_cr_composition_text(HWND hwnd, BOOL result, int *cursor) {
+    HIMC context = ImmGetContext(hwnd);
+    *cursor = 0;
+    if (!context) return nil;
+    DWORD what = result ? GCS_RESULTSTR : GCS_COMPSTR;
+    NSString *text = nil;
+    LONG bytes = ImmGetCompositionStringW(context, what, NULL, 0);
+    if (bytes > 0) {
+        NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)bytes];
+        bytes = ImmGetCompositionStringW(context, what, buffer.mutableBytes, (DWORD)bytes);
+        if (bytes > 0) text = [NSString stringWithCharacters:buffer.bytes length:(NSUInteger)bytes / sizeof(WCHAR)];
+        if (!result) *cursor = LOWORD(ImmGetCompositionStringW(context, GCS_CURSORPOS, NULL, 0));
+    }
+    ImmReleaseContext(hwnd, context);
+    return text;
+}
+
+NSString *(*_cr_win32_composition_text)(HWND hwnd, BOOL result, int *cursor) = _cr_composition_text;
+
+/* The line of the field with what is composed in the place of the caret, in pixels of its EDIT. It is moved to the left if
+   the caret would not be seen. */
+typedef struct {
+    RECT area; /* of the text, as high as a line */
+    int x, from, to, caret;
+} _CRComposedLine;
+
+static NSString *_cr_composed_line(HWND edit, HDC dc, _CRComposedLine *line) {
+    int length;
+    const WCHAR *text = _cr_text_of(edit, &length);
+    DWORD from = 0, to = 0;
+    SendMessageW(edit, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
+    int at = MIN((int)to, length), cursor = MAX(MIN(g_compositionCursor, (int)g_composition.length), 0);
+    NSMutableString *all = [NSMutableString stringWithCharacters:text length:(NSUInteger)length];
+    [all insertString:g_composition ?: @"" atIndex:(NSUInteger)at];
+    WCHAR *characters = _cr_win32_wstring(all);
+    int ends[3] = { at, at + (int)g_composition.length, at + cursor }, widths[3];
+    for (int i = 0; i < 3; i++) {
+        SIZE size = { 0, 0 };
+        GetTextExtentPoint32W(dc, characters, ends[i], &size);
+        widths[i] = size.cx;
+    }
+    free(characters);
+    TEXTMETRICW metrics;
+    GetTextMetricsW(dc, &metrics);
+    SendMessageW(edit, EM_GETRECT, 0, (LPARAM)&line->area);
+    line->area.bottom = line->area.top + metrics.tmHeight;
+    line->x = _cr_character_x(edit, dc, text, length, 0);
+    int beyond = line->x + widths[2] + 2 - line->area.right;
+    if (beyond > 0) line->x -= beyond;
+    if (line->x + widths[2] < line->area.left) line->x = line->area.left - widths[2];
+    line->from = line->x + widths[0];
+    line->to = line->x + widths[1];
+    line->caret = line->x + widths[2];
+    return all;
+}
+
+static void _cr_fill(HDC dc, int left, int top, int right, int bottom, COLORREF colour) {
+    RECT r = { left, top, right, bottom };
+    SetDCBrushColor(dc, colour);
+    FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+}
+
+static int _cr_caret_width(void) {
+    DWORD width = 1;
+    SystemParametersInfoW(SPI_GETCARETWIDTH, 0, &width, 0);
+    return (int)width;
+}
+
+/* Over what the EDIT has painted; the font is in the dc */
+static void _cr_paint_composed_line(HWND edit, HDC dc) {
+    _CRComposedLine line;
+    NSString *all = _cr_composed_line(edit, dc, &line);
+    int saved = SaveDC(dc);
+    /* the colours of the EDIT, and what it has behind its text */
+    HBRUSH behind = (HBRUSH)SendMessageW(GetParent(edit), WM_CTLCOLOREDIT, (WPARAM)dc, (LPARAM)edit);
+    if (behind) FillRect(dc, &line.area, behind);
+    WCHAR *characters = _cr_win32_wstring(all);
+    ExtTextOutW(dc, line.x, line.area.top, ETO_CLIPPED, &line.area, characters, (UINT)all.length, NULL);
+    free(characters);
+    COLORREF colour = GetTextColor(dc);
+    _cr_fill(dc, MAX(line.from, line.area.left), line.area.bottom - 1, MIN(line.to, line.area.right), line.area.bottom, colour);
+    if (!g_caretOff) _cr_fill(dc, line.caret, line.area.top, line.caret + _cr_caret_width(), line.area.bottom, colour);
+    RestoreDC(dc, saved);
+}
+
+/* Where the caret is on the screen, and how high the line is */
+static BOOL _cr_caret_on_screen(RECT *caret) {
+    _CRWin32View *field = g.open ? _cr_text_field() : nil;
+    if (!field) return NO;
+    HWND edit = field->hwnd;
+    HDC dc = GetDC(edit);
+    HGDIOBJ oldFont = _cr_take_font(edit, dc);
+    _CRComposedLine line;
+    _cr_composed_line(edit, dc, &line);
+    if (oldFont) SelectObject(dc, oldFont);
+    ReleaseDC(edit, dc);
+    SetRect(caret, line.caret, line.area.top, line.caret + 1, line.area.bottom);
+    MapWindowPoints(edit, NULL, (POINT *)caret, 2);
+    return YES;
+}
+
+/* The windows of the input method are at the caret. (Their places are told in the window which it works for.) */
+static void _cr_place_input_method(HWND hwnd) {
+    RECT caret;
+    HIMC context = _cr_caret_on_screen(&caret) ? ImmGetContext(hwnd) : NULL;
+    if (!context) return;
+    MapWindowPoints(NULL, hwnd, (POINT *)&caret, 2);
+    COMPOSITIONFORM composition = { .dwStyle = CFS_FORCE_POSITION, .ptCurrentPos = { caret.left, caret.top } };
+    ImmSetCompositionWindow(context, &composition);
+    CANDIDATEFORM candidates = { .dwIndex = 0, .dwStyle = CFS_EXCLUDE, .ptCurrentPos = { caret.left, caret.bottom },
+                                 .rcArea = caret };
+    ImmSetCandidateWindow(context, &candidates);
+    ImmReleaseContext(hwnd, context);
+}
+
+static void _cr_set_composing(BOOL composing) {
+    if (!composing) g_composition = nil;
+    if (composing == g_ime.composing) return;
+    g_ime.composing = composing;
+    if (g.open && _cr_text_field()) _CRPopupComposing(composing);
+}
+
+/* action: CPS_COMPLETE or CPS_CANCEL */
+static void _cr_end_composition(HWND hwnd, DWORD action) {
+    HIMC context = hwnd && IsWindow(hwnd) ? ImmGetContext(hwnd) : NULL;
+    if (!context) return;
+    ImmNotifyIME(context, NI_COMPOSITIONSTR, action, 0);
+    ImmReleaseContext(hwnd, context);
+}
+
+static void _cr_input_method_completes(void) {
+    if (g_ime.composing) _cr_end_composition(g_ime.window, CPS_COMPLETE);
+}
+
+/* What the window itself was composing is finished in it */
+static void _cr_input_method_begins(void) {
+    HWND focus = GetFocus();
+    memset(&g_ime, 0, sizeof(g_ime));
+    g_composition = nil;
+    if (!focus) return;
+    _cr_end_composition(focus, CPS_COMPLETE);
+    g_ime.window = focus;
+    g_ime.context = ImmAssociateContext(focus, NULL);
+}
+
+/* The window has an input method while a popup has a text field */
+static void _cr_input_method_follows(void) {
+    BOOL give = g.open && _cr_text_field();
+    if (!g_ime.window || give == g_ime.given || !IsWindow(g_ime.window)) return;
+    if (!give && g_ime.composing) {
+        g_ime.composing = NO; /* (not told: the field has gone) */
+        g_composition = nil;
+        _cr_end_composition(g_ime.window, CPS_CANCEL);
+    }
+    g_ime.given = give;
+    if (!give) ImmAssociateContext(g_ime.window, NULL);
+    else if (g_ime.context) ImmAssociateContext(g_ime.window, g_ime.context);
+    else ImmAssociateContextEx(g_ime.window, NULL, IACE_DEFAULT); /* (a window which takes no text itself) */
+}
+
+static void _cr_input_method_ends(void) {
+    HWND window = g_ime.window;
+    if (window && IsWindow(window)) {
+        if (g_ime.composing) {
+            g_ime.composing = NO;
+            g_composition = nil;
+            _cr_end_composition(window, CPS_CANCEL);
+        }
+        ImmAssociateContext(window, g_ime.context);
+    }
+    memset(&g_ime, 0, sizeof(g_ime));
+    g_composition = nil;
+}
+
+/* The text replaces what is selected in the field */
+static void _cr_put_into_field(NSString *text) {
+    _CRWin32View *field = g.open ? _cr_text_field() : nil;
+    if (!field) return;
+    WCHAR *characters = _cr_win32_wstring(text);
+    SendMessageW(field->hwnd, EM_REPLACESEL, TRUE, (LPARAM)characters);
+    free(characters);
+}
+
+/* The messages of an input method. NO: not one. They do not reach the window which has the focus: a text field there would
+   compose the text itself. */
+static BOOL _cr_take_input_method(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result) {
+    switch (message) {
+        case WM_IME_STARTCOMPOSITION: {
+            _CRWin32View *field = _cr_text_field();
+            DWORD from = 0, to = 0;
+            if (field) SendMessageW(field->hwnd, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
+            if (from != to) _cr_put_into_field(@"");
+            _cr_set_composing(YES);
+            _cr_place_input_method(hwnd);
+            return YES;
+        }
+        case WM_IME_COMPOSITION: {
+            int cursor = 0;
+            if (lparam & GCS_RESULTSTR) {
+                NSString *text = _cr_win32_composition_text(hwnd, YES, &cursor);
+                g_composition = nil;
+                if (text.length > 0) _cr_put_into_field(text);
+            }
+            /* (without any flag: there is nothing any more) */
+            g_composition = lparam & GCS_COMPSTR ? _cr_win32_composition_text(hwnd, NO, &cursor) : nil;
+            g_compositionCursor = cursor;
+            if (g_composition.length > 0) _cr_set_composing(YES);
+            _cr_place_input_method(hwnd);
+            _cr_caret_restarts();
+            _cr_caret_changed();
+            return YES;
+        }
+        case WM_IME_ENDCOMPOSITION:
+            _cr_set_composing(NO);
+            _cr_caret_changed();
+            return YES;
+        case WM_IME_CHAR: /* (the result is taken above) */
+            return YES;
+        case WM_IME_REQUEST: {
+            RECT caret, whole;
+            _CRWin32View *field = _cr_text_field();
+            if (wparam != IMR_QUERYCHARPOSITION || !lparam || !field || !_cr_caret_on_screen(&caret)) return YES;
+            IMECHARPOSITION *position = (IMECHARPOSITION *)lparam;
+            GetWindowRect(field->hwnd, &whole);
+            position->pt = (POINT){ caret.left, caret.top };
+            position->cLineHeight = (UINT)(caret.bottom - caret.top);
+            position->rcDocument = whole;
+            *result = TRUE;
+            return YES;
+        }
+        case WM_IME_SETCONTEXT: /* (what is composed is drawn here, not by the system) */
+            *result = DefWindowProcW(hwnd, message, wparam, lparam & ~(LPARAM)ISC_SHOWUICOMPOSITIONWINDOW);
+            return YES;
+        case WM_IME_NOTIFY:
+            if (wparam == IMN_OPENCANDIDATE || wparam == IMN_SETOPENSTATUS) _cr_place_input_method(hwnd);
+            *result = DefWindowProcW(hwnd, message, wparam, lparam);
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+/* --- What the field shows --- */
+
 void _cr_win32_popup_field_painted(_CRWin32View *v, HWND edit, HDC dc) {
     if (!g.open || edit != v->hwnd || v != _cr_text_field()) return;
     if (!g_caretTimer) _cr_caret_restarts();
-    int length = GetWindowTextLengthW(edit);
-    NSMutableData *buffer = [NSMutableData dataWithLength:((NSUInteger)length + 1) * sizeof(WCHAR)];
-    WCHAR *text = buffer.mutableBytes;
-    length = GetWindowTextW(edit, text, length + 1);
+    _cr_input_method_follows();
+    HGDIOBJ oldFont = _cr_take_font(edit, dc);
+    if (g_composition.length > 0) {
+        _cr_paint_composed_line(edit, dc);
+        if (oldFont) SelectObject(dc, oldFont);
+        return;
+    }
+    int length;
+    const WCHAR *text = _cr_text_of(edit, &length);
     DWORD from = 0, to = 0;
     SendMessageW(edit, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
     int first = MIN((int)from, length), end = MIN((int)to, length);
-    HFONT font = (HFONT)SendMessageW(edit, WM_GETFONT, 0, 0);
-    HGDIOBJ oldFont = font ? SelectObject(dc, font) : NULL;
     TEXTMETRICW metrics;
     RECT area = { 0, 0, 0, 0 };
     GetTextMetricsW(dc, &metrics);
@@ -622,12 +1028,15 @@ void _cr_win32_popup_field_painted(_CRWin32View *v, HWND edit, HDC dc) {
         SetTextColor(dc, oldText);
         SetBkColor(dc, oldBack);
     } else if (!g_caretOff) {
-        DWORD width = 1;
-        SystemParametersInfoW(SPI_GETCARETWIDTH, 0, &width, 0);
-        RECT caret = { right, area.top, right + (int)width, area.top + metrics.tmHeight };
         CRThemeRGB colour = _crb_theme()->viewForeground;
-        SetDCBrushColor(dc, RGB((int)(colour.r * 255), (int)(colour.g * 255), (int)(colour.b * 255)));
-        FillRect(dc, &caret, (HBRUSH)GetStockObject(DC_BRUSH));
+        CGFloat own[4];
+        if (_cr_win32_edit_text_color((_CRWin32Control *)v, own)) {
+            colour.r = own[0];
+            colour.g = own[1];
+            colour.b = own[2];
+        }
+        _cr_fill(dc, right, area.top, right + _cr_caret_width(), area.top + metrics.tmHeight,
+                 RGB((int)(colour.r * 255), (int)(colour.g * 255), (int)(colour.b * 255)));
     }
     if (oldFont) SelectObject(dc, oldFont);
 }
@@ -730,6 +1139,7 @@ BOOL _cr_win32_popup_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         case WM_SYSDEADCHAR:
             return !g.passing;
         default:
+            if (_cr_take_input_method(hwnd, message, wparam, lparam, result)) return YES;
             _cr_look_for_end(hwnd, message, wparam, lparam);
             return NO;
     }

@@ -111,8 +111,10 @@ The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GT
 `+[_CRPopupSession isAvailable]` answers NO, and no session can be begun. So there `CRModernMenusInUse()` of
 `CRModernMenu.h` answers NO, and a program shows the menus of the toolkit.
 
-On Windows the menu bar and context menus are modern ones. The lists of pop-up buttons, the menus of text fields and text
-views and those of status items stay the system's.
+On Windows the menu bar, context menus, the lists of pop-up buttons and the menus of text fields, text views and status
+items are modern ones. The list of a combo box and the menus in the system's own dialogs stay the system's.
+
+The search field in a modern menu has no menu of its own with any backend: one menu is open at a time.
 
 `_crb_popup_can_lie_over` answers NO there too: a chosen result of the search in the Help menu doesn't open the menus it is
 in, and there is no arrow at its row (`_CRModernMenuResult.h`); the pointer on a result with a submenu opens that submenu

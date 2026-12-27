@@ -17,6 +17,7 @@
 #import "_cr_accessible_name.h"
 #import "../_CRContainers.h"
 #import "../_CRImage.h"
+#import "../_CRModernMenu.h"
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_text.h"
 #import "../backend/_crb_drawing.h"
@@ -743,6 +744,7 @@ void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
 /* --- Popup button: a drop down list --- */
 
 #define CR_POPUP_ROWS 12
+#define CR_WM_SHOW_LIST (WM_APP + 46) /* to the combo box: its modern list opens */
 
 @interface _CRWin32Popup : _CRWin32Control
 @end
@@ -766,7 +768,31 @@ void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
     if (code == CBN_SELCHANGE && view) [(__bridge NSPopUpButton *)view _peerSelectionChanged];
 }
 
+/* The list as a modern menu; NO: the system's is to open. button: the one which is down, 0: a key opens it. */
+- (BOOL)showModernList:(unsigned)button {
+    NSPopUpButton *popup = view ? (__bridge NSPopUpButton *)view : nil; /* (its action may let it go) */
+    return [popup _showModernMenu:button];
+}
+
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    *result = 0;
+    if (_CRModernMenusInUse()) {
+        switch (message) {
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONDBLCLK:
+                /* (a modern list needs no focus: only a button which takes it by a click gets it) */
+                if (_cr_win32_click_takes_focus(self)) SetFocus(hwnd);
+                if ([self showModernList:CRButtonPrimary]) return YES;
+                break;
+            case CB_SHOWDROPDOWN: /* from another program, which reads the screen: it does not wait for the choice */
+                if (!wparam || !PostMessageW(hwnd, CR_WM_SHOW_LIST, 0, 0)) break;
+                *result = TRUE;
+                return YES;
+            case CR_WM_SHOW_LIST:
+                [self showModernList:0];
+                return YES;
+        }
+    }
     return _cr_win32_popup_borrows_focus(self, message, wparam, lparam, result);
 }
 
@@ -775,12 +801,14 @@ void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
     return SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
 }
 
-/* Space opens the list (the arrow keys choose without it) */
+/* Space opens the list, as F4 and Alt with an arrow do (the arrow keys choose without it) */
 - (BOOL)nativeKey:(WPARAM)key {
+    BOOL alt = GetKeyState(VK_MENU) < 0;
+    if ((key == VK_F4 && !alt) || ((key == VK_DOWN || key == VK_UP) && alt)) return [self showModernList:0];
     if (key != VK_SPACE) return NO;
     MSG msg;
     PeekMessageW(&msg, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE); /* else the list looks for an item with a space */
-    SendMessageW(hwnd, CB_SHOWDROPDOWN, TRUE, 0);
+    if (![self showModernList:0]) SendMessageW(hwnd, CB_SHOWDROPDOWN, TRUE, 0);
     return YES;
 }
 
@@ -861,8 +889,12 @@ void _crb_popup_remove_all(CRViewPeer peer, NSUInteger count) {
     _cr_win32_control_changed(p);
 }
 
+/* (the combo box tells of the user's choices only: a choice in the modern list comes from here) */
 void _crb_popup_select(CRViewPeer peer, NSInteger index) {
-    SendMessageW(_cr_control(peer)->hwnd, CB_SETCURSEL, (WPARAM)index, 0);
+    _CRWin32Control *p = _cr_control(peer);
+    NSInteger before = _crb_popup_selected(peer);
+    SendMessageW(p->hwnd, CB_SETCURSEL, (WPARAM)index, 0);
+    if (p->view && _crb_popup_selected(peer) != before) [(__bridge NSPopUpButton *)p->view _peerSelectionChanged];
 }
 
 /* --- Slider: a trackbar, whose whole numbers stand for the range --- */

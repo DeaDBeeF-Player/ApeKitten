@@ -12,9 +12,11 @@
 #ifdef _WIN32
 
 #import "_cr_win32_control.h"
+#import "../_CRModernMenu.h"
 #import "../_CRTables.h"
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_text.h"
+#import "../../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 #include <math.h>
 #include <string.h>
@@ -501,6 +503,7 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
         *result = TRUE;
         return YES;
     }
+    if (message == WM_CONTEXTMENU && [self field] && _cr_win32_show_text_menu(self, edit, lparam)) return YES;
     if (message == WM_TIMER && wparam == CR_SEARCH_TIMER) {
         KillTimer(hwnd, CR_SEARCH_TIMER);
         [(NSSearchField *)[self field] _searchDelayElapsed];
@@ -1093,10 +1096,42 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
     else if (strcmp(name, "delete:") == 0) SendMessageW(e->edit, WM_CLEAR, 0, 0);
 }
 
-/* (Windows gives a program no names for them: the shared code has its own) */
+/* (Windows gives a program no names for them. The shared code has its own for the others.) */
 NSString *_crb_edit_title(SEL action) {
-    (void)action;
+    if (sel_isEqual(action, @selector(undo:))) return _CRLocalized(@"Undo");
+    if (sel_isEqual(action, @selector(delete:))) return _CRLocalized(@"&Delete");
     return nil;
+}
+
+/* The system asks for the menu when the secondary button is up again, or (lparam is -1) for Shift+F10 and the menu key:
+   then it opens below the text cursor of a text view, or below a field */
+BOOL _cr_win32_show_text_menu(_CRWin32Control *peer, HWND edit, LPARAM lparam) {
+    NSView *view = _cr_win32_view_nsview(peer);
+    _CRWin32Window *w = _cr_win32_view_window(peer);
+    if (!view || !w || !w->hwnd || !_CRModernMenusInUse()) return NO;
+    if (GetFocus() != edit) SetFocus(edit); /* (what is selected stays) */
+    if (lparam == -1 && !_cr_win32_is_text_view(peer)) return _CRTextMenuShow(view, view.bounds, CRPopupSideBelow, 0);
+    RECT r = { (short)LOWORD(lparam), (short)HIWORD(lparam), (short)LOWORD(lparam), (short)HIWORD(lparam) };
+    MapWindowPoints(NULL, edit, (POINT *)&r, 2);
+    if (lparam == -1) {
+        GUITHREADINFO info = { .cbSize = sizeof(info) };
+        RECT client;
+        GetClientRect(edit, &client);
+        SetRect(&r, 0, 0, 0, 0);
+        if (GetGUIThreadInfo(GetCurrentThreadId(), &info) && info.hwndCaret == edit) r = info.rcCaret;
+        /* (it may be scrolled away) */
+        LONG height = r.bottom - r.top;
+        r.left = r.right = MAX(MIN(r.left, client.right), 0);
+        r.top = MAX(MIN(r.top, client.bottom - height), 0);
+        r.bottom = r.top + height;
+    }
+    MapWindowPoints(edit, w->hwnd, (POINT *)&r, 2);
+    double scale = _cr_win32_window_scale(w);
+    int x, y;
+    _cr_win32_view_origin(peer, &x, &y);
+    NSRect rect = NSMakeRect(r.left / scale - x, r.top / scale - y, 0.0, (r.bottom - r.top) / scale);
+    if (!view.isFlipped) rect.origin.y = view.bounds.size.height - NSMaxY(rect);
+    return _CRTextMenuShow(view, rect, lparam == -1 ? CRPopupSideBelow : CRPopupSideAtPoint, 0);
 }
 
 #endif /* _WIN32 */

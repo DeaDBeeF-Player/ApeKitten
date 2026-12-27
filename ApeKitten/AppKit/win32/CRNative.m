@@ -471,8 +471,24 @@ static void _cr_own_text_colour(HDC dc, HWND hwnd) {
     }
 }
 
+/* What is behind a control in its window, NULL if that is not known */
+static HBRUSH _cr_brush_behind(_CRWin32Control *peer) {
+    return peer == g_pictured ? g_picture_brush : peer->background;
+}
+
+/* An entry without a bezel in a popup shows what the views behind it have drawn: the box of a search field, its colours and
+   the text of the empty field */
+static HBRUSH _cr_popup_field_brush(_CRWin32Window *w, HDC dc, HWND hwnd) {
+    _CRWin32Control *peer = w && w->popup ? _cr_peer_of(hwnd) : nil; /* (nil: the control is in no window yet) */
+    if (!peer || GetWindowLongPtrW(peer->hwnd, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) return NULL;
+    HBRUSH behind = _cr_brush_behind(peer);
+    if (!behind) return NULL;
+    _cr_text_colours(dc);
+    SetBrushOrgEx(dc, 0, 0, NULL);
+    return behind;
+}
+
 BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result) {
-    (void)w;
     *result = 0;
     switch (message) {
         case WM_COMMAND:
@@ -501,7 +517,8 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
         }
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
-            *result = (LRESULT)_cr_field_colours((HDC)wparam);
+            if (message == WM_CTLCOLOREDIT) *result = (LRESULT)_cr_popup_field_brush(w, (HDC)wparam, (HWND)lparam);
+            if (!*result) *result = (LRESULT)_cr_field_colours((HDC)wparam);
             if (message == WM_CTLCOLOREDIT) _cr_own_text_colour((HDC)wparam, (HWND)lparam);
             return YES;
         case WM_CTLCOLORSTATIC:
@@ -514,7 +531,7 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
                 _cr_own_text_colour((HDC)wparam, (HWND)lparam);
                 return YES;
             }
-            HBRUSH behind = peer == g_pictured ? g_picture_brush : peer->background;
+            HBRUSH behind = _cr_brush_behind(peer);
             if (!behind) return NO;
             _cr_text_colours((HDC)wparam);
             _cr_own_text_colour((HDC)wparam, (HWND)lparam);

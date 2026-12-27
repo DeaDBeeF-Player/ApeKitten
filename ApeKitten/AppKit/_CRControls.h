@@ -46,7 +46,8 @@
 @end
 
 /* The menu of a text (cut, copy, paste, ...) as a modern one, beside a rectangle of the view of the text, for a backend whose
-   text widgets have a menu of their own. NO: it was not shown, the widget shows its own. button as above. (_CRTextMenu.m) */
+   text widgets have a menu of their own. NO: it was not shown, the widget shows its own. side: CRPopupSideAtPoint for a
+   menu opened by the mouse, another one for the keyboard. button: the one which is held, 0: none. (_CRTextMenu.m) */
 extern BOOL _CRTextMenuShow(NSView *view, NSRect rect, CRPopupSide side, unsigned button);
 
 @interface NSSlider (CRPeerEvents)

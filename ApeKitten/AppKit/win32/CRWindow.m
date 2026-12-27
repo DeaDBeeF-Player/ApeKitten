@@ -509,7 +509,8 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             return 0;
         case WM_ACTIVATE:
             w->active = LOWORD(wparam) != WA_INACTIVE;
-            if (window) _CRWindowKeyStateChanged(window, w->active);
+            /* (the owner of the menu of a status item is none of the program's windows) */
+            if (window && [window _crIsListed]) _CRWindowKeyStateChanged(window, w->active);
             /* a toolbar's buttons look different in a window which is not active */
             for (_CRWin32View *item in w->toolbar ? w->toolbar->children : nil) {
                 if ([item isKindOfClass:[_CRWin32Control class]]) _cr_win32_native_redraw((_CRWin32Control *)item);
@@ -719,8 +720,9 @@ CRWindowPeer _cr_win32_popup_peer_create(void *window, NSSize size, BOOL layered
     w->cursor = _cr_cursor_of_name(nil);
     CRWindowPeer peer = (CRWindowPeer)CFBridgingRetain(w);
     CR_ACTCTX_SCOPE;
-    /* never the active window, in no task bar, over the windows of other programs as the system's menus are */
-    w->hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (layered ? WS_EX_LAYERED : 0),
+    /* never the active window (but the owner of a menu), in no task bar, over the windows of other programs as the system's
+       menus are */
+    w->hwnd = CreateWindowExW((popup ? WS_EX_NOACTIVATE : 0) | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (layered ? WS_EX_LAYERED : 0),
                               CR_POPUP_CLASS, L"", WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1, 1, NULL, NULL,
                               GetModuleHandleW(NULL), (__bridge void *)w);
     if (!w->hwnd) {

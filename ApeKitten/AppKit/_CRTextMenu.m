@@ -40,6 +40,11 @@ static NSMenu *_cr_tm_menu(NSView *view) {
             item.enabled = NO;
         }
     };
+    add(@selector(undo:), nil);
+    if (menu.numberOfItems > 0) {
+        [menu itemAtIndex:0].target = nil; /* the changes of a field are undone by its window */
+        [menu addItem:[NSMenuItem separatorItem]];
+    }
     add(@selector(cut:), _CRLocalized(@"Cu&t"));
     add(@selector(copy:), _CRLocalized(@"&Copy"));
     add(@selector(paste:), _CRLocalized(@"&Paste"));
@@ -54,7 +59,8 @@ BOOL _CRTextMenuShow(NSView *view, NSRect rect, CRPopupSide side, unsigned butto
     /* The text field in a menu has none: there is one menu at a time, and that of the toolkit would get no input */
     if ([view.window isKindOfClass:[_CRPopupWindow class]]) return YES;
     NSMenu *menu = _cr_tm_menu(view);
-    _CRModernMenuOpening opening = { side, button, button == 0, 0.0 };
+    /* (by the mouse it opens where that is, on some systems only when the button is up again) */
+    _CRModernMenuOpening opening = { side, button, side != CRPopupSideAtPoint, 0.0 };
     __block BOOL shown = NO;
     _CRContextMenuRun(menu, ^{ shown = _CRModernMenuRun(menu, view, rect, opening); });
     return shown;

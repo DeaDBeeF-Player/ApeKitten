@@ -627,7 +627,7 @@ static void _cr_find_show(_CRWin32Text *target) {
             [self paste];
             return YES;
         case WM_CONTEXTMENU:
-            [self contextMenuAt:lparam];
+            if (!_cr_win32_show_text_menu(self, hwnd, lparam)) [self contextMenuAt:lparam];
             return YES;
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK:

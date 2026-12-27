@@ -96,6 +96,8 @@ void _cr_win32_show_focus_mark(_CRWin32View *v);
 /* An arrow key in a member of a group: the next (or previous) one gets the focus, and with `chooses` is chosen. YES: the
    key is used up (also at the end of a group which does not wrap). */
 BOOL _cr_win32_group_key(_CRWin32Control *peer, BOOL forward, BOOL wraps, BOOL chooses);
+/* A press on the native control gives it the focus (or it has it already) */
+BOOL _cr_win32_click_takes_focus(_CRWin32Control *peer);
 /* WM_LBUTTONDOWN or WM_LBUTTONDBLCLK of a native control, which leaves the focus where it is */
 LRESULT _cr_win32_press(_CRWin32Control *peer, UINT message, WPARAM wparam, LPARAM lparam);
 /* The messages of a combo box which takes the focus only while its list is open; YES: handled, with *result */
@@ -113,6 +115,9 @@ BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4
 /* The text colour of the field's native EDIT: the field's own colour, never the emphasized one of a selected row (the
    EDIT is on the entry background). NO, rgba untouched: the theme's text colour. */
 BOOL _cr_win32_edit_text_color(_CRWin32Control *peer, CGFloat rgba[4]);
+
+/* WM_CONTEXTMENU of the native text of a peer: its modern menu. NO: those are not in use, it shows its own. */
+BOOL _cr_win32_show_text_menu(_CRWin32Control *peer, HWND edit, LPARAM lparam);
 
 /* --- CRTextView.m --- */
 
