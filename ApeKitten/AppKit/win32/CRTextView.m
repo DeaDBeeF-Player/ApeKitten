@@ -27,6 +27,8 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ole2.h>
+#include <tom.h>
 
 /* (a COM header brought along defines it as struct) */
 #undef interface
@@ -52,6 +54,7 @@
     NSString *text; /* what the view holds, nil: the user has changed it and it is not read back yet */
     BOOL crlf;      /* the program's text has CR LF line breaks */
     BOOL editable, selectable, findable, allowsUndo, scroller;
+    BOOL recoloured; /* the theme has changed since the text was set: undo steps may have old colours */
     int programmatic;
     NSFont *textFont;
     NSColor *textColor, *backColor;
@@ -276,6 +279,7 @@ static void _cr_find_show(_CRWin32Text *target) {
     programmatic--;
     free(wide);
     ownColours = nil;
+    recoloured = NO;
     text = [string copy];
     crlf = [string rangeOfString:@"\r\n"].location != (NSUInteger)NSNotFound;
     pendingScroll = CR_NO_SCROLL;
@@ -344,6 +348,34 @@ static void _cr_find_show(_CRWin32Text *target) {
    (NSColor.textColor), have changed */
 - (void)themeChanged {
     [self apply];
+    recoloured = YES;
+    [self recolour];
+}
+
+/* The document of the control, for what it has no message for. The caller releases it. NULL: there is none. */
+- (ITextDocument *)textDocument {
+    static const IID documentID = { 0x8CC497C0, 0xA1DF, 0x11CE, { 0x80, 0x98, 0x00, 0xAA, 0x00, 0x47, 0xBE, 0x5D } };
+    IUnknown *ole = NULL;
+    void *document = NULL;
+    if (!SendMessageW(hwnd, EM_GETOLEINTERFACE, 0, (LPARAM)&ole) || !ole) return NULL;
+    if (FAILED(ole->lpVtbl->QueryInterface(ole, &documentID, &document))) document = NULL;
+    ole->lpVtbl->Release(ole);
+    return document;
+}
+
+/* All the text gets its colours. A change of the format is an undo step for the control, and what was undone could not be
+   redone any more: it does not record this one. */
+- (void)recolour {
+    ITextDocument *document = [self textDocument];
+    if (document) document->lpVtbl->Undo(document, tomSuspend, NULL);
+    [self tellColours];
+    if (document) {
+        document->lpVtbl->Undo(document, tomResume, NULL);
+        document->lpVtbl->Release(document);
+    }
+}
+
+- (void)tellColours {
     CHARRANGE selection;
     SendMessageW(hwnd, EM_EXGETSEL, 0, (LPARAM)&selection);
     int first = (int)SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
@@ -568,8 +600,13 @@ static void _cr_find_show(_CRWin32Text *target) {
         CHARRANGE all = { 0, -1 };
         SendMessageW(hwnd, EM_EXSETSEL, 0, (LPARAM)&all);
     } else if (strcmp(name, "delete:") == 0) SendMessageW(hwnd, EM_REPLACESEL, TRUE, (LPARAM)L"");
-    else if (strcmp(name, "undo:") == 0) SendMessageW(hwnd, EM_UNDO, 0, 0);
-    else if (strcmp(name, "redo:") == 0) SendMessageW(hwnd, EM_REDO, 0, 0);
+    else if (strcmp(name, "undo:") == 0) [self undoOrRedo:EM_UNDO];
+    else if (strcmp(name, "redo:") == 0) [self undoOrRedo:EM_REDO];
+}
+
+- (void)undoOrRedo:(UINT)message {
+    SendMessageW(hwnd, message, 0, 0);
+    if (recoloured) [self recolour]; /* a text which comes back has the colour of the theme it was deleted in */
 }
 
 - (void)contextMenuAt:(LPARAM)lparam {

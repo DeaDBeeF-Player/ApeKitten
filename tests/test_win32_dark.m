@@ -445,6 +445,82 @@ static void test_text_views_follow_the_setting(void) {
     end_settings();
 }
 
+@interface NSTextView (CRDarkTests)
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
+@end
+
+static HWND undo_text(NSTextView **view, NSWindow **window, NSString *string) {
+    *window = new_window(300, 100);
+    NSScrollView *scroll = [NSTextView scrollableTextView];
+    scroll.frame = NSMakeRect(0, 0, 300, 100);
+    NSTextView *text = *view = scroll.documentView;
+    text.allowsUndo = YES;
+    text.textColor = NSColor.textColor;
+    [(*window).contentView addSubview:scroll];
+    [*window makeKeyAndOrderFront:nil];
+    text.string = string;
+    [*window makeFirstResponder:text];
+    text.selectedRange = NSMakeRange(string.length, 0);
+    _CRPlatformPumpMainLoop(100);
+    return native_of(text);
+}
+
+/* The colours of the text change with the theme, but that is nothing the user did to the text */
+static void check_undo_steps(void) {
+    NSTextView *text;
+    NSWindow *window;
+    HWND edit = undo_text(&text, &window, @"a");
+    NSMenuItem *undo = [[NSMenuItem alloc] initWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@""];
+    NSMenuItem *redo = [[NSMenuItem alloc] initWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@""];
+    user_chooses(window, YES);
+    ASSERT_TRUE(![text validateMenuItem:undo]); /* no step of its own */
+    PostMessageW(edit, WM_CHAR, 'b', 0);
+    _CRPlatformPumpMainLoop(50);
+    ASSERT_STR_EQ(text.string.UTF8String, "ab");
+    user_chooses(window, NO);
+    ASSERT_TRUE(near_colour(colour_at(edit, 0), _crb_theme()->viewForeground));
+    ASSERT_TRUE([text validateMenuItem:undo]);
+    [text performSelector:@selector(undo:) withObject:nil];
+    ASSERT_STR_EQ(text.string.UTF8String, "a");
+    ASSERT_TRUE(![text validateMenuItem:undo]);
+    /* nor is what was undone lost */
+    user_chooses(window, YES);
+    ASSERT_TRUE([text validateMenuItem:redo]);
+    [text performSelector:@selector(redo:) withObject:nil];
+    ASSERT_STR_EQ(text.string.UTF8String, "ab");
+    ASSERT_TRUE(near_colour(colour_at(edit, 0), _crb_theme()->viewForeground));
+    ASSERT_TRUE(near_colour(colour_at(edit, 1), _crb_theme()->viewForeground));
+    [window orderOut:nil];
+}
+
+static void test_a_new_theme_is_no_undo_step(void) {
+    ASSERT_TRUE(begin_settings(NO));
+    check_undo_steps();
+    end_settings();
+}
+
+/* The control keeps a text which was deleted with the colour it had */
+static void check_undone_colour(void) {
+    NSTextView *text;
+    NSWindow *window;
+    HWND edit = undo_text(&text, &window, @"abcd");
+    CHARRANGE middle = { 1, 3 };
+    SendMessageW(edit, EM_EXSETSEL, 0, (LPARAM)&middle);
+    SendMessageW(edit, EM_REPLACESEL, TRUE, (LPARAM)L"");
+    ASSERT_STR_EQ(text.string.UTF8String, "ad");
+    user_chooses(window, YES);
+    [text performSelector:@selector(undo:) withObject:nil];
+    ASSERT_STR_EQ(text.string.UTF8String, "abcd");
+    ASSERT_TRUE(near_colour(colour_at(edit, 1), _crb_theme()->viewForeground));
+    [window orderOut:nil];
+}
+
+static void test_undone_text_has_the_colour_of_the_theme(void) {
+    ASSERT_TRUE(begin_settings(NO));
+    check_undone_colour();
+    end_settings();
+}
+
 /* --- Scroll bars --- */
 
 static HWND g_bar;
@@ -579,6 +655,8 @@ void run_win32_dark_tests(void) {
     RUN_TEST(test_dark_controls_show_what_happens);
     RUN_TEST(test_high_contrast_keeps_the_controls_of_the_system);
     RUN_TEST(test_text_views_follow_the_setting);
+    RUN_TEST(test_a_new_theme_is_no_undo_step);
+    RUN_TEST(test_undone_text_has_the_colour_of_the_theme);
     RUN_TEST(test_scroll_bars_have_the_look_of_the_explorer);
     RUN_TEST(test_lines_of_the_about_panel_follow_the_setting);
 }
