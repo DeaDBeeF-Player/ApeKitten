@@ -365,9 +365,20 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 
 - (void)setMenuLayout:(_CRModernMenuLayout *)layout {
     if (layout == _menuLayout) return;
+    _menuLayout = layout;
+    _highlightedRow = _openRow = _focusedRow = -1;
+    _accessKeys = nil;
+    _scrollOffset = 0.0;
+    NSEdgeInsets insets = self.insets;
+    NSSize size = NSMakeSize(layout.size.width + insets.left + insets.right, layout.size.height + insets.top + insets.bottom);
+    if (!NSEqualSizes(size, self.frame.size)) [self setFrameSize:size];
+    [self rowsChanged];
+}
+
+- (void)rowsChanged {
     /* (a view which is in both stays where it is: a search field keeps the focus) */
     NSMutableArray<_CRModernMenuRowClip *> *clips = [NSMutableArray array];
-    for (_CRModernMenuRow *row in layout.rows) {
+    for (_CRModernMenuRow *row in _menuLayout.rows) {
         if (!row.view) continue;
         _CRModernMenuRowClip *clip = nil;
         for (_CRModernMenuRowClip *old in _clips) {
@@ -387,13 +398,6 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         if (old.content.superview == old) [old.content removeFromSuperview];
     }
     _clips = clips;
-    _menuLayout = layout;
-    _highlightedRow = _openRow = _focusedRow = -1;
-    _accessKeys = nil;
-    _scrollOffset = 0.0;
-    NSEdgeInsets insets = self.insets;
-    NSSize size = NSMakeSize(layout.size.width + insets.left + insets.right, layout.size.height + insets.top + insets.bottom);
-    if (!NSEqualSizes(size, self.frame.size)) [self setFrameSize:size];
     for (_CRModernMenuRowClip *clip in _clips) {
         if (clip.superview != self) [self addSubview:clip];
     }

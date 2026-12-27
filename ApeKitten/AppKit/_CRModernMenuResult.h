@@ -7,7 +7,8 @@
  * _CRModernMenuResult.h: shows where a search result is, while the menu with the search field stays open: the menu of the
  * bar it is in, each submenu down to the one which has its row, and an arrow beside that row (as on macOS). The menus are
  * the views and layouts of all others (_CRModernMenuView.h), shown as the pieces of a popup session (_CRPopupWindow.h).
- * Which result it is and when, the controller decides. No toolkit header or type.
+ * Which result it is and when, the controller decides. Alternate items, which the search leaves out, don't show in these
+ * menus. No toolkit header or type.
  */
 #ifndef APEKITTEN_CRMODERNMENURESULT_H
 #define APEKITTEN_CRMODERNMENURESULT_H

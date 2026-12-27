@@ -28,6 +28,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* Another layout: the state of the rows (highlight, open, focus, access keys, scroll offset) begins anew, and the view gets
    the size for it. The style is that of the layout. */
 @property (nonatomic, strong) _CRModernMenuLayout *menuLayout;
+/* The same layout has other rows in the same places (-showAlternatesForModifiers:): the state stays */
+- (void)rowsChanged;
 /* The menu is closed: the views of the rows leave it, and are in no window */
 - (void)giveViewsBack;
 @property (nonatomic, readonly) NSInteger level;

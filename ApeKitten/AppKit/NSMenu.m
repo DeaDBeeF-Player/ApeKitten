@@ -10,6 +10,7 @@
 
 #import <objc/runtime.h>
 #import "_CRMenus.h"
+#import "_CRMenuAlternates.h"
 #import "_CREvents.h"
 #import "_CRModernMenu.h"
 #import "_CRModernMenuController.h"
@@ -113,6 +114,7 @@ static void _cr_main_menu_changed(NSMenu *menu) {
     copy->_state = _state;
     copy->_enabled = _enabled;
     copy->_hidden = _hidden;
+    copy->_alternate = _alternate;
     copy->_image = [_image copy];
     copy->_preferredImageVisibility = _preferredImageVisibility;
     copy->_submenu = [_submenu copy];
@@ -132,6 +134,12 @@ static void _cr_main_menu_changed(NSMenu *menu) {
 - (void)setKeyEquivalentModifierMask:(NSUInteger)mask {
     if (_keyEquivalentModifierMask == mask) return;
     _keyEquivalentModifierMask = mask;
+    _cr_main_menu_changed(_menu);
+}
+
+- (void)setAlternate:(BOOL)alternate {
+    if (_alternate == alternate) return;
+    _alternate = alternate;
     _cr_main_menu_changed(_menu);
 }
 
@@ -271,7 +279,10 @@ void _CRMenuEnumerate(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsG
 
 void _CRMenuEnumerateUpdated(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsGroup)) {
     BOOL any = NO, separated = NO;
+    NSMenuItem *first = nil; /* of a group of alternates */
     for (NSMenuItem *item in menu.itemArray) {
+        if (_CRMenuItemIsAlternateOf(item, first)) continue;
+        first = item;
         if (item.isHidden || _CRMenuItemUnavailable(item)) continue;
         if (item.isSeparatorItem) {
             separated = any;

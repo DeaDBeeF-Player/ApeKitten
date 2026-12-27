@@ -17,7 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /* The items a menu shows, for a backend which builds it: asks the delegate to update the menu, then calls the block for
    every item which is neither hidden nor unavailable, in order. The separators are not passed on: startsGroup is YES for
-   the first item after one, when items came before it. Submenus are not walked, the backend calls this for them. */
+   the first item after one, when items came before it. An alternate is left out when it shares the row of the item before
+   it (_CRMenuAlternates.h). Submenus are not walked, the backend calls this for them. */
 extern void _CRMenuEnumerate(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsGroup));
 /* The same without asking the delegate, for a backend which brings a menu up to date (_CRMenuRefreshBegin has asked) */
 extern void _CRMenuEnumerateUpdated(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsGroup));

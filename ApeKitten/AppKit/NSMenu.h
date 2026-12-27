@@ -40,6 +40,12 @@ typedef NS_ENUM(NSInteger, NSMenuItemImageVisibility) {
 @property (nonatomic, assign) NSControlStateValue state;
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;
+/* An alternate shares the row of the item before it when both have the same key equivalent, or none, and different
+   modifier masks. It shows while the Shift and Option (Alt) keys of its mask are held; Command and Control in the masks
+   don't count for that. On the first item of a menu, or with another key equivalent, it has no effect. NO at first.
+   APEKITTEN STUB: only the menus of CRModernMenu.h show alternates; all others, and the search in the menus, leave them
+   out. Their key equivalents work everywhere (docs/STUBS.md). */
+@property (nonatomic, assign, getter=isAlternate) BOOL alternate;
 /* The menus of CRModernMenu.h show it: a template in the colour of the text, any other in its own colours, also on a disabled
    row. Those of the system and of the toolkits show none. */
 @property (nullable, nonatomic, strong) NSImage *image;

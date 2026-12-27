@@ -212,6 +212,8 @@ static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMe
     if (a.count != b.count) return NO;
     for (NSUInteger i = 0; i < a.count; i++) {
         _CRModernMenuRow *x = a[i], *y = b[i];
+        if (x.alternateModifiers != y.alternateModifiers) return NO;
+        if ((x.alternates || y.alternates) && !_cr_mc_same_rows(x.alternates ?: @[], y.alternates ?: @[])) return NO;
         if (x.kind != y.kind || x.item != y.item || x.enabled != y.enabled || x.state != y.state ||
             x.hasSubmenu != y.hasSubmenu || x.image != y.image ||
             x.view != y.view) return NO;
@@ -227,7 +229,7 @@ static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMe
         _CRModernMenuState *state = _tracker.menus[level];
         if (!state.menu || [self _keepsResultsOfMenu:state.menu]) continue;
         _CRModernMenuLayout *layout = [self _layoutOfMenu:state.menu atLevel:(NSInteger)level askDelegate:NO];
-        if (_cr_mc_same_rows(state.layout.rows, layout.rows)) continue;
+        if (_cr_mc_same_rows(state.layout.baseRows, layout.baseRows)) continue;
         if (layout.rows.count == 0) {
             [_tracker endSession];
             return;
@@ -261,6 +263,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 - (void)_tellTracker:(NSEvent *)event at:(_CRModernMenuPlace)place taken:(BOOL *)taken {
     NSTimeInterval now = _cr_mc_now();
     BOOL used = NO;
+    _tracker.modifiers = event.modifierFlags; /* (a key which went up elsewhere is noticed with the next move) */
     switch (event.type) {
         case NSEventTypeLeftMouseDown:
         case NSEventTypeRightMouseDown:
@@ -629,7 +632,9 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
 - (void)tracker:(_CRModernMenuTracker *)tracker layoutChangedAtLevel:(NSInteger)level resize:(BOOL)resize {
     if (level < 0 || level >= (NSInteger)_views.count || level >= (NSInteger)tracker.menus.count) return;
     _CRModernMenuView *view = _views[(NSUInteger)level];
-    view.menuLayout = tracker.menus[(NSUInteger)level].layout;
+    _CRModernMenuLayout *layout = tracker.menus[(NSUInteger)level].layout;
+    if (view.menuLayout == layout) [view rowsChanged]; /* alternate items show */
+    view.menuLayout = layout;
     _CRPopupWindow *popup = [self _popupAtLevel:level];
     if (!resize || !popup) return;
     NSSize size = view.frame.size;
@@ -976,6 +981,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     NSView *actionView = _cr_mc_action_view(view);
     NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:actionView askDelegate:YES];
     if (rows.count == 0) return NO;
+    _tracker.modifiers = [NSEvent modifierFlags];
     if (![_tracker openContextMenu:menu
                             layout:[self _layoutOfRows:rows
                                           minimumWidth:opening.minimumWidth

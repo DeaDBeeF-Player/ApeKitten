@@ -6,7 +6,8 @@
 /*
  * Menus of every kind in one window: the menu bar, a context menu, a popup button, the menus of text fields, a status
  * item. With ApeKitten the program asks for the menus which ApeKitten draws itself, so that they can be compared with
- * those of the system. The File, Edit and View menus have the rows of Notepad on Windows 11.
+ * those of the system. The File, Edit and View menus have the rows of Notepad on Windows 11. Two rows show another item
+ * while Alt (Option) is held: "Close window" in the File menu and "Open" in the context menu.
  *
  *   --system-menus    the menus of the system
  *   --opaque-menus    the modern menus without transparency
@@ -304,6 +305,14 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     return item;
 }
 
+/* A row which shows in the place of the one before it while Alt (Option) is held. key: the one of that row. */
+- (NSMenuItem *)addAlternate:(NSString *)title to:(NSMenu *)menu path:(NSString *)path key:(NSString *)key
+                   modifiers:(NSEventModifierFlags)modifiers {
+    NSMenuItem *item = [self add:title to:menu path:path key:key modifiers:modifiers];
+    item.alternate = YES;
+    return item;
+}
+
 /* A row with a check mark which each choice switches */
 - (NSMenuItem *)addToggle:(NSString *)title to:(NSMenu *)menu path:(NSString *)path on:(BOOL)on {
     NSMenuItem *item = [self add:title to:menu path:path];
@@ -354,6 +363,7 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     [menu addItem:[NSMenuItem separatorItem]];
     [self add:@"Close tab" to:menu path:path key:@"w" modifiers:kControl];
     [self add:@"Close window" to:menu path:path key:@"w" modifiers:kControl | kShift];
+    [self addAlternate:@"Close all windows" to:menu path:path key:@"w" modifiers:kControl | kAlt];
     [self add:@"Exit" to:menu path:path].action = @selector(quit:);
 }
 
@@ -520,6 +530,7 @@ enum { AppearanceSystem = 0, AppearanceLight = 1, AppearanceDark = 2 };
     NSMenu *menu = newMenu(path);
     menu.delegate = self;
     [self add:@"Open" to:menu path:path].image = symbol(@"folder");
+    [self addAlternate:@"Open in a new window" to:menu path:path key:@"" modifiers:kAlt].image = symbol(@"folder");
     [self add:@"Duplicate" to:menu path:path key:@"d" modifiers:kControl].image = symbol(@"doc.on.doc");
     [self add:@"Without an icon" to:menu path:path];
     [self addToggle:@"Bookmark" to:menu path:path on:YES].image = symbol(@"bookmark");

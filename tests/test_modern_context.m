@@ -321,6 +321,43 @@ static void test_context_key_equivalent_of_the_main_menu(void) {
     end_program(p);
 }
 
+/* Alt goes to the session while the pointer rests on the row. A press and a release of the button follow. */
+static void test_context_alternate_item(void) {
+    Program p = make_program(YES);
+    NSMenuItem *other = [[NSMenuItem alloc] initWithTitle:@"Two again" action:@selector(act:) keyEquivalent:@""];
+    other.target = p.target;
+    other.keyEquivalentModifierMask = NSEventModifierFlagOption;
+    other.alternate = YES;
+    [p.area.menu insertItem:other atIndex:2];
+    __block NSString *before = nil, *during = nil, *after = nil;
+    __block int left = -1;
+    user(^{
+        act_at(p.area, NSMakePoint(60, 30), UP, 3);
+        GtkWidget *window = [p.window _gtkWindowWidget];
+        go_to_row(0, 1, 0);
+        before = rows_of(0);
+        _cr_gtk_test_send_key(window, GDK_KEY_PRESS, GDK_KEY_Alt_L, 0);
+        during = rows_of(0);
+        _cr_gtk_test_send_key(window, GDK_KEY_RELEASE, GDK_KEY_Alt_L, GDK_MOD1_MASK);
+        after = rows_of(0);
+        left = open_menus();
+        /* by the keyboard, Alt goes up before Return */
+        key(p.window, GDK_KEY_Home);
+        key(p.window, GDK_KEY_Down);
+        _cr_gtk_test_send_key(window, GDK_KEY_PRESS, GDK_KEY_Alt_L, 0);
+        _cr_gtk_test_send_key(window, GDK_KEY_PRESS, GDK_KEY_Return, GDK_MOD1_MASK);
+        _cr_gtk_test_send_key(window, GDK_KEY_RELEASE, GDK_KEY_Alt_L, GDK_MOD1_MASK);
+        _cr_gtk_test_send_key(window, GDK_KEY_RELEASE, GDK_KEY_Return, 0);
+    });
+    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+    ASSERT_STR_EQ(before.UTF8String, "One,Two,-,More,Three");
+    ASSERT_STR_EQ(during.UTF8String, "One,Two again,-,More,Three");
+    ASSERT_STR_EQ(after.UTF8String, "One,Two,-,More,Three");
+    ASSERT_EQ(left, 1);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do Two again" ]));
+    end_program(p);
+}
+
 static void test_context_submenu(void) {
     Program p = make_program(YES);
     __block int count = 0;
@@ -944,6 +981,7 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_opens_at_the_pointer);
     RUN_TEST(test_context_press_drag_release);
     RUN_TEST(test_context_key_equivalent_of_the_main_menu);
+    RUN_TEST(test_context_alternate_item);
     RUN_TEST(test_context_submenu);
     RUN_TEST(test_context_submenu_is_in_line);
     RUN_TEST(test_context_is_dismissed);

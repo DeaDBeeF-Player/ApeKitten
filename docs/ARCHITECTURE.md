@@ -113,6 +113,7 @@ ApeKitten/
                           how these menus behave: the input of the pointer and of the keyboard goes in with its time, and
                           a delegate is told what to open, close and perform; the access keys, chosen from the titles.
                           No windows, no clock; no toolkit header or type
+    _CRMenuAlternates.m   which menu items are alternates of the item before them, for all backends; no toolkit header or type
     _CRModernMenuController.m
                           connects these menus: the menu bar as a view in its window (NSWindow.m puts it above the
                           toolbar), the popup windows, the input (that of the view of an item, NSMenuItem.view, goes to

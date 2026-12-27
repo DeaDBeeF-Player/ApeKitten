@@ -87,6 +87,10 @@ typedef NS_ENUM(NSInteger, _CRModernMenuRowKind) {
 @property (nonatomic, assign) BOOL opensOnRequest;
 /* Whatever the row stands for, for whoever made it */
 @property (nullable, nonatomic, strong) id representedObject;
+/* The rows which can show in the place of this one while modifier keys are held (_CRMenuAlternates.h), and the Shift and
+   Option keys for which this one is an alternate itself. rowsOfMenu: sets both. */
+@property (nullable, nonatomic, readonly, copy) NSArray<_CRModernMenuRow *> *alternates;
+@property (nonatomic, readonly) NSEventModifierFlags alternateModifiers;
 
 /* Set by the layout */
 @property (nonatomic, readonly) NSRect frame;
@@ -120,7 +124,19 @@ typedef struct {
 /* A distance of the metrics in this menu, in whole points */
 - (CGFloat)scaled:(CGFloat)points;
 
+/* The same menu, as wide as it is, with this height: when that is less than it needs, it scrolls */
+- (instancetype)layoutWithHeight:(CGFloat)height;
+
+/* Those which show now. An alternate has the frame of the row it stands for; the columns, the width and the heights have
+   room for all of them, so that nothing else changes when it shows. */
 @property (nonatomic, readonly, copy) NSArray<_CRModernMenuRow *> *rows;
+/* Those which show while no modifier key is held */
+@property (nonatomic, readonly, copy) NSArray<_CRModernMenuRow *> *baseRows;
+/* The keys which make alternates show in this menu, together */
+@property (nonatomic, readonly) NSEventModifierFlags alternateModifiers;
+/* Puts the alternates into `rows` for which exactly these keys are to be held; all others than Shift and Option are left out
+   of account. NO: the rows are the same as before. */
+- (BOOL)showAlternatesForModifiers:(NSEventModifierFlags)modifiers;
 @property (nonatomic, readonly) _CRModernMenuStyle style;
 /* The menu with its border, without the shadow */
 @property (nonatomic, readonly) NSSize size;

@@ -29,6 +29,15 @@ static BOOL _cr_mt_bar_item_has_menu(_CRModernMenuBarItem *item) {
     return !item.item || item.item.submenu != nil;
 }
 
+/* The keys which go on to work while Alt is held for the alternate items */
+static BOOL _cr_mt_is_menu_key(CRKey key) {
+    switch (key) {
+        case CRKeyUp: case CRKeyDown: case CRKeyLeft: case CRKeyRight: case CRKeyReturn: case CRKeyKeypadEnter:
+        case CRKeyHome: case CRKeyEnd: case CRKeyPageUp: case CRKeyPageDown: return YES;
+        default: return NO;
+    }
+}
+
 /* --- An open menu --- */
 
 /* What the view shows, to tell the delegate only of changes */
@@ -70,20 +79,25 @@ typedef struct {
     _highlightedRow = _focusedRow = _viewRow = -1;
     _pressed = NO;
     _scrollOffset = 0.0;
-    NSMutableArray<NSString *> *titles = [NSMutableArray array];
     NSInteger index = 0;
     for (_CRModernMenuRow *row in layout.rows) {
         if (row.kind == _CRModernMenuRowView && !row.hasItemView && _viewRow < 0) _viewRow = index;
-        [titles addObject:row.title];
         index++;
     }
+    [self _chooseKeys];
+}
+
+/* An alternate has the key of the row it stands for */
+- (void)_chooseKeys {
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (_CRModernMenuRow *row in _layout.baseRows) [titles addObject:row.title];
     /* The keys of disabled rows are not shown and do nothing, but no other row gets them: the keys of a menu stay the same
        when its items are enabled and disabled. Where a text can be typed there are none. */
     NSMutableArray<NSString *> *keys = nil;
     if (_viewRow < 0) {
         keys = [_CRMenuAccessKeysForTitles(titles, NULL) mutableCopy];
         for (NSUInteger i = 0; i < keys.count; i++) {
-            if (!layout.rows[i].selectable) keys[i] = @"";
+            if (!_layout.rows[i].selectable) keys[i] = @"";
         }
     }
     _keys = keys;
@@ -168,6 +182,7 @@ typedef struct {
     BOOL _hasAnchor, _dragged;
     _CRModernMenuPlace _anchor;
     NSInteger _pressedLevel, _pressedRow;
+    _CRModernMenuRow *_pressedShown;   /* what the pressed row showed then: with modifier keys it may show another item */
     unsigned _pressedButton;           /* on a row, or on an item of the bar */
     NSInteger _pressedBarItem;
     unsigned _viewButton;              /* pressed in the view of a row */
@@ -175,14 +190,15 @@ typedef struct {
 
     /* The keyboard */
     BOOL _altDown, _altAlone;
-    CRKey _pressedKey;                 /* Enter or Space, which perform on their release */
+    CRKey _pressedKey;                 /* Enter or Space, which perform on their release... */
+    _CRModernMenuRow *_pressedKeyShown; /* ...what the chosen row showed when they went down */
     _CRKeyLetters _otherLetters;       /* of the key which is dealt with */
     NSArray<NSString *> *_typed;       /* to choose a row by the beginning of its title; nil for nothing yet */
     NSTimeInterval _typedTime;         /* of its last letter */
 }
 @synthesize delegate = _delegate, submenuDelay = _submenuDelay, active = _active, viewHasText = _viewHasText;
 @synthesize highlightedBarItem = _highlightedBarItem, openBarItem = _openBarItem, focusedBarItem = _focusedBarItem;
-@synthesize barLayout = _barLayout;
+@synthesize barLayout = _barLayout, modifiers = _modifiers;
 
 - (instancetype)initWithDelegate:(id<_CRModernMenuTrackerDelegate>)delegate {
     self = [super init];
@@ -357,6 +373,7 @@ typedef struct {
 - (BOOL)_push:(_CRModernMenuLayout *)layout menu:(NSMenu *)menu byKeyboard:(BOOL)byKeyboard {
     NSInteger level = (NSInteger)_open.count;
     [self _forgetTyped];
+    [layout showAlternatesForModifiers:_modifiers];
     _CRModernMenuState *state = [[_CRModernMenuState alloc] _initWithLayout:layout menu:menu];
     state->_showsKeys = _showsKeys;
     if (state->_viewRow >= 0) {
@@ -444,8 +461,7 @@ typedef struct {
     [state _scrollToRow:state->_focusedRow];
 }
 
-- (void)_performRow:(NSInteger)index atLevel:(NSInteger)level {
-    _CRModernMenuRow *row = [_open[(NSUInteger)level] _rowAt:index];
+- (void)_performRow:(_CRModernMenuRow *)row {
     if (!row.selectable || (row.hasItemView && !row.item.action)) return;
     [self _end:_CRModernMenuEndPerformed passPressOn:NO];
     _performs = YES;
@@ -461,6 +477,57 @@ typedef struct {
     if (!item.item.action) return;
     _performs = YES;
     _performItem = item.item;
+}
+
+/* --- Alternate items --- */
+
+- (void)_setModifiers:(NSEventModifierFlags)modifiers {
+    if (modifiers == _modifiers) return;
+    _modifiers = modifiers;
+    for (NSInteger level = 0; level < (NSInteger)_open.count; level++) [self _showAlternatesAtLevel:level];
+}
+
+- (void)setModifiers:(NSEventModifierFlags)modifiers {
+    NSEventModifierFlags held = modifiers & kModifiers;
+    if (held == _modifiers && !_busy) return;
+    [self _handle:^BOOL {
+        [self _setModifiers:held];
+        return YES;
+    }];
+}
+
+/* The rows change in their places: what is highlighted or chosen stays so */
+- (void)_showAlternatesAtLevel:(NSInteger)level {
+    _CRModernMenuState *state = _open[(NSUInteger)level];
+    NSMenu *submenu = [state _rowAt:state->_openRow].item.submenu;
+    if (![state->_layout showAlternatesForModifiers:_modifiers]) return;
+    [state _chooseKeys];
+    state->_shown.told = NO;
+    if (state->_openRow >= 0 && [state _rowAt:state->_openRow].item.submenu != submenu) [self _closeDownTo:level + 1];
+    if (_openTime >= 0.0 && _openLevel == level && !_cr_mt_opens_submenu([state _rowAt:_openRow])) [self _cancelOpening];
+    [_delegate tracker:self layoutChangedAtLevel:level resize:NO];
+
+    /* The row under the pointer may be one now which can't be chosen, or the other way round, or open a submenu. Not when
+       the keyboard has taken over or a button is held: what counts then is what was pressed. */
+    if (!_hasPlace || _place.kind != _CRModernMenuPlaceMenu || _place.level != level || _pressedLevel >= 0 ||
+        _itemViewHasPress) return;
+    for (_CRModernMenuState *each in _open) {
+        if (each->_focusedRow >= 0) return;
+    }
+    NSInteger row = [self _selectableRowAt:_place];
+    if (row != state->_highlightedRow) {
+        [self _hover:_place];
+    } else if (row >= 0 && row != state->_openRow && _openTime < 0.0) {
+        [self _openLater:row atLevel:level];
+    }
+}
+
+/* Is there an open menu in which Alt shows other items? */
+- (BOOL)_altShowsAlternates {
+    for (_CRModernMenuState *state in _open) {
+        if (state->_layout.alternateModifiers & NSEventModifierFlagOption) return YES;
+    }
+    return NO;
 }
 
 /* --- The program --- */
@@ -530,6 +597,7 @@ typedef struct {
     [self _handle:^BOOL {
         self->_altDown = self->_altAlone = NO;
         [self _end:_CRModernMenuEndFromOutside passPressOn:NO];
+        self->_modifiers = 0;
         return YES;
     }];
 }
@@ -580,9 +648,7 @@ typedef struct {
         BOOL cut = height < layout.size.height;
         BOOL more = height > layout.size.height && layout.maximumScrollOffset > 0.0;
         if (height <= 0.0 || (!cut && !more)) return YES;
-        /* As wide as it is, although fewer rows show */
-        _CRModernMenuOptions options = { layout.style, layout.size.width, layout.size.width, height };
-        state->_layout = [[_CRModernMenuLayout alloc] initWithRows:layout.rows options:options];
+        state->_layout = [layout layoutWithHeight:height];
         if (state->_layout.size.height == layout.size.height) {
             state->_layout = layout; /* (it can't be lower than a row) */
             return YES;
@@ -603,6 +669,7 @@ typedef struct {
         [self _closeDownTo:level + 1];
         _CRModernMenuState *state = self->_open[(NSUInteger)level];
         NSSize size = state->_layout.size;
+        [layout showAlternatesForModifiers:self->_modifiers];
         [state _setLayout:layout];
         state->_shown.told = NO;
         if (self->_hoverLevel == level) self->_hoverRow = -1;
@@ -721,11 +788,16 @@ typedef struct {
         return;
     }
     if (submenuOpen) [self _closeLater:level + 1];
-    if (_cr_mt_opens_submenu([state _rowAt:index]) && ![state _rowAt:index].opensOnRequest) {
-        _openTime = _now + _submenuDelay;
-        _openLevel = level;
-        _openRow = index;
-    }
+    [self _openLater:index atLevel:level];
+}
+
+/* The pointer is on the row: its submenu opens after a while, if it has one which does so */
+- (void)_openLater:(NSInteger)index atLevel:(NSInteger)level {
+    _CRModernMenuRow *row = [_open[(NSUInteger)level] _rowAt:index];
+    if (!_cr_mt_opens_submenu(row) || row.opensOnRequest) return;
+    _openTime = _now + _submenuDelay;
+    _openLevel = level;
+    _openRow = index;
 }
 
 - (BOOL)pointerMovedTo:(_CRModernMenuPlace)place time:(NSTimeInterval)time {
@@ -736,12 +808,17 @@ typedef struct {
     }];
 }
 
-/* What the pointer is on: a row which can be chosen, else -1 */
-- (NSInteger)_selectableRowAt:(_CRModernMenuPlace)place {
+/* What the pointer is on: a row, else -1 */
+- (NSInteger)_rowAt:(_CRModernMenuPlace)place {
     if (place.kind != _CRModernMenuPlaceMenu || place.level < 0 || place.level >= (NSInteger)_open.count) return -1;
     _CRModernMenuState *state = _open[(NSUInteger)place.level];
-    NSInteger row = [state->_layout rowAtPoint:place.point scrollOffset:state->_scrollOffset];
-    return [state _rowAt:row].selectable ? row : -1;
+    return [state->_layout rowAtPoint:place.point scrollOffset:state->_scrollOffset];
+}
+
+/* The same if it can be chosen, else -1 */
+- (NSInteger)_selectableRowAt:(_CRModernMenuPlace)place {
+    NSInteger row = [self _rowAt:place];
+    return row >= 0 && [_open[(NSUInteger)place.level] _rowAt:row].selectable ? row : -1;
 }
 
 - (BOOL)buttonPressed:(unsigned)button at:(_CRModernMenuPlace)place time:(NSTimeInterval)time {
@@ -812,6 +889,7 @@ typedef struct {
     if (![state _rowAt:row].selectable) return YES;
     _pressedLevel = place.level;
     _pressedRow = row;
+    _pressedShown = [state _rowAt:row];
     _pressedButton = button;
     return YES;
 }
@@ -839,18 +917,21 @@ typedef struct {
             }
         }
         if (!self->_active) return NO;
-        NSInteger row = [self _selectableRowAt:place];
+        NSInteger row = [self _rowAt:place];
         BOOL pressedHere = row >= 0 && self->_pressedLevel == place.level && self->_pressedRow == row &&
                            self->_pressedButton == button;
         self->_pressedLevel = self->_pressedRow = -1;
         if (opened && !self->_dragged) return YES;
         if ([self isInItemView:place]) return NO; /* (the view closes the menu if it wants to) */
         if (row < 0) return YES;
+        /* (a modifier key may have gone up or down since the press) */
+        _CRModernMenuRow *shown = pressedHere ? self->_pressedShown : [self->_open[(NSUInteger)place.level] _rowAt:row];
+        if (!shown.selectable) return YES;
         /* Any button opens a submenu, only the primary one performs, or the one which opened the menu */
-        if (_cr_mt_opens_submenu([self->_open[(NSUInteger)place.level] _rowAt:row])) {
+        if (_cr_mt_opens_submenu(shown)) {
             [self _openSubmenuOfRow:row atLevel:place.level byKeyboard:NO];
         } else if (opened || (pressedHere && button == CRButtonPrimary)) {
-            [self _performRow:row atLevel:place.level];
+            [self _performRow:shown];
         }
         return YES;
     }];
@@ -913,6 +994,7 @@ typedef struct {
         self->_now = time;
         self->_otherLetters = otherLetters;
         NSEventModifierFlags held = flags & kModifiers;
+        [self _setModifiers:held | (_CRKeyModifierFlag(key) & kModifiers)];
         if (key == CRKeyOption) {
             if (!self->_altDown) {
                 self->_altDown = YES;
@@ -942,13 +1024,15 @@ typedef struct {
 }
 
 - (BOOL)keyReleased:(CRKey)key flags:(NSEventModifierFlags)flags time:(NSTimeInterval)time {
-    (void)flags;
     return [self _handle:^BOOL {
         self->_now = time;
+        /* (the release of another key tells nothing new) */
+        NSEventModifierFlags flag = _CRKeyModifierFlag(key) & kModifiers;
+        if (flag) [self _setModifiers:flags & kModifiers & ~flag];
         if (key == CRKeyOption) {
             BOOL alone = self->_altDown && self->_altAlone;
             self->_altDown = self->_altAlone = NO;
-            if (!alone) return self->_active;
+            if (!alone || [self _altShowsAlternates]) return self->_active;
             if (!self->_active) return [self _enterBar];
             [self _end:_CRModernMenuEndMenuKey passPressOn:NO];
             return YES;
@@ -960,8 +1044,7 @@ typedef struct {
         if (performs && self->_open.count == 0) {
             [self _performBarItem:self->_focusedBarItem];
         } else if (performs) {
-            NSInteger level = [self _keyLevel];
-            [self _performRow:[self->_open[(NSUInteger)level] _currentRow] atLevel:level];
+            [self _performRow:self->_pressedKeyShown];
         }
         return YES;
     }];
@@ -1078,7 +1161,7 @@ typedef struct {
         return viewLevel < 0;
     }
     BOOL alt = (held & NSEventModifierFlagOption) != 0;
-    if (alt && character <= ' ') {
+    if (alt && character <= ' ' && !(_cr_mt_is_menu_key(key) && [self _altShowsAlternates])) {
         /* the system's: Alt+F4, Alt+Space */
         if (isRepeat || key == ' ' || key == CRKeyF1 + 3) return NO;
         return [self _performShortcut:key flags:held];
@@ -1145,6 +1228,7 @@ typedef struct {
                 [self _openSubmenuOfRow:current atLevel:level byKeyboard:YES];
             } else {
                 _pressedKey = key;
+                _pressedKeyShown = [state _rowAt:current];
             }
             return YES;
         case CRKeyEscape:
@@ -1200,7 +1284,7 @@ typedef struct {
         return YES;
     }
     if (_cr_mt_opens_submenu([state _rowAt:row])) [self _openSubmenuOfRow:row atLevel:level byKeyboard:YES];
-    else [self _performRow:row atLevel:level];
+    else [self _performRow:[state _rowAt:row]];
     return YES;
 }
 

@@ -217,6 +217,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CREventDispatch.o \
 	$(BUILD_DIR)/_CRKeyEquivalents.o \
 	$(BUILD_DIR)/_CRMenuAccessKeys.o \
+	$(BUILD_DIR)/_CRMenuAlternates.o \
 	$(BUILD_DIR)/_CRModernMenuTracker.o \
 	$(BUILD_DIR)/_CRModernMenuLayout.o \
 	$(BUILD_DIR)/_CRModernMenuView.o \
@@ -338,6 +339,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/save_dialog_driver_gtk.o \
 	$(BUILD_DIR)/test_color_panel.o \
 	$(BUILD_DIR)/test_menu_access_keys.o \
+	$(BUILD_DIR)/test_menu_alternates.o \
 	$(BUILD_DIR)/test_modern_behaviour.o \
 	$(BUILD_DIR)/test_modern_layout.o \
 	$(BUILD_DIR)/test_selection_loop.o \
@@ -867,6 +869,9 @@ $(BUILD_DIR)/_CRKeyEquivalents.o: ApeKitten/AppKit/_CRKeyEquivalents.m | $(BUILD
 $(BUILD_DIR)/_CRMenuAccessKeys.o: ApeKitten/AppKit/_CRMenuAccessKeys.m ApeKitten/AppKit/_CRMenuAccessKeys.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRMenuAlternates.o: ApeKitten/AppKit/_CRMenuAlternates.m ApeKitten/AppKit/_CRMenuAlternates.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/_CRModernMenuTracker.o: ApeKitten/AppKit/_CRModernMenuTracker.m ApeKitten/AppKit/_CRModernMenuTracker.h ApeKitten/AppKit/_CRMenuAccessKeys.h ApeKitten/AppKit/_CRModernMenuLayout.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -1180,6 +1185,9 @@ $(BUILD_DIR)/test_color_panel.o: tests/test_color_panel.m tests/test_harness.h t
 
 $(BUILD_DIR)/test_menu_access_keys.o: tests/test_menu_access_keys.m tests/test_harness.h ApeKitten/AppKit/_CRMenuAccessKeys.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_menu_alternates.o: tests/test_menu_alternates.m tests/test_harness.h tests/gtk_test_helpers.h tests/gtk_quiet_pump.h ApeKitten/AppKit/_CRMenuAlternates.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRMenus.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_behaviour.o: tests/test_modern_behaviour.m tests/test_harness.h ApeKitten/AppKit/_CRModernMenuTracker.h ApeKitten/AppKit/_CRModernMenuLayout.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@

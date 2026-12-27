@@ -223,6 +223,11 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
 /* notches: positive is down */
 - (BOOL)wheelTurnedBy:(CGFloat)notches at:(_CRModernMenuPlace)place time:(NSTimeInterval)time;
 
+/* The modifier keys which are held: alternate items show for them (layoutChangedAtLevel: tells of it, without resize). The
+   keys below set it too, as far as they are seen; to be set with other input, which says what is held, and before a menu
+   opens. */
+@property (nonatomic, assign) NSEventModifierFlags modifiers;
+
 /* The modifier keys come here too. flags: those held, with or without the key itself. */
 - (BOOL)keyPressed:(CRKey)key flags:(NSEventModifierFlags)flags isRepeat:(BOOL)isRepeat time:(NSTimeInterval)time;
 /* otherLetters: tried in their order as the letter of an item or a row when `key` is none, for a keyboard layout which is

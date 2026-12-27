@@ -501,6 +501,45 @@ static void test_open_key_equivalent_with_a_menu_open(void) {
     end_program(p);
 }
 
+static void test_open_alternate_item(void) {
+    Program p = make_program(YES);
+    p.file.itemArray.lastObject.keyEquivalent = @"w";
+    p.file.itemArray.lastObject.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    NSMenuItem *all = add(p.file, @"Close all", p.target);
+    all.keyEquivalent = @"w";
+    all.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagOption;
+    all.alternate = YES;
+    pump();
+    const NSEventModifierFlags controlAlt = NSEventModifierFlagControl | NSEventModifierFlagOption;
+    /* its shortcut, without a menu and with one, whichever of the two shows */
+    [g_told removeAllObjects];
+    user_key(p.window, 'w', controlAlt);
+    ASSERT_TRUE(logged(@[ @"do Close all" ]));
+    click_bar(p, 0);
+    [g_told removeAllObjects];
+    user_key(p.window, 'w', controlAlt);
+    ASSERT_TRUE(logged(@[ @"close File", @"do Close all" ]));
+    ASSERT_EQ(open_menus(p), 0);
+    pump();
+    /* Alt opens nothing and closes nothing while it shows the alternate; the second time neither */
+    click_bar(p, 0);
+    pump();
+    ASSERT_EQ(open_menus(p), 1);
+    for (int i = 0; i < 2; i++) {
+        alt(p, YES);
+        ASSERT_STR_EQ(menu_of(p).tracker.menus[0].layout.rows.lastObject.title.UTF8String, "Close all");
+        alt(p, NO);
+        ASSERT_EQ(open_menus(p), 1);
+        ASSERT_STR_EQ(menu_of(p).tracker.menus[0].layout.rows.lastObject.title.UTF8String, "Close");
+    }
+    /* the program takes the mark away while the menu is open */
+    all.alternate = NO;
+    pump();
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_EQ(menu_of(p).tracker.menus[0].layout.rows.count, 5);
+    end_program(p);
+}
+
 /* --- Ends which come from outside, and changes --- */
 
 static void test_open_ends_with_the_activation(void) {
@@ -784,6 +823,7 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_by_alt);
     RUN_TEST(test_open_key_equivalents_work);
     RUN_TEST(test_open_key_equivalent_with_a_menu_open);
+    RUN_TEST(test_open_alternate_item);
     RUN_TEST(test_open_ends_with_the_activation);
     RUN_TEST(test_open_ends_with_the_window);
     RUN_TEST(test_open_action_closes_the_window);

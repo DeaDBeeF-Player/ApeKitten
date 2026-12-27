@@ -707,11 +707,13 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
 static NSMenu *_cr_menubar_submenu_at(gpointer group, int index) {
     void *rootPtr = g_object_get_data(G_OBJECT(group), "cr-root-menu");
     if (!rootPtr || index < 0) return nil;
-    for (NSMenuItem *mi in ((__bridge NSMenu *)rootPtr).itemArray) {
-        if (mi.isHidden || mi.isSeparatorItem || _CRMenuItemUnavailable(mi)) continue;
-        if (index-- == 0) return mi.submenu;
-    }
-    return nil;
+    __block int left = index;
+    __block NSMenu *submenu = nil;
+    _CRMenuEnumerateUpdated((__bridge NSMenu *)rootPtr, ^(NSMenuItem *item, BOOL startsGroup) {
+        (void)startsGroup;
+        if (left-- == 0) submenu = item.submenu;
+    });
+    return submenu;
 }
 
 /* What was built from the menu of the index-th item of the bar, or NULL */

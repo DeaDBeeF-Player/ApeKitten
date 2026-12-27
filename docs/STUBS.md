@@ -139,6 +139,15 @@ Only the menus which ApeKitten draws itself follow it, when they are opened with
 not with its family and weight. As in AppKit, submenus without a font of their own have that of the menu they are in. The
 menus of the toolkits and of Windows keep the font of the system. The property is nil where AppKit answers the default font.
 
+### `ApeKitten/AppKit/NSMenu.h`: `alternate` of `NSMenuItem`
+
+Only the menus which ApeKitten draws itself show an alternate item in the place of the item before it, while the keys for it
+are held. The menus of the toolkits and of Windows can't change a row while they are open, so they leave the alternates out,
+as does the search in the Help menu. The key equivalents of alternates work with all menus. An alternate which has no
+partner, because the item before it has another key equivalent or was removed, is a row like any other, as in AppKit; when
+the item before it is hidden, the alternate is not shown either. The system's list of an `NSPopUpButton` shows alternates as
+rows of their own.
+
 ## Drawing
 
 ### `ApeKitten/AppKit/NSColor.h`: `+[NSColor colorWithPatternImage:]`

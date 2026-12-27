@@ -9,6 +9,7 @@
 #import "_CRModernMenuMetrics.h"
 #import "_CRDrawing.h"
 #import "_CREvents.h"
+#import "_CRMenuAlternates.h"
 #import "_CRMenus.h"
 #import "_CRViewLayout.h"
 #import "backend/_crb_text.h"
@@ -227,6 +228,8 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
     NSView *_view;
     CGFloat _viewHeight, _viewWidth;
     NSRect _frame;
+    NSArray<_CRModernMenuRow *> *_alternates;
+    NSEventModifierFlags _alternateModifiers;
 }
 @end
 
@@ -234,6 +237,7 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
 @synthesize kind = _kind, title = _title, path = _path, shortcut = _shortcut, enabled = _enabled, state = _state;
 @synthesize hasSubmenu = _hasSubmenu, image = _image, view = _view, frame = _frame;
 @synthesize shownText = _shownText, shownBoldRanges = _shownBoldRanges;
+@synthesize alternates = _alternates, alternateModifiers = _alternateModifiers;
 
 + (instancetype)rowWithItem:(NSMenuItem *)item inMenu:(NSMenu *)menu {
     _CRModernMenuRow *row = [[self alloc] init];
@@ -317,7 +321,17 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
     void (^add)(NSMenuItem *, BOOL) = ^(NSMenuItem *item, BOOL startsGroup) {
         if (startsGroup) [rows addObject:[self separatorRow]];
         _CRMenuItemValidate(item, contextView);
-        [rows addObject:[self rowWithItem:item inMenu:menu]];
+        _CRModernMenuRow *row = [self rowWithItem:item inMenu:menu];
+        [rows addObject:row];
+        NSMutableArray<_CRModernMenuRow *> *alternates = nil;
+        for (NSMenuItem *other in _CRMenuItemAlternates(item)) {
+            _CRMenuItemValidate(other, contextView);
+            _CRModernMenuRow *alternate = [self rowWithItem:other inMenu:menu];
+            alternate->_alternateModifiers = _CRMenuItemAlternateModifiers(other);
+            if (!alternates) alternates = [NSMutableArray array];
+            [alternates addObject:alternate];
+        }
+        row->_alternates = [alternates copy];
     };
     _CRMenuRefreshBegin(nil); /* (what the validation changes is shown here: the bars are not built again for it) */
     if (askDelegate) _CRMenuEnumerate(menu, add);
@@ -347,10 +361,37 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
 
 @implementation _CRModernMenuLayout {
     CGFloat _contentHeight; /* of all rows */
+    NSFont *_font;
+    NSEventModifierFlags _shownModifiers;
 }
+@synthesize baseRows = _baseRows, alternateModifiers = _alternateModifiers;
 
 - (instancetype)initWithRows:(NSArray<_CRModernMenuRow *> *)rows options:(_CRModernMenuOptions)options {
     return [self initWithRows:rows options:options font:nil];
+}
+
+- (instancetype)layoutWithHeight:(CGFloat)height {
+    _CRModernMenuOptions options = { _style, _size.width, _size.width, height };
+    _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:_baseRows options:options font:_font];
+    [layout showAlternatesForModifiers:_shownModifiers];
+    return layout;
+}
+
+- (BOOL)showAlternatesForModifiers:(NSEventModifierFlags)modifiers {
+    _shownModifiers = modifiers & (NSEventModifierFlagShift | NSEventModifierFlagOption);
+    if (!_alternateModifiers) return NO;
+    NSMutableArray<_CRModernMenuRow *> *rows = [_baseRows mutableCopy];
+    BOOL changed = NO;
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        for (_CRModernMenuRow *alternate in rows[i]->_alternates) {
+            if (alternate->_alternateModifiers != _shownModifiers) continue;
+            rows[i] = alternate;
+            break;
+        }
+        if (rows[i] != _rows[i]) changed = YES;
+    }
+    if (changed) _rows = [rows copy];
+    return changed;
 }
 
 - (CGFloat)scaled:(CGFloat)points {
@@ -361,11 +402,19 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
     self = [super init];
     if (!self) return nil;
     _factor = font ? fmax(font.pointSize / [NSFont menuFontOfSize:0.0].pointSize, CR_MM_FACTOR_MIN) : 1.0;
-    _rows = [rows copy];
+    _font = font;
+    _rows = _baseRows = [rows copy];
     _style = options.style;
+    NSMutableArray<_CRModernMenuRow *> *all = [NSMutableArray arrayWithArray:_rows]; /* with the alternates */
+    for (_CRModernMenuRow *row in _rows) {
+        for (_CRModernMenuRow *alternate in row->_alternates) {
+            [all addObject:alternate];
+            _alternateModifiers |= alternate->_alternateModifiers;
+        }
+    }
 
     BOOL checks = NO, icons = NO, shortcuts = NO;
-    for (_CRModernMenuRow *row in _rows) {
+    for (_CRModernMenuRow *row in all) {
         /* An NSMenuItem doesn't tell that it can be checked: the column is there when an item is checked now */
         if (row->_state != NSControlStateValueOff) checks = YES;
         if (row->_image) icons = YES;
@@ -382,28 +431,26 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
     CGFloat width = options.minimumWidth > 0.0 ? options.minimumWidth : [self scaled:CR_MM_MENU_MIN_WIDTH];
     CGFloat y = CR_MM_CONTENT_Y;
     for (_CRModernMenuRow *row in _rows) {
-        CGFloat height = 0.0;
-        switch (row->_kind) {
-            case _CRModernMenuRowSeparator: height = CR_MM_SEPARATOR_HEIGHT + 2 * CR_MM_SEPARATOR_MARGIN; break;
-            case _CRModernMenuRowView:
-                height = row->_viewHeight;
-                width = fmax(width, row->_viewWidth + 2 * CR_MM_MENU_BORDER);
-                break;
-            default:
-                height = shortcuts && !row->_hasSubmenu ? CR_MM_ROW_HEIGHT_SHORTCUTS : CR_MM_ROW_HEIGHT;
-                if (row->_isResult) height = CR_MM_ROW_HEIGHT_SHORTCUTS; /* (they don't move with each letter typed) */
-                height = fmax([self scaled:height], CR_MM_ROW_HEIGHT_MIN);
-                width = fmax(width, _titleX + (row->_isResult ? _cr_mm_styled_width(row->_title, row->_boldRanges)
-                                                              : _cr_mm_title_width(row->_title, _factor)) +
-                                    (row->_path ? [self scaled:CR_MM_PATH_GAP] + _cr_mm_small_width(row->_path, _factor) : 0.0) +
-                                    [self _trailingWidthOfRow:row] + contentX);
-                break;
+        CGFloat height = [self _heightOfRow:row shortcuts:shortcuts];
+        for (_CRModernMenuRow *alternate in row->_alternates) {
+            height = fmax(height, [self _heightOfRow:alternate shortcuts:shortcuts]);
         }
         row->_frame = NSMakeRect(CR_MM_MENU_BORDER, y, 0.0, height);
         y += height;
     }
+    for (_CRModernMenuRow *row in all) {
+        if (row->_kind == _CRModernMenuRowView) width = fmax(width, row->_viewWidth + 2 * CR_MM_MENU_BORDER);
+        if (row->_kind == _CRModernMenuRowSeparator || row->_kind == _CRModernMenuRowView) continue;
+        width = fmax(width, _titleX + (row->_isResult ? _cr_mm_styled_width(row->_title, row->_boldRanges)
+                                                      : _cr_mm_title_width(row->_title, _factor)) +
+                            (row->_path ? [self scaled:CR_MM_PATH_GAP] + _cr_mm_small_width(row->_path, _factor) : 0.0) +
+                            [self _trailingWidthOfRow:row] + contentX);
+    }
     if (options.maximumWidth > 0.0) width = fmin(width, options.maximumWidth);
-    for (_CRModernMenuRow *row in _rows) row->_frame.size.width = fmax(width - 2 * CR_MM_MENU_BORDER, 0.0);
+    for (_CRModernMenuRow *row in _rows) {
+        row->_frame.size.width = fmax(width - 2 * CR_MM_MENU_BORDER, 0.0);
+        for (_CRModernMenuRow *alternate in row->_alternates) alternate->_frame = row->_frame;
+    }
     _trailingX = width - contentX;
     for (_CRModernMenuRow *row in _rows) {
         if (!row->_isResult) continue;
@@ -419,6 +466,15 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
     if (options.maximumHeight > 0.0) height = fmin(height, fmax(options.maximumHeight, minimumHeight));
     _size = NSMakeSize(width, height);
     return self;
+}
+
+/* shortcuts: whether the menu has any */
+- (CGFloat)_heightOfRow:(_CRModernMenuRow *)row shortcuts:(BOOL)shortcuts {
+    if (row->_kind == _CRModernMenuRowSeparator) return CR_MM_SEPARATOR_HEIGHT + 2 * CR_MM_SEPARATOR_MARGIN;
+    if (row->_kind == _CRModernMenuRowView) return row->_viewHeight;
+    CGFloat height = shortcuts && !row->_hasSubmenu ? CR_MM_ROW_HEIGHT_SHORTCUTS : CR_MM_ROW_HEIGHT;
+    if (row->_isResult) height = CR_MM_ROW_HEIGHT_SHORTCUTS; /* (they don't move with each letter typed) */
+    return fmax([self scaled:height], CR_MM_ROW_HEIGHT_MIN);
 }
 
 /* What the row needs behind its title: all commands share the column of the shortcuts, also those without one. The texts of

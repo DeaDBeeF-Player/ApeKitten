@@ -458,6 +458,49 @@ static void test_item_view_beside_the_search_field(void) {
     end_program(p);
 }
 
+/* An alternate item with a view: the view is in the menu while Alt is held, and the one of the next row stays there */
+static void test_item_view_of_an_alternate(void) {
+    Program p = make_program(YES, NO);
+    CRItemTestView *other = make_view();
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Other" action:@selector(act:) keyEquivalent:@""];
+    item.target = p.target;
+    item.view = other;
+    item.keyEquivalentModifierMask = NSEventModifierFlagOption;
+    item.alternate = YES;
+    [p.area.menu insertItem:item atIndex:1];
+    __block BOOL before = YES, during = NO, after = YES, lit = NO, unlit = YES, stays = YES;
+    __block NSRect row = NSZeroRect, place = NSZeroRect;
+    __block NSString *moved = nil;
+    with_context_menu(p, ^{
+        GtkWidget *window = [p.window _gtkWindowWidget];
+        release_opening(p);
+        on_row(0, 0, 20, MOVE, 0);
+        before = other.window != nil;
+        told();
+        _cr_gtk_test_send_key(window, GDK_KEY_PRESS, GDK_KEY_Alt_L, 0);
+        during = other.window && other.window == menu_view(0).window;
+        lit = item.highlighted;
+        row = [menu_view(0) rectOfRow:0];
+        place = [other convertRect:other.bounds toView:menu_view(0)];
+        stays = p.view.window == menu_view(0).window;
+        told();
+        _cr_gtk_test_motion([menu_view(0) _gtkWidget], NSMinX(row) + 30, NSMinY(row) + 12, GDK_MOD1_MASK);
+        moved = told();
+        _cr_gtk_test_send_key(window, GDK_KEY_RELEASE, GDK_KEY_Alt_L, GDK_MOD1_MASK);
+        after = other.window != nil;
+        unlit = item.highlighted;
+        stays = stays && p.view.window == menu_view(0).window;
+    });
+    ASSERT_TRUE(!before && during && !after);
+    ASSERT_TRUE(lit && !unlit && stays);
+    ASSERT_DOUBLE_EQ(place.origin.x, row.origin.x, 0);
+    ASSERT_DOUBLE_EQ(place.origin.y, row.origin.y, 0);
+    ASSERT_DOUBLE_EQ(place.size.width, row.size.width, 0);
+    ASSERT_TRUE([moved hasPrefix:@"enter"]);
+    ASSERT_TRUE(other.window == nil && other.superview == nil && p.view.superview == nil);
+    end_program(p);
+}
+
 /* The menu of GTK which is open, or NULL */
 static GtkWidget *native_menu(void) {
     GtkWidget *found = NULL;
@@ -503,6 +546,7 @@ void run_modern_item_views_tests(void) {
     RUN_TEST(test_item_view_is_drawn_with_the_highlight);
     RUN_TEST(test_item_view_in_a_menu_of_the_bar);
     RUN_TEST(test_item_view_beside_the_search_field);
+    RUN_TEST(test_item_view_of_an_alternate);
     RUN_TEST(test_item_view_switched_off);
     alarm(0);
 #endif

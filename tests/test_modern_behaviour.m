@@ -21,6 +21,7 @@
 #define KEY_F10 (CRKeyF1 + 9)
 #define ALT NSEventModifierFlagOption
 #define CTRL NSEventModifierFlagControl
+#define SHIFT NSEventModifierFlagShift
 
 static const _CRModernMenuOptions kOptions = { _CRModernMenuStyleShadow, 0, 0, 0 };
 
@@ -2148,6 +2149,284 @@ static void test_the_field_gets_cyrillic_letters_too(void) {
     ASSERT_EQ(f.tracker.openBarItem, 1);
 }
 
+/* --- Alternate items --- */
+
+static NSMenuItem *add_alternate(NSMenu *menu, NSString *title, NSEventModifierFlags mask) {
+    NSMenuItem *item = add(menu, title);
+    item.keyEquivalentModifierMask = mask;
+    item.alternate = YES;
+    return item;
+}
+
+/* 0 New, 1 Close / Alt: Close all, 2 Copy / Shift: Copy path, 3 More > (0 One) / Alt: Command, 4 On / Alt: Off (disabled),
+   5 Plain / Alt: Sub > (0 Two), 6 Last */
+static NSMenu *alternates_menu(BehaviourLog *f) {
+    NSMenu *menu = menu_of(@"Alternates", @[ @"New", @"Close" ], f);
+    add_alternate(menu, @"Close all", ALT);
+    add(menu, @"Copy");
+    add_alternate(menu, @"Path", SHIFT);
+    add(menu, @"More");
+    set_submenu(menu, menu.numberOfItems - 1, menu_of(@"More", @[ @"One" ], f));
+    add_alternate(menu, @"Command", ALT);
+    add(menu, @"On");
+    add_alternate(menu, @"Off", ALT).enabled = NO;
+    add(menu, @"Plain");
+    add_alternate(menu, @"Sub", ALT);
+    set_submenu(menu, menu.numberOfItems - 1, menu_of(@"Sub", @[ @"Two" ], f));
+    add(menu, @"Last");
+    return menu;
+}
+
+static BehaviourLog *with_alternates(BOOL keyboard) {
+    BehaviourLog *f = fixture();
+    open_context(f, alternates_menu(f), 0, keyboard);
+    told(f);
+    return f;
+}
+
+static const char *row_title(BehaviourLog *f, int level, int row) {
+    return f.tracker.menus[(NSUInteger)level].layout.rows[(NSUInteger)row].title.UTF8String;
+}
+
+static void alt_down(BehaviourLog *f) { down_with(f, CRKeyOption, ALT); }
+static void alt_up(BehaviourLog *f) { [f.tracker keyReleased:CRKeyOption flags:ALT time:f.now / 1000]; }
+
+static void test_alt_shows_the_alternates_and_hides_them(void) {
+    BehaviourLog *f = with_alternates(YES);
+    ASSERT_EQ(f.tracker.menus[0].layout.rows.count, 7);
+    hover(f, 0, 1);
+    told(f);
+    int changes = f.stateChanges;
+    alt_down(f);
+    TOLD(f, "layout 0"); /* the same size */
+    ASSERT_TRUE(f.stateChanges > changes); /* the view gets its highlight again */
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close all");
+    ASSERT_STR_EQ(row_title(f, 0, 2), "Copy"); /* needs another key */
+    ASSERT_EQ(highlighted(f, 0), 1);
+    alt_up(f);
+    TOLD(f, "layout 0"); /* the menu stays */
+    ASSERT_EQ(depth(f), 1);
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close");
+    ASSERT_EQ(highlighted(f, 0), 1);
+    down_with(f, CRKeyShift, SHIFT);
+    ASSERT_STR_EQ(row_title(f, 0, 2), "Path");
+    down_with(f, CRKeyOption, SHIFT | ALT); /* exactly the keys of an alternate */
+    ASSERT_STR_EQ(row_title(f, 0, 2), "Copy");
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close");
+}
+
+static void test_a_row_chosen_by_the_keyboard_changes_too(void) {
+    BehaviourLog *f = with_alternates(YES);
+    type(f, CRKeyDown);
+    alt_down(f);
+    ASSERT_EQ(focused(f, 0), 1);
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close all");
+    /* the arrows go on while it is held */
+    ASSERT_TRUE(down_with(f, CRKeyDown, ALT));
+    ASSERT_EQ(focused(f, 0), 2);
+    ASSERT_TRUE(down_with(f, CRKeyUp, ALT));
+    ASSERT_EQ(focused(f, 0), 1);
+    alt_up(f);
+    ASSERT_EQ(depth(f), 1);
+    ASSERT_EQ(focused(f, 0), 1);
+}
+
+static void test_alt_alone_closes_a_menu_without_alternates_for_it(void) {
+    BehaviourLog *f = with_context(0, YES);
+    told(f);
+    alt_down(f);
+    alt_up(f);
+    TOLD(f, "close 0, end menukey");
+    /* one which has them only for Shift */
+    f = fixture();
+    NSMenu *menu = menu_of(@"Shift", @[ @"Copy" ], f);
+    add_alternate(menu, @"Path", SHIFT);
+    open_context(f, menu, 0, NO);
+    told(f);
+    alt_down(f);
+    alt_up(f);
+    TOLD(f, "close 0, end menukey");
+    /* in any of the open menus: the one before has them */
+    f = with_alternates(NO);
+    click(f, row_at(f, 0, 3, 0));
+    ASSERT_EQ(depth(f), 2);
+    alt_down(f);
+    alt_up(f);
+    ASSERT_EQ(depth(f), 1); /* (Command has no submenu) */
+}
+
+static void test_a_click_performs_what_shows_at_the_press(void) {
+    BehaviourLog *f = with_alternates(NO);
+    hover(f, 0, 1);
+    alt_down(f);
+    told(f);
+    press(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
+    alt_up(f); /* before the button */
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close");
+    release(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
+    TOLD(f, "layout 0, close 0, end performed, perform Close all");
+    f = with_alternates(NO);
+    press(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
+    alt_down(f);
+    release(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
+    TOLD(f, "layout 0, close 0, end performed, perform Close");
+    /* a disabled one does not lend its place to the other */
+    f = with_alternates(NO);
+    alt_down(f);
+    told(f);
+    press(f, LEFT_BUTTON, row_at(f, 0, 4, 0));
+    alt_up(f);
+    release(f, LEFT_BUTTON, row_at(f, 0, 4, 0));
+    TOLD(f, "layout 0");
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_a_press_which_opened_the_menu_performs_what_shows_at_the_release(void) {
+    BehaviourLog *f = fixture();
+    open_context(f, alternates_menu(f), RIGHT_BUTTON, NO);
+    alt_down(f);
+    hover(f, 0, 1);
+    move(f, row_at(f, 0, 1, 20));
+    told(f);
+    release(f, RIGHT_BUTTON, row_at(f, 0, 1, 20));
+    TOLD(f, "close 0, end performed, perform Close all");
+}
+
+static void test_enter_performs_what_shows_at_its_press_once(void) {
+    CRKey keys[] = { CRKeyReturn, CRKeyKeypadEnter };
+    for (int i = 0; i < 2; i++) {
+        BehaviourLog *f = with_alternates(YES);
+        type(f, CRKeyDown);
+        alt_down(f);
+        told(f);
+        ASSERT_TRUE(down_with(f, keys[i], ALT));
+        alt_up(f);
+        TOLD(f, "layout 0"); /* and nothing closes */
+        [f.tracker keyReleased:keys[i] flags:0 time:0];
+        TOLD(f, "close 0, end performed, perform Close all");
+        [f.tracker keyReleased:keys[i] flags:0 time:0];
+        TOLD(f, "");
+    }
+    /* the other way round, and with Space */
+    BehaviourLog *f = with_alternates(YES);
+    type(f, CRKeyDown);
+    down_with(f, ' ', 0);
+    alt_down(f);
+    told(f);
+    up(f, ' ');
+    TOLD(f, "close 0, end performed, perform Close");
+    f = with_alternates(YES);
+    type(f, CRKeyDown);
+    type(f, CRKeyDown);
+    down_with(f, CRKeyShift, SHIFT);
+    told(f);
+    down_with(f, ' ', SHIFT);
+    [f.tracker keyReleased:CRKeyShift flags:SHIFT time:0];
+    up(f, ' ');
+    TOLD(f, "layout 0, close 0, end performed, perform Path");
+}
+
+static void test_alt_with_space_and_f4_stay_with_the_system(void) {
+    BehaviourLog *f = with_alternates(YES);
+    alt_down(f);
+    ASSERT_TRUE(!down_with(f, ' ', ALT));
+    ASSERT_TRUE(!down_with(f, CRKeyF1 + 3, ALT));
+    ASSERT_TRUE(!down_with(f, CRKeyEscape, ALT));
+    ASSERT_EQ(depth(f), 1);
+}
+
+static void test_a_disabled_alternate_can_not_be_chosen(void) {
+    BehaviourLog *f = with_alternates(NO);
+    hover(f, 0, 4);
+    ASSERT_EQ(highlighted(f, 0), 4);
+    alt_down(f);
+    ASSERT_STR_EQ(row_title(f, 0, 4), "Off");
+    ASSERT_EQ(highlighted(f, 0), -1);
+    alt_up(f); /* and the pointer has not moved */
+    ASSERT_EQ(highlighted(f, 0), 4);
+    /* by the keyboard it keeps its place, but performs nothing */
+    f = with_alternates(YES);
+    type(f, CRKeyEnd);
+    type(f, CRKeyUp);
+    type(f, CRKeyUp);
+    ASSERT_EQ(focused(f, 0), 4);
+    alt_down(f);
+    told(f);
+    down_with(f, CRKeyReturn, ALT);
+    up(f, CRKeyReturn);
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+    down_with(f, CRKeyDown, ALT);
+    ASSERT_EQ(focused(f, 0), 5);
+    down_with(f, CRKeyUp, ALT); /* over the disabled one */
+    ASSERT_EQ(focused(f, 0), 3);
+}
+
+static void test_the_submenu_is_that_of_the_item_which_shows(void) {
+    BehaviourLog *f = with_alternates(NO);
+    hover(f, 0, 3);
+    fire(f, 400);
+    ASSERT_EQ(opened(f, 0), 3);
+    told(f);
+    alt_down(f); /* Command has none */
+    TOLD(f, "close 1, layout 0");
+    ASSERT_EQ(opened(f, 0), -1);
+    alt_up(f); /* it opens again, the pointer is still there */
+    TOLD(f, "layout 0, timer 800");
+    fire(f, 800);
+    TOLD(f, "open 1");
+    /* the alternate has one */
+    f = with_alternates(YES);
+    type(f, CRKeyEnd);
+    type(f, CRKeyUp);
+    alt_down(f);
+    told(f);
+    ASSERT_TRUE(down_with(f, CRKeyRight, ALT));
+    TOLD(f, "open 1");
+    ASSERT_STR_EQ(row_title(f, 1, 0), "Two");
+    alt_up(f);
+    TOLD(f, "close 1, layout 0");
+}
+
+static void test_a_menu_which_opens_shows_what_is_held(void) {
+    BehaviourLog *f = fixture();
+    f.tracker.modifiers = ALT;
+    open_context(f, alternates_menu(f), 0, NO);
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close all");
+    f.tracker.modifiers = 0; /* as the pointer's events say it */
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close");
+    /* Control is there with the shortcuts of the program: it does not count */
+    f.tracker.modifiers = ALT | CTRL;
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close all");
+    /* and the end of the session forgets it: no release may be seen */
+    [f.tracker endSession];
+    open_context(f, alternates_menu(f), 0, NO);
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close");
+}
+
+static void test_alternates_in_a_menu_which_scrolls(void) {
+    BehaviourLog *f = fixture();
+    f.room = 160;
+    open_context(f, alternates_menu(f), 0, YES);
+    type(f, CRKeyEnd);
+    CGFloat offset = f.tracker.menus[0].scrollOffset;
+    ASSERT_TRUE(offset > 0);
+    alt_down(f);
+    ASSERT_STR_EQ(row_title(f, 0, 1), "Close all");
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, offset, 0);
+    ASSERT_EQ(focused(f, 0), 6);
+}
+
+static void test_letters_choose_by_the_title_which_shows(void) {
+    BehaviourLog *f = with_alternates(NO);
+    type(f, 'p');
+    ASSERT_EQ(focused(f, 0), 5);
+    f.now = 5000;
+    down_with(f, CRKeyShift, SHIFT);
+    down_with(f, 'P', SHIFT);
+    ASSERT_EQ(focused(f, 0), 2); /* Path */
+}
+
 /* The last test: each menu of all the tests before which was told to open was told to close too */
 static void test_no_menu_counts_as_open_after_all_sessions(void) {
     end_last();
@@ -2277,5 +2556,17 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_a_letter_which_is_no_key_in_any_layout_does_nothing);
     RUN_TEST(test_the_letters_of_the_other_layouts_are_tried_in_their_order);
     RUN_TEST(test_the_field_gets_cyrillic_letters_too);
+    RUN_TEST(test_alt_shows_the_alternates_and_hides_them);
+    RUN_TEST(test_a_row_chosen_by_the_keyboard_changes_too);
+    RUN_TEST(test_alt_alone_closes_a_menu_without_alternates_for_it);
+    RUN_TEST(test_a_click_performs_what_shows_at_the_press);
+    RUN_TEST(test_a_press_which_opened_the_menu_performs_what_shows_at_the_release);
+    RUN_TEST(test_enter_performs_what_shows_at_its_press_once);
+    RUN_TEST(test_alt_with_space_and_f4_stay_with_the_system);
+    RUN_TEST(test_a_disabled_alternate_can_not_be_chosen);
+    RUN_TEST(test_the_submenu_is_that_of_the_item_which_shows);
+    RUN_TEST(test_a_menu_which_opens_shows_what_is_held);
+    RUN_TEST(test_alternates_in_a_menu_which_scrolls);
+    RUN_TEST(test_letters_choose_by_the_title_which_shows);
     RUN_TEST(test_no_menu_counts_as_open_after_all_sessions);
 }
