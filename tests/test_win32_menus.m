@@ -552,8 +552,11 @@ static void test_win32_menus_combo_box_whose_items_change(void) {
         rows = rows_of(0);
         /* they move while the list is open */
         [combo insertItemWithObjectValue:@"Zero" atIndex:0];
-        arrow(combo, WM_LBUTTONUP);
-        click_row(0, 2);
+        /* The press goes on to the row. (Wine tells here where the real pointer is, which the press of the test was not
+           at: a release on the arrow would be one far away from the press.) */
+        on_row(0, 0, MOVE);
+        on_row(0, 2, MOVE);
+        on_row(0, 2, UP);
     });
     arrow(combo, WM_LBUTTONDOWN);
     ASSERT_STR_EQ(rows.UTF8String ?: "none", "One,Two,Three");

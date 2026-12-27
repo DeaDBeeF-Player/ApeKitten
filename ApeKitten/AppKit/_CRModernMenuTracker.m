@@ -185,7 +185,6 @@ typedef struct {
     NSInteger _changedLevel;           /* menus from this one on opened or closed since the last input of the pointer */
     NSInteger _hoverLevel, _hoverRow;  /* what it was on when it moved last; level -1: in no menu */
     unsigned _openButton;              /* the button which opened a menu and is still held */
-    BOOL _openButtonWasInMenu;         /* the pointer was over a menu since */
     BOOL _hasAnchor, _dragged;
     _CRModernMenuPlace _anchor;
     NSInteger _pressedLevel, _pressedRow;
@@ -552,7 +551,7 @@ typedef struct {
         if (layout.rows.count == 0 || ![self _begin]) return NO;
         self->_context = YES;
         self->_openButton = button;
-        self->_dragged = self->_openButtonWasInMenu = self->_hasAnchor = NO;
+        self->_dragged = self->_hasAnchor = NO;
         if (![self _push:layout menu:menu byKeyboard:byKeyboard]) {
             [self _end:_CRModernMenuEndNotOpened passPressOn:NO];
         }
@@ -726,7 +725,6 @@ typedef struct {
             _dragged = YES;
         }
     }
-    if (_openButton && place.kind == _CRModernMenuPlaceMenu && ![self _isOutside:place]) _openButtonWasInMenu = YES;
     _place = place;
     _hasPlace = YES;
     _changedLevel = NSIntegerMax;
@@ -874,7 +872,7 @@ typedef struct {
     _pressedButton = button;
     if (_openBarItem == index) {
         _openButton = button;
-        _dragged = _openButtonWasInMenu = NO;
+        _dragged = NO;
         _anchor = place;
         _hasAnchor = YES;
     }
@@ -986,11 +984,8 @@ typedef struct {
         self->_pressedLevel = self->_pressedRow = -1;
         if (opened && !self->_dragged) return YES;
         if ([self _isOutside:place]) {
-            /* As in AppKit, that is the end. The press which opened the menu has to have been over the rows: a hand which
-               shakes doesn't close what it has just opened. */
-            if (counts && (!opened || (self->_openButtonWasInMenu && [self _isAwayFromAnchor:place]))) {
-                [self _end:_CRModernMenuEndPressOutside passPressOn:NO];
-            }
+            /* As in AppKit, that is the end. (A hand which shakes doesn't close what it has just opened.) */
+            if (counts && (!opened || [self _isAwayFromAnchor:place])) [self _end:_CRModernMenuEndPressOutside passPressOn:NO];
             return YES;
         }
         if ([self isInItemView:place]) return NO; /* (the view closes the menu if it wants to) */

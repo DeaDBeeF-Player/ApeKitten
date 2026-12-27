@@ -391,14 +391,21 @@ static void test_drag_along_the_bar_and_release_leaves_the_last_menu_open(void) 
     TOLD(f, "close 0, end performed, perform Undo");
 }
 
-static void test_drag_and_release_elsewhere_leaves_the_menu_open(void) {
-    BehaviourLog *f = with_bar();
-    press(f, LEFT_BUTTON, item_at(f, 0, 0));
-    move(f, window_at(300));
-    told(f);
-    release(f, LEFT_BUTTON, window_at(300));
-    TOLD(f, "");
-    ASSERT_EQ(depth(f), 1);
+/* Beside the menu, never over it; but a click with a small movement leaves the menu open */
+static void test_drag_from_the_bar_and_release_elsewhere_closes_the_menu(void) {
+    for (int far = 0; far < 2; far++) {
+        BehaviourLog *f = with_bar();
+        _CRModernMenuPlace title = item_at(f, 0, 0), beside = window_at(300);
+        title.hasScreenPoint = beside.hasScreenPoint = YES;
+        title.screenPoint = NSMakePoint(500, 500);
+        beside.screenPoint = NSMakePoint(500, far ? 521 : 519);
+        press(f, LEFT_BUTTON, title);
+        move(f, beside);
+        told(f);
+        ASSERT_TRUE(release(f, LEFT_BUTTON, beside));
+        TOLD(f, far ? "close 0, end press" : "");
+        ASSERT_EQ(depth(f), far ? 0 : 1);
+    }
 }
 
 static void test_an_item_without_a_menu_is_performed_by_a_click(void) {
@@ -540,7 +547,7 @@ static void test_a_press_in_a_menu_released_outside_closes_all_menus(void) {
     TOLD(f, "");
 }
 
-/* The press which opened the menu, too, when it was over the rows, but not where it went down */
+/* The press which opened the menu, too, but not where it went down */
 static void test_the_press_which_opened_a_menu_released_outside(void) {
     _CRModernMenuPlace near = window_at(100), slipped = window_at(110), far = window_at(200);
     near.hasScreenPoint = slipped.hasScreenPoint = far.hasScreenPoint = YES;
@@ -563,14 +570,14 @@ static void test_the_press_which_opened_a_menu_released_outside(void) {
     told(f);
     release(f, RIGHT_BUTTON, far);
     TOLD(f, "close 0, end press");
-    /* it was not in the menu */
+    /* past the menu */
     f = with_context(RIGHT_BUTTON, NO);
     told(f);
     move(f, near);
+    move(f, slipped);
     move(f, far);
     release(f, RIGHT_BUTTON, far);
-    TOLD(f, "");
-    ASSERT_EQ(depth(f), 1);
+    TOLD(f, "close 0, end press");
     /* from the bar */
     f = with_bar();
     press(f, LEFT_BUTTON, item_at(f, 0, 0));
@@ -2712,7 +2719,7 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_a_press_which_brings_the_pointer_to_another_item_opens_it);
     RUN_TEST(test_press_drag_and_release_performs);
     RUN_TEST(test_drag_along_the_bar_and_release_leaves_the_last_menu_open);
-    RUN_TEST(test_drag_and_release_elsewhere_leaves_the_menu_open);
+    RUN_TEST(test_drag_from_the_bar_and_release_elsewhere_closes_the_menu);
     RUN_TEST(test_an_item_without_a_menu_is_performed_by_a_click);
     RUN_TEST(test_a_click_on_a_row_performs_it_on_the_release);
     RUN_TEST(test_a_release_performs_the_row_under_the_pointer);
