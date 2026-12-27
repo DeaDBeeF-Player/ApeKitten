@@ -647,15 +647,15 @@ static void test_context_popup_button(void) {
 static void test_context_popup_button_font(void) {
     Program p = make_program(YES);
     __block double plain = 0, small = 0, own = 0;
-    user(^{ plain = menu_view(0).menuLayout.factor; });
+    user(^{ plain = menu_view(0).menuLayout.factor; press_popup(p, UP); });
     press_popup(p, DOWN);
     pump();
     p.popup.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    user(^{ small = menu_view(0).menuLayout.factor; });
+    user(^{ small = menu_view(0).menuLayout.factor; press_popup(p, UP); });
     press_popup(p, DOWN);
     pump();
     p.popup.menu.font = [NSFont systemFontOfSize:26.0];
-    user(^{ own = menu_view(0).menuLayout.factor; });
+    user(^{ own = menu_view(0).menuLayout.factor; press_popup(p, UP); });
     press_popup(p, DOWN);
     pump();
     ASSERT_DOUBLE_EQ(plain, 1.0, 0.001);

@@ -51,6 +51,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *toolTip;
 @property (nonatomic, weak) id<NSMenuDelegate> delegate;
 @property (nonatomic, assign) BOOL autoenablesItems;
+/* APEKITTEN STUB: only its size counts, and only in the menus of CRModernMenu.h without a menu bar (docs/STUBS.md) */
 @property (null_unspecified, nonatomic, strong) NSFont *font;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray NS_SWIFT_NAME(items);
 
