@@ -764,12 +764,17 @@ static inline void _cr_gtk_test_send_key_code(GtkWidget *window, GdkEventType ty
     int n = 0;
     GdkKeymap *keymap = gdk_keymap_get_for_display(gtk_widget_get_display(window));
     if (gdk_keymap_get_entries_for_keyval(keymap, keyval, &keys, &n) && n > 0) {
-        ev->key.hardware_keycode = (guint16)keys[0].keycode;
-        ev->key.group = (guint8)keys[0].group;
+        /* the physical key is the caller's, if there is one: with two layouts several keys type the same character ("?" is
+           Shift+/ on a US one and Shift+7 on a Russian one) */
+        int at = 0;
+        for (int i = n - 1; i >= 0; i--) {
+            if (keys[i].keycode == keycode) at = i;
+        }
+        ev->key.hardware_keycode = (guint16)keys[at].keycode;
+        ev->key.group = (guint8)keys[at].group;
     }
     g_free(keys);
-    /* a key value the keymap of the display has no key for (another layout's): the physical key is the caller's */
-    if (keycode && !ev->key.hardware_keycode) ev->key.hardware_keycode = (guint16)keycode;
+    if (keycode) ev->key.hardware_keycode = (guint16)keycode;
     guint32 uc = gdk_keyval_to_unicode(keyval);
     char buf[8] = { 0 };
     if (uc) g_unichar_to_utf8(uc, buf);
