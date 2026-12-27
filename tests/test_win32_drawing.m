@@ -604,7 +604,7 @@ static void test_string_drawing(void) {
     ASSERT_TRUE(k.x0 >= 10 && k.x1 < 70 && k.y0 >= 10 && k.y1 < 34);
     ASSERT_TRUE(k.y1 - k.y0 > size.height); /* more than one line */
     CGContextRelease(c);
-    /* a style which truncates the tail: one line, centred, inside */
+    /* a style which truncates the tail: one line, inside */
     NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
     style.lineBreakMode = NSLineBreakByTruncatingTail;
     NSMutableDictionary *truncating = [attrs mutableCopy];

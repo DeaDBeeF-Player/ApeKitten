@@ -897,6 +897,73 @@ static void test_nsstring_in_a_rect_wraps_by_default(void) {
     ASSERT_TRUE(line.maxY - line.minY < 30);
 }
 
+/* --- Where a line of text goes in a rectangle which is higher --- */
+
+/* The first and the last row with ink of a text in a rectangle, from the top edge of the canvas in pixels. The rectangle
+   is given from the top, for a view which is flipped or not, drawn at a scale of the screen. */
+static NSRange ink_rows(NSAttributedString *s, CGFloat top, CGFloat height, BOOL flipped, CGFloat scale) {
+    Canvas c = canvas_make();
+    CGContextScaleCTM(c.context, scale, scale);
+    CGFloat viewHeight = 40;
+    _CRGraphicsContextPush(c.context, viewHeight, flipped);
+    [s drawInRect:NSMakeRect(4, flipped ? top : viewHeight - top - height, 120, height)];
+    _CRGraphicsContextPop();
+    int first = -1, last = -1;
+    for (int y = 0; y < CanvasH; y++) {
+        for (int x = 0; x < CanvasW; x++) {
+            if (!is_ink(canvas_pixel(c, x, y))) continue;
+            if (first < 0) first = y;
+            last = y;
+        }
+    }
+    canvas_free(c);
+    return first < 0 ? NSMakeRange(0, 0) : NSMakeRange((NSUInteger)first, (NSUInteger)(last - first + 1));
+}
+
+/* One line in the system font, of one run or of two */
+static NSAttributedString *line_of_size(CGFloat size, BOOL twoRuns) {
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *attrs = @{ NSFontAttributeName : [NSFont systemFontOfSize:size],
+                             NSForegroundColorAttributeName : [NSColor blackColor],
+                             NSParagraphStyleAttributeName : style };
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:@"DHEDHE" attributes:attrs];
+    if (twoRuns) [s addAttribute:NSForegroundColorAttributeName value:[NSColor redColor] range:NSMakeRange(3, 3)];
+    return s;
+}
+
+/* As in AppKit, a line starts at the top of a rectangle which has more room than for one line: the letters are where they
+   are in a rectangle as high as the line. (The rectangle is that of a title in a header of 23 points.) */
+static void test_a_line_starts_at_the_top_of_a_higher_rect(void) {
+    const CGFloat scales[] = { 1, 1.25, 1.5 };
+    for (int i = 0; i < 12; i++) {
+        BOOL flipped = i % 2, twoRuns = i / 2 % 2;
+        CGFloat scale = scales[i / 4];
+        NSAttributedString *s = line_of_size(11, twoRuns);
+        NSRange line = ink_rows(s, 4, s.size.height, flipped, scale);
+        NSRange higher = ink_rows(s, 4, 21, flipped, scale);
+        ASSERT_TRUE(line.length > 5);
+        ASSERT_EQ(higher.location, line.location);
+        ASSERT_EQ(higher.length, line.length);
+    }
+}
+
+/* Unlike in AppKit, a line is centred in a row which is about as high: 18 points for the system font of 13 */
+static void test_a_line_is_centred_in_a_row(void) {
+    const CGFloat scales[] = { 1, 1.25, 1.5 };
+    for (int i = 0; i < 12; i++) {
+        BOOL flipped = i % 2, twoRuns = i / 2 % 2;
+        CGFloat scale = scales[i / 4];
+        NSAttributedString *s = line_of_size(13, twoRuns);
+        CGFloat height = s.size.height;
+        NSRange centred = ink_rows(s, 4 + MAX(0, floor((18 - height) / 2)), height, flipped, scale);
+        NSRange row = ink_rows(s, 4, 18, flipped, scale);
+        ASSERT_TRUE(centred.length > 5);
+        ASSERT_EQ(row.location, centred.location);
+        ASSERT_EQ(row.length, centred.length);
+    }
+}
+
 /* --- The fill and the stroke colour after the text: the expected values are those of macOS --- */
 
 enum { AfterRed = 0xff0000, AfterGreen = 0x00ff00, AfterBlue = 0x0000ff, AfterMagenta = 0xff00ff, AfterBlack = 0 };
@@ -1557,6 +1624,8 @@ void run_textlayout_tests(void) {
     RUN_TEST(test_textlayout_nsstring_draws_an_underline);
     RUN_TEST(test_textlayout_one_run_is_drawn_as_before);
     RUN_TEST(test_nsstring_in_a_rect_wraps_by_default);
+    RUN_TEST(test_a_line_starts_at_the_top_of_a_higher_rect);
+    RUN_TEST(test_a_line_is_centred_in_a_row);
     RUN_TEST(test_text_leaves_its_colour_in_the_context);
     RUN_TEST(test_text_which_draws_nothing_leaves_the_colours);
     RUN_TEST(test_text_of_several_runs_leaves_the_colour_of_the_last);

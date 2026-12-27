@@ -110,6 +110,16 @@ static NSUInteger _cr_attributes_rect_mode(NSDictionary *attrs) {
     return ps ? ps.lineBreakMode : NSLineBreakByWordWrapping;
 }
 
+/* How far below the top of a rectangle its only line of text starts. In AppKit it starts at the top, and so it does here
+   when there is room to spare: a view which puts the text somewhere in a higher rectangle counts on that. Only in a row
+   which is about as high as the text (18 points for a font of 13) the line is centred: the font here has a different line
+   box from the macOS system font that the rows of the callers were made for. The limit goes by the size of the font, as
+   the height of the line is not the same for all fonts. */
+static CGFloat _cr_single_line_offset(CGFloat rectHeight, CGFloat lineHeight, CGFloat fontSize) {
+    if (rectHeight <= lineHeight || rectHeight >= fontSize * 1.5) return 0.0;
+    return floor((rectHeight - lineHeight) / 2.0);
+}
+
 static void _cr_plain_draw_in_rect(NSString *self, NSRect rect, NSDictionary *attrs) {
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
     if (!cg) return;
@@ -127,11 +137,10 @@ static void _cr_plain_draw_in_rect(NSString *self, NSRect rect, NSDictionary *at
     _cr_text_color(attrs, rgba);
     CGContextSaveGState(cg);
     CGContextClipToRect(cg, NSRectToCGRect(rect));
-    /* A single line in a rectangle about one line tall (a table row, a label) is centred vertically: the font
-       here has a different line box from the macOS system font that the callers' row heights were made for */
     CGFloat dy = 0.0;
-    if (_crb_text_line_count(layout) == 1 && rect.size.height > height && rect.size.height < height * 2.0) {
-        dy = floor((rect.size.height - height) / 2.0);
+    if (_crb_text_line_count(layout) == 1) {
+        NSFont *font = [attrs objectForKey:NSFontAttributeName];
+        dy = _cr_single_line_offset(rect.size.height, height, font ? font.pointSize : 13.0);
     }
     if (CGContextIsFlipped(cg)) {
         CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y + dy);
@@ -205,10 +214,11 @@ static void _cr_layout_draw_in_rect(NSAttributedString *self, NSRect rect) {
     CGFloat height = layout.size.height;
     CGContextSaveGState(cg);
     CGContextClipToRect(cg, NSRectToCGRect(rect));
-    /* (a single line is centred vertically, as the text of one run) */
     CGFloat dy = 0.0;
-    if (layout.lines.count == 1 && rect.size.height > height && rect.size.height < height * 2.0) {
-        dy = floor((rect.size.height - height) / 2.0);
+    if (layout.lines.count == 1) {
+        CGFloat fontSize = 0.0;
+        for (_CRTextLayoutRun *run in layout.lines[0].runs) fontSize = MAX(fontSize, run.fontSize);
+        dy = _cr_single_line_offset(rect.size.height, height, fontSize);
     }
     if (CGContextIsFlipped(cg)) {
         CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y + dy);
