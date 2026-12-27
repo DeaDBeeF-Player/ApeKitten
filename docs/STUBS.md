@@ -172,8 +172,9 @@ of the desktop as a whole, and those of Windows are always from left to right.
 `NSApplication` answers the direction of the toolkit (GTK), or that of the language which was given to
 `+[NSBundle crUseLanguage:]` (Windows). Nothing else asks for it: `NSView` and `NSCell` have no such property, the frames of
 views are not mirrored, and leading and trailing anchors are left and right. In a search result in a script from right to left
-the matching letters are not bold. On Windows what is typed into the search field begins at its left, beside the placeholder at
-the right: an `EDIT` takes its alignment when it is created, so this is so for every text field which gets another alignment.
+the matching letters are not bold. In Wine what is typed into the search field begins at its left, beside the placeholder at the
+right: its `EDIT` keeps the alignment it was created with, so this is so there for every text field which gets another one later.
+On Windows 11 the alignment changes.
 
 ### `gtk4/CRAccessible.m`, `backend/_crb_accessible.h`: menus and screen readers
 
