@@ -1,0 +1,385 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * What the menus which ApeKitten draws tell a screen reader (_CRModernMenuReader.h), as a reader gets it: the test hears the
+ * focus events of the toolkit (ATK) or the system (WinEvents), and asks the object of each for its name, role and states. On
+ * Windows a stand-in keeps what is set (win32/accessible_names.h). The events are those of the user (menu_events.h), the
+ * clock is the test's. Suite "modernreader", on Windows "modern_reader". GTK 4 has none of these menus.
+ */
+#import <Cocoa/Cocoa.h>
+#import <AppKit/CRModernMenu.h>
+#import "test_harness.h"
+#include "menu_events.h"
+#import "../ApeKitten/AppKit/_CRModernMenu.h"
+#import "../ApeKitten/AppKit/_CRModernMenuController.h"
+#import "../ApeKitten/AppKit/_CRWindow.h"
+#import "../ApeKitten/AppKit/backend/_crb_accessible.h"
+#import "../ApeKitten/AppKit/backend/_crb_app.h"
+#ifdef _WIN32
+#include "win32/accessible_names.h"
+#ifndef ROLE_SYSTEM_MENUITEM /* (these are in oleacc.h, which Objective-C can't include) */
+#define ROLE_SYSTEM_MENUITEM 0xc
+#endif
+#ifndef STATE_SYSTEM_HASPOPUP
+#define STATE_SYSTEM_HASPOPUP 0x40000000
+#endif
+#endif
+
+#ifdef HAS_POPUPS
+
+/* --- What is heard --- */
+
+/* One text for each time the focus was told: the name, "[shortcut]", and " menu" (it has a submenu), " open", " checked",
+   " mixed", " disabled"; "Search field". Anything else is "-", which is only noted as the last one: the toolkit tells the
+   focus of its own widgets too. */
+static NSMutableArray<NSString *> *g_heard;
+static BOOL g_lastWasElsewhere;
+
+static void hear(NSString *text) {
+    g_lastWasElsewhere = [text isEqualToString:@"-"];
+    /* (GTK tells the focus of the field as well when it gets it) */
+    if ([text hasSuffix:@" field"] && [g_heard.lastObject isEqualToString:text]) return;
+    if (!g_lastWasElsewhere) [g_heard addObject:text];
+}
+
+static NSString *describe(NSString *name, NSString *shortcut, BOOL menu, BOOL open, BOOL checked, BOOL mixed, BOOL disabled) {
+    NSMutableString *text = [name mutableCopy];
+    if (shortcut) [text appendFormat:@" [%@]", shortcut];
+    if (menu) [text appendString:@" menu"];
+    if (open) [text appendString:@" open"];
+    if (checked) [text appendString:@" checked"];
+    if (mixed) [text appendString:@" mixed"];
+    if (disabled) [text appendString:@" disabled"];
+    return text;
+}
+
+#ifdef _WIN32
+
+static HWINEVENTHOOK g_hook;
+
+static NSString *string_of(const wchar_t *text) {
+    return text ? [NSString stringWithCharacters:(const unichar *)text length:wcslen(text)] : nil;
+}
+
+static NSString *text_of_window(HWND hwnd) {
+    NSString *name = string_of(cr_test_annotated_name(hwnd));
+    if (!name) return @"-";
+    CRTestAnnotations all = cr_test_annotations(hwnd);
+    if (all.role == 0) return [name stringByAppendingString:@" field"];
+    if (all.role != ROLE_SYSTEM_MENUITEM || !(all.states & STATE_SYSTEM_FOCUSED)) return @"(wrong)";
+    return describe(name, string_of(all.shortcut), all.states & STATE_SYSTEM_HASPOPUP, all.states & STATE_SYSTEM_EXPANDED,
+                    all.states & STATE_SYSTEM_CHECKED, all.states & STATE_SYSTEM_MIXED, all.states & STATE_SYSTEM_UNAVAILABLE);
+}
+
+static void CALLBACK hears(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child, DWORD thread, DWORD time) {
+    (void)hook; (void)event; (void)thread; (void)time;
+    if (object == OBJID_CLIENT && child == CHILDID_SELF) hear(text_of_window(hwnd));
+}
+
+static void begin_hearing(void) {
+    cr_test_annotations_begin();
+    g_hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, NULL, hears, GetCurrentProcessId(),
+                             GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
+}
+
+static void end_hearing(void) {
+    UnhookWinEvent(g_hook);
+    cr_test_annotations_end();
+}
+
+/* What the object of the view says without an event */
+static NSString *text_of(NSView *view) { return text_of_window(_cr_win32_window_hwnd(view.window)); }
+
+#else
+
+static gulong g_hook;
+
+static NSString *text_of_object(AtkObject *object) {
+    AtkRole role = atk_object_get_role(object);
+    const char *name = atk_object_get_name(object), *shortcut = atk_object_get_description(object);
+    if (role == ATK_ROLE_TEXT && name && *name) return [@(name) stringByAppendingString:@" field"];
+    if (role != ATK_ROLE_MENU_ITEM && role != ATK_ROLE_CHECK_MENU_ITEM && role != ATK_ROLE_MENU) return @"-";
+    AtkStateSet *set = atk_object_ref_state_set(object);
+    BOOL mixed = atk_state_set_contains_state(set, ATK_STATE_INDETERMINATE);
+    BOOL checked = atk_state_set_contains_state(set, ATK_STATE_CHECKED);
+    BOOL disabled = !atk_state_set_contains_state(set, ATK_STATE_SENSITIVE);
+    BOOL open = atk_state_set_contains_state(set, ATK_STATE_EXPANDED);
+    BOOL right = atk_state_set_contains_state(set, ATK_STATE_FOCUSED) && (role == ATK_ROLE_CHECK_MENU_ITEM) == (checked || mixed);
+    g_object_unref(set);
+    if (!right) return @"(wrong)";
+    return describe(@(name ?: ""), shortcut ? @(shortcut) : nil, role == ATK_ROLE_MENU, open, checked, mixed, disabled);
+}
+
+static gboolean hears(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    (void)hint; (void)count; (void)data;
+    const char *state = g_value_get_string(&values[1]);
+    if (g_strcmp0(state, "focused") == 0 && g_value_get_boolean(&values[2])) {
+        hear(text_of_object(ATK_OBJECT(g_value_get_object(&values[0]))));
+    }
+    return TRUE;
+}
+
+static guint state_signal(void) {
+    g_type_class_ref(ATK_TYPE_OBJECT);
+    return g_signal_lookup("state-change", ATK_TYPE_OBJECT);
+}
+
+static void begin_hearing(void) { g_hook = g_signal_add_emission_hook(state_signal(), 0, hears, NULL, NULL); }
+static void end_hearing(void) { g_signal_remove_emission_hook(state_signal(), g_hook); }
+static NSString *text_of(NSView *view) { return text_of_object(gtk_widget_get_accessible([view _gtkWidget])); }
+
+#endif
+
+/* Since the last time, with ", " between them */
+static NSString *heard(void) {
+    menu_pump();
+    NSString *all = [g_heard componentsJoinedByString:@", "];
+    [g_heard removeAllObjects];
+    return all;
+}
+
+#define ASSERT_HEARD(expected) do { \
+    NSString *heard_ = heard(); \
+    if (![heard_ isEqualToString:(expected)]) fprintf(stderr, "  heard \"%s\"\n", heard_.UTF8String); \
+    ASSERT_TRUE([heard_ isEqualToString:(expected)]); \
+} while (0)
+
+/* --- The program --- */
+
+static NSTimeInterval g_now;
+static NSTimeInterval test_clock(void) { return g_now; }
+static BOOL g_reader;
+static BOOL has_reader(void) { return g_reader; }
+static NSWindow *g_window;
+
+static NSMenu *add_menu(NSMenu *menu, NSString *title) {
+    NSMenu *submenu = [[NSMenu alloc] initWithTitle:title];
+    submenu.autoenablesItems = NO;
+    [menu addItemWithTitle:title action:NULL keyEquivalent:@""].submenu = submenu;
+    return submenu;
+}
+
+static NSMenuItem *add_row(NSMenu *menu, NSString *title) {
+    return [menu addItemWithTitle:title action:@selector(description) keyEquivalent:@""];
+}
+
+/* File: New, Tagged, Mixed, Off, More > (Zebra), Close;  Edit: Copy;  Help: Contents. In the window a field has the focus. */
+static void begin(BOOL reader) {
+    if (g_heard) end_hearing(); /* (the last test has failed) */
+    render_prepare_colours();
+    g_now = 100.0;
+    g_reader = reader;
+    _CRModernMenuResetForTests(-1);
+    CRSetModernMenusEnabled(YES);
+    _CRModernMenuClock = test_clock;
+    _CRModernMenuHasReader = has_reader;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"], *file = add_menu(main, @"File");
+    NSMenuItem *item = add_row(file, @"New");
+    item.keyEquivalent = @"n";
+    item.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    add_row(file, @"Tagged").state = NSControlStateValueOn;
+    add_row(file, @"Mixed").state = NSControlStateValueMixed;
+    item = add_row(file, @"Off");
+    item.action = NULL;
+    item.enabled = NO;
+    add_row(add_menu(file, @"More"), @"Zebra");
+    add_row(file, @"Close");
+    add_row(add_menu(main, @"Edit"), @"Copy");
+    NSMenu *help = add_menu(main, @"Help");
+    add_row(help, @"Contents");
+    NSApp.mainMenu = main;
+    NSApp.helpMenu = help;
+    g_window = [[NSWindow alloc] initWithContentRect:NSMakeRect(300, 200, 400, 200)
+                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+    g_window.releasedWhenClosed = NO;
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 100, 24)];
+    [g_window.contentView addSubview:field];
+    [g_window setFrameTopLeftPoint:NSMakePoint(300, NSMaxY(NSScreen.mainScreen.frame) - 40)];
+    render_make_key(g_window);
+    [g_window makeFirstResponder:field];
+    menu_pump();
+    g_heard = [NSMutableArray array];
+    begin_hearing();
+}
+
+static void end(void) {
+    [g_window close];
+    g_window = nil;
+    NSApp.helpMenu = nil;
+    NSApp.mainMenu = nil;
+    menu_pump();
+    end_hearing();
+    g_heard = nil;
+    _CRModernMenuClock = NULL;
+    _CRModernMenuHasReader = NULL;
+    _CRModernMenuResetForTests(-1);
+}
+
+static _CRModernMenuController *controller(void) { return [g_window _modernMenu]; }
+static NSPoint middle(NSRect r) { return NSMakePoint(floor(NSMidX(r)), floor(NSMidY(r))); }
+
+static void click_bar(NSUInteger item) {
+    _CRModernMenuBarView *bar = controller().bar;
+    NSPoint at = middle(bar.barLayout.items[item].frame);
+    user_act(bar, at, MOVE, 0);
+    user_act(bar, at, DOWN, 1);
+    user_act(bar, at, UP, 1);
+    menu_pump();
+}
+
+static void move_to_row(NSInteger row) {
+    _CRModernMenuView *view = controller().menuViews[0];
+    user_act(view, middle([view rectOfRow:row]), MOVE, 0);
+    menu_pump();
+}
+
+static void press(UserKey key) { user_key(g_window, key, 0); }
+
+/* --- The tests --- */
+
+static void test_reader_hears_each_row_of_the_keyboard(void) {
+    begin(YES);
+    press(UserKeyF10);
+    ASSERT_HEARD(@"File menu");
+    press(UserKeyRight);
+    ASSERT_HEARD(@"Edit menu");
+    press(UserKeyLeft);
+    ASSERT_HEARD(@"File menu");
+    press(UserKeyDown);
+    ASSERT_HEARD(@"New [Ctrl+N]");
+    press(UserKeyDown);
+    ASSERT_HEARD(@"Tagged checked");
+    press(UserKeyDown);
+    ASSERT_HEARD(@"Mixed mixed");
+    press(UserKeyDown);
+    ASSERT_HEARD(@"More menu");
+    press(UserKeyRight);
+    ASSERT_HEARD(@"Zebra");
+    press(UserKeyLeft);
+    ASSERT_HEARD(@"More menu");
+    ASSERT_DOUBLE_EQ(controller().reader.timerTime, -1, 0);
+    /* everything is closed: the focus is where it was, and the window is no menu item any more */
+    for (int i = 0; i < 3 && (controller().tracker.active || controller().tracker.focusedBarItem >= 0); i++) {
+        press(UserKeyEscape);
+        menu_pump();
+    }
+    heard();
+    ASSERT_STR_EQ(text_of(controller().bar).UTF8String, "-");
+#ifdef _WIN32
+    ASSERT_TRUE(g_lastWasElsewhere);
+#else
+    /* (without a window manager the window is not the active one after a menu, and nothing is told) */
+    _cr_gtk_test_window_focus_change([g_window _gtkWindowWidget], TRUE);
+    g_lastWasElsewhere = NO;
+    _crb_accessible_tell_focus([g_window _windowPeer], NULL);
+    ASSERT_TRUE(g_lastWasElsewhere);
+#endif
+    end();
+}
+
+/* What the pointer passes over is not told, only where it rests */
+static void test_reader_hears_the_row_the_pointer_rests_on(void) {
+    begin(YES);
+    click_bar(0);
+    ASSERT_HEARD(@"");
+    ASSERT_DOUBLE_EQ(controller().reader.timerTime, 100 + controller().tracker.submenuDelay, 0.001);
+    g_now = 101;
+    [controller().reader timerFired];
+    ASSERT_HEARD(@"File menu open");
+
+    g_now = 102;
+    for (NSInteger row = 0; row < 5; row++) move_to_row(row);
+    ASSERT_HEARD(@"");
+    ASSERT_DOUBLE_EQ(controller().reader.timerTime, 102 + controller().tracker.submenuDelay, 0.001);
+    g_now = 103;
+    [controller().reader timerFired];
+    ASSERT_HEARD(@"More menu");
+    ASSERT_DOUBLE_EQ(controller().reader.timerTime, -1, 0);
+    /* its submenu opens */
+    [controller() timerFired];
+    ASSERT_EQ((int)controller().menuViews.count, 2);
+    ASSERT_HEARD(@"More menu open");
+    end();
+}
+
+static void test_reader_hears_the_search(void) {
+    begin(YES);
+    click_bar(2);
+    ASSERT_HEARD(@"Search field");
+    user_type(g_window, 'z');
+    ASSERT_HEARD(@"");
+    press(UserKeyDown);
+    ASSERT_HEARD(@"More > Zebra");
+    ASSERT_STR_EQ(text_of(controller().menuViews[0]).UTF8String, "More > Zebra");
+    /* no result is chosen while the text changes */
+    user_type(g_window, 'e');
+    ASSERT_HEARD(@"Search field");
+    ASSERT_STR_EQ(text_of(controller().menuViews[0]).UTF8String, "-");
+    end();
+}
+
+static void test_reader_hears_a_context_menu(void) {
+    begin(YES);
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"M"];
+    menu.autoenablesItems = NO;
+    add_row(menu, @"One");
+    add_row(menu, @"Two");
+    __block NSString *first = nil, *second = nil;
+    /* (each step after what the one before has put off) */
+    void (^last)(void) = ^{
+        second = heard();
+        press(UserKeyEscape);
+    };
+    void (^next)(void) = ^{
+        first = heard();
+        press(UserKeyDown);
+        _crb_app_perform_when_idle(last);
+    };
+    _crb_app_perform_when_idle(^{ _crb_app_perform_when_idle(next); });
+    _CRModernMenuOpening opening = { CRPopupSideBelow, 0, YES, 0, 0 };
+    BOOL ran = _CRModernMenuRun(menu, g_window.contentView, NSMakeRect(50, 50, 1, 1), opening);
+    ASSERT_TRUE(ran);
+    ASSERT_STR_EQ(first.UTF8String, "One");
+    ASSERT_STR_EQ(second.UTF8String, "Two");
+    end();
+}
+
+/* Nothing is made, set or waited for */
+static void test_reader_is_not_there(void) {
+    begin(NO);
+    click_bar(0);
+    move_to_row(1);
+    ASSERT_DOUBLE_EQ(controller().reader.timerTime, -1, 0);
+    press(UserKeyDown);
+    press(UserKeyDown);
+    ASSERT_HEARD(@"");
+    ASSERT_STR_EQ(text_of(controller().menuViews[0]).UTF8String, "-");
+    end();
+}
+
+#else
+
+static void test_reader_with_gtk4(void) {
+    [NSApplication sharedApplication];
+    ASSERT_TRUE(!_crb_accessible_has_reader());
+}
+
+#endif /* HAS_POPUPS */
+
+void run_modern_reader_tests(void);
+void run_modern_reader_tests(void) {
+#ifdef HAS_POPUPS
+    RUN_TEST(test_reader_hears_each_row_of_the_keyboard);
+    RUN_TEST(test_reader_hears_the_row_the_pointer_rests_on);
+    RUN_TEST(test_reader_hears_the_search);
+    RUN_TEST(test_reader_hears_a_context_menu);
+    RUN_TEST(test_reader_is_not_there);
+#else
+    RUN_TEST(test_reader_with_gtk4);
+#endif
+}

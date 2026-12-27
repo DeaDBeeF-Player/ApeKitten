@@ -132,6 +132,7 @@ ApeKitten/
                           _CRMenuSearch.m), and which key is its shortcut; no toolkit header or type
     _CRModernMenuResult.m shows where the chosen result is: the menus down to its row, beside the menu with the field, and
                           an arrow at the row; no toolkit header or type
+    _CRModernMenuReader.m what these menus tell a screen reader, over backend/_crb_accessible.h; no toolkit header or type
     _CRTextMenu.m         the menu of a text field or text view (cut, copy, paste) as one of these menus; context menus
                           are in NSMenu.m, the lists of pop-up buttons in NSPopUpButton.m, those of
                           combo boxes in NSTextField.m; no toolkit header or type
@@ -155,7 +156,8 @@ ApeKitten/
                           Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
                           _crb_menu.h (show a context menu), _crb_status.h (the icons of status items), _crb_toolbar.h (the looks of the toolbar's widgets),
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
-                          (the popup of a popover), _crb_popup.h (popup windows for menus), _crb_textview.h (the multi line text widget),
+                          (the popup of a popover), _crb_popup.h (popup windows for menus), _crb_accessible.h (what these menus tell a
+                          screen reader), _crb_textview.h (the multi line text widget),
                           _crb_pasteboard.h (the system's clipboard), _crb_panel.h (the file dialogs, the eyedropper),
                           _crb_workspace.h (open an address, show files in the file manager, move files to the trash),
                           _crb_animation.h (a call for each picture of a window)
@@ -178,10 +180,10 @@ ApeKitten/
                           CRSegmented.m (linked toggle buttons, the color button), CRTextView.m (GtkTextView; undo and
                           redo on GTK4), CRPopover.m (GtkPopover), CRAnimation.m (the frame clock),
                           CRDebug.m (the widget tree dump)
-    gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop), CRPopup.m (popup windows);
-                          compiled for GTK=3
+    gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop), CRPopup.m (popup windows),
+                          CRAccessible.m (the accessible object of a view); compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop),
-                          CRPopup.m (a stub, docs/STUBS.md); compiled for GTK=4
+                          CRPopup.m, CRAccessible.m (stubs, docs/STUBS.md); compiled for GTK=4
     win32/                the Windows backend (docs/WINDOWS.md). Whole files under #ifdef _WIN32. C++ files for GDI+
                           and the system, with the C interface _cr_win32.h: CRGraphics.cpp (images and graphics
                           contexts), CRTextGDIPlus.cpp (text), CRThemeSystem.cpp (colours, dark mode, font); over it
@@ -192,7 +194,8 @@ ApeKitten/
                           clicks which leave the focus), CRControl.m (buttons, popup, slider,
                           segmented, color well, progress indicator, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRAccessibleName.c (the name of a control for assistive
-                          technology, when it is not the text it draws); CRMenu.m (menu bar, context menus), CRStatus.m (status items, the icons
+                          technology, when it is not the text it draws, and the row of a menu), CRAccessible.m (what the
+                          menus tell it); CRMenu.m (menu bar, context menus), CRStatus.m (status items, the icons
                           of the taskbar), CRPopup.m (popup windows), CRContainer.m (scroll view), CRPanels.m (file panels), CREyedropper.m,
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),
                           CRShellOpenSystem.c (their system calls, mocked by the tests), CRShellTrash.cpp (the Recycle

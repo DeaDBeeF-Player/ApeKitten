@@ -17,6 +17,7 @@
 #define APEKITTEN_CRMODERNMENUCONTROLLER_H
 
 #import <AppKit/AppKit.h>
+#import "_CRModernMenuReader.h"
 #import "_CRModernMenuResult.h"
 #import "_CRModernMenuSearch.h"
 #import "_CRModernMenuTracker.h"
@@ -82,6 +83,9 @@ extern void _CRModernMenuCancel(NSMenu *menu);
 /* Shows where the chosen result is: at once when it was chosen with the keyboard, after tracker.submenuDelay with the
    pointer. nil without a search field, and where a session can't show it (-[_CRPopupSession canShowPieces]). */
 @property (nullable, nonatomic, readonly, strong) _CRModernMenuResult *shownResult;
+
+/* Tells a screen reader what is chosen */
+@property (nonatomic, readonly, strong) _CRModernMenuReader *reader;
 
 /* Closes everything: the window lost the activation */
 - (void)endSession;

@@ -230,6 +230,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CRMenuSearch.o \
 	$(BUILD_DIR)/_CRModernMenuSearch.o \
 	$(BUILD_DIR)/_CRModernMenuResult.o \
+	$(BUILD_DIR)/_CRModernMenuReader.o \
 	$(BUILD_DIR)/CREvents.o \
 	$(BUILD_DIR)/NSLayoutConstraint.o \
 	$(BUILD_DIR)/NSViewLayout.o \
@@ -368,6 +369,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_modern_field.o \
 	$(BUILD_DIR)/test_modern_result.o \
 	$(BUILD_DIR)/test_modern_direction.o \
+	$(BUILD_DIR)/test_modern_reader.o \
 	$(BUILD_DIR)/test_modern_context.o \
 	$(BUILD_DIR)/test_modern_item_views.o \
 	$(BUILD_DIR)/test_hidpi.o \
@@ -906,6 +908,9 @@ $(BUILD_DIR)/_CRModernMenuController.o: ApeKitten/AppKit/_CRModernMenuController
 $(BUILD_DIR)/_CRModernMenuResult.o: ApeKitten/AppKit/_CRModernMenuResult.m ApeKitten/AppKit/_CRModernMenuResult.h ApeKitten/AppKit/_CRMenuSearch.h ApeKitten/AppKit/_CRModernMenuView.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h ApeKitten/AppKit/_CRPopupWindow.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRModernMenuReader.o: ApeKitten/AppKit/_CRModernMenuReader.m ApeKitten/AppKit/_CRModernMenuReader.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/backend/_crb_accessible.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/_CRModernMenuSearch.o: ApeKitten/AppKit/_CRModernMenuSearch.m ApeKitten/AppKit/_CRModernMenuSearch.h ApeKitten/AppKit/_CRMenuSearch.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -1146,6 +1151,9 @@ $(BUILD_DIR)/test_modern_result.o: tests/test_modern_result.m tests/test_harness
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_direction.o: tests/test_modern_direction.m tests/test_harness.h tests/menu_events.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/_CRModernMenuResult.h ApeKitten/AppKit/_CRModernMenuSearch.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuView.h ApeKitten/AppKit/_CRPopupWindow.h ApeKitten/AppKit/backend/_crb_popup.h ApeKitten/AppKit/_CRModernMenuMetrics.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_modern_reader.o: tests/test_modern_reader.m tests/test_harness.h tests/menu_events.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/_CRModernMenuReader.h ApeKitten/AppKit/backend/_crb_accessible.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_open.o: tests/test_modern_open.m tests/test_harness.h tests/menu_events.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

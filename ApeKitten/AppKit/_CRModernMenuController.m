@@ -119,6 +119,7 @@ static __weak _CRModernMenuController *g_open; /* which has the session */
     _views = [NSMutableArray array];
     _timerTime = _trackerTime = _nextResultTime = -1.0;
     _tracker = [[_CRModernMenuTracker alloc] initWithDelegate:self];
+    _reader = [[_CRModernMenuReader alloc] initWithController:self];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(_coloursChanged:)
                                                  name:@"NSSystemColorsDidChangeNotification"
@@ -470,6 +471,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     [self _forgetSearch];
     for (_CRModernMenuView *view in _views) [view stopOpening];
     [_views removeAllObjects];
+    [_reader menusChanged];
     if (passPressOn) [session endAndPassEventOn];
     else [session end];
 }
@@ -656,6 +658,7 @@ static BOOL _cr_mc_reads_left(NSMenu *menu) {
     [view stopOpening];
     if (popup) [_session closePopup:popup];
     [view giveViewsBack];
+    [_reader menusChanged];
 }
 
 - (void)tracker:(_CRModernMenuTracker *)tracker stateChangedAtLevel:(NSInteger)level {
@@ -669,6 +672,7 @@ static BOOL _cr_mc_reads_left(NSMenu *menu) {
     view.accessKeys = state.accessKeys;
     view.scrollOffset = state.scrollOffset;
     if ([self _isSearchView:view]) [self _resultChosen:state];
+    [_reader menusChanged];
 }
 
 - (void)trackerBarStateChanged:(_CRModernMenuTracker *)tracker {
@@ -678,6 +682,7 @@ static BOOL _cr_mc_reads_left(NSMenu *menu) {
     _bar.pressed = tracker.barPressed;
     _bar.accessKeys = tracker.barAccessKeys;
     [self _resultChanged];
+    [_reader menusChanged];
 }
 
 - (void)tracker:(_CRModernMenuTracker *)tracker layoutChangedAtLevel:(NSInteger)level resize:(BOOL)resize {

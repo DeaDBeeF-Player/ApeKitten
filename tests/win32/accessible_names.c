@@ -33,7 +33,8 @@ HRESULT cr_test_accessible_name(HWND hwnd, wchar_t *name, int size) {
 
 static struct {
     HWND hwnd;
-    wchar_t name[100];
+    wchar_t name[100], shortcut[40];
+    LONG role, states;
 } g_names[8];
 static DWORD g_registration;
 
@@ -47,6 +48,16 @@ static int index_of(HWND hwnd) {
 const wchar_t *cr_test_annotated_name(HWND hwnd) {
     int i = index_of(hwnd);
     return i < 0 ? NULL : g_names[i].name;
+}
+
+CRTestAnnotations cr_test_annotations(HWND hwnd) {
+    CRTestAnnotations all = { 0, 0, NULL };
+    int i = index_of(hwnd);
+    if (i < 0) return all;
+    all.role = g_names[i].role;
+    all.states = g_names[i].states;
+    if (g_names[i].shortcut[0]) all.shortcut = g_names[i].shortcut;
+    return all;
 }
 
 /* (both objects are static: nothing is counted) */
@@ -64,30 +75,51 @@ static ULONG WINAPI services_count(IAccPropServices *self) {
 static HRESULT WINAPI services_set_name(IAccPropServices *self, HWND hwnd, DWORD object, DWORD child, MSAAPROPID property,
                                         LPCWSTR text) {
     (void)self;
-    if (!IsWindow(hwnd) || object != (DWORD)OBJID_CLIENT || child != CHILDID_SELF ||
-        !IsEqualGUID(&property, &PROPID_ACC_NAME)) return E_INVALIDARG;
+    if (!IsWindow(hwnd) || object != (DWORD)OBJID_CLIENT || child != CHILDID_SELF) return E_INVALIDARG;
     int i = index_of(hwnd);
-    if (i < 0) i = index_of(NULL);
-    if (i < 0) return E_OUTOFMEMORY;
+    if (IsEqualGUID(&property, &PROPID_ACC_KEYBOARDSHORTCUT)) {
+        if (i < 0) return E_INVALIDARG; /* (the name is set first) */
+        lstrcpynW(g_names[i].shortcut, text, 40);
+        return S_OK;
+    }
+    if (!IsEqualGUID(&property, &PROPID_ACC_NAME)) return E_INVALIDARG;
+    if (i < 0) {
+        i = index_of(NULL);
+        if (i < 0) return E_OUTOFMEMORY;
+        ZeroMemory(&g_names[i], sizeof(g_names[i]));
+    }
     g_names[i].hwnd = hwnd;
     lstrcpynW(g_names[i].name, text, 100);
+    return S_OK;
+}
+
+static HRESULT WINAPI services_set_number(IAccPropServices *self, HWND hwnd, DWORD object, DWORD child, MSAAPROPID property,
+                                          VARIANT value) {
+    (void)self;
+    int i = index_of(hwnd);
+    if (i < 0 || object != (DWORD)OBJID_CLIENT || child != CHILDID_SELF || value.vt != VT_I4) return E_INVALIDARG;
+    if (IsEqualGUID(&property, &PROPID_ACC_ROLE)) g_names[i].role = value.lVal;
+    else if (IsEqualGUID(&property, &PROPID_ACC_STATE)) g_names[i].states = value.lVal;
+    else return E_INVALIDARG;
     return S_OK;
 }
 
 static HRESULT WINAPI services_clear(IAccPropServices *self, HWND hwnd, DWORD object, DWORD child,
                                      const MSAAPROPID *properties, int count) {
     (void)self;
-    if (!IsWindow(hwnd) || object != (DWORD)OBJID_CLIENT || child != CHILDID_SELF || count != 1 ||
-        !IsEqualGUID(properties, &PROPID_ACC_NAME)) return E_INVALIDARG;
+    if (!IsWindow(hwnd) || object != (DWORD)OBJID_CLIENT || child != CHILDID_SELF || count < 1) return E_INVALIDARG;
     int i = index_of(hwnd);
-    if (i >= 0) g_names[i].hwnd = NULL;
+    for (int p = 0; i >= 0 && p < count; p++) {
+        if (IsEqualGUID(&properties[p], &PROPID_ACC_NAME)) g_names[i].hwnd = NULL; /* (it goes with all the others) */
+        else if (IsEqualGUID(&properties[p], &PROPID_ACC_KEYBOARDSHORTCUT)) g_names[i].shortcut[0] = 0;
+    }
     return S_OK;
 }
 
 /* (what is not used is NULL) */
 static IAccPropServicesVtbl g_servicesTable = {
     .QueryInterface = services_query, .AddRef = services_count, .Release = services_count,
-    .SetHwndPropStr = services_set_name, .ClearHwndProps = services_clear,
+    .SetHwndProp = services_set_number, .SetHwndPropStr = services_set_name, .ClearHwndProps = services_clear,
 };
 static IAccPropServices g_services = { &g_servicesTable };
 

@@ -175,6 +175,16 @@ views are not mirrored, and leading and trailing anchors are left and right. In 
 the matching letters are not bold. On Windows what is typed into the search field begins at its left, beside the placeholder at
 the right: an `EDIT` takes its alignment when it is created, so this is so for every text field which gets another alignment.
 
+### `gtk4/CRAccessible.m`, `backend/_crb_accessible.h`: menus and screen readers
+
+The menus which ApeKitten draws itself tell a screen reader the row which is chosen, with its title, shortcut and state (checked,
+disabled, with a submenu, which is open), the item of the bar which the keyboard is on, and the search field. There is no tree
+of accessible objects: the one object which the toolkit has for a view speaks for the row, so a reader can't go through the
+rows by itself, press one, or say how many there are, and the arrow at a search result is not told. A row which only the pointer
+is on is told after the delay of the submenus.
+GTK 3 uses ATK, with the shortcut as the description, and only when the accessibility bus says that there is a reader; Windows
+uses annotations of the window and the focus event. GTK 4 has none of these menus, and `_crb_accessible_has_reader` answers NO.
+
 ### `ApeKitten/AppKit/NSMenu.h`: `alternate` of `NSMenuItem`
 
 Only the menus which ApeKitten draws itself show an alternate item in the place of the item before it, while the keys for it

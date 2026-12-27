@@ -21,4 +21,12 @@ void cr_test_annotations_end(void);
 /* The name which the stand-in keeps for the window; NULL: none was set, or it was cleared */
 const wchar_t *cr_test_annotated_name(HWND hwnd);
 
+/* What else it keeps for a window with a name: the role, the states, and the shortcut, NULL for none. role: 0: only the name
+   was set. */
+typedef struct {
+    LONG role, states;
+    const wchar_t *shortcut;
+} CRTestAnnotations;
+CRTestAnnotations cr_test_annotations(HWND hwnd);
+
 #endif
