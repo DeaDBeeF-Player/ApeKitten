@@ -589,12 +589,13 @@ void _crb_popup_session_end(BOOL passOn) {
     if (passOn && g.current && g.current->type == GDK_BUTTON_PRESS) gdk_event_put(g.current);
 }
 
+/* (a menu which is opened while another one is open ends that one: its loop has been told to stop, and returns after this
+   one) */
 void _crb_popup_run(void) {
-    if (g.loop) return;
-    GMainLoop *loop = g_main_loop_new(NULL, FALSE);
+    GMainLoop *outer = g.loop, *loop = g_main_loop_new(NULL, FALSE);
     g.loop = loop;
     _CRNestedLoopRun(loop);
-    g.loop = NULL;
+    g.loop = outer;
     g_main_loop_unref(loop);
 }
 
