@@ -6,8 +6,8 @@
 /*
  * The windows of menus made of views on Windows, and their session (win32/CRPopup.m): the owner stays the active window
  * and keeps the focus and the capture, the alpha of the pixels, who gets the messages of the mouse and the keyboard,
- * everything which ends a session, the place in the work area, size, scale and opacity, a text field in a popup. Suite
- * "win32_popup"; the same for GTK is in test_modern_popup.m.
+ * everything which ends a session, tool tips, the place in the work area, size, scale and opacity, a text field in a popup.
+ * Suite "win32_popup"; the same for GTK is in test_modern_popup.m.
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
@@ -415,6 +415,40 @@ static void test_win32_popup_owner_is_destroyed(void) {
     }
 }
 
+/* Counts what a tool tip is told: to show, and not to */
+static LRESULT CALLBACK tip_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR which, DWORD_PTR counts) {
+    (void)which;
+    if (message == TTM_ACTIVATE) ((int *)counts)[wparam ? 1 : 0]++;
+    return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
+/* The pointer rests on the button which has opened the menu: its tool tip would lie over the menu */
+static void test_win32_popup_no_tool_tips_over_it(void) {
+    Owner o = make_owner();
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL], *other = [NSButton buttonWithTitle:@"Other" target:nil action:NULL];
+    button.toolTip = @"It opens a menu";
+    other.toolTip = @"Goes away";
+    [o.window.contentView addSubview:button];
+    [o.window.contentView addSubview:other];
+    HWND tip = _cr_win32_view([button _peer])->tipControl, second = _cr_win32_view([other _peer])->tipControl;
+    ASSERT_TRUE(tip != NULL && second != NULL);
+    int counts[2] = { 0, 0 };
+    SetWindowSubclass(tip, tip_proc, 1, (DWORD_PTR)counts);
+    for (int i = 1; i <= 2; i++) {
+        _CRPopupSession *s = begin(o);
+        ASSERT_TRUE(open_popup(s, make_view(100, 100, NO), NO, o.anchor, CRPopupSideBelow) != nil);
+        ASSERT_EQ(counts[0], i);
+        ASSERT_EQ(counts[1], i - 1);
+        if (i == 2) other.toolTip = nil; /* (its tool tip is destroyed during the session) */
+        [s end];
+        ASSERT_EQ(counts[0], i);
+        ASSERT_EQ(counts[1], i);
+    }
+    ASSERT_TRUE(!IsWindow(second));
+    RemoveWindowSubclass(tip, tip_proc, 1);
+    end_owner(o);
+}
+
 static void test_win32_popup_place_at_the_edges(void) {
     Owner o = make_owner();
     MONITORINFO info = { .cbSize = sizeof(info) };
@@ -706,6 +740,7 @@ void run_win32_popup_tests(void) {
     RUN_TEST(test_win32_popup_children);
     RUN_TEST(test_win32_popup_ends_from_outside);
     RUN_TEST(test_win32_popup_owner_is_destroyed);
+    RUN_TEST(test_win32_popup_no_tool_tips_over_it);
     RUN_TEST(test_win32_popup_place_at_the_edges);
     RUN_TEST(test_win32_popup_grows_and_unfolds);
     RUN_TEST(test_win32_popup_opacity);

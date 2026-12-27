@@ -370,6 +370,33 @@ void _cr_win32_popup_window_goes(_CRWin32Window *w) {
 
 /* --- The session --- */
 
+/* The tool tips of the program's windows, which have been told not to show during the session */
+static NSArray<NSValue *> *g_tips;
+
+static WINBOOL CALLBACK _cr_find_tip(HWND hwnd, LPARAM list) {
+    WCHAR name[64];
+    if (GetClassNameW(hwnd, name, 64) && lstrcmpiW(name, TOOLTIPS_CLASSW) == 0) {
+        [(__bridge NSMutableArray *)(void *)list addObject:[NSValue valueWithPointer:hwnd]];
+    }
+    return TRUE;
+}
+
+/* The pointer rests on what has been clicked to open the menu, so its tool tip would come up over the menu */
+static void _cr_tips_off(void) {
+    NSMutableArray<NSValue *> *tips = [NSMutableArray array];
+    EnumThreadWindows(GetCurrentThreadId(), _cr_find_tip, (LPARAM)(__bridge void *)tips);
+    for (NSValue *tip in tips) SendMessageW((HWND)tip.pointerValue, TTM_ACTIVATE, FALSE, 0);
+    g_tips = tips;
+}
+
+static void _cr_tips_on(void) {
+    NSArray<NSValue *> *tips = g_tips;
+    g_tips = nil;
+    for (NSValue *tip in tips) {
+        if (IsWindow((HWND)tip.pointerValue)) SendMessageW((HWND)tip.pointerValue, TTM_ACTIVATE, TRUE, 0);
+    }
+}
+
 BOOL _crb_popup_session_begin(CRWindowPeer ownerPeer) {
     _CRWin32Window *owner = (__bridge _CRWin32Window *)ownerPeer;
     if (g.open || !owner->hwnd || !IsWindowVisible(owner->hwnd) || IsIconic(owner->hwnd) || !IsWindowEnabled(owner->hwnd)) {
@@ -383,12 +410,14 @@ BOOL _crb_popup_session_begin(CRWindowPeer ownerPeer) {
     SetCapture(owner->hwnd); /* (before the session is open: that another window loses it does not end it) */
     g_owner = owner;
     g.open = YES;
+    _cr_tips_off();
     return YES;
 }
 
 void _crb_popup_session_end(BOOL passOn) {
     if (!g.open) return;
     _CRWin32Window *owner = g_owner;
+    _cr_tips_on();
     _cr_input_method_ends();
     _cr_forget_drag();
     g.open = NO;
