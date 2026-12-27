@@ -149,14 +149,15 @@ extern BOOL _CRWindowSendMouseDown(NSWindow *window, unsigned button, int nPress
 /* The key of an item's key equivalent and the modifier keys to hold for it, as NSEvent.modifierFlags reports them
    (literally: Control is the Ctrl key, Command is the Super/Windows key). NO if it has none. */
 extern BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFlags);
-/* The same as a text to show beside the item ("Ctrl+Shift+N"), nil if it has none */
+/* The same as a text to show beside the item ("Ctrl+Shift+N"), nil if it has none, or the one which the search in the modern
+   menus has */
 extern NSString *_CRMenuItemShortcutText(NSMenuItem *item);
 /* A key press: performs the main menu item that has that key equivalent. NO if there is none or it is not available. */
 extern BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags);
-/* The item which a key-down event would perform in the main menu, validated and enabled; nil for none. Nothing is
-   performed. */
+/* The item which a key-down event would perform in the main menu while a modern menu is open, validated and enabled; nil
+   for none, and for the shortcut of the search. Nothing is performed. */
 extern NSMenuItem *_CRMenuItemOfKeyEvent(NSEvent *event);
-/* Is it a press of the shortcut of the search in the modern menus, which no item of the main menu has? */
+/* Is it a press of the shortcut of the search in the modern menus? It goes before an item with the same one. */
 extern BOOL _CRKeyEventOpensMenuSearch(NSEvent *event);
 /* Sends an item's action; contextView is the view a context menu was opened on, or nil */
 extern void _CRMenuItemPerform(NSMenuItem *item, NSView *contextView);

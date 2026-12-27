@@ -590,23 +590,65 @@ static void test_field_shortcut_with_the_search_open(void) {
     end_program(p);
 }
 
+/* An item of the program has it as well: as on macOS the search opens, and the item doesn't show it. Without a search the
+   item keeps it. */
 static void test_field_shortcut_of_the_program(void) {
+    const NSEventModifierFlags control = NSEventModifierFlagControl, shift = NSEventModifierFlagShift;
+    const struct { NSString *key; NSEventModifierFlags flags; const char *text; } keys[] = {
+        { @"?", control, "Ctrl+?" }, { @"?", control | shift, "Ctrl+Shift+?" }, { @"/", control | shift, "Ctrl+Shift+/" },
+    };
     Program p = make_program(YES);
-    NSMenuItem *item = p.file.itemArray[0];
-    item.keyEquivalent = @"/";
-    item.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagShift;
+    for (int i = 0; i < 6; i++) {
+        NSMenuItem *item = i < 3 ? p.help.itemArray[0] : p.edit.itemArray[1]; /* Contents, Quick */
+        item.keyEquivalent = keys[i % 3].key;
+        item.keyEquivalentModifierMask = keys[i % 3].flags;
+        NSString *performed = [@"do " stringByAppendingString:item.title];
+        pump();
+        [g_told removeAllObjects];
+        slash_key(p, GDK_KEY_question);
+        ASSERT_EQ(open_menus(p), 1);
+        ASSERT_TRUE(![g_told containsObject:performed]);
+        ASSERT_TRUE(view_of(p).menuLayout.rows[1].shortcut == nil);
+        type(p, "quick"); /* (the search leaves the Help menu itself out) */
+        ASSERT_TRUE(view_of(p).menuLayout.rows[1].representedObject != nil);
+        ASSERT_TRUE(view_of(p).menuLayout.rows[1].shortcut == nil);
+        for (int k = 0; k < 3; k++) key(p, GDK_KEY_Escape);
+        ASSERT_TRUE(menu_of(p).session == nil);
+        pump();
+        /* no search */
+        NSApp.helpMenu = nil;
+        [g_told removeAllObjects];
+        slash_key(p, GDK_KEY_question);
+        ASSERT_EQ(open_menus(p), 0);
+        ASSERT_TRUE([g_told containsObject:performed]);
+        click_bar(p, i < 3 ? 2 : 1);
+        ASSERT_STR_EQ(view_of(p).menuLayout.rows[i < 3 ? 0 : 1].shortcut.UTF8String ?: "none", keys[i % 3].text);
+        click_bar(p, i < 3 ? 2 : 1);
+        NSApp.helpMenu = p.help;
+        item.keyEquivalent = @"";
+        pump();
+    }
+    end_program(p);
+}
+
+/* The other windows of the program have no menu bar, so there is no search to open: the item is performed */
+static void test_field_shortcut_in_a_window_without_a_menu_bar(void) {
+    Program p = make_program(YES);
+    p.help.itemArray[0].keyEquivalent = @"?";
+    p.help.itemArray[0].keyEquivalentModifierMask = NSEventModifierFlagControl;
+    NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(120, 120, 200, 100)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    other.releasedWhenClosed = NO;
+    render_make_key(other);
     pump();
+    ASSERT_TRUE([other _modernMenu] == nil);
     [g_told removeAllObjects];
-    slash_key(p, GDK_KEY_question);
+    _cr_gtk_test_window_key([other _gtkWindowWidget], GDK_KEY_question, 61, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+    ASSERT_TRUE([g_told containsObject:@"do Contents"]);
     ASSERT_EQ(open_menus(p), 0);
-    ASSERT_TRUE([g_told containsObject:@"do New"]);
-    /* also while it is disabled */
-    item.title = @"Xylo off";
-    pump();
-    [g_told removeAllObjects];
-    slash_key(p, GDK_KEY_question);
-    ASSERT_EQ(open_menus(p), 0);
-    ASSERT_TRUE(![g_told containsObject:@"do Xylo off"]);
+    [other close];
     end_program(p);
 }
 
@@ -697,6 +739,7 @@ void run_modern_field_tests(void) {
     RUN_TEST(test_field_shortcut);
     RUN_TEST(test_field_shortcut_with_the_search_open);
     RUN_TEST(test_field_shortcut_of_the_program);
+    RUN_TEST(test_field_shortcut_in_a_window_without_a_menu_bar);
     RUN_TEST(test_field_shortcut_when_the_menu_does_not_fit_into_the_bar);
     RUN_TEST(test_field_shortcut_with_a_russian_layout);
 #endif

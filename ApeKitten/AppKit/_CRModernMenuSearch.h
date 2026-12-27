@@ -70,6 +70,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /* The program's Help menu, if it has one */
 extern NSMenu *_Nullable _CRModernMenuSearchMenu(void);
+/* The modern menus are in use, and that menu is one of the main menu's which can be opened */
+extern BOOL _CRModernMenuHasSearch(void);
 /* Whether this is the shortcut which opens that menu: Control+Shift+/, on a keyboard layout of another script the key at
    that place. keycode: of the hardware, as the backend gives it. */
 extern BOOL _CRModernMenuIsSearchKey(CRKey key, unsigned keycode, NSEventModifierFlags flags);

@@ -6,6 +6,7 @@
 /* The search field in the Help menu, and the rows of that menu: see _CRModernMenuSearch.h */
 
 #import "_CRModernMenuSearch.h"
+#import "_CRModernMenu.h"
 #import "_CRModernMenuContrast.h"
 #import "_CRModernMenuMetrics.h"
 #import "_CREvents.h"
@@ -310,6 +311,15 @@ static _CRModernMenuRow *_cr_ms_row(_CRMenuSearchResult *result) {
 
 NSMenu *_CRModernMenuSearchMenu(void) {
     return NSApp.helpMenu;
+}
+
+BOOL _CRModernMenuHasSearch(void) {
+    NSMenu *menu = _CRModernMenuSearchMenu();
+    if (!menu || !_CRModernMenusInUse()) return NO;
+    for (NSMenuItem *item in NSApp.mainMenu.itemArray) {
+        if (item.submenu == menu) return !item.isHidden && item.isEnabled;
+    }
+    return NO;
 }
 
 /* --- The shortcut --- */

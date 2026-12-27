@@ -206,8 +206,8 @@ static BOOL _cr_item_works_in_modal_session(NSMenuItem *item) {
 }
 
 /* `typed` is the key of the layout, `key` the one to look for shortcuts (_crb_shortcut_key): the same, unless the layout
-   types another script. keycode: of the hardware, 0 if not known. nil: no item has it, or it is not available. */
-static NSMenuItem *_cr_available_key_item(CRKey typed, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+   types another script. keycode: of the hardware, 0 if not known. nil: no item has it. */
+static NSMenuItem *_cr_key_item(CRKey typed, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSMenu *main = NSApp.mainMenu;
     if (!main) return nil;
     NSEventModifierFlags want = flags & (NSEventModifierFlagControl | NSEventModifierFlagOption |
@@ -227,6 +227,12 @@ static NSMenuItem *_cr_available_key_item(CRKey typed, CRKey key, unsigned keyco
     /* A Mac menu's Delete item has the Delete key (Backspace) for its key equivalent; on a keyboard with a Delete key
        of its own, that one deletes too, unless an item has it */
     if (!item && key == CRKeyDelete) item = _cr_find_key_item(main, CRKeyBackspace, want);
+    return item;
+}
+
+/* nil also when the item is not available */
+static NSMenuItem *_cr_available_key_item(CRKey typed, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+    NSMenuItem *item = _cr_key_item(typed, key, keycode, flags);
     if (!item || !_cr_item_works_in_modal_session(item)) return nil;
     _CRMenuItemValidate(item, nil);
     return item.isEnabled ? item : nil;
@@ -240,24 +246,46 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, unsigned keycode, NSEve
     return YES;
 }
 
+static BOOL _cr_menu_contains(NSMenu *menu, NSMenu *wanted) {
+    if (menu == wanted) return YES;
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.submenu && _cr_menu_contains(item.submenu, wanted)) return YES;
+    }
+    return NO;
+}
+
+/* An item of the main menu whose key equivalent is that of the search, Control+Shift+/, or the "?" which that is on many
+   layouts, while there is a search to open. As on macOS the search has it then, and the item is as one without. */
+static BOOL _cr_item_has_search_key(NSMenuItem *item) {
+    const NSEventModifierFlags control = NSEventModifierFlagControl, shift = NSEventModifierFlagShift;
+    CRKey key;
+    NSEventModifierFlags flags;
+    if (!_CRMenuItemKey(item, &key, &flags)) return NO;
+    if (!(key == '?' && flags == control) && !((key == '?' || key == '/') && flags == (control | shift))) return NO;
+    return _CRModernMenuHasSearch() && item.menu && _cr_menu_contains(NSApp.mainMenu, item.menu);
+}
+
+/* Is it the key of the search, and of no item which has another key equivalent (Control+/ where "/" needs Shift)? */
+static BOOL _cr_key_opens_search(CRKey typed, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+    if (!_CRModernMenuIsSearchKey(typed, keycode, flags)) return NO;
+    NSMenuItem *item = _cr_key_item(typed, key, keycode, flags);
+    return !item || _cr_item_has_search_key(item);
+}
+
 NSMenuItem *_CRMenuItemOfKeyEvent(NSEvent *event) {
     CRKey typed = event->_key;
     NSEventModifierFlags flags = event.modifierFlags;
-    return _cr_available_key_item(typed, _crb_shortcut_key(typed, event->_hardwareKeyCode, flags), event->_hardwareKeyCode,
-                                  flags);
-}
-
-/* An item of the program has Control+Shift+/, or the "?" which that is on many layouts */
-static BOOL _cr_menu_has_search_key(void) {
-    NSMenu *main = NSApp.mainMenu;
-    const NSEventModifierFlags control = NSEventModifierFlagControl, shift = NSEventModifierFlagShift;
-    return _cr_find_key_item(main, '/', control | shift) || _cr_find_key_item(main, '?', control | shift) ||
-           _cr_find_key_item(main, '?', control);
+    NSMenuItem *item = _cr_available_key_item(typed, _crb_shortcut_key(typed, event->_hardwareKeyCode, flags),
+                                              event->_hardwareKeyCode, flags);
+    return item && !_cr_item_has_search_key(item) ? item : nil;
 }
 
 BOOL _CRKeyEventOpensMenuSearch(NSEvent *event) {
-    return event.type == NSEventTypeKeyDown && !event.isARepeat &&
-           _CRModernMenuIsSearchKey(event->_key, event->_hardwareKeyCode, event.modifierFlags) && !_cr_menu_has_search_key();
+    if (event.type != NSEventTypeKeyDown || event.isARepeat) return NO;
+    CRKey typed = event->_key;
+    NSEventModifierFlags flags = event.modifierFlags;
+    return _cr_key_opens_search(typed, _crb_shortcut_key(typed, event->_hardwareKeyCode, flags), event->_hardwareKeyCode,
+                                flags);
 }
 
 BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
@@ -267,7 +295,7 @@ BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
 NSString *_CRMenuItemShortcutText(NSMenuItem *item) {
     CRKey key;
     NSEventModifierFlags flags;
-    if (!_CRMenuItemKey(item, &key, &flags)) return nil;
+    if (!_CRMenuItemKey(item, &key, &flags) || _cr_item_has_search_key(item)) return nil;
     NSString *name = nil;
     switch (key) {
         /* The names as they are printed on the keyboards of the language */
@@ -448,10 +476,10 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
             return YES;
         }
         if (editing && editingKey) return NO;
-        if (_cr_perform_menu_key(typed, key, keycode, flags)) return YES;
-        /* Control+Shift+/ is the search in the modern menus, unless an item has it, also one which is disabled now */
-        return _CRModernMenuIsSearchKey(typed, keycode, flags) && !_cr_menu_has_search_key() &&
-               _CRModernMenuWindowOpenSearch(window);
+        /* Control+Shift+/ is the search in the modern menus, also when an item has it. A window without the menu bar can't
+           open it: the item is performed there. */
+        if (_cr_key_opens_search(typed, key, keycode, flags) && _CRModernMenuWindowOpenSearch(window)) return YES;
+        return _cr_perform_menu_key(typed, key, keycode, flags);
     }
     /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
        set the mask to 0), as in AppKit, before the view sees the key. Not while text is typed (a text field, a text

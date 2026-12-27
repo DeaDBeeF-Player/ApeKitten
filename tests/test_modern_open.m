@@ -517,13 +517,23 @@ static void test_open_key_equivalents_in_the_bar(void) {
     copy.keyEquivalent = @"k";
     copy.keyEquivalentModifierMask = control;
     NSMenu *help = add_menu(NSApp.mainMenu, @"Help", p.target);
-    add(help, @"Contents", p.target);
+    NSMenuItem *contents = add(help, @"Contents", p.target);
+    contents.keyEquivalent = @"?"; /* the search has it */
+    contents.keyEquivalentModifierMask = control;
     NSApp.helpMenu = help;
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 20, 200, 24)];
     [p.window.contentView addSubview:field];
     pump();
     for (int how = 0; how < 6; how++) {
         [p.window makeFirstResponder:how < 3 ? nil : field];
+        /* straight from the window */
+        user_key(p.window, KEY_SLASH, control | NSEventModifierFlagShift);
+        ASSERT_EQ(open_menus(p), 1);
+        ASSERT_TRUE(menu_of(p).search.bar != nil);
+        key(p, UserKeyEscape);
+        key(p, UserKeyEscape);
+        ASSERT_TRUE(menu_of(p).session == nil);
+        pump();
         for (int search = 0; search < 2; search++) {
             if (how % 3 == 0) {
                 click_bar(p, 0);
@@ -597,17 +607,21 @@ static void test_open_search_with_a_menu_open(void) {
         pump();
         ASSERT_TRUE(p.window.firstResponder == before);
     }
-    /* an item of the program has the shortcut */
+    /* an item of the program has the shortcut: with a search to open it doesn't count */
     NSMenuItem *copy = p.edit.itemArray[0];
-    copy.keyEquivalent = @"/";
-    copy.keyEquivalentModifierMask = controlShift;
-    pump();
-    click_bar(p, 0);
-    [g_told removeAllObjects];
-    user_key(p.window, KEY_SLASH, controlShift);
-    ASSERT_TRUE(logged(@[ @"close File", @"do Copy" ]));
-    ASSERT_EQ(open_menus(p), 0);
-    NSApp.helpMenu = nil;
+    copy.keyEquivalent = @"?";
+    copy.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    for (int search = 1; search >= 0; search--) {
+        if (!search) NSApp.helpMenu = nil;
+        pump();
+        click_bar(p, 0);
+        [g_told removeAllObjects];
+        user_key(p.window, KEY_SLASH, controlShift);
+        ASSERT_EQ([g_told containsObject:@"do Copy"], !search);
+        ASSERT_EQ(open_menus(p), search);
+        ASSERT_EQ((int)menu_of(p).bar.openItem, search ? 2 : -1);
+        for (int i = 0; search && i < 2; i++) key(p, UserKeyEscape);
+    }
     end_program(p);
 }
 

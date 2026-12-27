@@ -12,6 +12,8 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#import <AppKit/CRModernMenu.h>
+#import "../ApeKitten/AppKit/_CRModernMenu.h"
 #import "../ApeKitten/AppKit/_CRModernMenuContrast.h"
 #import "../ApeKitten/AppKit/_CRModernMenuLayout.h"
 #import "../ApeKitten/AppKit/_CRModernMenuResult.h"
@@ -264,6 +266,44 @@ static void test_texts_of_shortcuts(void) {
     ASSERT_SHORTCUT(@"e", NSEventModifierFlagCommand, "Super+E");
 #endif
     ASSERT_TRUE(_CRMenuItemShortcutText(add(menu, @"", @"", CTRL)) == nil);
+}
+
+/* As on macOS the search in the Help menu has it, and an item of the main menu doesn't show it */
+static void test_the_shortcut_of_the_search_is_not_shown(void) {
+    [NSApplication sharedApplication];
+    NSMenu *before = NSApp.mainMenu, *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenu *help = [[NSMenu alloc] initWithTitle:@"Help"], *other = [[NSMenu alloc] initWithTitle:@"Other"];
+    NSMenuItem *helpItem = add_submenu(main, @"Help", help);
+    add_submenu(add_submenu(main, @"Edit", [[NSMenu alloc] initWithTitle:@"Edit"]).submenu, @"More", other);
+    const struct { NSString *key; NSUInteger flags; const char *text; BOOL ofSearch; } keys[] = {
+        { @"?", CTRL, "Ctrl+?", YES },
+        { @"?", CTRL | SHIFT, "Ctrl+Shift+?", YES },
+        { @"/", CTRL | SHIFT, "Ctrl+Shift+/", YES },
+        { @"/", CTRL, "Ctrl+/", NO },
+        { @"?", CTRL | ALT, "Ctrl+Alt+?", NO },
+    };
+    enum { InUse, NotInUse, NoHelpMenu, HelpHidden, HelpElsewhere, Cases };
+    for (int which = 0; which < Cases; which++) {
+        _CRModernMenuResetForTests(which != NotInUse);
+        CRSetModernMenusEnabled(YES);
+        NSApp.mainMenu = main;
+        NSApp.helpMenu = which == NoHelpMenu ? nil : which == HelpElsewhere ? [[NSMenu alloc] initWithTitle:@"Help"] : help;
+        helpItem.hidden = which == HelpHidden;
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+            NSMenu *menus[] = { help, other };
+            for (int m = 0; m < 2; m++) {
+                NSMenuItem *item = add(menus[m], @"Probe", keys[i].key, keys[i].flags);
+                NSString *text = _CRMenuItemShortcutText(item);
+                ASSERT_STR_EQ(text.UTF8String ?: "none", keys[i].ofSearch && which == InUse ? "none" : keys[i].text);
+            }
+            /* a menu which is not in the main menu */
+            NSMenu *context = [[NSMenu alloc] initWithTitle:@""];
+            ASSERT_STR_EQ(_CRMenuItemShortcutText(add(context, @"", keys[i].key, keys[i].flags)).UTF8String, keys[i].text);
+        }
+    }
+    NSApp.helpMenu = nil;
+    NSApp.mainMenu = before;
+    _CRModernMenuResetForTests(-1);
 }
 
 /* A search field above results, and a message */
@@ -2014,6 +2054,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_the_width_has_limits);
     RUN_TEST(test_rows_follow_the_menu);
     RUN_TEST(test_texts_of_shortcuts);
+    RUN_TEST(test_the_shortcut_of_the_search_is_not_shown);
     RUN_TEST(test_rows_which_are_not_from_the_menu);
     RUN_TEST(test_visibility_of_the_image);
     RUN_TEST(test_view_of_an_item);
