@@ -12,8 +12,10 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#import "../ApeKitten/AppKit/_CRModernMenuContrast.h"
 #import "../ApeKitten/AppKit/_CRModernMenuLayout.h"
 #import "../ApeKitten/AppKit/_CRModernMenuResult.h"
+#import "../ApeKitten/AppKit/_CRModernMenuSearch.h"
 #import "../ApeKitten/AppKit/_CRModernMenuView.h"
 #import "../ApeKitten/AppKit/_CRDrawing.h"
 #import "../ApeKitten/AppKit/_CREvents.h"
@@ -28,6 +30,7 @@
 
 static const _CRModernMenuOptions kShadow = { _CRModernMenuStyleShadow, 0, 0, 0 };
 static const _CRModernMenuOptions kPlain = { _CRModernMenuStylePlain, 0, 0, 0 };
+static const _CRModernMenuOptions kContrast = { _CRModernMenuStyleContrast, 0, 0, 0 };
 
 /* --- Menus to look at --- */
 
@@ -1662,6 +1665,298 @@ static void test_the_arrow_of_a_result(void) {
     ASSERT_TRUE(tip.x == 0 && tip.y == all.size.height / 2);
 }
 
+/* --- A theme with a high contrast --- */
+
+/* As 0xRRGGBB: background, text, detail, disabled, border, highlight, its text, field, its text */
+typedef struct {
+    uint32_t c[9];
+} Contrast;
+
+static CRThemeRGB rgb_of(uint32_t c) {
+    return (CRThemeRGB){ ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0 };
+}
+
+static void force_contrast(Contrast t) {
+    [NSApplication sharedApplication];
+    CRThemeContrast colours = { rgb_of(t.c[0]), rgb_of(t.c[1]), rgb_of(t.c[2]), rgb_of(t.c[3]), rgb_of(t.c[4]),
+                                rgb_of(t.c[5]), rgb_of(t.c[6]), rgb_of(t.c[7]), rgb_of(t.c[8]) };
+    _CRModernMenuForceContrast(&colours);
+}
+
+/* Every colour once, so that each place tells which one it has */
+#define BACKGROUND 0xFF000010u
+#define TEXT 0xFFFFFFFFu
+#define DETAIL 0xFFFFFF00u
+#define DISABLED 0xFF20C020u
+#define BORDER 0xFFFF8000u
+#define HIGHLIGHT 0xFF00F0FFu
+#define HIGHLIGHT_TEXT 0xFF600000u
+#define FIELD 0xFF303030u
+#define FIELD_TEXT 0xFFFF90FFu
+static const Contrast kDistinct = { { BACKGROUND, TEXT, DETAIL, DISABLED, BORDER, HIGHLIGHT, HIGHLIGHT_TEXT, FIELD, FIELD_TEXT } };
+
+/* How near a pixel of this part of the view comes to the colour: a text has it where it covers a whole pixel */
+static int nearest(Shot shot, NSRect part, uint32_t argb) {
+    int least = 255;
+    for (int y = (int)(NSMinY(part) * shot.scale); y < (int)(NSMaxY(part) * shot.scale); y++) {
+        for (int x = (int)(NSMinX(part) * shot.scale); x < (int)(NSMaxX(part) * shot.scale); x++) {
+            least = MIN(least, distance(pixel(shot, x, y), argb));
+        }
+    }
+    return least;
+}
+
+#define ASSERT_HAS(shot, part, argb) do { \
+    int _d = nearest(shot, part, argb); \
+    if (_d > 24) { \
+        fprintf(stderr, "  FAIL %s:%d: no %08x there, nearest %d\n", __FILE__, __LINE__, (unsigned)(argb), _d); \
+        g_current_test_failed = 1; \
+        return; \
+    } \
+} while (0)
+
+static NSImage *red_square(BOOL template) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor redColor] set];
+        NSRectFill(rect);
+        return YES;
+    }];
+    image.template = template;
+    return image;
+}
+
+/* Two rows (the first one chosen in the test), a disabled one, a separator, one with a submenu */
+static NSMenu *contrast_menu(void) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
+    for (int i = 0; i < 3; i++) {
+        NSMenuItem *item = add(menu, @"HHHH", @"h", CTRL | SHIFT);
+        item.state = NSControlStateValueOn;
+        item.image = red_square(YES);
+        item.enabled = i < 2;
+    }
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenu *submenu = [[NSMenu alloc] initWithTitle:@""];
+    add(submenu, @"HHHH", @"", 0);
+    add_submenu(menu, @"HHHH", submenu).image = red_square(NO);
+    return menu;
+}
+
+static void test_contrast_has_a_wider_border(void) {
+    _CRModernMenuLayout *plain = layout_of(file_menu(), kPlain), *layout = layout_of(file_menu(), kContrast);
+    ASSERT_DOUBLE_EQ(layout.size.height, plain.size.height + 2, 0);
+    ASSERT_TRUE(layout.size.width == plain.size.width + 2 || layout.size.width == 231);
+    ASSERT_TRUE(NSEqualPoints(layout.rows[0].frame.origin, NSMakePoint(2, 4)));
+    ASSERT_DOUBLE_EQ(layout.rows[0].frame.size.width, layout.size.width - 4, 0);
+    ASSERT_DOUBLE_EQ(layout.titleX, plain.titleX + 1, 0);
+    ASSERT_DOUBLE_EQ(NSMaxY(layout.visibleRowsRect), layout.size.height - 4, 0);
+    NSEdgeInsets insets = _CRModernMenuInsets(_CRModernMenuStyleContrast, 1);
+    ASSERT_TRUE(insets.left == 0 && insets.right == 0 && insets.top == 0 && insets.bottom == 0);
+}
+
+static void check_contrast_menu(double scale) {
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(contrast_menu(), kContrast) level:0];
+    view.highlightedRow = 0;
+    view.focusedRow = 1;
+    Shot shot = shot_of(view, scale);
+    double w = view.menuLayout.size.width, h = view.menuLayout.size.height, px = 1 / scale;
+    int translucent = 0;
+    for (int i = 0; i < shot.width * shot.height; i++) translucent += (shot.pixels[i] >> 24) != 255;
+    ASSERT_EQ(translucent, 0);
+    /* the border: 2 wide, with square corners */
+    const double inside[] = { 0, 2 - px };
+    for (int i = 0; i < 2; i++) {
+        ASSERT_PIXEL(menu_pixel(shot, view, inside[i], inside[i]), BORDER, 0);
+        ASSERT_PIXEL(menu_pixel(shot, view, inside[i], 60), BORDER, 0);
+        ASSERT_PIXEL(menu_pixel(shot, view, w - px - inside[i], h - px - inside[i]), BORDER, 0);
+    }
+    ASSERT_PIXEL(menu_pixel(shot, view, 2, 2), BACKGROUND, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, w - 2 - px, h - 2 - px), BACKGROUND, 0);
+
+    double check = view.menuLayout.checkX, icon = view.menuLayout.iconX, title = view.menuLayout.titleX;
+    double shortcut = view.menuLayout.trailingX - view.menuLayout.shortcutWidth;
+    static const uint32_t text[3] = { HIGHLIGHT_TEXT, TEXT, DISABLED }, detail[3] = { HIGHLIGHT_TEXT, DETAIL, DISABLED };
+    for (int i = 0; i < 3; i++) {
+        double y = NSMinY([view rectOfRow:i]);
+        ASSERT_PIXEL(menu_pixel(shot, view, title - 4, y + 16), i == 0 ? HIGHLIGHT : BACKGROUND, 0);
+        ASSERT_HAS(shot, NSMakeRect(check, y + 8, 12, 16), text[i]);
+        ASSERT_PIXEL(menu_pixel(shot, view, icon + 8, y + 16), text[i], 1); /* a template */
+        ASSERT_HAS(shot, NSMakeRect(title, y + 6, 40, 20), text[i]);
+        ASSERT_HAS(shot, NSMakeRect(shortcut, y + 6, view.menuLayout.shortcutWidth, 22), detail[i]);
+    }
+    double line = NSMinY([view rectOfRow:3]) + 1, last = NSMinY([view rectOfRow:4]);
+    ASSERT_PIXEL(menu_pixel(shot, view, 2, line), BORDER, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, w / 2, line), BORDER, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, icon + 8, last + 16), 0xFFFF0000, 1); /* colours of its own */
+    ASSERT_HAS(shot, NSMakeRect(view.menuLayout.trailingX - 12, last + 8, 12, 16), TEXT);
+    /* the focus frame of the second row: 2 and 1 */
+    double top = NSMinY([view rectOfRow:1]);
+    ASSERT_PIXEL(menu_pixel(shot, view, w / 2, top), DETAIL, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, w / 2, top + 2 - px), DETAIL, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, w / 2, top + 2), BACKGROUND, 0);
+    free(shot.pixels);
+
+    /* a row whose submenu is open, and a pressed one, are as the one with the pointer */
+    view.highlightedRow = 1;
+    view.focusedRow = -1;
+    view.pressed = YES;
+    view.openRow = 4;
+    view.accessKeys = @[ @"", @"", @"H" ];
+    shot = shot_of(view, scale);
+    ASSERT_PIXEL(menu_pixel(shot, view, title - 4, NSMinY([view rectOfRow:1]) + 16), HIGHLIGHT, 0);
+    ASSERT_PIXEL(menu_pixel(shot, view, title - 4, last + 16), HIGHLIGHT, 0);
+    ASSERT_HAS(shot, NSMakeRect(title, last + 6, 40, 20), HIGHLIGHT_TEXT);
+    ASSERT_HAS(shot, NSMakeRect(view.menuLayout.trailingX - 12, last + 8, 12, 16), HIGHLIGHT_TEXT);
+    double middle = NSMidY([view rectOfRow:2]);
+    ASSERT_PIXEL(menu_pixel(shot, view, 2, middle - 10), DETAIL, 0);
+    ASSERT_HAS(shot, NSMakeRect(2, middle - 8, 14, 16), BACKGROUND);
+    free(shot.pixels);
+}
+
+static void test_contrast_colours_of_a_menu(void) {
+    force_contrast(kDistinct);
+    check_contrast_menu(1);
+    if (!g_current_test_failed) check_contrast_menu(2);
+    _CRModernMenuForceContrast(NULL);
+}
+
+/* The text of a disabled row can't be read on the highlight */
+static void check_disabled_result(void) {
+    NSMutableArray<_CRModernMenuRow *> *rows = [NSMutableArray array];
+    for (int i = 0; i < 2; i++) {
+        [rows addObject:[_CRModernMenuRow rowWithResult:@"HHHH" titleStart:0 boldRanges:@[] shortcut:nil opensSubmenu:NO enabled:NO]];
+    }
+    _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:rows options:kContrast];
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout level:0];
+    view.highlightedRow = 0;
+    for (int focused = 0; focused < 2; focused++) {
+        view.focusedRow = focused ? 0 : -1;
+        Shot shot = shot_of(view, 2);
+        NSRect highlight = [layout highlightOfRow:0];
+        double x = NSMidX(highlight), y = NSMinY(highlight);
+        ASSERT_PIXEL(menu_pixel(shot, view, x, y - 1), focused ? DETAIL : BACKGROUND, 0);
+        ASSERT_PIXEL(menu_pixel(shot, view, x, y + 1.5), focused ? BACKGROUND : TEXT, 0);
+        ASSERT_PIXEL(menu_pixel(shot, view, x, y + 2), BACKGROUND, 0);
+        ASSERT_PIXEL(menu_pixel(shot, view, x, NSMidY(highlight)), BACKGROUND, 0);
+        ASSERT_HAS(shot, NSMakeRect(layout.titleX, y + 4, 40, 20), DISABLED);
+        free(shot.pixels);
+    }
+}
+
+static void test_contrast_disabled_result(void) {
+    force_contrast(kDistinct);
+    check_disabled_result();
+    _CRModernMenuForceContrast(NULL);
+}
+
+static void check_contrast_bar(void) {
+    NSMenu *menu = main_menu();
+    [menu itemAtIndex:2].enabled = NO;
+    menu.autoenablesItems = NO;
+    _CRModernMenuBarLayout *layout = [[_CRModernMenuBarLayout alloc] initWithMenu:menu width:400 askDelegate:NO];
+    _CRModernMenuBarView *bar = [[_CRModernMenuBarView alloc] initWithBarLayout:layout];
+    static const uint32_t fill[3] = { HIGHLIGHT, BACKGROUND, BACKGROUND }, text[3] = { HIGHLIGHT_TEXT, TEXT, DISABLED };
+    for (int state = 0; state < 4; state++) {
+        bar.highlightedItem = state == 0 || state == 3 ? 0 : -1;
+        bar.pressed = state == 3;
+        bar.openItem = state == 1 ? 0 : -1;
+        bar.resultItem = state == 2 ? 0 : -1;
+        bar.focusedItem = 1;
+        Shot shot = shot_of(bar, 2);
+        for (NSUInteger i = 0; i < 3; i++) {
+            NSRect frame = layout.items[i].frame;
+            ASSERT_PIXEL(pixel(shot, (int)(NSMinX(frame) * 2) + 10, 32), fill[i], 0);
+            ASSERT_HAS(shot, NSInsetRect(frame, 8, 6), text[i]);
+        }
+        ASSERT_PIXEL(pixel(shot, (int)(NSMidX(layout.items[1].frame) * 2), 0), DETAIL, 0);
+        ASSERT_PIXEL(pixel(shot, 700, 32), BACKGROUND, 0);
+        free(shot.pixels);
+    }
+}
+
+static void test_contrast_colours_of_the_bar(void) {
+    force_contrast(kDistinct);
+    check_contrast_bar();
+    _CRModernMenuForceContrast(NULL);
+}
+
+@interface CRMarkerTestView : NSView
+@end
+@implementation CRMarkerTestView
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)rect { (void)rect; _CRModernMenuDrawMarker(); }
+@end
+
+static void check_contrast_search(void) {
+    _CRModernMenuSearchBar *bar = [[_CRModernMenuSearchBar alloc] initWithFrame:NSMakeRect(0, 0, 300, 40)];
+    for (int typed = 0; typed < 2; typed++) {
+        if (typed) bar.field.stringValue = @"x";
+        Shot shot = shot_of(bar, 2);
+        ASSERT_PIXEL(pixel(shot, 300, 16), FIELD, 0);
+        ASSERT_PIXEL(pixel(shot, 300, 8), FIELD_TEXT, 1);    /* the border... */
+        ASSERT_PIXEL(pixel(shot, 8, 40), FIELD_TEXT, 1);
+        ASSERT_PIXEL(pixel(shot, 300, 68), FIELD_TEXT, 1);   /* ...with its strong lower edge */
+        ASSERT_PIXEL(pixel(shot, 300, 71), FIELD_TEXT, 1);
+        ASSERT_HAS(shot, NSMakeRect(15, 12, 16, 16), FIELD_TEXT); /* the lens */
+        if (typed) ASSERT_HAS(shot, bar.clearButtonRect, FIELD_TEXT);
+        else ASSERT_HAS(shot, NSMakeRect(39, 10, 60, 20), DISABLED);
+        free(shot.pixels);
+    }
+    NSColor *text = bar.field.textColor;
+    ASSERT_DOUBLE_EQ(text.greenComponent, 0x90 / 255.0, 0.01);
+    ASSERT_DOUBLE_EQ(text.blueComponent, 1, 0.01);
+
+    CRMarkerTestView *marker = [[CRMarkerTestView alloc] initWithFrame:NSMakeRect(0, 0, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT)];
+    Shot shot = shot_of(marker, 2);
+    ASSERT_PIXEL(pixel(shot, CR_TEST_ARROW_WIDTH, CR_TEST_ARROW_HEIGHT), HIGHLIGHT, 0);
+    ASSERT_PIXEL(pixel(shot, 2 * CR_TEST_ARROW_WIDTH - 1, CR_TEST_ARROW_HEIGHT), DETAIL, 1);
+    free(shot.pixels);
+}
+
+static void test_contrast_colours_of_the_search(void) {
+    force_contrast(kDistinct);
+    check_contrast_search();
+    _CRModernMenuForceContrast(NULL);
+}
+
+/* The four contrast themes of Windows 11, in the order of Contrast */
+static const Contrast kWindowsThemes[] = {
+    { { 0x202020, 0xFFFFFF, 0xFFFFFF, 0xA6A6A6, 0xFFFFFF, 0x8EE3F0, 0x263B50, 0x202020, 0xFFFFFF } },
+    { { 0xFFFAEF, 0x202020, 0x3D3D3D, 0x676767, 0x3D3D3D, 0x903909, 0xFFF5E3, 0xFFFAEF, 0x202020 } },
+    { { 0x2D3236, 0xB6F6F0, 0xFFFFFF, 0xA6A6A6, 0xFFFFFF, 0xA1BFDE, 0x212D3B, 0x2D3236, 0xB6F6F0 } },
+    { { 0x000000, 0xFFEE32, 0xFFFFFF, 0xA6A6A6, 0xFFFFFF, 0xD6B4FD, 0x2B2B2B, 0x000000, 0xFFEE32 } },
+};
+
+static void check_readable(void) {
+    for (size_t t = 0; t < sizeof(kWindowsThemes) / sizeof(kWindowsThemes[0]); t++) {
+        force_contrast(kWindowsThemes[t]);
+        for (int dark = 0; dark < 2; dark++) {
+            const _CRModernMenuColors *c = _CRModernMenuColorsFor(dark);
+            const uint32_t pairs[][2] = {
+                { c->text, c->menuBackground }, { c->secondary, c->menuBackground }, { c->symbol, c->menuBackground },
+                { c->disabled, c->menuBackground }, { c->highlightText, c->highlight }, { c->highlightSecondary, c->highlight },
+                { c->highlightText, c->pressed }, { c->text, c->barBackground }, { c->disabled, c->barBackground },
+                { c->highlightText, c->openBarItem }, { c->keyText, c->keyBackground }, { c->fieldText, c->fieldBackground },
+                { c->fieldPlaceholder, c->fieldBackground }, { c->fieldSymbol, c->fieldBackground },
+                { c->border, c->menuBackground }, { c->separator, c->menuBackground }, { c->focusOuter, c->focusInner },
+                { c->markerBorder, c->marker == c->markerBorder ? c->markerBorder : c->menuBackground },
+                { c->highlight, c->menuBackground }, { c->fieldBorder, c->fieldBackground },
+            };
+            for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
+                ASSERT_EQ(pairs[i][0] >> 24, 255);
+                double ratio = contrast(pairs[i][0], pairs[i][1]);
+                if (ratio < 4.5) fprintf(stderr, "  theme %d, pair %d: %.2f\n", (int)t, (int)i, ratio);
+                ASSERT_TRUE(ratio >= 4.5);
+            }
+        }
+    }
+}
+
+static void test_contrast_is_readable(void) {
+    check_readable();
+    _CRModernMenuForceContrast(NULL);
+}
+
 void run_modern_layout_tests(void) {
     RUN_TEST(test_places_of_the_menus_of_a_result);
     RUN_TEST(test_place_of_a_high_submenu_of_a_result);
@@ -1710,6 +2005,12 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_a_result_can_be_chosen_when_disabled);
     RUN_TEST(test_a_result_has_the_width_of_its_row);
     RUN_TEST(test_bold_parts_are_not_too_near);
+    RUN_TEST(test_contrast_has_a_wider_border);
+    RUN_TEST(test_contrast_colours_of_a_menu);
+    RUN_TEST(test_contrast_disabled_result);
+    RUN_TEST(test_contrast_colours_of_the_bar);
+    RUN_TEST(test_contrast_colours_of_the_search);
+    RUN_TEST(test_contrast_is_readable);
     RUN_TEST(test_pictures);
     RUN_TEST(test_pictures_of_sizes);
 }

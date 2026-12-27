@@ -19,6 +19,7 @@
 #import "win32/test_png.h"
 #import "../ApeKitten/AppKit/_CRAppKitInternal.h"
 #import "../ApeKitten/AppKit/_CRModernMenu.h"
+#import "../ApeKitten/AppKit/_CRModernMenuContrast.h"
 #import "../ApeKitten/AppKit/_CRModernMenuController.h"
 #import "../ApeKitten/AppKit/_CRModernMenuMetrics.h"
 #import "../ApeKitten/AppKit/_CRModernMenuSearch.h"
@@ -937,6 +938,94 @@ static void test_win32_menus_search_field_is_see_through(void) {
     }
 }
 
+/* --- A contrast theme --- */
+
+static int g_contrast;
+static int contrast_of_the_test(void) { return g_contrast; }
+
+/* The colours of the system, 0x00BBGGRR: a different one for each which is asked for */
+static unsigned long colour_of_the_test(int index) {
+    switch (index) {
+        case COLOR_WINDOW: return RGB(0, 0, 16);
+        case COLOR_WINDOWTEXT: return RGB(255, 255, 0);
+        case COLOR_BTNFACE: return RGB(48, 48, 48);
+        case COLOR_BTNTEXT: return RGB(255, 144, 255);
+        case COLOR_GRAYTEXT: return RGB(32, 192, 32);
+        case COLOR_HIGHLIGHT: return RGB(0, 240, 255);
+        case COLOR_HIGHLIGHTTEXT: return RGB(96, 0, 0);
+        default: return RGB(255, 0, 0);
+    }
+}
+
+static void settings_changed(Program p, UINT message) {
+    SendMessageW(_cr_win32_window_hwnd(p.window), message, message == WM_SETTINGCHANGE ? SPI_SETHIGHCONTRAST : 0, 0);
+    menu_pump();
+}
+
+static void check_contrast_theme(Program p) {
+    ASSERT_TRUE(!_CRModernMenuHasContrast());
+    NSTextField *field = open_search(p);
+    ASSERT_TRUE(field != nil);
+    /* it is switched on while a menu is open */
+    g_contrast = 1;
+    settings_changed(p, WM_SETTINGCHANGE);
+    ASSERT_EQ(open_menus(), 0);
+    ASSERT_TRUE(_CRModernMenuHasContrast());
+    const _CRModernMenuColors c = *_CRModernMenuColorsFor(NO);
+    ASSERT_EQ(c.menuBackground, 0xFF000010u);
+    ASSERT_EQ(c.barBackground, 0xFF000010u);
+    ASSERT_EQ(c.text, 0xFFFF90FFu);
+    ASSERT_EQ(c.symbol, 0xFFFF90FFu);
+    ASSERT_EQ(c.secondary, 0xFFFFFF00u);
+    ASSERT_EQ(c.disabled, 0xFF20C020u);
+    ASSERT_EQ(c.highlight, 0xFF00F0FFu);
+    ASSERT_EQ(c.highlightText, 0xFF600000u);
+    ASSERT_EQ(c.plainBorder, 0xFFFFFF00u);
+    ASSERT_EQ(c.separator, 0xFFFFFF00u);
+    ASSERT_EQ(c.focusOuter, 0xFFFFFF00u);
+    ASSERT_EQ(c.focusInner, 0xFF000010u);
+    ASSERT_EQ(c.fieldBackground, 0xFF303030u);
+    ASSERT_EQ(c.fieldText, 0xFFFF90FFu);
+    ASSERT_EQ(c.fieldBorder, 0xFFFF90FFu);
+    ASSERT_EQ(c.fieldPlaceholder, 0xFF20C020u);
+    ASSERT_EQ(c.marker, 0xFF00F0FFu);
+
+    /* on the screen: the bar, the border of a menu, what is behind the text of the field */
+    _CRModernMenuBarView *bar = [p.window _modernMenu].bar;
+    ASSERT_EQ(shown_pixel(p.window, (int)bar.frame.size.width - 3, 3), 0xFF000010u);
+    field = open_search(p);
+    ASSERT_TRUE(field != nil);
+    NSWindow *popup = menu_view(0).window;
+    ASSERT_TRUE(!_cr_win32_window_peer(popup)->layered);
+    ASSERT_EQ(shown_pixel(popup, 0, 0), 0xFFFFFF00u);
+    ASSERT_EQ(shown_pixel(popup, 1, 1), 0xFFFFFF00u);
+    ASSERT_EQ(shown_pixel(popup, 2, 2), 0xFF000010u);
+    RECT r;
+    GetClientRect(control_of(field), &r);
+    MapWindowPoints(control_of(field), _cr_win32_window_hwnd(popup), (POINT *)&r, 2);
+    ASSERT_EQ(shown_pixel(popup, r.right - 2, r.top + 2), 0xFF303030u);
+
+    /* and off */
+    g_contrast = 0;
+    settings_changed(p, WM_SYSCOLORCHANGE);
+    ASSERT_EQ(open_menus(), 0);
+    ASSERT_TRUE(!_CRModernMenuHasContrast());
+}
+
+static void test_win32_menus_contrast_theme(void) {
+    int (*contrast)(void) = _cr_system_high_contrast;
+    unsigned long (*colour)(int) = _cr_system_color;
+    Program p = make_program(YES);
+    _cr_system_high_contrast = contrast_of_the_test;
+    _cr_system_color = colour_of_the_test;
+    check_contrast_theme(p);
+    g_contrast = 0;
+    _cr_system_high_contrast = contrast;
+    _cr_system_color = colour;
+    _CRWin32ThemeChanged();
+    end_program(p);
+}
+
 /* The mouse at the left edge of a character of the field, and dx beside it */
 static void at_character(NSTextField *field, int index, int dx, UINT message, WPARAM held) {
     HWND edit = control_of(field);
@@ -1176,6 +1265,7 @@ void run_win32_menus_tests(void) {
     RUN_TEST(test_win32_menus_status_item);
     RUN_TEST(test_win32_menus_search_shortcut);
     RUN_TEST(test_win32_menus_search_field_is_see_through);
+    RUN_TEST(test_win32_menus_contrast_theme);
     RUN_TEST(test_win32_menus_search_field_mouse);
     RUN_TEST(test_win32_menus_search_field_double_click);
     RUN_TEST(test_win32_menus_search_field_input_method);

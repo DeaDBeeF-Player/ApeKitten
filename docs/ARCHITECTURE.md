@@ -104,11 +104,15 @@ ApeKitten/
     _CRModernMenuLayout.m _CRModernMenuView.m
                           the look of the menus which ApeKitten draws itself: where everything is in a menu and in a menu
                           bar, scrolling, and the animation as functions of the time; the views which draw them from that,
-                          in two styles (with a shadow, or opaque for a system without transparent windows). All sizes and
-                          colours are in _CRModernMenuMetrics.h, for the default size of a menu font: a menu with another
+                          in three styles (with a shadow, opaque for a system without transparent windows, or for a theme
+                          with a high contrast). All sizes and colours are in _CRModernMenuMetrics.h, for the default size of a menu font: a menu with another
                           one (NSMenu.font) has them in proportion. The image of an item is shown unless
                           its preferredImageVisibility is Hidden: Automatic shows it, unlike macOS 27; no toolkit header
                           or type
+    _CRModernMenuContrast.m
+                          whether these menus take the colours of a theme with a high contrast, and which of them goes
+                          where; the backend knows the theme (CRTheme.contrast in backend/_crb_theme.h: the contrast
+                          themes of Windows, HighContrast of GTK 3); no toolkit header or type
     _CRModernMenuTracker.m _CRMenuAccessKeys.m
                           how these menus behave: the input of the pointer and of the keyboard goes in with its time, and
                           a delegate is told what to open, close and perform; the access keys, chosen from the titles.

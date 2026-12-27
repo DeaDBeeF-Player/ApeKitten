@@ -5,6 +5,7 @@
 
 #import "_CRModernMenuResult.h"
 #import "_CRMenus.h"
+#import "_CRModernMenuContrast.h"
 #import "_CRModernMenuMetrics.h"
 
 /* --- Where the menus are --- */
@@ -33,7 +34,7 @@ static BOOL _cr_mr_place_submenu(NSSize size, NSRect area, CGFloat from, CGFloat
     NSRect menu = frames[index - 1], row = _cr_mr_row(menu, rows[index - 1]);
     CGFloat top = NSMinY(area), bottom = NSMaxY(area);
     /* as always its first row is in line with the row; or its edge, so that it doesn't touch what is above that */
-    CGFloat inLine = _cr_mr_slide(NSMinY(row) - CR_MM_MENU_BORDER - CR_MM_MENU_PADDING, size.height, top, bottom);
+    CGFloat inLine = _cr_mr_slide(NSMinY(row) - _CRModernMenuBorderNow() - CR_MM_MENU_PADDING, size.height, top, bottom);
     CGFloat below = _cr_mr_slide(NSMinY(row), size.height, top, bottom);
     CGFloat over = _cr_mr_slide(NSMinX(menu) + CR_MM_RESULT_INDENT, size.width, from, to);
     CGFloat right = NSMaxX(menu) - CR_MM_SUBMENU_OVERLAP, left = NSMinX(menu) + CR_MM_SUBMENU_OVERLAP - size.width;
@@ -95,8 +96,15 @@ NSArray<NSValue *> *_CRModernMenuMarkerOutline(void) {
     ];
 }
 
+static NSColor *_cr_mr_color(uint32_t argb) {
+    return [NSColor colorWithRed:((argb >> 16) & 255) / 255.0
+                           green:((argb >> 8) & 255) / 255.0
+                            blue:(argb & 255) / 255.0
+                           alpha:(argb >> 24) / 255.0];
+}
+
 void _CRModernMenuDrawMarker(void) {
-    const uint32_t border = CR_MM_MARKER_BORDER_COLOR;
+    const _CRModernMenuColors *colors = _CRModernMenuColorsFor(NO); /* (the same in the dark) */
     NSArray<NSValue *> *corners = _CRModernMenuMarkerOutline();
     NSBezierPath *path = [NSBezierPath bezierPath];
     [path moveToPoint:corners.lastObject.pointValue];
@@ -104,12 +112,9 @@ void _CRModernMenuDrawMarker(void) {
     [path lineToPoint:corners.firstObject.pointValue]; /* (this edge twice: every corner is a joint) */
     [NSGraphicsContext saveGraphicsState];
     [path setClip]; /* the inner half of the line is the border */
-    [[NSColor controlAccentColor] setFill];
+    [colors->marker ? _cr_mr_color(colors->marker) : [NSColor controlAccentColor] setFill];
     [path fill];
-    [[NSColor colorWithRed:((border >> 16) & 255) / 255.0
-                     green:((border >> 8) & 255) / 255.0
-                      blue:(border & 255) / 255.0
-                     alpha:(border >> 24) / 255.0] setStroke];
+    [_cr_mr_color(colors->markerBorder) setStroke];
     path.lineWidth = 2 * CR_MM_MARKER_BORDER;
     [path stroke];
     [NSGraphicsContext restoreGraphicsState];
@@ -208,7 +213,10 @@ void _CRModernMenuDrawMarker(void) {
 - (BOOL)dark { return _dark; }
 - (void)setDark:(BOOL)dark {
     _dark = dark;
-    for (_CRModernMenuResultLevel *level in _levels) level->_view.dark = dark;
+    for (_CRModernMenuResultLevel *level in _levels) {
+        level->_view.dark = dark;
+        [level->_view setNeedsDisplay:YES]; /* (the colours of the theme may have changed) */
+    }
     [_marker setNeedsDisplay:YES];
 }
 

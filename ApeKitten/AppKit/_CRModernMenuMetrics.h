@@ -33,6 +33,7 @@
 
 #define CR_MM_MENU_RADIUS 8.0         /* WinUI */
 #define CR_MM_MENU_BORDER 1.0         /* WinUI */
+#define CR_MM_MENU_BORDER_CONTRAST 2.0 /* WinUI: in a theme with a high contrast; own: also the frame of a disabled row */
 #define CR_MM_MENU_PADDING 2.0        /* WinUI: above the first row and below the last */
 #define CR_MM_MENU_MIN_HEIGHT 32.0    /* WinUI */
 #define CR_MM_MENU_MIN_WIDTH 231.0    /* measured, with the border: three menus of Notepad with short titles (WinUI: 96) */
@@ -91,7 +92,6 @@
 #define CR_MM_MARKER_SHAFT 10.0       /* the thickness of the rest */
 #define CR_MM_MARKER_BORDER 1.5
 #define CR_MM_MARKER_OVERLAP 8.0      /* its tip lies that far over the menu */
-#define CR_MM_MARKER_BORDER_COLOR 0xFFFFFFFF
 
 /* --- Text --- */
 
@@ -170,9 +170,14 @@
 /* --- Colours: 0xAARRGGBB, not premultiplied --- */
 
 typedef struct {
-    uint32_t text;               /* also the check mark in a row with the pointer */
-    uint32_t secondary;          /* shortcut, arrow, path, check mark */
+    uint32_t text;
+    uint32_t secondary;          /* shortcut, path */
+    uint32_t symbol;             /* arrow, check mark */
     uint32_t disabled;           /* all of these in a disabled row */
+    /* in the row or bar item with the pointer, a row whose submenu is open: the text and the check mark, and the others */
+    uint32_t highlightText, highlightSecondary;
+    /* 0, or: a disabled row which is chosen has a frame in this colour, not a highlight, on which its text can't be read */
+    uint32_t disabledFrame;
     uint32_t highlight;          /* the row or bar item with the pointer, a row whose submenu is open */
     uint32_t pressed;            /* the same while the button is held */
     uint32_t openBarItem;        /* a bar item whose menu is open, without the pointer on it */
@@ -185,16 +190,26 @@ typedef struct {
     uint32_t keyBackground, keyText; /* the label with an access key */
     uint32_t scrollBar;
     uint32_t fieldBackground, fieldBorder; /* the search field, which has the focus */
+    uint32_t fieldLine;          /* its lower edge; 0: the accent colour of the system */
+    uint32_t fieldText, fieldSymbol, fieldPlaceholder;
+    uint32_t marker;             /* the arrow at a search result; 0: the accent colour of the system */
+    uint32_t markerBorder;
     double shadowOpacity;        /* one layer */
     double shadowOpacityFirst;   /* the first of two */
     double shadowOpacitySecond;
 } _CRModernMenuColors;
 
+/* Those of a theme with a high contrast, NULL when the user has none (_CRModernMenuContrast.m) */
+extern const _CRModernMenuColors *_CRModernMenuContrastColors(void);
+
 static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
     static const _CRModernMenuColors light = {
         .text = 0xE4000000,           /* WinUI */
         .secondary = 0x9E000000,      /* WinUI */
+        .symbol = 0x9E000000,         /* WinUI */
         .disabled = 0x5C000000,       /* WinUI */
+        .highlightText = 0xE4000000,  /* WinUI */
+        .highlightSecondary = 0x9E000000, /* WinUI */
         .highlight = 0x09000000,      /* WinUI, measured */
         .pressed = 0x06000000,        /* WinUI */
         .openBarItem = 0x06000000,    /* WinUI, measured */
@@ -210,6 +225,10 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .scrollBar = 0x72000000,      /* WinUI */
         .fieldBackground = 0xFFFFFFFF, /* WinUI */
         .fieldBorder = 0x1F000000,    /* own (WinUI: 0x0F, which is hard to see on the menu) */
+        .fieldText = 0xE4000000,      /* WinUI */
+        .fieldSymbol = 0x9E000000,    /* WinUI */
+        .fieldPlaceholder = 0x9E000000, /* WinUI */
+        .markerBorder = 0xFFFFFFFF,   /* own */
         .shadowOpacity = 0.14,        /* WinUI */
         .shadowOpacityFirst = 0.19,   /* WinUI */
         .shadowOpacitySecond = 0.15,  /* WinUI */
@@ -217,7 +236,10 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
     static const _CRModernMenuColors night = {
         .text = 0xFFFFFFFF,           /* WinUI */
         .secondary = 0xC5FFFFFF,      /* WinUI */
+        .symbol = 0xC5FFFFFF,         /* WinUI */
         .disabled = 0x5DFFFFFF,       /* WinUI */
+        .highlightText = 0xFFFFFFFF,  /* WinUI */
+        .highlightSecondary = 0xC5FFFFFF, /* WinUI */
         .highlight = 0x0FFFFFFF,      /* WinUI, measured */
         .pressed = 0x0AFFFFFF,        /* WinUI */
         .openBarItem = 0x0AFFFFFF,    /* WinUI, measured */
@@ -233,11 +255,16 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .scrollBar = 0x8BFFFFFF,      /* WinUI */
         .fieldBackground = 0xB31E1E1E, /* WinUI */
         .fieldBorder = 0x1FFFFFFF,    /* own (WinUI: 0x12) */
+        .fieldText = 0xFFFFFFFF,      /* WinUI */
+        .fieldSymbol = 0xC5FFFFFF,    /* WinUI */
+        .fieldPlaceholder = 0xC5FFFFFF, /* WinUI */
+        .markerBorder = 0xFFFFFFFF,   /* own */
         .shadowOpacity = 0.26,        /* WinUI */
         .shadowOpacityFirst = 0.37,   /* WinUI */
         .shadowOpacitySecond = 0.37,  /* WinUI */
     };
-    return dark ? &night : &light;
+    const _CRModernMenuColors *contrast = _CRModernMenuContrastColors();
+    return contrast ? contrast : dark ? &night : &light;
 }
 
 #endif /* APEKITTEN_CRMODERNMENUMETRICS_H */

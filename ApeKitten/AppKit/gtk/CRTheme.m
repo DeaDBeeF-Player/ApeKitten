@@ -8,6 +8,7 @@
 #import "../backend/_crb_theme.h"
 #import "../_CRDrawing.h"
 #import "_cr_gtk.h"
+#import <math.h>
 #import <pango/pango.h>
 #import <pthread.h>
 #import <stdlib.h>
@@ -320,6 +321,59 @@ static void _cr_theme_changed(GObject *settings, GParamSpec *pspec, gpointer dat
     pending = g_timeout_add(120, _cr_theme_apply_once, &pending);
 }
 
+#if CR_GTK == 3
+/* The theme is GTK's one with a high contrast, light or dark ("HighContrast", "HighContrastInverse"). The desktop's setting
+   for it (org.gnome.desktop.a11y.interface high-contrast) comes as the name of the theme too. The variable goes before the
+   setting, as in GTK. */
+static BOOL _cr_theme_name_has_contrast(void) {
+    const char *forced = g_getenv("GTK_THEME");
+    char *name = NULL;
+    GtkSettings *settings = gtk_settings_get_default();
+    if (forced && *forced) name = g_strdup(forced);
+    else if (settings) g_object_get(settings, "gtk-theme-name", &name, NULL);
+    BOOL contrast = name && g_str_has_prefix(name, "HighContrast");
+    g_free(name);
+    return contrast;
+}
+
+/* WCAG's contrast ratio, from 1 to 21; what isn't text needs 3 to be seen well */
+static double _cr_theme_contrast(CRThemeRGB a, CRThemeRGB b) {
+    const double parts[2][3] = { { a.r, a.g, a.b }, { b.r, b.g, b.b } }, weights[3] = { 0.2126, 0.7152, 0.0722 };
+    double light[2] = { 0.05, 0.05 };
+    for (int i = 0; i < 2; i++) {
+        for (int k = 0; k < 3; k++) {
+            double v = parts[i][k];
+            light[i] += weights[k] * (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4));
+        }
+    }
+    return light[0] > light[1] ? light[0] / light[1] : light[1] / light[0];
+}
+
+/* accent: the desktop has an accent colour, which is in the place of the theme's selection (_cr_install_desktop_accent). It is
+   not made for a high contrast: then the chosen row has the colours of the text, the other way round. So it has where the
+   theme's selection is hardly seen on the background (the dark blue on dark grey of HighContrastInverse), and the borders
+   have the colour of the text there. */
+static void _cr_take_contrast(CRTheme *theme, GtkStyleContext *sc, BOOL accent) {
+    CRThemeContrast *c = &theme->contrast;
+    theme->hasContrast = YES;
+    _cr_lookup_first(sc, "theme_bg_color", NULL, theme->windowBackground, &c->background);
+    _cr_lookup_first(sc, "theme_fg_color", NULL, theme->windowForeground, &c->text);
+    c->detail = c->text;
+    _cr_lookup_first(sc, "insensitive_fg_color", NULL, c->text, &c->disabled);
+    _cr_lookup_first(sc, "borders", NULL, c->text, &c->border);
+    if (_cr_theme_contrast(c->border, c->background) < 3) c->border = c->text;
+    _cr_lookup_first(sc, "theme_base_color", NULL, c->background, &c->fieldBackground);
+    _cr_lookup_first(sc, "theme_text_color", NULL, c->text, &c->fieldText);
+    c->highlight = c->text;
+    c->highlightText = c->background;
+    CRThemeRGB selection;
+    _cr_lookup_first(sc, "theme_selected_bg_color", NULL, c->highlight, &selection);
+    if (accent || _cr_theme_contrast(selection, c->background) < 3) return;
+    c->highlight = selection;
+    _cr_lookup_first(sc, "theme_selected_fg_color", NULL, c->highlightText, &c->highlightText);
+}
+#endif
+
 static void _cr_load_theme(void) {
     if (g_themeLoaded) return;
     if (!_cr_gtk_is_initialized()) return; /* what there is, asked again once GTK is up */
@@ -387,6 +441,7 @@ static void _cr_load_theme(void) {
             theme.accentForeground = (CRThemeRGB){ 1.0, 1.0, 1.0 };
         }
     }
+    if (_cr_theme_name_has_contrast()) _cr_take_contrast(&theme, sc, desktopAccent != NULL);
 #endif
     /* the colours of a variant GTK is still loading are the old ones: the appearance of NSApp is not taken from them */
     theme.dark = g_appearanceOverride >= 0 ? g_appearanceOverride == 1

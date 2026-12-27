@@ -6,6 +6,7 @@
 /* The search field in the Help menu, and the rows of that menu: see _CRModernMenuSearch.h */
 
 #import "_CRModernMenuSearch.h"
+#import "_CRModernMenuContrast.h"
 #import "_CRModernMenuMetrics.h"
 #import "_CREvents.h"
 #import "backend/_crb_events.h"
@@ -48,15 +49,19 @@ static NSColor *_cr_ms_color(uint32_t argb) {
 - (BOOL)isFlipped { return YES; }
 
 - (void)_takeColours {
-    _field.textColor = _cr_ms_color(_CRModernMenuColorsFor(_dark)->text);
+    _field.textColor = _cr_ms_color(_CRModernMenuColorsFor(_dark)->fieldText);
+}
+
+- (void)coloursChanged {
+    [self _takeColours];
+    [self setNeedsDisplay:YES];
 }
 
 - (BOOL)dark { return _dark; }
 - (void)setDark:(BOOL)dark {
     if (dark == _dark) return;
     _dark = dark;
-    [self _takeColours];
-    [self setNeedsDisplay:YES];
+    [self coloursChanged];
 }
 
 - (void)setComposing:(BOOL)composing {
@@ -169,7 +174,7 @@ static NSColor *_cr_ms_color(uint32_t argb) {
     [NSGraphicsContext saveGraphicsState];
     [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMinX(box), NSMaxY(box) - CR_MM_SEARCH_ACCENT, box.size.width,
                                                  CR_MM_SEARCH_ACCENT)] setClip];
-    [[NSColor controlAccentColor] setFill];
+    [colors->fieldLine ? _cr_ms_color(colors->fieldLine) : [NSColor controlAccentColor] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:box xRadius:CR_MM_SEARCH_FIELD_RADIUS
                                      yRadius:CR_MM_SEARCH_FIELD_RADIUS] fill];
     [NSGraphicsContext restoreGraphicsState];
@@ -186,7 +191,7 @@ static NSColor *_cr_ms_color(uint32_t argb) {
 
     static const double lens[4] = CR_MM_SEARCH_LENS, handle[2][2] = CR_MM_SEARCH_HANDLE;
     NSRect icon = [self _iconRect];
-    [_cr_ms_color(colors->secondary) setStroke];
+    [_cr_ms_color(colors->fieldSymbol) setStroke];
     NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(icon) + lens[0], NSMinY(icon) + lens[1],
                                                                              lens[2], lens[3])];
     circle.lineWidth = CR_MM_GLYPH_LINE;
@@ -200,7 +205,7 @@ static NSColor *_cr_ms_color(uint32_t argb) {
     NSString *placeholder = self.shownPlaceholder;
     if (placeholder) {
         NSDictionary *attributes = @{ NSFontAttributeName: _field.font,
-                                      NSForegroundColorAttributeName: _cr_ms_color(colors->secondary) };
+                                      NSForegroundColorAttributeName: _cr_ms_color(colors->fieldPlaceholder) };
         NSRect text = _field.frame;
         NSSize size = [placeholder sizeWithAttributes:attributes];
         /* (behind the text cursor, which would cover the edge of the first letter) */
@@ -215,6 +220,7 @@ static NSColor *_cr_ms_color(uint32_t argb) {
         [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(button, CR_MM_SEARCH_CLEAR_MARGIN, CR_MM_SEARCH_CLEAR_MARGIN)
                                          xRadius:CR_MM_HIGHLIGHT_RADIUS
                                          yRadius:CR_MM_HIGHLIGHT_RADIUS] fill];
+        [_cr_ms_color(colors->highlightSecondary) setStroke];
     }
     CGFloat half = CR_MM_SEARCH_CROSS / 2, x = NSMidX(button), y = NSMidY(button);
     NSBezierPath *cross = [NSBezierPath bezierPath];
@@ -248,7 +254,7 @@ static NSColor *_cr_ms_color(uint32_t argb) {
 - (BOOL)hasText { return _bar.field.stringValue.length > 0; }
 
 + (CGFloat)greatestHeight {
-    return 2 * (CR_MM_MENU_BORDER + CR_MM_MENU_PADDING) + CR_MM_SEARCH_ROW_HEIGHT +
+    return 2 * (_CRModernMenuBorderNow() + CR_MM_MENU_PADDING) + CR_MM_SEARCH_ROW_HEIGHT +
            _CRMenuSearchMaximumResults * CR_MM_ROW_HEIGHT_SHORTCUTS;
 }
 

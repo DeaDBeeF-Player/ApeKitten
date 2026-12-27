@@ -27,8 +27,12 @@ void set_rgb(double out[3], unsigned rgb) {
     out[2] = (rgb & 255) / 255.0;
 }
 
+unsigned long color_of_the_system(int index) {
+    return GetSysColor(index);
+}
+
 void system_color(double out[3], int index) {
-    COLORREF c = GetSysColor(index);
+    COLORREF c = _cr_system_color(index);
     set_rgb(out, ((unsigned)GetRValue(c) << 16) | ((unsigned)GetGValue(c) << 8) | GetBValue(c));
 }
 
@@ -50,6 +54,7 @@ int apps_use_dark(void) {
 } // namespace
 
 int (*_cr_system_high_contrast)(void) = high_contrast;
+unsigned long (*_cr_system_color)(int index) = color_of_the_system;
 
 extern "C" void _cr_system_theme(_CRSystemTheme *theme, int appearance) {
     memset(theme, 0, sizeof(*theme));
@@ -70,6 +75,7 @@ extern "C" void _cr_system_theme(_CRSystemTheme *theme, int appearance) {
     }
     system_color(theme->accent_bg, COLOR_HIGHLIGHT);
     system_color(theme->accent_fg, COLOR_HIGHLIGHTTEXT);
+    system_color(theme->disabled_fg, COLOR_GRAYTEXT);
     DWORD accent = 0;
     BOOL opaque = FALSE;
     if (!contrast && SUCCEEDED(DwmGetColorizationColor(&accent, &opaque)) && (accent & 0xffffff)) {

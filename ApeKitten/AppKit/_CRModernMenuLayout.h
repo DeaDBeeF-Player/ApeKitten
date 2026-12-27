@@ -22,7 +22,12 @@ typedef NS_ENUM(NSInteger, _CRModernMenuStyle) {
     _CRModernMenuStyleShadow = 0,
     /* A rectangle with a border which is clearly visible, every pixel opaque, and nothing outside of it */
     _CRModernMenuStylePlain,
+    /* The same with a stronger border, in the colours of a theme with a high contrast (_CRModernMenuContrast.h) */
+    _CRModernMenuStyleContrast,
 };
+
+/* How wide the border of a menu is */
+extern CGFloat _CRModernMenuBorder(_CRModernMenuStyle style);
 
 /* --- Rows --- */
 

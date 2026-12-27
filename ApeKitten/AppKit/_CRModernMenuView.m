@@ -427,7 +427,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 /* The border as it is now */
 - (NSRect)_visibleMenuRect {
     NSRect menu = self.menuRect;
-    if (_menuLayout.style == _CRModernMenuStylePlain) return menu; /* (no pixel of its window may be left out) */
+    if (_menuLayout.style != _CRModernMenuStyleShadow) return menu; /* (no pixel of its window may be left out) */
     CGFloat missing = [self _missingHeight];
     menu.size.height -= missing;
     if (_opensUpwards) menu.origin.y += missing;
@@ -455,7 +455,8 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 }
 
 - (void)_placeViews {
-    NSRect shown = NSInsetRect([self _visibleMenuRect], CR_MM_MENU_BORDER, CR_MM_MENU_BORDER + CR_MM_MENU_PADDING);
+    CGFloat border = _CRModernMenuBorder(_menuLayout.style);
+    NSRect shown = NSInsetRect([self _visibleMenuRect], border, border + CR_MM_MENU_PADDING);
     NSUInteger next = 0;
     NSInteger index = 0;
     for (_CRModernMenuRow *row in _menuLayout.rows) {
@@ -561,13 +562,13 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 - (void)drawInContext:(CGContextRef)c dirtyRect:(NSRect)dirtyRect {
     double scale = _cr_mm_scale(c);
     const _CRModernMenuColors *colors = _CRModernMenuColorsFor(_dark);
-    BOOL plain = _menuLayout.style == _CRModernMenuStylePlain;
+    BOOL plain = _menuLayout.style != _CRModernMenuStyleShadow;
     dirtyRect = _cr_mm_outer_rect(dirtyRect, scale);
     CGContextSaveGState(c);
     CGContextClipToRect(c, NSRectToCGRect(dirtyRect));
 
     NSRect frame = _cr_mm_snap_rect([self _visibleMenuRect], scale);
-    double border = _cr_mm_line(CR_MM_MENU_BORDER, scale);
+    double border = _cr_mm_line(_CRModernMenuBorder(_menuLayout.style), scale);
     double radius = plain ? 0.0 : CR_MM_MENU_RADIUS;
     if (plain) {
         /* (to the last pixel of the view, also where its size isn't whole pixels) */
@@ -627,13 +628,19 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     NSPoint origin = [self _contentOrigin];
     NSRect highlight = NSOffsetRect([_menuLayout highlightOfRow:index], origin.x, origin.y);
     BOOL lit = row.selectable && (index == _highlightedRow || index == _openRow);
-    if (lit) {
+    if (lit && !row.enabled && colors->disabledFrame) {
+        if (index != _focusedRow) { /* (which has a frame) */
+            _cr_mm_fill_frame(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS,
+                              _cr_mm_line(CR_MM_MENU_BORDER_CONTRAST, scale), colors->disabledFrame);
+        }
+    } else if (lit) {
         BOOL pressed = _pressed && index == _highlightedRow;
         _cr_mm_fill(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS,
                     pressed ? colors->pressed : colors->highlight);
     }
-    uint32_t text = row.enabled ? colors->text : colors->disabled;
-    uint32_t secondary = row.enabled ? colors->secondary : colors->disabled;
+    uint32_t text = !row.enabled ? colors->disabled : lit ? colors->highlightText : colors->text;
+    uint32_t secondary = !row.enabled ? colors->disabled : lit ? colors->highlightSecondary : colors->secondary;
+    uint32_t symbol = !row.enabled ? colors->disabled : lit ? colors->highlightSecondary : colors->symbol;
     double factor = _menuLayout.factor;
     double top = NSMinY(highlight) + CR_MM_ROW_PADDING_TOP * factor;
     double bottom = NSMaxY(highlight) - CR_MM_ROW_PADDING_BOTTOM * factor;
@@ -646,7 +653,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         double size = [_menuLayout scaled:CR_MM_CHECK_SIZE];
         _cr_mm_glyph(c, on ? check : mixed, on ? sizeof(check) / sizeof(check[0]) : sizeof(mixed) / sizeof(mixed[0]),
                      origin.x + _menuLayout.checkX, _cr_mm_snap(middle - size / 2, scale), size / CR_MM_CHECK_SIZE,
-                     lit ? text : secondary);
+                     lit ? text : symbol);
     }
     if (row.image) {
         double size = [_menuLayout scaled:CR_MM_ICON_SIZE];
@@ -667,7 +674,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         static const double arrow[][2] = CR_MM_ARROW_POINTS;
         double size = [_menuLayout scaled:CR_MM_ARROW_SIZE];
         _cr_mm_glyph(c, arrow, sizeof(arrow) / sizeof(arrow[0]), trailing - size,
-                     _cr_mm_snap(middle + CR_MM_ARROW_DOWN * factor - size / 2, scale), size / CR_MM_ARROW_SIZE, secondary);
+                     _cr_mm_snap(middle + CR_MM_ARROW_DOWN * factor - size / 2, scale), size / CR_MM_ARROW_SIZE, symbol);
     } else if (row.shortcut) {
         double start = trailing - _menuLayout.shortcutWidth;
         if (CR_MM_SHORTCUT_ALIGN_RIGHT) {
@@ -680,7 +687,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 }
 
 - (void)_drawAccessKeysInContext:(CGContextRef)c scale:(double)scale colors:(const _CRModernMenuColors *)colors {
-    BOOL plain = _menuLayout.style == _CRModernMenuStylePlain;
+    BOOL plain = _menuLayout.style != _CRModernMenuStyleShadow;
     NSRect menu = self.menuRect;
     NSRect shown = NSOffsetRect(_menuLayout.visibleRowsRect, menu.origin.x, menu.origin.y);
     double fontSize = CR_MM_KEY_FONT_SIZE * _menuLayout.factor, height = [_menuLayout scaled:CR_MM_KEY_HEIGHT];
@@ -691,7 +698,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         double text = ceil(_CRModernMenuTextWidth(key, fontSize) - 0.01);
         double width = plain ? [_menuLayout scaled:CR_MM_KEY_PLAIN_WIDTH]
                              : ceil(text + 2 * CR_MM_KEY_PADDING * _menuLayout.factor);
-        double x = plain ? CR_MM_MENU_BORDER : CR_MM_KEY_OVERLAP - width;
+        double x = plain ? _CRModernMenuBorder(_menuLayout.style) : CR_MM_KEY_OVERLAP - width;
         x = fmax(menu.origin.x + x, 0.0);
         NSRect label = _cr_mm_snap_rect(NSMakeRect(x, NSMidY(row) - height / 2, width, height), scale);
         _cr_mm_fill(c, label, 0.0, colors->keyBackground);
@@ -819,7 +826,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         else if (open) highlight = colors->openBarItem;
     }
     if (highlight) _cr_mm_fill(c, rect, CR_MM_BAR_ITEM_RADIUS, highlight);
-    uint32_t text = item.enabled ? colors->text : colors->disabled;
+    uint32_t text = !item.enabled ? colors->disabled : highlight ? colors->highlightText : colors->text;
     double middle = NSMidY(item.frame);
     if (!item.item) {
         for (int i = -1; i <= 1; i++) {

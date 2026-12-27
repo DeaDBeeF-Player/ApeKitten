@@ -7,6 +7,7 @@
 #import "_CREvents.h"
 #import "_CRMenus.h"
 #import "_CRModernMenu.h"
+#import "_CRModernMenuContrast.h"
 #import "_CRModernMenuMetrics.h"
 #import "_CRWindow.h"
 #import <AppKit/CRModernMenu.h>
@@ -143,7 +144,7 @@ static __weak _CRModernMenuController *g_open; /* which has the session */
     [self tracker:_tracker setTimer:-1.0];
 }
 
-/* --- Light and dark --- */
+/* --- Light, dark and high contrast --- */
 
 - (BOOL)_isDark {
     NSAppearance *appearance = _bar ? _bar.effectiveAppearance : _contextView.effectiveAppearance;
@@ -153,10 +154,18 @@ static __weak _CRModernMenuController *g_open; /* which has the session */
 
 - (void)_coloursChanged:(NSNotification *)note {
     (void)note;
+    CR_MC_KEEP_SELF;
+    /* Such a theme comes or goes: the menus would have another size and another kind of window, so they are closed */
+    if (_session && (_style == _CRModernMenuStyleContrast) != _CRModernMenuHasContrast()) [_tracker endSession];
     BOOL dark = [self _isDark];
     _bar.dark = dark;
-    for (_CRModernMenuView *view in _views) view.dark = dark;
+    [_bar setNeedsDisplay:YES]; /* (also from one theme with a high contrast to another) */
+    for (_CRModernMenuView *view in _views) {
+        view.dark = dark;
+        [view setNeedsDisplay:YES];
+    }
     _search.bar.dark = dark;
+    [_search.bar coloursChanged];
     _shownResult.dark = dark;
 }
 
@@ -454,9 +463,10 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 
 /* All menus of a session have the same one, even if the compositing manager comes or goes meanwhile */
 - (void)_chooseStyle {
-    _style = CRModernMenuTransparencyEnabled() && [_CRPopupSession canBeTransparentInWindow:_window]
-                 ? _CRModernMenuStyleShadow
-                 : _CRModernMenuStylePlain;
+    if (_CRModernMenuHasContrast()) _style = _CRModernMenuStyleContrast;
+    else if (CRModernMenuTransparencyEnabled() && [_CRPopupSession canBeTransparentInWindow:_window])
+        _style = _CRModernMenuStyleShadow;
+    else _style = _CRModernMenuStylePlain;
 }
 
 /* Where the search for the target of an item begins. The menu of a status item is opened from a window which is none of

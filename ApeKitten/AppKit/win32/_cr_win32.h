@@ -205,7 +205,8 @@ long _cr_shell_trash(const wchar_t *path, wchar_t **new_path);
 
 typedef struct {
     double window_bg[3], window_fg[3], view_bg[3], view_fg[3], accent_bg[3], accent_fg[3];
-    int dark;              /* the background is dark: also with a dark high contrast scheme */
+    double disabled_fg[3]; /* a text which is disabled, on view_bg */
+    int dark;            /* the background is dark: also with a dark high contrast scheme */
     int contrast;          /* the colours are those of a high contrast scheme */
     char font_family[128]; /* UTF-8: the face of the message boxes */
 } _CRSystemTheme;
@@ -214,6 +215,8 @@ typedef struct {
 void _cr_system_theme(_CRSystemTheme *theme, int appearance);
 /* Whether the user has a high contrast scheme; the tests put their own in its place */
 extern int (*_cr_system_high_contrast)(void);
+/* A colour of the system (GetSysColor), 0x00BBGGRR; the tests put their own in its place */
+extern unsigned long (*_cr_system_color)(int index);
 
 /* --- CRTheme.m --- */
 

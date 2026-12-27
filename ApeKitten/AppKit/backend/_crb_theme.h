@@ -14,11 +14,25 @@ typedef struct {
     CGFloat r, g, b;
 } CRThemeRGB;
 
+/* What a theme with a high contrast has for the menus which ApeKitten draws itself. Each text can be read on the background
+   named with it. */
+typedef struct {
+    CRThemeRGB background;                /* of a menu and of the bar */
+    CRThemeRGB text;                      /* titles, on it */
+    CRThemeRGB detail;                    /* shortcuts, paths and the focus frame, on it */
+    CRThemeRGB disabled;                  /* on it, and in an empty field */
+    CRThemeRGB border;                    /* of a menu, and the separators */
+    CRThemeRGB highlight, highlightText;  /* the chosen row */
+    CRThemeRGB fieldBackground, fieldText;
+} CRThemeContrast;
+
 typedef struct {
     CRThemeRGB windowBackground, windowForeground;
     CRThemeRGB viewBackground, viewForeground; /* lists, tables, text */
     CRThemeRGB accentBackground, accentForeground; /* selections */
     BOOL dark;
+    BOOL hasContrast;         /* the theme is one with a high contrast... */
+    CRThemeContrast contrast; /* ...and only then this is set */
 } CRTheme;
 
 /* The theme now: it is loaded when needed, defaults while the toolkit is not up yet. Never NULL. */

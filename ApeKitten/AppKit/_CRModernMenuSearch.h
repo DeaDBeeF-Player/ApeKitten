@@ -26,6 +26,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* What has the focus */
 @property (nonatomic, readonly, strong) NSTextField *field;
 @property (nonatomic, assign) BOOL dark;
+/* The theme has other colours now, also when it is as dark as before */
+- (void)coloursChanged;
 /* An input method shows its text in the field */
 @property (nonatomic, assign) BOOL composing;
 /* What is to be seen in the empty field, nil when it is not. Drawn here: the field always has the focus, and GTK 3 shows

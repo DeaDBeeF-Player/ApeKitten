@@ -46,7 +46,8 @@ extern BOOL CRModernMenusInUse(void);
 extern void CRSetModernMenuTransparencyEnabled(BOOL enabled);
 
 /* Is transparency wanted: the environment variable, else the last call of the function, else YES. It does not say
-   whether the system can do it: where it has no transparent windows, the menus are opaque although this is YES. */
+   whether the system can do it: where it has no transparent windows, the menus are opaque although this is YES. So they
+   are while the user has a theme with a high contrast, whose colours they take then. */
 extern BOOL CRModernMenuTransparencyEnabled(void);
 
 NS_ASSUME_NONNULL_END

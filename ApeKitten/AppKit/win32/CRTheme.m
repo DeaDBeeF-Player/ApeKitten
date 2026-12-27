@@ -35,6 +35,21 @@ static void _cr_load_theme_locked(void) {
     g_theme.accentBackground = _cr_rgb(t.accent_bg);
     g_theme.accentForeground = _cr_rgb(t.accent_fg);
     g_theme.dark = t.dark != 0;
+    g_theme.hasContrast = t.contrast != 0;
+    if (g_theme.hasContrast) {
+        /* (the pairs of WinUI's menus and text fields in a contrast theme) */
+        g_theme.contrast = (CRThemeContrast){
+            .background = _cr_rgb(t.view_bg),       /* COLOR_WINDOW */
+            .text = _cr_rgb(t.window_fg),           /* COLOR_BTNTEXT */
+            .detail = _cr_rgb(t.view_fg),           /* COLOR_WINDOWTEXT */
+            .disabled = _cr_rgb(t.disabled_fg),     /* COLOR_GRAYTEXT */
+            .border = _cr_rgb(t.view_fg),
+            .highlight = _cr_rgb(t.accent_bg),      /* COLOR_HIGHLIGHT */
+            .highlightText = _cr_rgb(t.accent_fg),  /* COLOR_HIGHLIGHTTEXT */
+            .fieldBackground = _cr_rgb(t.window_bg), /* COLOR_BTNFACE */
+            .fieldText = _cr_rgb(t.window_fg),
+        };
+    }
     g_darkControls = t.dark && !t.contrast;
     g_themeFontFamily = [NSString stringWithUTF8String:t.font_family];
     g_themeLoaded = YES;

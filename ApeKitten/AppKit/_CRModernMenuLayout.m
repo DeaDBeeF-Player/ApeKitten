@@ -373,9 +373,14 @@ static BOOL _cr_mm_uses_keys(NSView *view) {
 
 /* --- A menu --- */
 
-#define CR_MM_CONTENT_Y (CR_MM_MENU_BORDER + CR_MM_MENU_PADDING)
+CGFloat _CRModernMenuBorder(_CRModernMenuStyle style) {
+    return style == _CRModernMenuStyleContrast ? CR_MM_MENU_BORDER_CONTRAST : CR_MM_MENU_BORDER;
+}
+
+#define CR_MM_CONTENT_Y (_border + CR_MM_MENU_PADDING)
 
 @implementation _CRModernMenuLayout {
+    CGFloat _border;
     CGFloat _contentHeight; /* of all rows */
     NSFont *_font;
     NSEventModifierFlags _shownModifiers;
@@ -421,6 +426,7 @@ static BOOL _cr_mm_uses_keys(NSView *view) {
     _font = font;
     _rows = _baseRows = [rows copy];
     _style = options.style;
+    _border = _CRModernMenuBorder(_style);
     NSMutableArray<_CRModernMenuRow *> *all = [NSMutableArray arrayWithArray:_rows]; /* with the alternates */
     for (_CRModernMenuRow *row in _rows) {
         for (_CRModernMenuRow *alternate in row->_alternates) {
@@ -439,7 +445,7 @@ static BOOL _cr_mm_uses_keys(NSView *view) {
             _shortcutWidth = fmax(_shortcutWidth, _cr_mm_small_width(row->_shortcut, _factor));
         }
     }
-    CGFloat contentX = CR_MM_MENU_BORDER + CR_MM_HIGHLIGHT_MARGIN_X + [self scaled:CR_MM_ROW_PADDING_X];
+    CGFloat contentX = _border + CR_MM_HIGHLIGHT_MARGIN_X + [self scaled:CR_MM_ROW_PADDING_X];
     _checkX = contentX;
     _iconX = _checkX + (checks ? [self scaled:CR_MM_CHECK_COLUMN] : 0.0);
     _titleX = _iconX + (icons ? [self scaled:CR_MM_ICON_COLUMN] : 0.0);
@@ -451,11 +457,11 @@ static BOOL _cr_mm_uses_keys(NSView *view) {
         for (_CRModernMenuRow *alternate in row->_alternates) {
             height = fmax(height, [self _heightOfRow:alternate shortcuts:shortcuts]);
         }
-        row->_frame = NSMakeRect(CR_MM_MENU_BORDER, y, 0.0, height);
+        row->_frame = NSMakeRect(_border, y, 0.0, height);
         y += height;
     }
     for (_CRModernMenuRow *row in all) {
-        if (row->_kind == _CRModernMenuRowView) width = fmax(width, row->_viewWidth + 2 * CR_MM_MENU_BORDER);
+        if (row->_kind == _CRModernMenuRowView) width = fmax(width, row->_viewWidth + 2 * _border);
         if (row->_kind == _CRModernMenuRowSeparator || row->_kind == _CRModernMenuRowView) continue;
         width = fmax(width, _titleX + (row->_isResult ? _cr_mm_styled_width(row->_title, row->_boldRanges)
                                                       : _cr_mm_title_width(row->_title, _factor)) +
@@ -464,7 +470,7 @@ static BOOL _cr_mm_uses_keys(NSView *view) {
     }
     if (options.maximumWidth > 0.0) width = fmin(width, options.maximumWidth);
     for (_CRModernMenuRow *row in _rows) {
-        row->_frame.size.width = fmax(width - 2 * CR_MM_MENU_BORDER, 0.0);
+        row->_frame.size.width = fmax(width - 2 * _border, 0.0);
         for (_CRModernMenuRow *alternate in row->_alternates) alternate->_frame = row->_frame;
     }
     _trailingX = width - contentX;
@@ -522,7 +528,7 @@ static BOOL _cr_mm_uses_keys(NSView *view) {
 }
 
 - (NSRect)visibleRowsRect {
-    return NSMakeRect(CR_MM_MENU_BORDER, CR_MM_CONTENT_Y, fmax(_size.width - 2 * CR_MM_MENU_BORDER, 0.0),
+    return NSMakeRect(_border, CR_MM_CONTENT_Y, fmax(_size.width - 2 * _border, 0.0),
                       _size.height - 2 * CR_MM_CONTENT_Y);
 }
 
@@ -598,7 +604,7 @@ static BOOL _cr_mm_uses_keys(NSView *view) {
 /* --- The room for the shadow --- */
 
 NSEdgeInsets _CRModernMenuInsets(_CRModernMenuStyle style, NSInteger level) {
-    if (style == _CRModernMenuStylePlain) return NSEdgeInsetsMake(0.0, 0.0, 0.0, 0.0);
+    if (style != _CRModernMenuStyleShadow) return NSEdgeInsetsMake(0.0, 0.0, 0.0, 0.0);
     CGFloat e = fmin((CR_MM_SHADOW_Z + CR_MM_SHADOW_Z_LEVEL * (level > 0 ? level : 0)) / 2, CR_MM_SHADOW_E_MAX);
     CGFloat down = e * CR_MM_SHADOW_DOWN;
     /* (the second layer reaches out less far than the first one, above and below too) */

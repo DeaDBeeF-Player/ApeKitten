@@ -230,6 +230,9 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   the items and the choice. The menu of a text has ApeKitten's own names of the commands: Windows gives a program no names
   for those of an `EDIT`. The menu of a status item belongs to a window which is not to be seen and is the active one
   meanwhile, as the system asks for with such menus; it opens beside the icon (`Shell_NotifyIconGetRect`), not at the pointer.
+- While a contrast theme is on (`SPI_GETHIGHCONTRAST`), the modern menus have the system's colours (`GetSysColor`), square
+  corners, a border of 2 and no shadow, whatever the program asks for. A menu which is open when such a theme is switched on
+  or off is closed; from one contrast theme to another it only changes its colours.
 - Modifiers are not mapped: Control is Ctrl, Command is the Windows key, and key equivalents are matched literally (a
   program that wants Ctrl+W gives its item the Control mask; the menus show Ctrl+ and Win+). Key equivalents go through the dispatch which Linux uses too (no accelerator table); the menus
   show them. With Control held, a layout of another script (Cyrillic, Greek) gives the item with its own letter, else

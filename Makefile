@@ -221,6 +221,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CRModernMenuTracker.o \
 	$(BUILD_DIR)/_CRModernMenuLayout.o \
 	$(BUILD_DIR)/_CRModernMenuView.o \
+	$(BUILD_DIR)/_CRModernMenuContrast.o \
 	$(BUILD_DIR)/_CRModernMenuController.o \
 	$(BUILD_DIR)/_CRTextMenu.o \
 	$(BUILD_DIR)/_CRMenuSearch.o \
@@ -879,6 +880,9 @@ $(BUILD_DIR)/_CRModernMenuLayout.o: ApeKitten/AppKit/_CRModernMenuLayout.m ApeKi
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/_CRModernMenuView.o: ApeKitten/AppKit/_CRModernMenuView.m ApeKitten/AppKit/_CRModernMenuView.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRModernMenuContrast.o: ApeKitten/AppKit/_CRModernMenuContrast.m ApeKitten/AppKit/_CRModernMenuContrast.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h ApeKitten/AppKit/backend/_crb_theme.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/_CRModernMenuController.o: ApeKitten/AppKit/_CRModernMenuController.m ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/_CRModernMenuTracker.h ApeKitten/AppKit/_CRModernMenuView.h ApeKitten/AppKit/_CRModernMenuResult.h ApeKitten/AppKit/_CRPopupWindow.h | $(BUILD_DIR)

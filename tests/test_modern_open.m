@@ -16,8 +16,10 @@
 #import "../ApeKitten/AppKit/_CRAppKitInternal.h"
 #import "../ApeKitten/AppKit/_CRMenus.h"
 #import "../ApeKitten/AppKit/_CRModernMenu.h"
+#import "../ApeKitten/AppKit/_CRModernMenuContrast.h"
 #import "../ApeKitten/AppKit/_CRModernMenuController.h"
 #import "../ApeKitten/AppKit/_CRModernMenuMetrics.h"
+#include <math.h>
 
 static void pump(void) { menu_pump(); }
 
@@ -701,6 +703,115 @@ static void test_open_style(void) {
     end_program(p);
 }
 
+/* A theme with a high contrast comes, changes its colours, and goes again, each time with a menu open */
+static void test_open_contrast_theme_changes(void) {
+    static const CRThemeContrast black = { .text = { 1, 1, 1 }, .highlight = { 0, 1, 1 } };
+    static const CRThemeContrast white = { .background = { 1, 1, 1 }, .highlight = { 0.2, 0, 0.4 } };
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    ASSERT_EQ(open_menus(p), 1);
+    ASSERT_TRUE(menu_of(p).menuViews[0].menuLayout.style != _CRModernMenuStyleContrast);
+    menu_of(p).bar.needsDisplay = NO;
+    _CRModernMenuForceContrast(&black);
+    int open = open_menus(p);
+    BOOL session = [_CRPopupSession currentSession] != nil, bar = menu_of(p).bar.needsDisplay;
+    pump();
+    /* opaque, although transparency is asked for */
+    click_bar(p, 0);
+    int again = open_menus(p);
+    _CRModernMenuView *view = menu_of(p).menuViews.firstObject;
+    BOOL style = view.menuLayout.style == _CRModernMenuStyleContrast;
+    BOOL transparent = menu_of(p).session.popups.firstObject.transparent;
+    /* the open menu stays, and is drawn in the other colours */
+    pump();
+    view.needsDisplay = NO; /* (it only counts what is asked for) */
+    _CRModernMenuForceContrast(&white);
+    BOOL stays = menu_of(p).menuViews.firstObject == view, drawn = view.needsDisplay;
+    _CRModernMenuForceContrast(NULL);
+    int left = open_menus(p);
+    pump();
+    click_bar(p, 0);
+    _CRModernMenuStyle last = menu_of(p).menuViews.firstObject.menuLayout.style;
+    ASSERT_EQ(open, 0);
+    ASSERT_TRUE(!session && bar);
+    ASSERT_EQ(again, 1);
+    ASSERT_TRUE(style && !transparent);
+    ASSERT_TRUE(stays && drawn);
+    ASSERT_EQ(left, 0);
+    ASSERT_TRUE(last != _CRModernMenuStyleContrast);
+    end_program(p);
+}
+
+#ifndef _WIN32
+static double lightness(CRThemeRGB c) {
+    const double part[3] = { c.r, c.g, c.b }, weight[3] = { 0.2126, 0.7152, 0.0722 };
+    double sum = 0.05;
+    for (int i = 0; i < 3; i++) {
+        sum += weight[i] * (part[i] <= 0.04045 ? part[i] / 12.92 : pow((part[i] + 0.055) / 1.055, 2.4));
+    }
+    return sum;
+}
+
+static double ratio(CRThemeRGB a, CRThemeRGB b) {
+    double x = lightness(a), y = lightness(b);
+    return x > y ? x / y : y / x;
+}
+
+static gboolean theme_wait_over(gpointer over) {
+    *(gboolean *)over = TRUE;
+    return G_SOURCE_REMOVE;
+}
+
+/* As the user does it, or the desktop's setting for a high contrast (it comes as the name of the theme) */
+static void take_theme(const char *name) {
+    gboolean over = FALSE;
+    g_object_set(gtk_settings_get_default(), "gtk-theme-name", name, NULL);
+    g_timeout_add(200, theme_wait_over, &over);
+    while (!over) g_main_context_iteration(NULL, TRUE);
+}
+
+static void check_contrast_of_the_theme(BOOL dark) {
+    const CRTheme *theme = _crb_theme();
+    const CRThemeContrast *c = &theme->contrast;
+    ASSERT_TRUE(theme->hasContrast);
+    ASSERT_TRUE((lightness(c->background) < 0.2) == dark);
+    double ratios[] = { ratio(c->text, c->background), ratio(c->detail, c->background), ratio(c->highlightText, c->highlight),
+                        ratio(c->fieldText, c->fieldBackground), ratio(c->disabled, c->background), ratio(c->border, c->background) };
+    fprintf(stderr, "  text %.1f, detail %.1f, highlight %.1f, field %.1f, disabled %.1f, border %.1f\n", ratios[0], ratios[1],
+            ratios[2], ratios[3], ratios[4], ratios[5]);
+    /* (the theme's own: white on its blue is 5.3, a disabled text 3) */
+    for (int i = 0; i < 4; i++) ASSERT_TRUE(ratios[i] >= 4.5);
+    ASSERT_TRUE(ratios[4] >= 2.9 && ratios[5] >= 2.9);
+    ASSERT_TRUE(ratio(c->highlight, c->background) >= 3);
+}
+
+static void test_open_contrast_theme_of_the_desktop(void) {
+    Program p = make_program(YES);
+    ASSERT_TRUE(!_CRModernMenuHasContrast());
+    static const char *const names[] = { "HighContrast", "HighContrastInverse" };
+    for (int i = 0; i < 2; i++) {
+        take_theme("Adwaita");
+        click_bar(p, 0);
+        BOOL before = _CRModernMenuHasContrast();
+        int open = open_menus(p);
+        take_theme(names[i]);
+        int left = open_menus(p);
+        if (!g_current_test_failed) check_contrast_of_the_theme(i == 1);
+        click_bar(p, 0);
+        BOOL style = menu_of(p).menuViews.firstObject.menuLayout.style == _CRModernMenuStyleContrast;
+        click_bar(p, 0);
+        take_theme("Adwaita");
+        BOOL after = _CRModernMenuHasContrast();
+        if (g_current_test_failed) return;
+        ASSERT_TRUE(!before && !after);
+        ASSERT_EQ(open, 1);
+        ASSERT_EQ(left, 0);
+        ASSERT_TRUE(style);
+    }
+    end_program(p);
+}
+#endif
+
 /* --- A menu without a bar --- */
 
 static BOOL g_ran;
@@ -832,6 +943,10 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_taller_than_the_screen);
     RUN_TEST(test_open_follows_the_appearance);
     RUN_TEST(test_open_style);
+    RUN_TEST(test_open_contrast_theme_changes);
+#ifndef _WIN32
+    RUN_TEST(test_open_contrast_theme_of_the_desktop);
+#endif
     RUN_TEST(test_open_run_a_menu);
     RUN_TEST(test_open_font_of_the_menu);
 #else
