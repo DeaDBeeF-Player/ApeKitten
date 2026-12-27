@@ -416,10 +416,11 @@ static void test_win32_popup_owner_is_destroyed(void) {
     }
 }
 
-/* Counts what a tool tip is told: to show, and not to */
+/* Counts what a tool tip is told: not to show, to show, and that the pointer has rested */
 static LRESULT CALLBACK tip_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR which, DWORD_PTR counts) {
     (void)which;
     if (message == TTM_ACTIVATE) ((int *)counts)[wparam ? 1 : 0]++;
+    if (message == WM_TIMER) ((int *)counts)[2]++;
     return DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
@@ -433,17 +434,21 @@ static void test_win32_popup_no_tool_tips_over_it(void) {
     [o.window.contentView addSubview:other];
     HWND tip = _cr_win32_view([button _peer])->tipControl, second = _cr_win32_view([other _peer])->tipControl;
     ASSERT_TRUE(tip != NULL && second != NULL);
-    int counts[2] = { 0, 0 };
+    int counts[3] = { 0, 0, 0 };
     SetWindowSubclass(tip, tip_proc, 1, (DWORD_PTR)counts);
     for (int i = 1; i <= 2; i++) {
         _CRPopupSession *s = begin(o);
         ASSERT_TRUE(open_popup(s, make_view(100, 100, NO), NO, o.anchor, CRPopupSideBelow) != nil);
         ASSERT_EQ(counts[0], i);
         ASSERT_EQ(counts[1], i - 1);
+        SendMessageW(tip, WM_TIMER, 77, 0); /* the time is over which began before the click */
+        ASSERT_EQ(counts[2], i - 1);
         if (i == 2) other.toolTip = nil; /* (its tool tip is destroyed during the session) */
         [s end];
         ASSERT_EQ(counts[0], i);
         ASSERT_EQ(counts[1], i);
+        SendMessageW(tip, WM_TIMER, 77, 0);
+        ASSERT_EQ(counts[2], i);
     }
     ASSERT_TRUE(!IsWindow(second));
     RemoveWindowSubclass(tip, tip_proc, 1);

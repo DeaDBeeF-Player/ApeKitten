@@ -381,11 +381,22 @@ static WINBOOL CALLBACK _cr_find_tip(HWND hwnd, LPARAM list) {
     return TRUE;
 }
 
+/* One which waits for the pointer to rest has a timer by now, and may show when that ends although it is not active */
+static LRESULT CALLBACK _cr_tip_waits(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR which, DWORD_PTR data) {
+    (void)data;
+    if (message == WM_TIMER) return 0;
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, _cr_tip_waits, which);
+    return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
 /* The pointer rests on what has been clicked to open the menu, so its tool tip would come up over the menu */
 static void _cr_tips_off(void) {
     NSMutableArray<NSValue *> *tips = [NSMutableArray array];
     EnumThreadWindows(GetCurrentThreadId(), _cr_find_tip, (LPARAM)(__bridge void *)tips);
-    for (NSValue *tip in tips) SendMessageW((HWND)tip.pointerValue, TTM_ACTIVATE, FALSE, 0);
+    for (NSValue *tip in tips) {
+        SendMessageW((HWND)tip.pointerValue, TTM_ACTIVATE, FALSE, 0);
+        SetWindowSubclass((HWND)tip.pointerValue, _cr_tip_waits, 1, 0);
+    }
     g_tips = tips;
 }
 
@@ -393,7 +404,10 @@ static void _cr_tips_on(void) {
     NSArray<NSValue *> *tips = g_tips;
     g_tips = nil;
     for (NSValue *tip in tips) {
-        if (IsWindow((HWND)tip.pointerValue)) SendMessageW((HWND)tip.pointerValue, TTM_ACTIVATE, TRUE, 0);
+        HWND hwnd = (HWND)tip.pointerValue;
+        if (!IsWindow(hwnd)) continue;
+        RemoveWindowSubclass(hwnd, _cr_tip_waits, 1);
+        SendMessageW(hwnd, TTM_ACTIVATE, TRUE, 0);
     }
 }
 
