@@ -1194,6 +1194,50 @@ static void test_pixels_of_other_sizes(void) {
     }
 }
 
+/* How much of its colour a glyph puts into a part of the menu, in square points; full: the distance of that colour from the
+   background */
+static double ink_area(Shot shot, _CRModernMenuView *view, NSRect part, uint32_t background, int full) {
+    double sum = 0, step = 1 / shot.scale;
+    int rows = (int)round(part.size.height * shot.scale), columns = (int)round(part.size.width * shot.scale);
+    for (int j = 0; j < rows; j++) {
+        for (int i = 0; i < columns; i++) {
+            sum += distance(menu_pixel(shot, view, NSMinX(part) + (i + 0.5) * step, NSMinY(part) + (j + 0.5) * step), background);
+        }
+    }
+    return sum / full * step * step;
+}
+
+/* A line of a point is 1.5 pixels wide at a scale of 1.5, not one */
+static void test_the_glyphs_are_as_strong_at_every_scale(void) {
+    static const double scales[] = { 1, 1.25, 1.5, 1.75, 2 };
+    const uint32_t background = 0xFFF9F9F9;
+    _CRModernMenuLayout *layout = layout_of(context_menu(), kShadow);
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout level:0];
+    NSRect check = [layout highlightOfRow:1], arrow = [layout highlightOfRow:4];
+    check.origin.x = layout.checkX - 1;
+    arrow.origin.x = layout.trailingX - 12;
+    check.size.width = arrow.size.width = 13;
+    Shot large = shot_of(view, 8);
+    int full = ink(large, view, check, background);
+    double wantedCheck = ink_area(large, view, check, background, full);
+    double wantedArrow = ink_area(large, view, arrow, background, full);
+    free(large.pixels);
+    /* the lengths of their lines (4.0 and 8.4, 6.1 and 6.1) and the round ends */
+    ASSERT_DOUBLE_EQ(wantedCheck, 13.2, 0.5);
+    ASSERT_DOUBLE_EQ(wantedArrow, 13.0, 0.5);
+    for (unsigned i = 0; i < sizeof(scales) / sizeof(scales[0]); i++) {
+        Shot shot = shot_of(view, scales[i]);
+        double checkArea = ink_area(shot, view, check, background, full);
+        double arrowArea = ink_area(shot, view, arrow, background, full);
+        free(shot.pixels);
+        if (fabs(checkArea - wantedCheck) > 1 || fabs(arrowArea - wantedArrow) > 1) {
+            fprintf(stderr, "  scale %.2f: %.2f of %.2f, %.2f of %.2f\n", scales[i], checkArea, wantedCheck, arrowArea, wantedArrow);
+        }
+        ASSERT_DOUBLE_EQ(checkArea, wantedCheck, 1);
+        ASSERT_DOUBLE_EQ(arrowArea, wantedArrow, 1);
+    }
+}
+
 static void test_pixels_of_the_bar(void) {
     [NSApplication sharedApplication];
     _CRModernMenuBarLayout *layout = [[_CRModernMenuBarLayout alloc] initWithMenu:main_menu() width:300 askDelegate:YES];
@@ -1656,6 +1700,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_the_default_font_changes_nothing);
     RUN_TEST(test_the_bar_has_no_font_of_its_own);
     RUN_TEST(test_pixels_of_other_sizes);
+    RUN_TEST(test_the_glyphs_are_as_strong_at_every_scale);
     RUN_TEST(test_pixels_of_the_bar);
     RUN_TEST(test_long_results_are_cut);
     RUN_TEST(test_a_result_can_be_chosen_when_disabled);

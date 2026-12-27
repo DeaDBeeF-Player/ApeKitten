@@ -105,21 +105,23 @@ static void _cr_mm_focus_frame(CGContextRef c, NSRect r, double scale, const _CR
 }
 
 /* A line through the points of a glyph, whose square begins at (x, y); part: the size of the square as a part of that which
-   the points are for. The line doesn't get thinner. */
+   the points are for. The line doesn't get thinner. Its outline is filled, with round ends for each piece: Windows would draw
+   a line which is up to 1.5 pixels wide with one pixel. */
 static void _cr_mm_glyph(CGContextRef c, const double (*points)[2], size_t count, double x, double y, double part,
                          uint32_t argb) {
-    CGFloat rgba[4];
-    _cr_mm_rgba(argb, rgba);
-    CGContextSaveGState(c);
-    CGContextSetRGBStrokeColor(c, rgba[0], rgba[1], rgba[2], rgba[3]);
-    CGContextSetLineWidth(c, CR_MM_GLYPH_LINE * fmax(part, 1.0));
-    CGContextSetLineCap(c, kCGLineCapRound);
-    CGContextSetLineJoin(c, kCGLineJoinRound);
+    double radius = CR_MM_GLYPH_LINE * fmax(part, 1.0) / 2;
+    _cr_mm_set_fill(c, argb);
     CGContextBeginPath(c);
-    CGContextMoveToPoint(c, x + points[0][0] * part, y + points[0][1] * part);
-    for (size_t i = 1; i < count; i++) CGContextAddLineToPoint(c, x + points[i][0] * part, y + points[i][1] * part);
-    CGContextStrokePath(c);
-    CGContextRestoreGState(c);
+    for (size_t i = 1; i < count; i++) {
+        double x0 = x + points[i - 1][0] * part, y0 = y + points[i - 1][1] * part;
+        double x1 = x + points[i][0] * part, y1 = y + points[i][1] * part;
+        double side = atan2(y1 - y0, x1 - x0) + M_PI_2;
+        CGContextMoveToPoint(c, x0 + radius * cos(side), y0 + radius * sin(side));
+        CGContextAddArc(c, x0, y0, radius, side, side + M_PI, 0);
+        CGContextAddArc(c, x1, y1, radius, side - M_PI, side, 0);
+        CGContextClosePath(c);
+    }
+    CGContextFillPath(c);
 }
 
 /* --- Text --- */
