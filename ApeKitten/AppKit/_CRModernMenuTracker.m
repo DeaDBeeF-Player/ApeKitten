@@ -946,6 +946,9 @@ typedef struct {
     if (_anchor.hasScreenPoint && place.hasScreenPoint) {
         from = _anchor.screenPoint;
         to = place.screenPoint;
+    } else if (_anchor.hasWindowPoint && place.hasWindowPoint) {
+        from = _anchor.windowPoint;
+        to = place.windowPoint;
     } else if (![self _isInSamePart:place as:_anchor]) {
         return YES;
     }

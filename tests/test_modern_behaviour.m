@@ -246,7 +246,7 @@ static _CRModernMenuPlace window_at(double x) {
     return _CRModernMenuPlaceMake(_CRModernMenuPlaceWindow, 0, NSMakePoint(x, 300));
 }
 
-static const _CRModernMenuPlace kOutside = { _CRModernMenuPlaceOutside, 0, { -50, -50 }, NO, { 0, 0 } };
+static const _CRModernMenuPlace kOutside = { _CRModernMenuPlaceOutside, 0, { -50, -50 }, NO, { 0, 0 }, NO, { 0, 0 } };
 
 /* --- Input --- */
 
@@ -405,6 +405,25 @@ static void test_drag_from_the_bar_and_release_elsewhere_closes_the_menu(void) {
         ASSERT_TRUE(release(f, LEFT_BUTTON, beside));
         TOLD(f, far ? "close 0, end press" : "");
         ASSERT_EQ(depth(f), far ? 0 : 1);
+    }
+}
+
+/* Where nobody knows the points on the screen (Wayland) the ones in the window tell how far it is */
+static void test_drag_from_the_bar_is_measured_in_the_window(void) {
+    for (int far = 0; far < 2; far++) {
+        for (int outside = 0; outside < 2; outside++) {
+            BehaviourLog *f = with_bar();
+            _CRModernMenuPlace title = item_at(f, 0, 0), beside = window_at(300);
+            if (outside) beside.kind = _CRModernMenuPlaceOutside;
+            title.hasWindowPoint = beside.hasWindowPoint = YES;
+            title.windowPoint = NSMakePoint(30, 210);
+            beside.windowPoint = NSMakePoint(30, far ? 231 : 229);
+            press(f, LEFT_BUTTON, title);
+            move(f, beside);
+            told(f);
+            ASSERT_TRUE(release(f, LEFT_BUTTON, beside));
+            TOLD(f, far ? "close 0, end press" : "");
+        }
     }
 }
 
@@ -2798,6 +2817,7 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_press_drag_and_release_performs);
     RUN_TEST(test_drag_along_the_bar_and_release_leaves_the_last_menu_open);
     RUN_TEST(test_drag_from_the_bar_and_release_elsewhere_closes_the_menu);
+    RUN_TEST(test_drag_from_the_bar_is_measured_in_the_window);
     RUN_TEST(test_an_item_without_a_menu_is_performed_by_a_click);
     RUN_TEST(test_a_click_on_a_row_performs_it_on_the_release);
     RUN_TEST(test_a_release_performs_the_row_under_the_pointer);

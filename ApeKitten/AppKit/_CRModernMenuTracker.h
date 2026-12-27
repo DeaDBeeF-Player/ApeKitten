@@ -63,10 +63,14 @@ typedef struct {
        unless the pointer came from the bar, which no menu covers. */
     BOOL hasScreenPoint;
     NSPoint screenPoint;
+    /* The same point in the window the menus belong to, also beside it while a button is held, but not in a menu: how far
+       the pointer went from the bar can be measured with it where there is no point on the screen */
+    BOOL hasWindowPoint;
+    NSPoint windowPoint;
 } _CRModernMenuPlace;
 
 static inline _CRModernMenuPlace _CRModernMenuPlaceMake(_CRModernMenuPlaceKind kind, NSInteger level, NSPoint point) {
-    _CRModernMenuPlace place = { kind, level, point, NO, { 0.0, 0.0 } };
+    _CRModernMenuPlace place = { kind, level, point, NO, { 0.0, 0.0 }, NO, { 0.0, 0.0 } };
     return place;
 }
 

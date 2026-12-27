@@ -263,7 +263,15 @@ static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMe
     return _CRModernMenuPlaceMake(_CRModernMenuPlaceWindow, 0, point);
 }
 
-static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window, NSPoint point) {
+/* The points of the event which don't depend on what the place is in */
+- (void)_addPointsOf:(NSEvent *)event to:(_CRModernMenuPlace *)place {
+    NSWindow *window = event.window;
+    NSPoint point = event.locationInWindow;
+    /* (a move without a button beside the window may only say that the pointer has left it) */
+    if (window == _window && event.type != NSEventTypeMouseMoved) {
+        place->hasWindowPoint = YES;
+        place->windowPoint = point;
+    }
     CRWindowPeer peer = [window _windowPeer];
     NSView *content = window.contentView;
     NSPoint origin;
@@ -302,7 +310,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     if (_session) return; /* (the release of the press which opened the menu: the session gets it as well) */
     _CRModernMenuPlace place = [self _placeInWindow:event.locationInWindow];
     if (event.type == NSEventTypeMouseExited) place = _CRModernMenuPlaceMake(_CRModernMenuPlaceWindow, 0, event.locationInWindow);
-    _cr_mc_add_screen_point(&place, event.window, event.locationInWindow);
+    [self _addPointsOf:event to:&place];
     [self _tellTracker:event at:place taken:NULL];
 }
 
@@ -343,7 +351,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
         place = _CRModernMenuPlaceMake(_CRModernMenuPlaceMenu, (NSInteger)level,
                                        NSMakePoint(inView.x - menu.origin.x, inView.y - menu.origin.y));
     }
-    _cr_mc_add_screen_point(&place, event.window, point);
+    [self _addPointsOf:event to:&place];
     if ([_shownResult itemViewKeepsEvent:event]) return NO;
     [_shownResult mouseLeft];
     BOOL viewHadPress = _tracker.itemViewHasPress;
@@ -900,7 +908,7 @@ static BOOL _cr_mc_reads_left(NSMenu *menu) {
     if ([_shownResult itemViewKeepsEvent:event]) return NO;
     /* For the tracker the pointer is in none of its menus. (A press there would close them.) */
     _CRModernMenuPlace place = _CRModernMenuPlaceMake(_CRModernMenuPlaceOutside, 0, event.locationInWindow);
-    _cr_mc_add_screen_point(&place, event.window, event.locationInWindow);
+    [self _addPointsOf:event to:&place];
     BOOL press = event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
                  event.type == NSEventTypeOtherMouseDown;
     BOOL release = event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeRightMouseUp ||
