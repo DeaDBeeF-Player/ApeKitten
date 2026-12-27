@@ -6,22 +6,29 @@
 /*
  * The menus which show where a result of the search in the Help menu is, and the arrow at its row (_CRModernMenuResult.h,
  * _CRModernMenuController.h): which menus open, when, what they show and tell their delegates, what closes them, and the
- * pointer in them. The events are those of GTK, the clock is the test's. Suite "modernresult"; where the menus are is
- * tested in test_modern_layout.m. Nothing with GTK 4, which has no popup windows.
+ * pointer in them. The events are those of the user (menu_events.h), the clock is the test's. Suite "modernresult", on
+ * Windows "modern_result"; where the menus are is tested in test_modern_layout.m. Nothing with GTK 4, which has no popup
+ * windows.
  */
 #import <Cocoa/Cocoa.h>
 #import <AppKit/CRModernMenu.h>
 #import "test_harness.h"
-#include "render_view.h"
+#include "menu_events.h"
+#ifndef _WIN32
 #include "gtk_quiet_pump.h"
+#endif
 #import "../ApeKitten/AppKit/_CRAppKitInternal.h"
 #import "../ApeKitten/AppKit/_CRModernMenu.h"
 #import "../ApeKitten/AppKit/_CRModernMenuController.h"
 #import "../ApeKitten/AppKit/_CRModernMenuMetrics.h"
 
-#if CR_GTK == 3
+#ifdef HAS_POPUPS
 
+#ifdef _WIN32
+static void pump(void) { menu_pump(); }
+#else
 static void pump(void) { cr_test_pump_steps_until_quiet(40, 1000); }
+#endif
 
 /* --- The program --- */
 
@@ -47,6 +54,7 @@ typedef struct {
 } Program;
 
 static NSTimeInterval test_clock(void) { return 100.0; }
+static BOOL g_opaque; /* the next programs have the menus without transparency */
 
 static NSMenuItem *add(NSMenu *menu, NSString *title, id target) {
     NSMenuItem *item = [menu addItemWithTitle:title action:@selector(act:) keyEquivalent:@""];
@@ -68,6 +76,7 @@ static Program make_program(CGFloat x, CGFloat fromTop) {
     g_told = [NSMutableArray array];
     _CRModernMenuResetForTests(-1);
     CRSetModernMenusEnabled(YES);
+    CRSetModernMenuTransparencyEnabled(!g_opaque);
     _CRModernMenuClock = test_clock;
     Program p;
     p.target = [[CRResultTestTarget alloc] init];
@@ -133,25 +142,22 @@ static BOOL logged(NSArray<NSString *> *wanted) {
 static NSPoint middle(NSRect r) { return NSMakePoint(floor(NSMidX(r)), floor(NSMidY(r))); }
 
 static void point_at(NSView *view, NSPoint at) {
-    GtkWidget *w = [view _gtkWidget];
-    _cr_gtk_test_motion(w, at.x - 1, at.y, 0);
-    _cr_gtk_test_motion(w, at.x, at.y, 0);
+    user_act(view, NSMakePoint(at.x - 1, at.y), MOVE, 0);
+    user_act(view, at, MOVE, 0);
 }
 
 static void click_at(NSView *view, NSPoint at) {
     point_at(view, at);
-    _cr_gtk_test_press([view _gtkWidget], at.x, at.y, 1, 1, 0);
-    _cr_gtk_test_release([view _gtkWidget], at.x, at.y, 1, 0);
+    user_act(view, at, DOWN, 1);
+    user_act(view, at, UP, 1);
 }
 
 static void point_at_row(_CRModernMenuView *view, NSInteger row) { point_at(view, middle([view rectOfRow:row])); }
 
-static void key(Program p, guint keyval) {
-    _cr_gtk_test_window_key([p.window _gtkWindowWidget], keyval, 0, 0);
-}
+static void key(Program p, UserKey k) { user_key(p.window, k, 0); }
 
 static void type(Program p, const char *text) {
-    for (; *text; text++) key(p, (guint)(unsigned char)*text);
+    for (; *text; text++) user_type(p.window, *text);
     pump();
 }
 
@@ -169,7 +175,7 @@ static Program search_at(const char *text, CGFloat x, CGFloat fromTop) {
 static Program search(const char *text) { return search_at(text, 100, 40); }
 
 static void down(Program p) {
-    key(p, GDK_KEY_Down);
+    key(p, UserKeyDown);
     pump();
 }
 
@@ -178,10 +184,18 @@ static void down(Program p) {
 /* What is seen of a view, on the screen, Y down */
 static NSRect on_screen(NSView *view, NSRect rect) {
     int x = 0, y = 0;
+#ifdef _WIN32
+    int dx = 0, dy = 0;
+    window_origin(view.window, &x, &y); /* (the scale is 1) */
+    _cr_win32_view_origin(_cr_win32_view([view _peer]), &dx, &dy);
+    dx += (int)rect.origin.x;
+    dy += (int)rect.origin.y;
+#else
     GtkWidget *w = [view _gtkWidget], *top = gtk_widget_get_toplevel(w);
     double dx = 0, dy = 0;
     gdk_window_get_origin(gtk_widget_get_window(top), &x, &y);
     _cr_gtk_translate_point(w, top, rect.origin.x, rect.origin.y, &dx, &dy);
+#endif
     return NSMakeRect(x + dx, y + dy, rect.size.width, rect.size.height);
 }
 static NSRect menu_on_screen(_CRModernMenuView *view) { return on_screen(view, view.menuRect); }
@@ -244,7 +258,7 @@ static void test_result_return_performs_it(void) {
     Program p = search("zeb");
     down(p);
     [g_told removeAllObjects];
-    key(p, GDK_KEY_Return);
+    key(p, UserKeyReturn);
     pump();
     ASSERT_TRUE([_CRPopupSession currentSession] == nil);
     ASSERT_TRUE(logged(@[ @"close Inner", @"close Middle", @"close Outer", @"close File", @"do Zebra" ]));
@@ -271,13 +285,13 @@ static void test_result_which_opens_a_submenu(void) {
     ASSERT_TRUE(well_placed(p));
     ASSERT_TRUE(logged(@[ @"update File", @"open File", @"update Outer", @"open Outer" ]));
     /* Return opens it at the result, as without all this */
-    key(p, GDK_KEY_Return);
+    key(p, UserKeyReturn);
     pump();
     ASSERT_EQ((int)shown(p).count, 0);
     ASSERT_EQ((int)menu_of(p).menuViews.count, 2);
     ASSERT_TRUE(logged(@[ @"close Outer", @"close File", @"update Middle", @"open Middle" ]));
     /* and back at the result the menus come again */
-    key(p, GDK_KEY_Left);
+    key(p, UserKeyLeft);
     pump();
     ASSERT_EQ((int)menu_of(p).menuViews.count, 1);
     ASSERT_EQ((int)shown(p).count, 2);
@@ -297,9 +311,9 @@ static void test_result_in_a_menu_longer_than_the_screen(void) {
     NSRect before = marker(p).frame;
     CGFloat offset = view.scrollOffset;
     NSPoint at = middle(view.menuRect);
-    _cr_gtk_test_scroll([view _gtkWidget], at.x, at.y, 0, 1);
+    user_scroll(view, at);
     ASSERT_TRUE(view.scrollOffset > offset && marker(p) != nil && marker(p).frame.origin.y < before.origin.y);
-    for (int i = 0; i < 60; i++) _cr_gtk_test_scroll([view _gtkWidget], at.x, at.y, 0, -1);
+    for (int i = 0; i < 60; i++) user_scroll_by(view, at, -1);
     ASSERT_TRUE(view.scrollOffset == 0.0 && marker(p) == nil);
     end_program(p);
 }
@@ -367,8 +381,8 @@ static void test_result_in_another_menu(void) {
     ASSERT_STR_EQ(title_of(file, file.openRow).UTF8String, "Outer");
     ASSERT_TRUE(logged(@[ @"update Outer", @"open Outer" ]));
     /* back to the field: nothing is chosen */
-    key(p, GDK_KEY_Up);
-    key(p, GDK_KEY_Up);
+    key(p, UserKeyUp);
+    key(p, UserKeyUp);
     pump();
     ASSERT_EQ((int)shown(p).count, 0);
     ASSERT_TRUE(logged(@[ @"close Outer", @"close File" ]));
@@ -397,12 +411,12 @@ static void test_result_typing_closes(void) {
 static void test_result_escape_twice(void) {
     Program p = search("zeb");
     down(p);
-    key(p, GDK_KEY_Escape);
+    key(p, UserKeyEscape);
     pump();
     ASSERT_EQ((int)shown(p).count, 0);
     ASSERT_EQ((int)menu_of(p).menuViews.count, 1);
     ASSERT_STR_EQ(text_of(p).UTF8String, "");
-    key(p, GDK_KEY_Escape);
+    key(p, UserKeyEscape);
     pump();
     ASSERT_EQ((int)menu_of(p).menuViews.count, 0);
     end_program(p);
@@ -476,7 +490,7 @@ static void test_result_pointer_goes_into_the_menus(void) {
     ASSERT_STR_EQ(title_of(view, view.highlightedRow).UTF8String, "Quiet");
     ASSERT_EQ((int)shown(p).count, 1);
     [g_told removeAllObjects];
-    key(p, GDK_KEY_Return);
+    key(p, UserKeyReturn);
     pump();
     ASSERT_TRUE(logged(@[ @"close Edit", @"do Quiet" ]));
     end_program(p);
@@ -555,12 +569,11 @@ static void test_result_with_the_view_of_an_item(void) {
     ASSERT_TRUE(logged(@[ @"exit" ]));
 
     /* the press is its own until the release, also over other rows and beside the menus */
-    GtkWidget *w = [view _gtkWidget];
     point_at(view, NSMakePoint(20, 10));
-    _cr_gtk_test_press(w, 20, 10, 1, 1, 0);
-    _cr_gtk_test_motion(w, 20, -20, GDK_BUTTON1_MASK);
-    _cr_gtk_test_motion(w, 20, 300, GDK_BUTTON1_MASK);
-    _cr_gtk_test_release(w, 20, -20, 1, 0);
+    user_act(view, NSMakePoint(20, 10), DOWN, 1);
+    user_act(view, NSMakePoint(20, -20), MOVE, 1);
+    user_act(view, NSMakePoint(20, 300), MOVE, 1);
+    user_act(view, NSMakePoint(20, -20), UP, 1);
     pump();
     ASSERT_TRUE(logged(@[ @"enter", @"down", @"exit", @"drag", @"drag", @"up" ]));
     ASSERT_EQ((int)shown(p).count, 1);
@@ -578,6 +591,57 @@ static void test_result_with_the_view_of_an_item(void) {
 }
 
 /* What is not a menu is not there for the pointer, and without transparency for the eye */
+#ifdef _WIN32
+/* Points of the window */
+static BOOL has_pointer(HWND hwnd, CGFloat x, CGFloat y) {
+    POINT at = { (LONG)x, (LONG)y };
+    ClientToScreen(hwnd, &at);
+    return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y)) == HTCLIENT;
+}
+
+static void test_result_only_the_menus_are_there(void) {
+    for (int transparent = 0; transparent < 2; transparent++) {
+        g_opaque = !transparent;
+        Program p = search("zeb");
+        g_opaque = NO;
+        down(p);
+        NSWindow *window = shown(p)[0].window;
+        ASSERT_TRUE(window != nil && window == marker(p).window);
+        HWND hwnd = _cr_win32_window_hwnd(window);
+        ASSERT_TRUE(IsWindowVisible(hwnd) && GetActiveWindow() == _cr_win32_window_hwnd(p.window));
+        NSRect menu = NSOffsetRect(shown(p)[0].menuRect, shown(p)[0].frame.origin.x, shown(p)[0].frame.origin.y);
+        NSRect arrow = marker(p).frame;
+        CGFloat low = window.contentView.frame.size.height - 2;
+        ASSERT_TRUE(has_pointer(hwnd, NSMidX(menu), NSMinY(menu) + 3));
+        ASSERT_TRUE(!has_pointer(hwnd, NSMaxX(arrow) - 2, NSMidY(arrow)));
+        ASSERT_TRUE(!has_pointer(hwnd, 1, low));
+        HRGN region = CreateRectRgn(0, 0, 0, 0);
+        int kind = GetWindowRgn(hwnd, region);
+        if (transparent) {
+            ASSERT_EQ(kind, ERROR);
+        } else {
+            ASSERT_TRUE(PtInRegion(region, (int)NSMidX(menu), (int)NSMinY(menu) + 3));
+            ASSERT_TRUE(PtInRegion(region, (int)NSMidX(arrow), (int)NSMidY(arrow)));
+            ASSERT_TRUE(!PtInRegion(region, (int)NSMaxX(arrow) - 2, (int)NSMinY(arrow) + 1));
+            ASSERT_TRUE(!PtInRegion(region, 1, (int)low));
+        }
+        DeleteObject(region);
+        /* the parts are in points: on a monitor with another scale they are elsewhere */
+        _CRPopupSession *session = [_CRPopupSession currentSession];
+        _cr_win32_popup_set_scale(_cr_win32_window_peer(window), 1.5);
+        session.pieces = session.pieces;
+        ASSERT_TRUE(has_pointer(hwnd, NSMaxX(menu) * 1.5 - 3, NSMaxY(menu) * 1.5 - 3));
+        ASSERT_TRUE(!has_pointer(hwnd, NSMidX(menu) * 1.5, NSMinY(menu) * 1.5 - 2));
+        _cr_win32_popup_set_scale(_cr_win32_window_peer(window), 1.0);
+        session.pieces = session.pieces;
+        /* a press beside the menus closes everything */
+        click_at(window.contentView, NSMakePoint(2, low));
+        pump();
+        ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+        end_program(p);
+    }
+}
+#else
 static void test_result_only_the_menus_are_there(void) {
     Program p = search("zeb");
     down(p);
@@ -600,6 +664,7 @@ static void test_result_only_the_menus_are_there(void) {
     ASSERT_TRUE([_CRPopupSession currentSession] == nil);
     end_program(p);
 }
+#endif
 
 static void test_result_follows_the_appearance(void) {
     Program p = search("zeb");
@@ -611,10 +676,10 @@ static void test_result_follows_the_appearance(void) {
     end_program(p);
 }
 
-#endif /* CR_GTK == 3 */
+#endif /* HAS_POPUPS */
 
 void run_modern_result_tests(void) {
-#if CR_GTK == 3
+#ifdef HAS_POPUPS
     RUN_TEST(test_result_three_menus_deep);
     RUN_TEST(test_result_return_performs_it);
     RUN_TEST(test_result_which_is_disabled);

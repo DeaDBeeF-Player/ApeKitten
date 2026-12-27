@@ -116,10 +116,9 @@ items are modern ones. The list of a combo box and the menus in the system's own
 
 The search field in a modern menu has no menu of its own with any backend: one menu is open at a time.
 
-`_crb_popup_can_lie_over` answers NO there too: a chosen result of the search in the Help menu doesn't open the menus it is
-in, and there is no arrow at its row (`_CRModernMenuResult.h`); the pointer on a result with a submenu opens that submenu
-beside it. With GTK 3 all of this is shown in one popup over the others, which Wayland needs. A backend whose popups can be
-anywhere may show each piece (`_CRPopupPiece`) in a window of its own.
+`_crb_popup_can_lie_over` answers NO with GTK 4: a chosen result of the search in the Help menu wouldn't open the menus it is
+in, and there would be no arrow at its row (`_CRModernMenuResult.h`). With GTK 3 and on Windows these menus and the arrow are
+shown in one popup over the others, which Wayland needs.
 
 With GTK 3 the menu bar, context menus, the lists of pop-up buttons and combo boxes and the menus of text fields and text
 views are modern ones. The list of a combo box doesn't follow items which the program changes while it is open.

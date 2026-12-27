@@ -48,6 +48,8 @@
     NSRect shownPart;  /* points of the popup, Y down; empty: all of it */
     BYTE opacity;
     BOOL placed;
+    BOOL over;         /* it lies over the others (_crb_popup_show_over), and only parts of it are there: */
+    HRGN mouseRegion;  /* those with the mouse, in pixels of its client area; NULL: none */
 }
 @end
 
@@ -56,6 +58,9 @@
     self = [super init];
     if (self) opacity = 255;
     return self;
+}
+- (void)dealloc {
+    if (mouseRegion) DeleteObject(mouseRegion);
 }
 @end
 
@@ -132,12 +137,18 @@ static RECT _cr_input_rect(_CRWin32Window *w) {
     return both;
 }
 
+static BOOL _cr_has_mouse_in_client(_CRWin32Window *w, POINT client) {
+    _CRWin32PopupState *p = _cr_state(w);
+    if (p->over) return p->mouseRegion && PtInRegion(p->mouseRegion, client.x, client.y);
+    RECT input = _cr_input_rect(w);
+    return PtInRect(&input, client) != 0;
+}
+
 BOOL _cr_win32_popup_has_mouse_at(_CRWin32Window *w, LPARAM lparam) {
     if (!g.open || !w->hwnd) return NO;
     POINT p = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
     ScreenToClient(w->hwnd, &p);
-    RECT input = _cr_input_rect(w);
-    return PtInRect(&input, p) != 0;
+    return _cr_has_mouse_in_client(w, p);
 }
 
 /* A copy of the back buffer with nothing outside of the shown part; NULL if that fails */
@@ -283,7 +294,7 @@ BOOL _crb_popup_show(CRWindowPeer peer, CRWindowPeer parentPeer, CRViewPeer pare
 BOOL _crb_popup_resize(CRWindowPeer peer, NSSize size) {
     _CRWin32Window *w = (__bridge _CRWin32Window *)peer;
     _CRWin32PopupState *p = _cr_state(w);
-    if (!_cr_is_shown(w) || !p->placed || !w->hwnd) return NO;
+    if (!_cr_is_shown(w) || !p->placed || !w->hwnd || p->over) return NO;
     /* the same side: the area ends at the rectangle on the other one */
     NSRect area = p->area;
     CGFloat right = NSMaxX(area), bottom = NSMaxY(area);
@@ -464,8 +475,7 @@ static _CRWin32Window *_cr_locate(POINT screen, CRPopupMouse *mouse) {
         if (!w->hwnd || !w->nsWindow || !IsWindowVisible(w->hwnd)) continue; /* (it is not there yet) */
         client = screen;
         ScreenToClient(w->hwnd, &client);
-        RECT input = _cr_input_rect(w);
-        if (!PtInRect(&input, client)) continue;
+        if (!_cr_has_mouse_in_client(w, client)) continue;
         found = w;
         mouse->place = CRPopupPlacePopup;
     }
@@ -567,9 +577,11 @@ static void _cr_take_mouse(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
 
 /* --- The keys --- */
 
-/* The text field which has the keyboard: the focus of the innermost popup that has one */
+/* The text field which has the keyboard: the focus of the innermost popup that has one. (One which lies over the others
+   takes it from none of them.) */
 static _CRWin32View *_cr_text_field(void) {
     for (NSUInteger i = g_popups.count; i > 0; i--) {
+        if (_cr_state(g_popups[i - 1])->over) continue;
         _CRWin32View *focus = g_popups[i - 1]->focus;
         if (focus && focus->hwnd && focus->editsText) return focus;
     }
@@ -1149,21 +1161,91 @@ BOOL _cr_win32_popup_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     }
 }
 
-/* APEKITTEN STUB: what a search result stands for is not shown on Windows (docs/STUBS.md) */
+/* --- One popup over the others, as large as the screen on its side of the edge. Where nothing is drawn a layered window is
+   not there for the mouse of the system either; one which is not transparent is cut to its parts. --- */
 
 BOOL _crb_popup_can_lie_over(CRWindowPeer owner) {
-    (void)owner;
-    return NO;
+    return owner != NULL;
 }
 
-BOOL _crb_popup_show_over(CRWindowPeer popup, CRWindowPeer parent, CRWindowPeer owner, CRViewPeer ownerContent, CGFloat edge,
-                          BOOL upwards) {
-    (void)popup; (void)parent; (void)owner; (void)ownerContent; (void)edge; (void)upwards;
-    return NO;
+BOOL _crb_popup_show_over(CRWindowPeer peer, CRWindowPeer parentPeer, CRWindowPeer ownerPeer, CRViewPeer ownerContent,
+                          CGFloat edge, BOOL upwards) {
+    _CRWin32Window *w = (__bridge _CRWin32Window *)peer, *below = (__bridge _CRWin32Window *)parentPeer;
+    _CRWin32Window *owner = (__bridge _CRWin32Window *)ownerPeer;
+    _CRWin32PopupState *p = _cr_state(w);
+    if (!g.open || !p || !w->hwnd || !w->nsWindow || !owner->hwnd || !below->hwnd || !_cr_is_shown(below)) return NO;
+    RECT under = _cr_input_rect(below);
+    MapWindowPoints(below->hwnd, NULL, (POINT *)(void *)&under, 2);
+    MONITORINFO info = { .cbSize = sizeof(info) };
+    HMONITOR monitor = MonitorFromRect(&under, MONITOR_DEFAULTTONEAREST);
+    if (!GetMonitorInfoW(monitor, &info)) return NO;
+    const RECT *area = g_owner->fullScreen ? &info.rcMonitor : &info.rcWork;
+    double ownerScale = _cr_win32_window_scale(owner), scale = _cr_monitor_scale(monitor);
+
+    /* the upper left corner of the owner's content view, on the screen */
+    _cr_win32_window_layout_if_needed(owner);
+    int left = 0, top = 0;
+    _cr_win32_view_origin(_cr_win32_view(ownerContent), &left, &top);
+    POINT origin = { (LONG)floor(left * ownerScale + 0.5), (LONG)floor(top * ownerScale + 0.5) };
+    ClientToScreen(owner->hwnd, &origin);
+
+    /* whole points from there: the views of the popup have whole ones too */
+    double line = floor(edge * ownerScale / scale + 0.5);
+    double x = ceil((area->left - origin.x) / scale - 0.01), end = floor((area->right - origin.x) / scale + 0.01);
+    double y = ceil((area->top - origin.y) / scale - 0.01), bottom = floor((area->bottom - origin.y) / scale + 0.01);
+    line = MAX(y, MIN(line, bottom));
+    if (upwards) bottom = line;
+    else y = line;
+    if (end <= x || bottom <= y) return NO;
+    NSRect parent = NSMakeRect(floor((under.left - origin.x) / scale + 0.5), floor((under.top - origin.y) / scale + 0.5),
+                               floor((under.right - under.left) / scale + 0.5), floor((under.bottom - under.top) / scale + 0.5));
+
+    p->over = YES;
+    _crb_popup_set_parts(peer, NULL, 0);
+    _cr_win32_popup_set_scale(w, scale);
+    SetWindowLongPtrW(w->hwnd, GWLP_HWNDPARENT, (LONG_PTR)g_owner->hwnd);
+    [g_popups addObject:w];
+    p->placed = YES;
+    _CRPopupPlacedOver(w->nsWindow, NSMakeRect(x, y, end - x, bottom - y), parent); /* (gives the window its size) */
+    if (!_cr_is_shown(w) || !w->hwnd) return NO;
+    SetWindowPos(w->hwnd, NULL, origin.x + (int)floor(x * scale + 0.5), origin.y + (int)floor(y * scale + 0.5), 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    _cr_win32_popup_render(w);
+    if (!_cr_is_shown(w) || !w->hwnd) return NO;
+    SetWindowPos(w->hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    if (!w->layered && w->hwnd) UpdateWindow(w->hwnd);
+    return _cr_is_shown(w);
 }
 
-void _crb_popup_set_parts(CRWindowPeer popup, const CRPopupPart *parts, NSUInteger count) {
-    (void)popup; (void)parts; (void)count;
+/* The parts, or only those with the mouse, in pixels */
+static HRGN _cr_region_of_parts(const CRPopupPart *parts, NSUInteger count, double scale, BOOL onlyWithMouse) {
+    HRGN all = CreateRectRgn(0, 0, 0, 0);
+    for (NSUInteger i = 0; i < count; i++) {
+        if (onlyWithMouse && !parts[i].hasMouse) continue;
+        NSMutableData *data = [NSMutableData dataWithLength:parts[i].count * sizeof(POINT)];
+        POINT *corners = data.mutableBytes;
+        for (NSUInteger k = 0; k < parts[i].count; k++) {
+            corners[k].x = (LONG)floor(parts[i].corners[k].x * scale + 0.5);
+            corners[k].y = (LONG)floor(parts[i].corners[k].y * scale + 0.5);
+        }
+        HRGN part = CreatePolygonRgn(corners, (int)parts[i].count, WINDING);
+        if (!part) continue;
+        CombineRgn(all, all, part, RGN_OR);
+        DeleteObject(part);
+    }
+    return all;
+}
+
+void _crb_popup_set_parts(CRWindowPeer peer, const CRPopupPart *parts, NSUInteger count) {
+    _CRWin32Window *w = (__bridge _CRWin32Window *)peer;
+    _CRWin32PopupState *p = _cr_state(w);
+    if (!w->hwnd) return;
+    double scale = _cr_win32_window_scale(w);
+    if (p->mouseRegion) DeleteObject(p->mouseRegion);
+    p->mouseRegion = _cr_region_of_parts(parts, count, scale, YES);
+    if (!w->layered) SetWindowRgn(w->hwnd, _cr_region_of_parts(parts, count, scale, NO), TRUE); /* (the system owns it) */
+    _cr_win32_window_invalidate(w);
 }
 
 #endif /* _WIN32 */

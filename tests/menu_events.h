@@ -72,13 +72,15 @@ static inline void user_act(NSView *view, NSPoint at, Act act, unsigned button) 
     SendMessageW(to, message, act == UP ? 0 : held, MAKELPARAM(p.x, p.y));
 }
 
-/* A step of the wheel towards the user */
-static inline void user_scroll(NSView *view, NSPoint at) {
+/* Steps of the wheel towards the user, or away from them */
+static inline void user_scroll_by(NSView *view, NSPoint at, int steps) {
     POINT p;
     HWND to = user_target(view, at, &p);
     ClientToScreen(to, &p);
-    SendMessageW(to, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)(SHORT)-WHEEL_DELTA), MAKELPARAM(p.x, p.y));
+    SendMessageW(to, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)(SHORT)(-steps * WHEEL_DELTA)), MAKELPARAM(p.x, p.y));
 }
+
+static inline void user_scroll(NSView *view, NSPoint at) { user_scroll_by(view, at, 1); }
 
 /* The keys held, as GetKeyState sees them */
 static inline void user_hold(NSEventModifierFlags flags) {
@@ -107,6 +109,13 @@ static inline void user_key(NSWindow *window, int key, NSEventModifierFlags flag
     user_send_key(window, vk, YES, system);
     user_send_key(window, vk, NO, system);
     user_hold(0);
+}
+
+/* The key of a letter, a digit or a space, with the character which the system makes of it */
+static inline void user_type(NSWindow *window, char letter) {
+    HWND hwnd = _cr_win32_window_hwnd(window), focus = GetFocus();
+    PostMessageW(focus && IsChild(hwnd, focus) ? focus : hwnd, WM_CHAR, (WPARAM)letter, 1);
+    user_key(window, letter, 0);
 }
 
 /* The Alt key goes down or up alone. (The other keys leave it as if it was not held.) */
@@ -141,7 +150,11 @@ static inline void user_act(NSView *view, NSPoint at, Act act, unsigned button) 
     else _cr_gtk_test_release(w, at.x, at.y, button, 0);
 }
 
-static inline void user_scroll(NSView *view, NSPoint at) { _cr_gtk_test_scroll([view _gtkWidget], at.x, at.y, 0, 1); }
+static inline void user_scroll_by(NSView *view, NSPoint at, int steps) {
+    _cr_gtk_test_scroll([view _gtkWidget], at.x, at.y, 0, steps);
+}
+
+static inline void user_scroll(NSView *view, NSPoint at) { user_scroll_by(view, at, 1); }
 
 static inline void user_key(NSWindow *window, int key, NSEventModifierFlags flags) {
     static const guint named[] = { 0, GDK_KEY_Down, GDK_KEY_Up, GDK_KEY_Left, GDK_KEY_Right, GDK_KEY_Return, GDK_KEY_Escape,
@@ -151,6 +164,8 @@ static inline void user_key(NSWindow *window, int key, NSEventModifierFlags flag
                   (flags & NSEventModifierFlagOption ? GDK_MOD1_MASK : 0);
     _cr_gtk_test_window_key([window _gtkWindowWidget], key < 32 ? named[key] : (guint)key, 0, state);
 }
+
+static inline void user_type(NSWindow *window, char letter) { user_key(window, letter, 0); }
 
 static inline void user_alt(NSWindow *window, BOOL press) {
     _cr_gtk_test_send_key([window _gtkWindowWidget], press ? GDK_KEY_PRESS : GDK_KEY_RELEASE, GDK_KEY_Alt_L,
