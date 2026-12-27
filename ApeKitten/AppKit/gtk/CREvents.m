@@ -81,16 +81,31 @@ CRKey _crb_shortcut_key(CRKey key, unsigned keycode, NSEventModifierFlags flags)
     return (CRKey)c;
 }
 
-CRKey _crb_key_without_shift(CRKey key, unsigned keycode) {
+#if CR_GTK == 3
+gboolean (*_cr_gtk_keymap_entries)(GdkKeymap *keymap, guint keycode, GdkKeymapKey **keys, guint **keyvals, gint *count) =
+    gdk_keymap_get_entries_for_keycode;
+#endif
+
+/* What a hardware key types in each layout (group) with each level. NO: nothing is given back. */
+static BOOL _cr_keymap_of_keycode(unsigned keycode, GdkKeymapKey **keys, guint **keyvals, gint *count) {
     GdkDisplay *display = gdk_display_get_default();
+#if CR_GTK == 3
+    GdkKeymap *keymap = gdk_keymap_get_for_display(display);
+    if (!_cr_gtk_keymap_entries(keymap, keycode, keys, keyvals, count)) return NO;
+    /* On Wayland GDK 3 gives for each level the key value of the first one ("/" for Shift and "/" too). Asked for a single
+       level it gives the right one. */
+    for (gint i = 0; i < *count; i++) (*keyvals)[i] = gdk_keymap_lookup_key(keymap, &(*keys)[i]);
+    return YES;
+#else
+    return gdk_display_map_keycode(display, keycode, keys, keyvals, count);
+#endif
+}
+
+CRKey _crb_key_without_shift(CRKey key, unsigned keycode) {
     guint keyval = _CRGdkKeyvalFromKey(key), *keyvals = NULL;
     GdkKeymapKey *keys = NULL;
     gint count = 0;
-#if CR_GTK == 3
-    if (!gdk_keymap_get_entries_for_keycode(gdk_keymap_get_for_display(display), keycode, &keys, &keyvals, &count)) return key;
-#else
-    if (!gdk_display_map_keycode(display, keycode, &keys, &keyvals, &count)) return key;
-#endif
+    if (!_cr_keymap_of_keycode(keycode, &keys, &keyvals, &count)) return key;
     /* level 0 is the key alone, 1 with Shift; the group (the layout) is the one which has the character */
     CRKey plain = key;
     for (gint i = 0; i < count && plain == key; i++) {
@@ -105,15 +120,10 @@ CRKey _crb_key_without_shift(CRKey key, unsigned keycode) {
 }
 
 NSUInteger _crb_letters_in_layouts(unsigned keycode, uint32_t *letters, NSUInteger max) {
-    GdkDisplay *display = gdk_display_get_default();
     guint *keyvals = NULL;
     GdkKeymapKey *keys = NULL;
     gint count = 0;
-#if CR_GTK == 3
-    if (!gdk_keymap_get_entries_for_keycode(gdk_keymap_get_for_display(display), keycode, &keys, &keyvals, &count)) return 0;
-#else
-    if (!gdk_display_map_keycode(display, keycode, &keys, &keyvals, &count)) return 0;
-#endif
+    if (!_cr_keymap_of_keycode(keycode, &keys, &keyvals, &count)) return 0;
     /* the groups are the layouts, level 0 is the key alone */
     NSUInteger found = 0;
     for (gint i = 0; i < count && found < max; i++) {
@@ -123,15 +133,6 @@ NSUInteger _crb_letters_in_layouts(unsigned keycode, uint32_t *letters, NSUInteg
     g_free(keys);
     g_free(keyvals);
     return found;
-}
-
-static BOOL _cr_keymap_of_keycode(unsigned keycode, GdkKeymapKey **keys, guint **keyvals, gint *count) {
-    GdkDisplay *display = gdk_display_get_default();
-#if CR_GTK == 3
-    return gdk_keymap_get_entries_for_keycode(gdk_keymap_get_for_display(display), keycode, keys, keyvals, count);
-#else
-    return gdk_display_map_keycode(display, keycode, keys, keyvals, count);
-#endif
 }
 
 BOOL _crb_layout_has_other_script(CRKey key, unsigned keycode) {

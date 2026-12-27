@@ -21,5 +21,9 @@ extern GdkModifierType _CRGdkStateFromModifierFlags(NSEventModifierFlags flags);
 extern void _CRGtkKeyWentDown(guint keycode);
 extern void _CRGtkKeyWentUp(guint keycode);
 extern void _CRGtkForgetHeldKey(void);
+#if CR_GTK == 3
+/* gdk_keymap_get_entries_for_keycode. The tests set another one, which answers as GDK does on Wayland. */
+extern gboolean (*_cr_gtk_keymap_entries)(GdkKeymap *keymap, guint keycode, GdkKeymapKey **keys, guint **keyvals, gint *count);
+#endif
 
 #endif /* APEKITTEN_CR_EVENTS_GTK_H */

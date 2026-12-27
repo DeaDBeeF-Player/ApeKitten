@@ -785,6 +785,36 @@ static void test_shifted_symbols_run_the_item_with_the_plain_key_and_shift(void)
     shortcuts_end();
 }
 
+#if !defined(_WIN32) && CR_GTK == 3
+/* As GDK 3 answers on Wayland: for each level of a key it gives what the key types alone */
+static gboolean wayland_keymap_entries(GdkKeymap *keymap, guint keycode, GdkKeymapKey **keys, guint **keyvals, gint *count) {
+    if (!gdk_keymap_get_entries_for_keycode(keymap, keycode, keys, keyvals, count)) return FALSE;
+    for (gint i = 0; i < *count; i++) {
+        for (gint j = 0; j < *count; j++) {
+            if ((*keys)[j].group == (*keys)[i].group && (*keys)[j].level == 0) (*keyvals)[i] = (*keyvals)[j];
+        }
+    }
+    return TRUE;
+}
+
+static void test_shifted_symbols_on_wayland(void) {
+    _cr_gtk_keymap_entries = wayland_keymap_entries;
+    CRKey question = _crb_key_without_shift('?', 61), one = _crb_key_without_shift('!', 10), same = _crb_key_without_shift('/', 61);
+    shortcuts_begin();
+    set_shortcuts(@"/", CTRL | SHIFT, nil, 0);
+    int performed = PRESS_SLASH(CTRL | SHIFT);
+    shortcuts_end();
+    uint32_t letters[8];
+    BOOL russian = _crb_letters_in_layouts(38, letters, 8) > 0, other = _crb_layout_has_other_script(',', 61);
+    _cr_gtk_keymap_entries = gdk_keymap_get_entries_for_keycode;
+    ASSERT_EQ((int)question, '/');
+    ASSERT_EQ((int)one, '1');
+    ASSERT_EQ((int)same, '/');
+    ASSERT_EQ(performed, 1);
+    ASSERT_EQ((int)other, (int)russian); /* (where a Russian layout is installed) */
+}
+#endif
+
 #ifdef _WIN32
 /* The Spanish key right of the 0: º, with Shift ª */
 static int ordinal_layout(UINT virtualKey, UINT scanCode, const BYTE *state, WCHAR *text, int size) {
@@ -1080,6 +1110,9 @@ void run_key_events_tests(void) {
     RUN_TEST(test_enter_character_constants);
     RUN_TEST(test_shifted_symbols_run_with_and_without_shift_in_the_mask);
     RUN_TEST(test_shifted_symbols_run_the_item_with_the_plain_key_and_shift);
+#if !defined(_WIN32) && CR_GTK == 3
+    RUN_TEST(test_shifted_symbols_on_wayland);
+#endif
     RUN_TEST(test_shifted_letters_without_case_run_with_and_without_shift_in_the_mask);
     RUN_TEST(test_shifted_symbol_stays_with_a_text_field);
     RUN_TEST(test_shift_tab_runs_its_item);
