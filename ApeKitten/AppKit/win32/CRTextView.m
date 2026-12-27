@@ -378,12 +378,17 @@ static void _cr_find_show(_CRWin32Text *target) {
     return document;
 }
 
-/* All the text gets its colours. A change of the format is an undo step for the control, and what was undone could not be
-   redone any more: it does not record this one. */
+/* All the text gets its colours */
 - (void)recolour {
+    [self withoutUndoStep:^{ [self tellColours]; }];
+}
+
+/* A change of the format is an undo step for the control, and what was undone could not be redone any more: it does not
+   record what `change` does. Not to be nested. */
+- (void)withoutUndoStep:(void (^)(void))change {
     ITextDocument *document = [self textDocument];
     if (document) document->lpVtbl->Undo(document, tomSuspend, NULL);
-    [self tellColours];
+    change();
     if (document) {
         document->lpVtbl->Undo(document, tomResume, NULL);
         document->lpVtbl->Release(document);
@@ -778,7 +783,7 @@ void _crb_text_view_set_font(CRViewPeer peer, NSFont *font) {
     _CRWin32Text *t = _cr_text(peer);
     if (!t) return;
     t->textFont = font;
-    [t formatAll:CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_ITALIC | CFM_CHARSET];
+    [t withoutUndoStep:^{ [t formatAll:CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_ITALIC | CFM_CHARSET]; }];
 }
 
 void _crb_text_view_set_text_color(CRViewPeer peer, NSColor *color) {
@@ -786,7 +791,7 @@ void _crb_text_view_set_text_color(CRViewPeer peer, NSColor *color) {
     if (!t) return;
     t->textColor = color;
     t->ownColours = nil;
-    [t formatAll:CFM_COLOR];
+    [t withoutUndoStep:^{ [t formatAll:CFM_COLOR]; }];
 }
 
 void _crb_text_view_set_background(CRViewPeer peer, NSColor *color) {

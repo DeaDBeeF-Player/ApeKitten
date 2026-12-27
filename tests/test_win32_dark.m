@@ -522,6 +522,95 @@ static void test_undone_text_has_the_colour_of_the_theme(void) {
     end_settings();
 }
 
+/* The same for a font and a colour which the program sets */
+static LONG height_at(HWND edit, LONG at) {
+    CHARRANGE range = { at, at + 1 };
+    CHARFORMATW format = { .cbSize = sizeof(format) };
+    SendMessageW(edit, EM_EXSETSEL, 0, (LPARAM)&range);
+    SendMessageW(edit, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&format);
+    return format.yHeight;
+}
+
+static void set_format(NSTextView *text, BOOL font) {
+    if (font) text.font = [NSFont systemFontOfSize:24];
+    else text.textColor = [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1];
+}
+
+static BOOL has_format(HWND edit, LONG at, BOOL font) {
+    return font ? height_at(edit, at) > 300 : colour_at(edit, at) == RGB(255, 0, 0); /* (12 points are 180 or 240) */
+}
+
+static BOOL can_do(NSTextView *text, SEL action) {
+    return [text validateMenuItem:[[NSMenuItem alloc] initWithTitle:@"x" action:action keyEquivalent:@""]];
+}
+
+static void type_word(HWND edit) {
+    for (const char *c = "bcd"; *c; c++) PostMessageW(edit, WM_CHAR, (WPARAM)*c, 0);
+    _CRPlatformPumpMainLoop(50);
+}
+
+static void check_undo_after_format(BOOL font) {
+    NSTextView *text;
+    NSWindow *window;
+    HWND edit = undo_text(&text, &window, @"a");
+    ASSERT_TRUE(!has_format(edit, 0, font));
+    text.selectedRange = NSMakeRange(1, 0);
+    type_word(edit);
+    ASSERT_STR_EQ(text.string.UTF8String, "abcd");
+    set_format(text, font);
+    [text performSelector:@selector(undo:) withObject:nil];
+    ASSERT_STR_EQ(text.string.UTF8String, "a");
+    ASSERT_TRUE(!can_do(text, @selector(undo:)));
+    ASSERT_TRUE(has_format(edit, 0, font));
+    [text performSelector:@selector(redo:) withObject:nil];
+    ASSERT_STR_EQ(text.string.UTF8String, "abcd");
+    ASSERT_TRUE(has_format(edit, 0, font));
+    ASSERT_TRUE(has_format(edit, 2, font));
+    [window orderOut:nil];
+}
+
+static void check_redo_after_format(BOOL font) {
+    NSTextView *text;
+    NSWindow *window;
+    HWND edit = undo_text(&text, &window, @"a");
+    type_word(edit);
+    [text performSelector:@selector(undo:) withObject:nil];
+    ASSERT_STR_EQ(text.string.UTF8String, "a");
+    set_format(text, font);
+    ASSERT_TRUE(!can_do(text, @selector(undo:)));
+    ASSERT_TRUE(can_do(text, @selector(redo:)));
+    [text performSelector:@selector(redo:) withObject:nil];
+    ASSERT_STR_EQ(text.string.UTF8String, "abcd");
+    ASSERT_TRUE(has_format(edit, 0, font));
+    /* as in AppKit, what was not in the text at that time has its old look */
+    ASSERT_TRUE(!has_format(edit, 2, font));
+    [window orderOut:nil];
+}
+
+static void test_undo_after_a_new_font_takes_back_the_typing(void) { check_undo_after_format(YES); }
+static void test_undo_after_a_new_text_colour_takes_back_the_typing(void) { check_undo_after_format(NO); }
+static void test_redo_is_kept_with_a_new_font(void) { check_redo_after_format(YES); }
+static void test_redo_is_kept_with_a_new_text_colour(void) { check_redo_after_format(NO); }
+
+/* Nor does it turn undo on */
+static void test_a_new_format_does_not_turn_undo_on(void) {
+    NSTextView *text;
+    NSWindow *window;
+    HWND edit = undo_text(&text, &window, @"a");
+    text.allowsUndo = NO;
+    set_format(text, YES);
+    set_format(text, NO);
+    type_word(edit);
+    ASSERT_STR_EQ(text.string.UTF8String, "abcd");
+    ASSERT_TRUE(!can_do(text, @selector(undo:)));
+    text.allowsUndo = YES;
+    type_word(edit);
+    ASSERT_STR_EQ(text.string.UTF8String, "abcdbcd");
+    [text performSelector:@selector(undo:) withObject:nil];
+    ASSERT_STR_EQ(text.string.UTF8String, "abcd");
+    [window orderOut:nil];
+}
+
 /* --- Scroll bars --- */
 
 static HWND g_bar;
@@ -799,6 +888,11 @@ void run_win32_dark_tests(void) {
     RUN_TEST(test_text_views_follow_the_setting);
     RUN_TEST(test_a_new_theme_is_no_undo_step);
     RUN_TEST(test_undone_text_has_the_colour_of_the_theme);
+    RUN_TEST(test_undo_after_a_new_font_takes_back_the_typing);
+    RUN_TEST(test_undo_after_a_new_text_colour_takes_back_the_typing);
+    RUN_TEST(test_redo_is_kept_with_a_new_font);
+    RUN_TEST(test_redo_is_kept_with_a_new_text_colour);
+    RUN_TEST(test_a_new_format_does_not_turn_undo_on);
     RUN_TEST(test_scroll_bars_have_the_look_of_the_explorer);
     RUN_TEST(test_lines_of_the_about_panel_follow_the_setting);
     RUN_TEST(test_find_dialog_follows_the_setting);
