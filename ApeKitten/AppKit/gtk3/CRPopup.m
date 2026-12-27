@@ -344,7 +344,7 @@ static void _cr_moved_to_rect_cb(GdkWindow *window, const GdkRectangle *flipped,
     _CRPopup *p = data;
     if (!final || p->placed || !_cr_popup_of(p->window)) return;
     p->placed = YES;
-    p->placement.above = p->side != CRPopupSideRight && final->y < p->rect.y;
+    p->placement.above = p->side == CRPopupSideBelow && final->y < p->rect.y;
     p->placement.left = p->side == CRPopupSideRight ? final->x < p->rect.x
                                                     : p->side == CRPopupSideAtPoint && final->x + final->width <= p->rect.x + 1;
     p->placement.height = p->placement.room = final->height;
@@ -355,13 +355,14 @@ static void _cr_popup_place_by_compositor(_CRPopup *p) {
     GdkWindow *gdk = gtk_widget_get_window(p->window);
     gdk_window_set_shadow_width(gdk, (int)p->insets.left, (int)p->insets.right, (int)p->insets.top, (int)p->insets.bottom);
     g_signal_connect(gdk, "moved-to-rect", G_CALLBACK(_cr_moved_to_rect_cb), p);
-    if (p->side == CRPopupSideRight) {
-        gdk_window_move_to_rect(gdk, &p->rect, GDK_GRAVITY_NORTH_EAST, GDK_GRAVITY_NORTH_WEST,
+    if (p->side != CRPopupSideBelow) {
+        /* (a rectangle without a width would count as one of 1) */
+        GdkGravity corner = p->rect.width > 0 ? GDK_GRAVITY_NORTH_EAST : GDK_GRAVITY_NORTH_WEST;
+        gdk_window_move_to_rect(gdk, &p->rect, corner, GDK_GRAVITY_NORTH_WEST,
                                 GDK_ANCHOR_FLIP_X | GDK_ANCHOR_SLIDE | GDK_ANCHOR_RESIZE_Y, 0, 0);
     } else {
-        GdkAnchorHints hints = GDK_ANCHOR_FLIP_Y | GDK_ANCHOR_SLIDE_X | GDK_ANCHOR_RESIZE_Y;
-        if (p->side == CRPopupSideAtPoint) hints |= GDK_ANCHOR_FLIP_X;
-        gdk_window_move_to_rect(gdk, &p->rect, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, hints, 0, 0);
+        gdk_window_move_to_rect(gdk, &p->rect, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST,
+                                GDK_ANCHOR_FLIP_Y | GDK_ANCHOR_SLIDE_X | GDK_ANCHOR_RESIZE_Y, 0, 0);
     }
 }
 
@@ -432,6 +433,8 @@ BOOL _crb_popup_resize(CRWindowPeer peer, NSSize size) {
             area.origin.x = MIN(p->rect.x + p->rect.width, right);
             area.size.width = right - area.origin.x;
         }
+    } else if (p->side == CRPopupSideAtPoint) {
+        /* (nothing is kept free) */
     } else if (p->placement.above) {
         area.size.height = p->rect.y - area.origin.y;
     } else {

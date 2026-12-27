@@ -394,7 +394,7 @@ static void test_open_submenu_after_the_delay(void) {
     gdk_window_get_origin(gtk_widget_get_window([(_CRPopupWindow *)first.window _gtkWindowWidget]), &ax, &ay);
     gdk_window_get_origin(gtk_widget_get_window([(_CRPopupWindow *)second.window _gtkWindowWidget]), &bx, &by);
     ASSERT_EQ(bx + (int)second.menuRect.origin.x, ax + (int)(NSMaxX(first.menuRect) - CR_MM_SUBMENU_OVERLAP));
-    ASSERT_EQ(by + (int)second.menuRect.origin.y, ay + (int)[first rectOfRow:1].origin.y);
+    ASSERT_EQ(by + (int)[second rectOfRow:0].origin.y, ay + (int)[first rectOfRow:1].origin.y);
     /* a click opens the next one at once */
     go_to_row(p, 1, 1);
     click_row(p, 1, 1);

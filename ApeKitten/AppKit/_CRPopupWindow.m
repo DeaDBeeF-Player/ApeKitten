@@ -50,6 +50,8 @@ static NSMutableArray<_CRPopupSession *> *g_fading;
 
 /* --- The place in an area --- */
 
+#define CR_POPUP_EDGE 3.0 /* measured: a context menu of macOS which has moved up */
+
 static CGFloat _cr_slide(CGFloat start, CGFloat length, CGFloat areaStart, CGFloat areaEnd) {
     return MAX(MIN(start, areaEnd - length), areaStart);
 }
@@ -58,19 +60,17 @@ NSRect _CRPopupPlaceInArea(NSRect rect, NSSize size, CRPopupSide side, NSRect ar
     CGFloat left = NSMinX(area), right = NSMaxX(area), top = NSMinY(area), bottom = NSMaxY(area);
     CGFloat x, y, height;
     memset(placement, 0, sizeof(*placement));
-    if (side == CRPopupSideRight) {
+    if (side != CRPopupSideBelow) {
         CGFloat roomRight = right - MAX(NSMaxX(rect), left), roomLeft = MIN(NSMinX(rect), right) - left;
-        placement->left = size.width > roomRight && (size.width <= roomLeft || roomLeft > roomRight);
+        placement->left = size.width > roomRight && (size.width <= roomLeft || (side == CRPopupSideRight && roomLeft > roomRight));
         x = placement->left ? NSMinX(rect) - size.width : NSMaxX(rect);
         placement->room = bottom - top;
         height = MIN(size.height, placement->room);
-        y = _cr_slide(NSMinY(rect), height, top, bottom);
+        /* A menu at a point which has to move up keeps a little away from the edge, if it can */
+        CGFloat end = side == CRPopupSideAtPoint ? MAX(bottom - CR_POPUP_EDGE, top + height) : bottom;
+        y = _cr_slide(NSMinY(rect), height, top, end);
     } else {
         x = NSMinX(rect);
-        if (side == CRPopupSideAtPoint && x + size.width > right && x - size.width >= left) {
-            placement->left = YES;
-            x -= size.width;
-        }
         CGFloat start = MIN(MAX(NSMaxY(rect), top), bottom), end = MIN(MAX(NSMinY(rect), top), bottom);
         CGFloat roomBelow = bottom - start, roomAbove = end - top;
         placement->above = size.height > roomBelow && (size.height <= roomAbove || roomAbove > roomBelow);

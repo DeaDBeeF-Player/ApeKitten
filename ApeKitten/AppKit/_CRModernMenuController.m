@@ -91,6 +91,7 @@ static unsigned _cr_mc_button(NSEvent *event) {
     NSView *_contextView;
     NSRect _contextRect;
     CRPopupSide _contextSide;
+    BOOL _contextByKeyboard;
     NSMenuItem *_chosen; /* to be performed when the loop has ended */
 
     /* The pointer is on the view of an item in this menu (NSMenuItem.view), and was there last */
@@ -502,10 +503,12 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     NSView *beside;
     NSRect rect;
     CRPopupSide side = CRPopupSideRight;
+    CGFloat aboveRows = menus[(NSUInteger)level].layout.rows.firstObject.frame.origin.y;
     if (level > 0) {
         _CRModernMenuView *owner = _views[(NSUInteger)level - 1];
         NSRect menu = owner.menuRect;
         rect = [owner rectOfRow:menus[(NSUInteger)level - 1].openRow];
+        rect.origin.y -= aboveRows; /* its first row is in line with the row which opens it */
         /* The submenu lies a little over the menu, on either side */
         rect.origin.x = menu.origin.x + CR_MM_SUBMENU_OVERLAP;
         rect.size.width = menu.size.width - 2 * CR_MM_SUBMENU_OVERLAP;
@@ -514,6 +517,11 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
         beside = _contextView;
         rect = _contextRect;
         side = _contextSide;
+        if (side == CRPopupSideAtPoint && !_contextByKeyboard) {
+            /* As on macOS: beside the pointer, with the first row beginning at its height, so it is on no row */
+            rect.size.width = 1.0;
+            rect.origin.y += beside.isFlipped ? -aboveRows : aboveRows;
+        }
     } else {
         NSInteger index = tracker.openBarItem;
         if (index < 0 || index >= (NSInteger)_bar.barLayout.items.count) return NO;
@@ -797,6 +805,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     _contextView = view;
     _contextRect = rect;
     _contextSide = opening.side;
+    _contextByKeyboard = opening.byKeyboard;
     NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:view askDelegate:YES];
     if (rows.count == 0) return NO;
     if (![_tracker openContextMenu:menu

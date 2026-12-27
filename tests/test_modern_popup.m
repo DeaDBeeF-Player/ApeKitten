@@ -72,8 +72,31 @@ static void test_place_at_a_point(void) {
     CRPopupPlacement p;
     ASSERT_RECT(place(NSMakeRect(100, 50, 0, 0), 200, 300, CRPopupSideAtPoint, &p), 100, 50, 200, 300);
     ASSERT_TRUE(!p.above && !p.left);
-    ASSERT_RECT(place(NSMakeRect(900, 700, 0, 0), 200, 300, CRPopupSideAtPoint, &p), 700, 400, 200, 300);
-    ASSERT_TRUE(p.above && p.left);
+    /* to the left, and moved up, not above the point; 3 stay free below it */
+    ASSERT_RECT(place(NSMakeRect(900, 700, 0, 0), 200, 300, CRPopupSideAtPoint, &p), 700, 497, 200, 300);
+    ASSERT_TRUE(!p.above && p.left);
+    ASSERT_RECT(place(NSMakeRect(100, 497, 0, 0), 200, 300, CRPopupSideAtPoint, &p), 100, 497, 200, 300);
+    ASSERT_RECT(place(NSMakeRect(100, 700, 0, 0), 200, 799, CRPopupSideAtPoint, &p), 100, 0, 200, 799);
+    ASSERT_RECT(place(NSMakeRect(100, 700, 0, 0), 200, 900, CRPopupSideAtPoint, &p), 100, 0, 200, 800);
+    ASSERT_EQ((int)p.height, 800);
+    /* the pointer has a width: right of it, or left */
+    ASSERT_RECT(place(NSMakeRect(100, 50, 1, 0), 200, 300, CRPopupSideAtPoint, &p), 101, 50, 200, 300);
+    ASSERT_RECT(place(NSMakeRect(799, 50, 1, 0), 200, 300, CRPopupSideAtPoint, &p), 800, 50, 200, 300);
+    ASSERT_RECT(place(NSMakeRect(800, 50, 1, 0), 200, 300, CRPopupSideAtPoint, &p), 600, 50, 200, 300);
+    /* no room on both sides: moved */
+    ASSERT_RECT(place(NSMakeRect(500, 50, 1, 0), 600, 300, CRPopupSideAtPoint, &p), 400, 50, 600, 300);
+    ASSERT_TRUE(!p.left);
+}
+
+/* Each submenu looks for the right side again, also after one to the left, and over the menu before that */
+static void test_place_of_submenus_in_submenus(void) {
+    CRPopupPlacement p;
+    NSRect menu = place(NSMakeRect(700, 50, 200, 20), 200, 300, CRPopupSideRight, &p);
+    ASSERT_TRUE(p.left && NSMinX(menu) == 500);
+    menu = place(NSMakeRect(NSMinX(menu), 80, 200, 20), 250, 100, CRPopupSideRight, &p);
+    ASSERT_TRUE(!p.left && NSMinX(menu) == 700);
+    menu = place(NSMakeRect(NSMinX(menu), 80, 250, 20), 200, 100, CRPopupSideRight, &p);
+    ASSERT_TRUE(p.left && NSMinX(menu) == 500);
 }
 
 /* --- Popups --- */
@@ -822,6 +845,7 @@ void run_modern_popup_tests(void) {
     RUN_TEST(test_place_below_a_rectangle);
     RUN_TEST(test_place_right_of_a_rectangle);
     RUN_TEST(test_place_at_a_point);
+    RUN_TEST(test_place_of_submenus_in_submenus);
     RUN_TEST(test_popup_availability);
 #ifdef HAS_POPUPS
     RUN_TEST(test_popup_leaves_the_focus_alone);

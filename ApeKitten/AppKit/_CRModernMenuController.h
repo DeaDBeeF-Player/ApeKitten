@@ -27,7 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 /* --- Opening a menu without a bar --- */
 
 typedef struct {
-    CRPopupSide side;     /* of the rectangle: below it, or at its origin (CRPopupSideAtPoint) */
+    /* Below the rectangle, or CRPopupSideAtPoint: its origin is where the pointer is, and the menu opens beside that with its
+       first row beginning there; by the keyboard its corner is there */
+    CRPopupSide side;
     unsigned button;      /* the button (CRButton…) which is held and opens the menu, 0 for none */
     BOOL byKeyboard;      /* the first row is chosen */
     CGFloat minimumWidth; /* of the menu, 0: any */

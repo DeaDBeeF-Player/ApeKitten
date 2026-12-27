@@ -276,8 +276,9 @@ static void test_context_opens_at_the_pointer(void) {
     GtkWidget *top = [p.window _gtkWindowWidget];
     gdk_window_get_origin(gtk_widget_get_window(top), &wx, &wy);
     gtk_widget_translate_coordinates([p.area _gtkWidget], top, (int)at.x, (int)at.y, &ax, &ay);
-    ASSERT_EQ(x, wx + ax);
-    ASSERT_EQ(y, wy + ay);
+    /* beside the pointer, and its first row begins at the pointer's height */
+    ASSERT_EQ(x, wx + ax + 1);
+    ASSERT_EQ(y, wy + ay - 3);
     pump();
     ASSERT_TRUE(logged(@[]));
     ASSERT_TRUE(native_menu() == NULL);
@@ -307,6 +308,42 @@ static void test_context_submenu(void) {
     act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
     ASSERT_EQ(count, 2);
     ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"update More", @"open More", @"close More", @"close Area", @"do Deep" ]));
+    end_program(p);
+}
+
+/* A row of an open menu on the screen */
+static NSRect row_on_screen(int level, int row) {
+    _CRModernMenuView *view = menu_view(level);
+    if (!view) return NSZeroRect;
+    int x, y;
+    gdk_window_get_origin(gtk_widget_get_window([view.window _gtkWindowWidget]), &x, &y);
+    return NSOffsetRect([view rectOfRow:row], x, y);
+}
+
+/* The first row of a submenu is in line with the row which opens it, on either side of the menu */
+static void test_context_submenu_is_in_line(void) {
+    Program p = make_program(YES);
+    for (int side = 0; side < 2; side++) {
+        if (side) {
+            GdkMonitor *monitor = gdk_display_get_monitor(gdk_display_get_default(), 0);
+            GdkRectangle screen;
+            gdk_monitor_get_workarea(monitor, &screen);
+            gtk_window_move(GTK_WINDOW([p.window _gtkWindowWidget]), screen.x + screen.width - 400, screen.y + 50);
+            pump();
+        }
+        __block NSRect row = NSZeroRect, first = NSZeroRect;
+        user(^{
+            act_at(p.area, NSMakePoint(60, 30), UP, 3);
+            click_row(0, 3);
+            row = row_on_screen(0, 3);
+            first = row_on_screen(1, 0);
+        });
+        act_at(p.area, NSMakePoint(side ? 390 : 60, 30), DOWN, 3);
+        ASSERT_TRUE(row.size.height > 0 && first.size.height > 0);
+        ASSERT_DOUBLE_EQ(NSMinY(first), NSMinY(row), 0);
+        ASSERT_TRUE(side ? NSMaxX(first) < NSMidX(row) : NSMinX(first) > NSMidX(row));
+        pump();
+    }
     end_program(p);
 }
 
@@ -390,7 +427,9 @@ static void test_context_near_the_edges(void) {
     });
     act_at(p.area, NSMakePoint(395, 95), DOWN, 3);
     ASSERT_TRUE(menu.size.width > 0.0);
-    ASSERT_TRUE(NSMaxX(menu) <= screen.x + screen.width && NSMaxY(menu) <= screen.y + screen.height);
+    /* left of the pointer; moved up, not above it */
+    ASSERT_DOUBLE_EQ(NSMaxX(menu), screen.x + screen.width - 5, 0);
+    ASSERT_DOUBLE_EQ(NSMaxY(menu), screen.y + screen.height - 3, 0);
     ASSERT_TRUE(NSMinX(menu) >= screen.x && NSMinY(menu) >= screen.y);
     end_program(p);
 }
@@ -880,6 +919,7 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_opens_at_the_pointer);
     RUN_TEST(test_context_press_drag_release);
     RUN_TEST(test_context_submenu);
+    RUN_TEST(test_context_submenu_is_in_line);
     RUN_TEST(test_context_is_dismissed);
     RUN_TEST(test_context_opens_again_elsewhere);
     RUN_TEST(test_context_by_a_key);

@@ -28,16 +28,19 @@
 
 /* The side of the rectangle on which a popup is to open. When there is no room it opens on the other side; when there is
    none on that one either, on the side with more room (where the platform decides: on the side asked for), and it is as
-   high as there is room. It covers the rectangle in no case but one: CRPopupSideRight without room on both sides. */
+   high as there is room. It does not cover the rectangle, except for CRPopupSideRight without room on both sides, and
+   CRPopupSideAtPoint. */
 typedef NS_ENUM(NSInteger, CRPopupSide) {
     CRPopupSideBelow,   /* below or above, the left edges in line (moved to the left as far as the screen needs it) */
     CRPopupSideRight,   /* right or left of it, the top edges in line (moved up as far as the screen needs it) */
-    CRPopupSideAtPoint  /* the top left corner at the rectangle's, which has no size; or another corner */
+    CRPopupSideAtPoint  /* the top left corner at the rectangle's top right one, or the top right corner at its top left one.
+                           The rectangle has no height, and no width or that of the pointer. Moved up as far as the screen
+                           needs it, never above the point. */
 };
 
 /* Where a popup is */
 typedef struct {
-    BOOL above;     /* CRPopupSideBelow, AtPoint: it opened upwards */
+    BOOL above;     /* CRPopupSideBelow: it opened upwards */
     BOOL left;      /* CRPopupSideRight, AtPoint: it opened to the left */
     CGFloat height; /* of its visible part: less than asked for when there is no more room */
     CGFloat room;   /* the greatest height which would fit there; `height` where the platform does not tell */
