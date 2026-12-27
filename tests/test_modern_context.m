@@ -643,6 +643,27 @@ static void test_context_popup_button(void) {
     end_program(p);
 }
 
+/* The list has the size of the font of its menu, else of the button, as in AppKit */
+static void test_context_popup_button_font(void) {
+    Program p = make_program(YES);
+    __block double plain = 0, small = 0, own = 0;
+    user(^{ plain = menu_view(0).menuLayout.factor; });
+    press_popup(p, DOWN);
+    pump();
+    p.popup.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    user(^{ small = menu_view(0).menuLayout.factor; });
+    press_popup(p, DOWN);
+    pump();
+    p.popup.menu.font = [NSFont systemFontOfSize:26.0];
+    user(^{ own = menu_view(0).menuLayout.factor; });
+    press_popup(p, DOWN);
+    pump();
+    ASSERT_DOUBLE_EQ(plain, 1.0, 0.001);
+    ASSERT_DOUBLE_EQ(small, 11.0 / 13.0, 0.001);
+    ASSERT_DOUBLE_EQ(own, 2.0, 0.001);
+    end_program(p);
+}
+
 static void test_context_popup_button_press_drag_release(void) {
     Program p = make_program(YES);
     user(^{
@@ -870,6 +891,7 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_in_a_sheet_and_over_a_blocked_window);
     RUN_TEST(test_context_in_a_popover);
     RUN_TEST(test_context_popup_button);
+    RUN_TEST(test_context_popup_button_font);
     RUN_TEST(test_context_popup_button_press_drag_release);
     RUN_TEST(test_context_popup_button_by_a_key);
     RUN_TEST(test_context_pull_down_button);

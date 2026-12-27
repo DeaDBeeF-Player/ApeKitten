@@ -164,6 +164,7 @@
    chosen: the row to begin at. */
 - (NSMenu *)_modernList:(NSMenuItem **)chosen {
     NSMenu *list = [[NSMenu alloc] initWithTitle:@""];
+    list.font = _itemsMenu.font ?: self.font;
     NSInteger selected = _pullsDown ? -1 : self.indexOfSelectedItem;
     NSMenuItem *title = _pullsDown ? [_itemsMenu itemAtIndex:0] : nil;
     __block NSMenuItem *selectedRow = nil;
