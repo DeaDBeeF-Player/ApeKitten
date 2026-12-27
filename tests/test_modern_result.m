@@ -250,6 +250,10 @@ static void test_result_three_menus_deep(void) {
     }
     ASSERT_STR_EQ(title_of(shown(p)[3], shown(p)[3].highlightedRow).UTF8String, "Zebra");
     ASSERT_TRUE(well_placed(p));
+    /* the keyboard is not in these menus */
+    for (NSUInteger i = 0; i < 3; i++) ASSERT_EQ(shown(p)[i].inactiveRow, shown(p)[i].openRow);
+    ASSERT_EQ(shown(p)[3].inactiveRow, shown(p)[3].highlightedRow);
+    ASSERT_EQ(results_of(p).inactiveRow, -1);
     /* both items of the bar look open, and the menu with the results is as it was */
     ASSERT_EQ((int)menu_of(p).bar.resultItem, 0);
     ASSERT_EQ((int)menu_of(p).bar.openItem, 2);
@@ -535,7 +539,13 @@ static void test_result_pointer_goes_into_the_menus(void) {
     /* and out again */
     point_at(results_of(p), NSMakePoint(NSMidX(results_of(p).menuRect), 12));
     ASSERT_STR_EQ(title_of(view, view.highlightedRow).UTF8String, "Quiet");
+    ASSERT_EQ(view.inactiveRow, view.highlightedRow);
     ASSERT_EQ((int)shown(p).count, 1);
+    /* a click performs the row under the pointer, so that looks active, also when it is the result */
+    NSInteger quiet = view.highlightedRow;
+    point_at_row(view, quiet);
+    ASSERT_EQ(view.highlightedRow, quiet);
+    ASSERT_EQ(view.inactiveRow, -1);
     [g_told removeAllObjects];
     key(p, UserKeyReturn);
     pump();

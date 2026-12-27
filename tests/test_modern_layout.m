@@ -921,6 +921,29 @@ static void test_the_keyboard_and_the_pointer_choose_alike(void) {
     }
 }
 
+/* However it is lit, and only this one */
+static void test_an_inactive_row_has_the_colours_of_an_inactive_selection(void) {
+    [NSApplication sharedApplication];
+    const uint32_t fill = argb_of([NSColor unemphasizedSelectedContentBackgroundColor]);
+    const uint32_t text = argb_of([NSColor unemphasizedSelectedTextColor]);
+    ASSERT_TRUE(fill != chosen_colour());
+    ASSERT_TRUE(contrast(text, fill) >= 4.5);
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(file_menu(), kShadow) level:0];
+    view.inactiveRow = 1;
+    Shot shot = shot_of(view, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 8, 42), 0xFFF9F9F9, 0); /* not lit at all */
+    free(shot.pixels);
+    for (int how = 0; how < 3; how++) {
+        view.highlightedRow = how == 0 ? 1 : 0;
+        view.openRow = how == 1 ? 1 : -1;
+        view.focusedRow = how == 2 ? 1 : -1;
+        shot = shot_of(view, 1);
+        ASSERT_PIXEL(menu_pixel(shot, view, 8, 42), fill, 1);
+        if (how) ASSERT_PIXEL(menu_pixel(shot, view, 8, 16), chosen_colour(), 1);
+        free(shot.pixels);
+    }
+}
+
 /* The chosen one is not in the accent colour, on which its text could not be read */
 static void test_a_disabled_result_is_chosen_in_grey(void) {
     [NSApplication sharedApplication];
@@ -2210,6 +2233,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_a_moving_highlight_draws_two_rows);
     RUN_TEST(test_open_focused_and_disabled_rows);
     RUN_TEST(test_the_keyboard_and_the_pointer_choose_alike);
+    RUN_TEST(test_an_inactive_row_has_the_colours_of_an_inactive_selection);
     RUN_TEST(test_a_disabled_result_is_chosen_in_grey);
     RUN_TEST(test_access_keys_are_left_of_the_rows);
     RUN_TEST(test_a_menu_which_opens);

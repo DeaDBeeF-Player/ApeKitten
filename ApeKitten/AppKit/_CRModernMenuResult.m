@@ -503,12 +503,14 @@ static NSRect _cr_mr_mirrored(NSRect rect, NSRect area) {
     _session.pieces = pieces;
 }
 
-/* A row which leads on looks as in any menu whose submenu is open. The result looks chosen, unless the pointer is on
-   another row of its menu. (The view gives a disabled row no highlight.) */
+/* The rows which lead on and the result are lit, but as an inactive selection: the keyboard is in the menu with the search
+   field. Only the row under the pointer looks as in any menu, since a click performs it; the result is not lit while that
+   is another row of its menu. (The view gives a disabled row no highlight.) */
 - (void)_showStateOf:(_CRModernMenuResultLevel *)level {
     BOOL isLast = level == _levels.lastObject;
     level->_view.openRow = isLast ? -1 : level->_row;
     level->_view.highlightedRow = level->_hovered >= 0 || !isLast ? level->_hovered : level->_row;
+    level->_view.inactiveRow = level->_hovered == level->_row ? -1 : level->_row;
     level->_view.pressed = _pressedRow >= 0 && _pressedRow == level->_hovered && _levels[(NSUInteger)_pressedLevel] == level;
     level->_view.scrollOffset = level->_offset;
 }

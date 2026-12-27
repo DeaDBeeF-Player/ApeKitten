@@ -40,6 +40,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger highlightedRow; /* with the pointer, or chosen with the keyboard */
 @property (nonatomic, assign) NSInteger openRow;        /* its submenu is open: looks as if the pointer were on it */
 @property (nonatomic, assign) NSInteger focusedRow;     /* chosen with the keyboard, looks as the highlighted one */
+/* When this one is any of the three, it has the colours of a selection in a view without the focus: the keyboard is not in
+   this menu. (A theme with a high contrast has no such colours.) */
+@property (nonatomic, assign) NSInteger inactiveRow;
 /* The mouse button is held on the highlighted row, which looks the same then */
 @property (nonatomic, assign) BOOL pressed;
 

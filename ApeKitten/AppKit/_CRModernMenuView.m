@@ -395,7 +395,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     NSInteger _level;
     BOOL _dark, _pressed, _opensUpwards;
     BOOL _drawn, _opens; /* _opens: from the next drawing on */
-    NSInteger _highlightedRow, _openRow, _focusedRow;
+    NSInteger _highlightedRow, _openRow, _focusedRow, _inactiveRow;
     NSArray<NSString *> *_accessKeys;
     CGFloat _scrollOffset, _visibleHeight;
     NSMutableArray<_CRModernMenuRowClip *> *_clips; /* one for each row with a view */
@@ -422,7 +422,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     _opens = NO;
     self.visibleHeight = 0.0;
     _menuLayout = layout;
-    _highlightedRow = _openRow = _focusedRow = -1;
+    _highlightedRow = _openRow = _focusedRow = _inactiveRow = -1;
     _accessKeys = nil;
     _scrollOffset = 0.0;
     NSEdgeInsets insets = self.insets;
@@ -567,6 +567,8 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 - (void)setOpenRow:(NSInteger)row { [self _change:&_openRow to:row]; }
 - (NSInteger)focusedRow { return _focusedRow; }
 - (void)setFocusedRow:(NSInteger)row { [self _change:&_focusedRow to:row]; }
+- (NSInteger)inactiveRow { return _inactiveRow; }
+- (void)setInactiveRow:(NSInteger)row { [self _change:&_inactiveRow to:row]; }
 
 - (BOOL)pressed { return _pressed; }
 - (void)setPressed:(BOOL)pressed {
@@ -728,12 +730,14 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         /* (the text of a disabled one could not be read on the accent colour) */
         uint32_t fill = !row.enabled ? colors->highlight
                         : colors->rowHighlight ? colors->rowHighlight
-                                               : _cr_mm_argb_of([NSColor selectedContentBackgroundColor]);
+                        : index == _inactiveRow ? _cr_mm_argb_of([NSColor unemphasizedSelectedContentBackgroundColor])
+                                                : _cr_mm_argb_of([NSColor selectedContentBackgroundColor]);
         _cr_mm_fill(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS, fill);
     }
     uint32_t chosen = !lit ? 0
                       : colors->rowHighlightText ? colors->rowHighlightText
-                                                 : _cr_mm_argb_of([NSColor alternateSelectedControlTextColor]);
+                      : index == _inactiveRow ? _cr_mm_argb_of([NSColor unemphasizedSelectedTextColor])
+                                              : _cr_mm_argb_of([NSColor alternateSelectedControlTextColor]);
     uint32_t text = !row.enabled ? colors->disabled : lit ? chosen : colors->text;
     uint32_t secondary = !row.enabled ? colors->disabled : lit ? chosen : colors->secondary;
     uint32_t symbol = !row.enabled ? colors->disabled : lit ? chosen : colors->symbol;
