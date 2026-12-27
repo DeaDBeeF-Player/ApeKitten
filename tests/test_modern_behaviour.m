@@ -1800,6 +1800,22 @@ static void test_the_keyboard_skips_a_view_which_cannot_use_it(void) {
     ASSERT_EQ(focused(f, 0), 1);
 }
 
+/* The present choice of a list which the keyboard has opened: with such a view the first row stays chosen */
+static void test_a_view_which_cannot_use_the_keyboard_is_not_chosen_by_it(void) {
+    BehaviourLog *f = fixture();
+    NSMenu *menu = menu_with_view(f, @selector(description));
+    BehaviourKeyView *view = (BehaviourKeyView *)[menu itemAtIndex:1].view;
+    open_context(f, menu, 0, YES);
+    [f.tracker chooseRow:1 byKeyboard:YES];
+    ASSERT_EQ(focused(f, 0), 1);
+    view->refuses = YES;
+    open_context(f, menu, 0, YES);
+    [f.tracker chooseRow:1 byKeyboard:YES];
+    ASSERT_EQ(focused(f, 0), 0);
+    [f.tracker chooseRow:1 byKeyboard:NO];
+    ASSERT_EQ(highlighted(f, 0), 1);
+}
+
 static void test_the_view_of_a_disabled_item(void) {
     BehaviourLog *f = fixture();
     NSMenu *menu = menu_with_view(f, NULL);
@@ -2431,6 +2447,27 @@ static void test_alt_with_space_and_f4_stay_with_the_system(void) {
     ASSERT_EQ(depth(f), 1);
 }
 
+/* The view of an alternate is in the way of the keyboard only while it shows, and only if it can use the keys */
+static void test_the_keyboard_and_the_view_of_an_alternate(void) {
+    for (int usable = 0; usable < 2; usable++) {
+        BehaviourLog *f = fixture();
+        NSMenu *menu = menu_of(@"Views", @[ @"One", @"Two", @"Three" ], f);
+        BehaviourKeyView *view = [[BehaviourKeyView alloc] initWithFrame:NSMakeRect(0, 0, 60, 24)];
+        view->refuses = !usable;
+        add_alternate(menu, @"Tags", ALT).view = view;
+        open_context(f, menu, 0, YES);
+        type(f, CRKeyEnd);
+        ASSERT_EQ(focused(f, 0), 2);
+        type(f, CRKeyHome);
+        alt_down(f);
+        down_with(f, CRKeyEnd, ALT);
+        ASSERT_EQ(focused(f, 0), usable ? 2 : 1);
+        down_with(f, CRKeyHome, ALT);
+        down_with(f, CRKeyUp, ALT);
+        ASSERT_EQ(focused(f, 0), usable ? 2 : 1);
+    }
+}
+
 static void test_a_disabled_alternate_can_not_be_chosen(void) {
     BehaviourLog *f = with_alternates(NO);
     hover(f, 0, 4);
@@ -2631,6 +2668,7 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_a_release_on_the_view_of_an_item_is_the_views);
     RUN_TEST(test_the_keyboard_goes_through_the_view_of_an_item);
     RUN_TEST(test_the_keyboard_skips_a_view_which_cannot_use_it);
+    RUN_TEST(test_a_view_which_cannot_use_the_keyboard_is_not_chosen_by_it);
     RUN_TEST(test_the_view_of_a_disabled_item);
     RUN_TEST(test_the_view_of_an_item_is_no_search_field);
     RUN_TEST(test_the_field_has_the_focus_when_its_menu_opens);
@@ -2661,6 +2699,7 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_a_press_which_opened_the_menu_performs_what_shows_at_the_release);
     RUN_TEST(test_enter_performs_what_shows_at_its_press_once);
     RUN_TEST(test_alt_with_space_and_f4_stay_with_the_system);
+    RUN_TEST(test_the_keyboard_and_the_view_of_an_alternate);
     RUN_TEST(test_a_disabled_alternate_can_not_be_chosen);
     RUN_TEST(test_the_submenu_is_that_of_the_item_which_shows);
     RUN_TEST(test_a_menu_which_opens_shows_what_is_held);

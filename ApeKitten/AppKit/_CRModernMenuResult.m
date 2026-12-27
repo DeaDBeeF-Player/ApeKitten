@@ -312,7 +312,7 @@ static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMen
         return shown; /* it is that one */
     }
     _CRModernMenuOptions options = { layout.style, width, width, room.height };
-    return [[_CRModernMenuLayout alloc] initWithRows:layout.rows options:options];
+    return [[_CRModernMenuLayout alloc] initWithRows:layout.baseRows options:options];
 }
 
 - (BOOL)_place {

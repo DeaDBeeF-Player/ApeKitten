@@ -561,7 +561,8 @@ typedef struct {
     [self _handle:^BOOL {
         if (level < 0 || level >= (NSInteger)self->_open.count) return NO;
         _CRModernMenuState *state = self->_open[(NSUInteger)level];
-        if (![state _rowAt:row].selectable) return NO;
+        _CRModernMenuRow *chosen = [state _rowAt:row];
+        if (byKeyboard ? !chosen.takesKeyboard : !chosen.selectable) return NO;
         [self _clearRows];
         if (byKeyboard) state->_focusedRow = row;
         else state->_highlightedRow = row;
@@ -1257,7 +1258,7 @@ typedef struct {
         [self _addTyped:character];
         NSArray<_CRModernMenuRow *> *rows = state->_layout.rows;
         NSInteger typed = [self _typedAmong:rows.count title:^NSString *(NSUInteger i) {
-            return rows[i].selectable ? rows[i].title : nil;
+            return rows[i].takesKeyboard ? rows[i].title : nil;
         }];
         if (typed < 0) return YES;
         [self _cancelOpening];
