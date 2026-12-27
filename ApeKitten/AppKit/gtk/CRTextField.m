@@ -279,9 +279,11 @@ static GtkWidget *_cr_combo_first_highlight(GtkWidget *entry, _CRComboList *list
     return found;
 }
 
-static void _cr_combo_open(GtkWidget *entry, gpointer comboBox) {
+/* button: which is held, 0: a key opens the list */
+static void _cr_combo_open(GtkWidget *entry, gpointer comboBox, guint button) {
     _CRComboList *list = _cr_combo_list_of(entry);
     NSComboBox *combo = (__bridge NSComboBox *)comboBox;
+    if ([combo _showModernList:button]) return;
     if (gtk_widget_get_visible(GTK_WIDGET(list))) return;
     [combo _peerWillPopUp]; /* (the delegate may fill the list now) */
     gtk_widget_set_size_request(GTK_WIDGET(list), gtk_widget_get_allocated_width(entry), -1);
@@ -299,8 +301,22 @@ static void _cr_combo_open(GtkWidget *entry, gpointer comboBox) {
 static void _cr_combo_arrow_cb(GtkEntry *entry, GtkEntryIconPosition position, GdkEvent *event, gpointer comboBox) {
     guint button = 0;
     if (position != GTK_ENTRY_ICON_SECONDARY || !gdk_event_get_button(event, &button) || button != GDK_BUTTON_PRIMARY) return;
+    /* (a double click comes after its second press, which has closed the modern list) */
+    BOOL again = event->type == GDK_2BUTTON_PRESS || event->type == GDK_3BUTTON_PRESS;
+    if (again && _CRModernMenusInUse()) return;
     if (!gtk_widget_has_focus(GTK_WIDGET(entry))) gtk_widget_grab_focus(GTK_WIDGET(entry));
-    _cr_combo_open(GTK_WIDGET(entry), comboBox);
+    _cr_combo_open(GTK_WIDGET(entry), comboBox, button);
+}
+
+BOOL _cr_combo_box_open_modern_list(GtkWidget *entry, NSPoint point, unsigned button) {
+    _CRComboList *list = _cr_combo_list_of(entry);
+    NSComboBox *combo = list ? (__bridge NSComboBox *)g_object_get_data(G_OBJECT(list), "cr-combo-box") : nil;
+    if (!combo || !_CRModernMenusInUse()) return NO;
+    NSPoint at = [combo convertPoint:point fromView:nil];
+    int y = (int)floor(combo.isFlipped ? at.y : combo.bounds.size.height - at.y);
+    if (gtk_entry_get_icon_at_pos(GTK_ENTRY(entry), (int)floor(at.x), y) != GTK_ENTRY_ICON_SECONDARY) return NO;
+    if (!gtk_widget_has_focus(entry)) gtk_widget_grab_focus(entry);
+    return [combo _showModernList:button];
 }
 
 /* Down and Up open the list, as on macOS; also with Alt, as in GTK. (GTK would move the focus with them.) */
@@ -308,7 +324,7 @@ static gboolean _cr_combo_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     (void)keycode;
     if (state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_META_MASK)) return FALSE;
     if (keyval != GDK_KEY_Down && keyval != GDK_KEY_Up && keyval != GDK_KEY_KP_Down && keyval != GDK_KEY_KP_Up) return FALSE;
-    _cr_combo_open(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c)), comboBox);
+    _cr_combo_open(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c)), comboBox, 0);
     return TRUE;
 }
 

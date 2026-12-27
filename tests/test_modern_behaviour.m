@@ -1021,8 +1021,9 @@ static void test_home_end_and_the_page_keys_go_to_the_first_and_last_row(void) {
 }
 
 /* 40 rows of 32 points, of which about 6 show */
-static BehaviourLog *with_long_menu(void) {
+static BehaviourLog *with_long(BOOL list) {
     BehaviourLog *f = fixture();
+    f.tracker.isList = list;
     NSMutableArray<NSString *> *titles = [NSMutableArray array];
     for (int i = 0; i < 40; i++) [titles addObject:[NSString stringWithFormat:@"Row %d", i]];
     NSMenu *menu = menu_of(@"Long", titles, f);
@@ -1031,6 +1032,8 @@ static BehaviourLog *with_long_menu(void) {
     open_context(f, menu, 0, YES);
     return f;
 }
+
+static BehaviourLog *with_long_menu(void) { return with_long(NO); }
 
 static void test_a_menu_without_room_scrolls(void) {
     BehaviourLog *f = with_long_menu();
@@ -1252,6 +1255,29 @@ static void test_a_repeated_key_is_no_shortcut(void) {
     told(f);
     [f.tracker keyPressed:'s' flags:CTRL isRepeat:YES time:0];
     TOLD(f, "");
+}
+
+/* The row chosen before is still visible, 6 of them show */
+static void test_page_keys_choose_a_row_of_a_list(void) {
+    BehaviourLog *f = with_long(YES);
+    type(f, CRKeyPageUp);
+    ASSERT_EQ(focused(f, 0), 0);
+    type(f, CRKeyPageDown);
+    ASSERT_EQ(focused(f, 0), 5);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 0, 0);
+    type(f, CRKeyPageDown);
+    ASSERT_EQ(focused(f, 0), 10);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 5 * 32, 0);
+    type(f, CRKeyEnd);
+    ASSERT_EQ(focused(f, 0), 39);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 40 * 32 - 192, 0);
+    type(f, CRKeyPageDown);
+    ASSERT_EQ(focused(f, 0), 39);
+    type(f, CRKeyPageUp);
+    ASSERT_EQ(focused(f, 0), 34);
+    type(f, CRKeyHome);
+    ASSERT_EQ(focused(f, 0), 0);
+    ASSERT_DOUBLE_EQ(f.tracker.menus[0].scrollOffset, 0, 0);
 }
 
 static void test_the_wheel_scrolls_and_highlights_what_comes_under_the_pointer(void) {
@@ -2560,6 +2586,7 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_home_end_and_the_page_keys_go_to_the_first_and_last_row);
     RUN_TEST(test_a_menu_without_room_scrolls);
     RUN_TEST(test_home_end_and_the_page_keys_scroll_a_long_menu_to_the_row);
+    RUN_TEST(test_page_keys_choose_a_row_of_a_list);
     RUN_TEST(test_a_letter_chooses_the_first_row_which_begins_with_it);
     RUN_TEST(test_quick_letters_add_up_and_begin_anew_after_a_pause);
     RUN_TEST(test_letters_which_no_row_begins_with_change_nothing);

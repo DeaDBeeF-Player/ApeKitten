@@ -194,6 +194,8 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
 - (void)chooseRow:(NSInteger)row byKeyboard:(BOOL)byKeyboard;
 /* The same in any open menu: a search result which stays chosen although the pointer has left it */
 - (void)chooseRow:(NSInteger)row atLevel:(NSInteger)level byKeyboard:(BOOL)byKeyboard;
+/* To be set before a context menu opens: it is a list of values, in which Page Up and Page Down go on by a page */
+@property (nonatomic, assign) BOOL isList;
 /* Opens the menu of an item of the bar as with the keyboard, for a shortcut of the program */
 - (BOOL)openBarItem:(NSInteger)item time:(NSTimeInterval)time;
 /* The same for the submenu of a row of the menu which was opened last */

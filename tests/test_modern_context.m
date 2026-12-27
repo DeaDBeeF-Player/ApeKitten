@@ -4,9 +4,9 @@
  */
 
 /*
- * The menus without a menu bar which ApeKitten draws: context menus of views, the lists of pop-up buttons, the menus of text
- * fields and text views. How they open and where, what is chosen at first, what is performed and when, how they are
- * closed, and that the toolkit's own menus are there as before when the modern ones are switched off or can't be shown.
+ * The menus without a menu bar which ApeKitten draws: context menus of views, the lists of pop-up buttons and combo boxes, the
+ * menus of text fields and text views. How they open and where, what is chosen at first, what is performed and when, how
+ * they are closed, and that the toolkit's own menus are there as before when the modern ones are switched off or can't be shown.
  * The events are those of GTK, the clock is the test's. A menu runs its loop until it is closed, so the user of a test acts
  * from the main loop. Suite "moderncontext" (--suite=moderncontext). GTK 4: only that its own menus stay.
  */
@@ -33,8 +33,8 @@ static void pump(void) {
 
 static NSMutableArray<NSString *> *g_told;
 
-@interface CRContextTestTarget : NSObject <NSMenuDelegate>
-@property (nonatomic, copy) void (^onAction)(void);
+@interface CRContextTestTarget : NSObject <NSMenuDelegate, NSComboBoxDelegate>
+@property (nonatomic, copy) void (^onAction)(void); /* also when the list of a combo box is to open */
 @end
 @implementation CRContextTestTarget
 - (void)act:(NSMenuItem *)sender {
@@ -46,7 +46,21 @@ static NSMutableArray<NSString *> *g_told;
     [g_told addObject:[@"chose " stringByAppendingString:sender.titleOfSelectedItem ?: @"nothing"]];
     if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
 }
-- (void)menuNeedsUpdate:(NSMenu *)menu { [g_told addObject:[@"update " stringByAppendingString:menu.title]]; }
+- (void)pick:(NSComboBox *)sender {
+    [g_told addObject:[NSString stringWithFormat:@"picked %@, %d", sender.stringValue, (int)sender.indexOfSelectedItem]];
+    if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
+}
+- (void)comboBoxWillPopUp:(NSNotification *)n {
+    [g_told addObject:@"will open"];
+    if (self.onAction) self.onAction();
+    (void)n;
+}
+- (void)comboBoxWillDismiss:(NSNotification *)n { (void)n; [g_told addObject:@"will close"]; }
+- (void)comboBoxSelectionDidChange:(NSNotification *)n {
+    [g_told addObject:[NSString stringWithFormat:@"selection %d", (int)((NSComboBox *)n.object).indexOfSelectedItem]];
+}
+- (void)controlTextDidChange:(NSNotification *)n { (void)n; [g_told addObject:@"typed"]; }
+- (void)menuNeedsUpdate:(NSMenu *)menu {[g_told addObject:[@"update " stringByAppendingString:menu.title]]; }
 - (void)menuWillOpen:(NSMenu *)menu { [g_told addObject:[@"open " stringByAppendingString:menu.title]]; }
 - (void)menuDidClose:(NSMenu *)menu { [g_told addObject:[@"close " stringByAppendingString:menu.title]]; }
 @end
@@ -813,6 +827,243 @@ static void test_context_pull_down_button(void) {
     end_program(p);
 }
 
+/* --- Combo boxes. What they tell and when is the same as with the list of GTK: test_field_editing.m. --- */
+
+/* In the window of the program, with the focus: "1" to "20", of which 5 show at once, and the text "x" */
+static NSComboBox *add_combo(Program p) {
+    NSComboBox *combo = [[NSComboBox alloc] initWithFrame:NSMakeRect(20, 222, 240, 26)];
+    for (int i = 1; i <= 20; i++) [combo addItemWithObjectValue:@(i)];
+    combo.stringValue = @"x";
+    combo.target = p.target;
+    combo.action = @selector(pick:);
+    combo.delegate = p.target;
+    [p.window.contentView addSubview:combo];
+    [p.window makeFirstResponder:combo];
+    pump();
+    [g_told removeAllObjects];
+    return combo;
+}
+
+static void press_arrow(NSComboBox *combo, Act act) {
+    GtkWidget *entry = [combo _gtkWidget];
+    GdkRectangle area;
+    gtk_entry_get_icon_area(GTK_ENTRY(entry), GTK_ENTRY_ICON_SECONDARY, &area);
+    act_on(entry, NSMakePoint(area.x + area.width / 2, area.y + area.height / 2), act, 1);
+}
+
+static NSRect menu_on_screen(int level) {
+    _CRModernMenuView *view = menu_view(level);
+    if (!view) return NSZeroRect;
+    int x, y;
+    gdk_window_get_origin(gtk_widget_get_window([view.window _gtkWindowWidget]), &x, &y);
+    return NSOffsetRect(view.menuRect, x, y);
+}
+
+static NSRect widget_on_screen(NSView *view) {
+    GtkWidget *w = [view _gtkWidget], *top = gtk_widget_get_toplevel(w);
+    int x, y, ox, oy;
+    gdk_window_get_origin(gtk_widget_get_window(top), &ox, &oy);
+    gtk_widget_translate_coordinates(w, top, 0, 0, &x, &y);
+    return NSMakeRect(ox + x, oy + y, gtk_widget_get_allocated_width(w), gtk_widget_get_allocated_height(w));
+}
+
+/* The number of a row which shows as a whole, else -1 */
+static int shown_row(int row) {
+    _CRModernMenuView *view = menu_view(0);
+    NSRect r = [view rectOfRow:row], menu = view.menuRect;
+    return NSMinY(r) >= NSMinY(menu) && NSMaxY(r) <= NSMaxY(menu) ? row : -1;
+}
+
+static void test_context_combo_box(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    combo.stringValue = @"12";
+    __block NSString *rows = nil;
+    __block NSRect menu = NSZeroRect;
+    __block int highlighted = -2, focused = -2, shown = -2, stays = 0;
+    __block double row = 0;
+    __block BOOL native = YES;
+    user(^{
+        rows = rows_of(0);
+        menu = menu_on_screen(0);
+        row = [menu_view(0) rectOfRow:0].size.height;
+        highlighted = (int)menu_view(0).highlightedRow;
+        focused = (int)menu_view(0).focusedRow;
+        shown = shown_row(11);
+        native = native_menu() != NULL;
+        press_arrow(combo, UP);
+        stays = open_menus();
+        go_to_row(0, 10, 0);
+        on_row(0, 10, DOWN, 1);
+        on_row(0, 10, UP, 1);
+    });
+    press_arrow(combo, DOWN);
+    ASSERT_STR_EQ(rows.UTF8String, "1,2,3,4,5,6,7,8,9,10,11,*12,13,14,15,16,17,18,19,20");
+    ASSERT_EQ(highlighted, 11);
+    ASSERT_EQ(focused, -1);
+    ASSERT_EQ(shown, 11);
+    ASSERT_EQ(stays, 1);
+    ASSERT_TRUE(!native && native_menu() == NULL && open_menus() == 0);
+    /* below the field, as wide, 5 rows high */
+    NSRect field = widget_on_screen(combo);
+    ASSERT_DOUBLE_EQ(NSMinX(menu), NSMinX(field), 0);
+    ASSERT_DOUBLE_EQ(NSMinY(menu), NSMaxY(field), 0);
+    ASSERT_DOUBLE_EQ(menu.size.width, field.size.width, 0);
+    ASSERT_DOUBLE_EQ(menu.size.height, 5 * row + 6, 0);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"selection 10", @"picked 11, 10" ]));
+    ASSERT_TRUE(p.window.firstResponder == combo);
+    pump();
+    ASSERT_TRUE(logged(@[]));
+    /* the same one again is only the action, and a dismissed list nothing */
+    user(^{ press_arrow(combo, UP); go_to_row(0, 10, 0); on_row(0, 10, DOWN, 1); on_row(0, 10, UP, 1); });
+    press_arrow(combo, DOWN);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"picked 11, 10" ]));
+    pump();
+    user(^{ press_arrow(combo, UP); press_arrow(combo, DOWN); press_arrow(combo, UP); });
+    press_arrow(combo, DOWN); /* (a press on the arrow closes it) */
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    /* soon after the first press it was a double click as well, which GDK tells after the press */
+    GdkRectangle area;
+    gtk_entry_get_icon_area(GTK_ENTRY([combo _gtkWidget]), GTK_ENTRY_ICON_SECONDARY, &area);
+    user(^{});
+    _cr_gtk_test_send_button([combo _gtkWidget], GDK_2BUTTON_PRESS, area.x + area.width / 2, area.y + area.height / 2, 1, 0);
+    pump();
+    ASSERT_TRUE(logged(@[]));
+    ASSERT_EQ(open_menus(), 0);
+    ASSERT_STR_EQ(combo.stringValue.UTF8String, "11");
+    ASSERT_TRUE(p.window.firstResponder == combo);
+    end_program(p);
+}
+
+static void test_context_combo_box_by_the_keys(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    guint opening[] = { GDK_KEY_Down, GDK_KEY_Up, GDK_KEY_KP_Down };
+    for (int i = 0; i < 3; i++) {
+        __block int focused = -2, after = -2;
+        user(^{
+            focused = (int)menu_view(0).focusedRow;
+            key(p.window, GDK_KEY_5); /* the list has the keys: its row 5 */
+            key(p.window, GDK_KEY_Down);
+            after = (int)menu_view(0).focusedRow;
+            key(p.window, GDK_KEY_Escape);
+        });
+        _cr_gtk_test_window_key([p.window _gtkWindowWidget], opening[i], 0, i == 0 ? GDK_MOD1_MASK : 0);
+        ASSERT_EQ(focused, -1); /* no item has the text of the field */
+        ASSERT_EQ(after, 5);
+        ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+        ASSERT_STR_EQ(combo.stringValue.UTF8String, "x");
+        ASSERT_TRUE(p.window.firstResponder == combo);
+        pump();
+    }
+    /* what is chosen can always be seen */
+    combo.stringValue = @"2";
+    __block int first = -2, page = -2, last = -2, lastShown = -2;
+    user(^{
+        first = (int)menu_view(0).focusedRow;
+        key(p.window, GDK_KEY_Page_Down);
+        page = (int)menu_view(0).focusedRow;
+        key(p.window, GDK_KEY_End);
+        last = (int)menu_view(0).focusedRow;
+        lastShown = shown_row(19);
+        key(p.window, GDK_KEY_Return);
+    });
+    key(p.window, GDK_KEY_Down);
+    ASSERT_EQ(first, 1);
+    ASSERT_EQ(page, 5);
+    ASSERT_EQ(last, 19);
+    ASSERT_EQ(lastShown, 19);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"selection 19", @"picked 20, 19" ]));
+    pump();
+    /* the field goes on */
+    [p.window makeFirstResponder:combo];
+    key(p.window, GDK_KEY_End);
+    key(p.window, GDK_KEY_7);
+    pump();
+    ASSERT_TRUE([combo.stringValue hasSuffix:@"7"]);
+    end_program(p);
+}
+
+static void test_context_combo_box_whose_items_change(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    /* the delegate fills it; all items show when there are few, or when it is asked for */
+    [combo removeAllItems];
+    p.target.onAction = ^{ [combo addItemsWithObjectValues:@[ @"One", @"Two", @"Three" ]]; };
+    __block NSString *rows = nil;
+    __block double scrolls = -1;
+    user(^{
+        rows = rows_of(0);
+        scrolls = menu_view(0).menuLayout.maximumScrollOffset;
+        /* they move while the list is open */
+        [combo insertItemWithObjectValue:@"Zero" atIndex:0];
+        press_arrow(combo, UP);
+        click_row(0, 2);
+    });
+    press_arrow(combo, DOWN);
+    ASSERT_STR_EQ(rows.UTF8String, "One,Two,Three");
+    ASSERT_DOUBLE_EQ(scrolls, 0, 0);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close", @"selection 3", @"picked Three, 3" ]));
+    pump();
+    p.target.onAction = nil;
+    /* or go */
+    user(^{ press_arrow(combo, UP); [combo removeAllItems]; click_row(0, 0); });
+    press_arrow(combo, DOWN);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    pump();
+    /* there are none: no list */
+    press_arrow(combo, DOWN);
+    press_arrow(combo, UP);
+    pump();
+    ASSERT_EQ(open_menus(), 0);
+    ASSERT_TRUE(native_menu() == NULL);
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    for (int i = 1; i <= 7; i++) [combo addItemWithObjectValue:@(i)];
+    combo.numberOfVisibleItems = 0;
+    user(^{ scrolls = menu_view(0).menuLayout.maximumScrollOffset; press_arrow(combo, UP); });
+    press_arrow(combo, DOWN);
+    ASSERT_DOUBLE_EQ(scrolls, 0, 0);
+    pump();
+    [g_told removeAllObjects];
+    combo.enabled = NO;
+    pump();
+    press_arrow(combo, DOWN);
+    press_arrow(combo, UP);
+    pump();
+    ASSERT_TRUE(logged(@[]));
+    end_program(p);
+}
+
+/* Without the room for it below the field it is above */
+static void test_context_combo_box_at_the_bottom_of_the_screen(void) {
+    Program p = make_program(YES);
+    NSComboBox *combo = add_combo(p);
+    GdkRectangle screen;
+    gdk_monitor_get_workarea(gdk_display_get_monitor(gdk_display_get_default(), 0), &screen);
+    gtk_window_move(GTK_WINDOW([p.window _gtkWindowWidget]), screen.x + 50, screen.y + screen.height - 150);
+    pump();
+    __block NSRect menu = NSZeroRect;
+    user(^{ menu = menu_on_screen(0); press_arrow(combo, UP); });
+    press_arrow(combo, DOWN);
+    ASSERT_TRUE(menu.size.height > 100);
+    ASSERT_DOUBLE_EQ(NSMaxY(menu), NSMinY(widget_on_screen(combo)), 0);
+    end_program(p);
+}
+
+static void test_context_combo_box_switched_off(void) {
+    Program p = make_program(NO);
+    NSComboBox *combo = add_combo(p);
+    key(p.window, GDK_KEY_Down);
+    pump();
+    ASSERT_TRUE(native_menu() != NULL);
+    ASSERT_EQ(open_menus(), 0);
+    if (native_menu()) gtk_menu_shell_deactivate(GTK_MENU_SHELL(native_menu()));
+    pump();
+    ASSERT_TRUE(logged(@[ @"will open", @"will close" ]));
+    ASSERT_STR_EQ(combo.stringValue.UTF8String, "x");
+    end_program(p);
+}
+
 /* --- Text --- */
 
 static NSPasteboard *board_with(NSString *string) {
@@ -999,6 +1250,11 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_popup_button_press_drag_release);
     RUN_TEST(test_context_popup_button_by_a_key);
     RUN_TEST(test_context_pull_down_button);
+    RUN_TEST(test_context_combo_box);
+    RUN_TEST(test_context_combo_box_by_the_keys);
+    RUN_TEST(test_context_combo_box_whose_items_change);
+    RUN_TEST(test_context_combo_box_at_the_bottom_of_the_screen);
+    RUN_TEST(test_context_combo_box_switched_off);
     RUN_TEST(test_context_menu_of_a_text_field);
     RUN_TEST(test_context_menu_of_a_text_view);
     RUN_TEST(test_context_menu_of_other_text);

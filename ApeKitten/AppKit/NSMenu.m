@@ -354,7 +354,7 @@ static BOOL _cr_run_modern_context_menu(NSMenu *menu, NSView *view, const NSPoin
     /* (a menu of the toolkit could not be used while the popup it belongs to has the input) */
     if ([view.window isKindOfClass:[_CRPopupWindow class]]) return YES;
     _CRModernMenuOpening opening = { at ? CRPopupSideAtPoint : CRPopupSideBelow, _cr_button_still_held(cause),
-                                     cause.type == NSEventTypeKeyDown, 0.0 };
+                                     cause.type == NSEventTypeKeyDown, 0.0, 0 };
     return _CRModernMenuRun(menu, view, at ? NSMakeRect(at->x, at->y, 0.0, 0.0) : view.bounds, opening);
 }
 

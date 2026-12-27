@@ -124,7 +124,8 @@ ApeKitten/
     _CRModernMenuResult.m shows where the chosen result is: the menus down to its row, beside the menu with the field, and
                           an arrow at the row; no toolkit header or type
     _CRTextMenu.m         the menu of a text field or text view (cut, copy, paste) as one of these menus; context menus
-                          are in NSMenu.m, the lists of pop-up buttons in NSPopUpButton.m; no toolkit header or type
+                          are in NSMenu.m, the lists of pop-up buttons in NSPopUpButton.m, those of
+                          combo boxes in NSTextField.m; no toolkit header or type
     _CRAboutCredits.m     the credits of the About panel, which the panels of the backends share, and the reader of
                           Credits.rtf; no toolkit header or type
     backend/              what shared code and a toolkit say to each other without toolkit types:

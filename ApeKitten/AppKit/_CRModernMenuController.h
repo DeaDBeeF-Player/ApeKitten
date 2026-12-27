@@ -34,6 +34,9 @@ typedef struct {
     unsigned button;      /* the button (CRButton…) which is held and opens the menu, 0 for none */
     BOOL byKeyboard;      /* the first row is chosen */
     CGFloat minimumWidth; /* of the menu, 0: any */
+    /* A list of values, of which so many show at once, and it scrolls: that of a combo box. Home, End, Page Up and Page Down
+       choose a row in it; in a menu which scrolls they only scroll. 0: a menu, as high as it needs to be. */
+    NSInteger maximumRows;
 } _CRModernMenuOpening;
 
 /* Opens the menu beside a rectangle of the view, runs the event loop until it is closed, and then performs the item which

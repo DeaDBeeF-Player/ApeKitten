@@ -506,6 +506,11 @@ static BOOL _cr_mm_uses_keys(NSView *view) {
     return index >= 0 && index < (NSInteger)_rows.count ? _rows[(NSUInteger)index] : nil;
 }
 
+- (CGFloat)heightWithRows:(NSInteger)count {
+    _CRModernMenuRow *last = [self _rowAt:MIN(count, (NSInteger)_rows.count) - 1];
+    return last ? NSMaxY(last->_frame) + CR_MM_CONTENT_Y : 0.0;
+}
+
 - (CGFloat)titleEndOfRow:(NSInteger)index {
     _CRModernMenuRow *row = [self _rowAt:index];
     return row ? fmax(_trailingX - [self _trailingWidthOfRow:row], _titleX) : 0.0;

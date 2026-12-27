@@ -202,7 +202,7 @@
             return;
         }
         /* Below the button and at least as wide, as the lists of the drop-down buttons of current Windows programs */
-        _CRModernMenuOpening opening = { CRPopupSideBelow, button, button == 0, self.bounds.size.width };
+        _CRModernMenuOpening opening = { CRPopupSideBelow, button, button == 0, self.bounds.size.width, 0 };
         shown = _CRModernMenuRunAtItem(list, self, self.bounds, opening, chosen);
     });
     return shown;

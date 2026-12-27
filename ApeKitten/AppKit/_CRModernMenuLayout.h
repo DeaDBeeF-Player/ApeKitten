@@ -143,6 +143,8 @@ typedef struct {
 @property (nonatomic, readonly) _CRModernMenuStyle style;
 /* The menu with its border, without the shadow */
 @property (nonatomic, readonly) NSSize size;
+/* The height at which so many of its first rows show: a maximumHeight for the same rows and font */
+- (CGFloat)heightWithRows:(NSInteger)count;
 
 /* Columns: where the check marks, the icons and the titles begin, the right edge of shortcuts and arrows, and the width of
    the widest shortcut (0: there is none) */

@@ -720,7 +720,7 @@ static void test_open_run_a_menu(void) {
     p.target.onAction = ^{ g_runDepth = [_CRPopupSession currentSession] ? 1 : 0; };
     g_runDepth = -1;
     _CRContextMenuRun(p.file, ^{
-        _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, YES, 0.0 };
+        _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, YES, 0.0, 0 };
         g_ran = _CRModernMenuRun(p.file, view, NSMakeRect(50, 50, 0, 0), opening);
     });
     ASSERT_TRUE(g_ran);
@@ -734,7 +734,7 @@ static void test_open_run_a_menu(void) {
     for (NSString *line in g_told) opened += [line isEqualToString:@"open File"];
     ASSERT_EQ((int)opened, 1);
     /* an empty one */
-    _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, NO, 0.0 };
+    _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, NO, 0.0, 0 };
     ASSERT_TRUE(!_CRModernMenuRun([[NSMenu alloc] initWithTitle:@""], view, NSZeroRect, opening));
     end_program(p);
 }
@@ -759,7 +759,7 @@ static NSArray<NSNumber *> *heights_in_a_context_menu(Program p) {
     });
     NSView *view = p.window.contentView;
     _CRContextMenuRun(p.file, ^{
-        _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, YES, 0.0 };
+        _CRModernMenuOpening opening = { CRPopupSideAtPoint, 0, YES, 0.0, 0 };
         _CRModernMenuRun(p.file, view, NSMakeRect(50, 50, 0, 0), opening);
     });
     return heights;

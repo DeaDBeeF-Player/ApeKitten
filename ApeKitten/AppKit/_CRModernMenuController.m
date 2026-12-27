@@ -478,10 +478,20 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
 - (_CRModernMenuLayout *)_layoutOfRows:(NSArray<_CRModernMenuRow *> *)rows
                           minimumWidth:(CGFloat)minimumWidth
                                   font:(NSFont *)font {
+    return [self _layoutOfRows:rows minimumWidth:minimumWidth maximumRows:0 font:font];
+}
+
+- (_CRModernMenuLayout *)_layoutOfRows:(NSArray<_CRModernMenuRow *> *)rows
+                          minimumWidth:(CGFloat)minimumWidth
+                           maximumRows:(NSInteger)maximumRows
+                                  font:(NSFont *)font {
     if (!_session) [self _chooseStyle]; /* (the first menu is laid out before the session begins) */
     _CRModernMenuOptions options = { _style, minimumWidth, 0.0, 0.0 };
     NSScreen *screen = _window.screen;
     if (screen) options.maximumWidth = screen.visibleFrame.size.width;
+    _CRModernMenuLayout *layout = [[_CRModernMenuLayout alloc] initWithRows:rows options:options font:font];
+    if (maximumRows <= 0 || (NSUInteger)maximumRows >= rows.count) return layout;
+    options.maximumHeight = [layout heightWithRows:maximumRows];
     return [[_CRModernMenuLayout alloc] initWithRows:rows options:options font:font];
 }
 
@@ -982,9 +992,11 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:actionView askDelegate:YES];
     if (rows.count == 0) return NO;
     _tracker.modifiers = [NSEvent modifierFlags];
+    _tracker.isList = opening.maximumRows > 0;
     if (![_tracker openContextMenu:menu
                             layout:[self _layoutOfRows:rows
                                           minimumWidth:opening.minimumWidth
+                                           maximumRows:opening.maximumRows
                                                   font:[self _fontOfMenu:menu atLevel:0]]
                             button:opening.button
                         byKeyboard:opening.byKeyboard

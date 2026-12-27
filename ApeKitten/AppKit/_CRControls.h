@@ -162,6 +162,10 @@ extern double _CRSliderStep(double low, double high);
 - (void)_peerWillPopUp;
 - (void)_peerWillDismiss;
 - (void)_peerChoseItemAtIndex:(NSInteger)index;
+/* The list is to open. Shows it as a modern menu, where those are in use, tells of it as the three methods above do, and
+   returns when it is closed and the choice is made. NO: the peer opens its own. button: the one (CRButton...) which is held,
+   0: opened by a key. */
+- (BOOL)_showModernList:(unsigned)button;
 @end
 
 @interface NSSearchField (CRSignals)

@@ -1234,14 +1234,11 @@ typedef struct {
         case CRKeyEscape:
             [self _escape];
             return YES;
-        /* As in AppKit. In WinUI these keys only scroll. */
         case CRKeyHome:
-        case CRKeyPageUp:
-            [self _focusRow:[state->_layout rowAfter:-1 down:YES] atLevel:level];
-            return YES;
         case CRKeyEnd:
+        case CRKeyPageUp:
         case CRKeyPageDown:
-            [self _focusRow:[state->_layout rowAfter:-1 down:NO] atLevel:level];
+            [self _focusRow:[self _rowForPageKey:key atLevel:level] atLevel:level];
             return YES;
         case CRKeyTab:
         case CRKeyBackTab:
@@ -1304,6 +1301,27 @@ typedef struct {
     } else {
         [self _focusBarItem:_openBarItem];
     }
+}
+
+/* The row for Home and Page Up, or End and Page Down: the first or the last one, as in AppKit (in WinUI these keys only
+   scroll). In a list of values the Page keys go only so far that the row chosen before is still visible. */
+- (NSInteger)_rowForPageKey:(CRKey)key atLevel:(NSInteger)level {
+    _CRModernMenuState *state = _open[(NSUInteger)level];
+    _CRModernMenuLayout *layout = state->_layout;
+    BOOL down = key == CRKeyPageDown;
+    NSInteger from = [state _currentRow], found = -1;
+    if (!_isList || !_context || level > 0 || key == CRKeyHome || key == CRKeyEnd) {
+        return [layout rowAfter:-1 down:key == CRKeyHome || key == CRKeyPageUp];
+    }
+    if (from < 0) return [layout rowAfter:-1 down:YES];
+    NSRect start = layout.rows[(NSUInteger)from].frame;
+    for (NSInteger i = from + (down ? 1 : -1); i >= 0 && i < (NSInteger)layout.rows.count; i += down ? 1 : -1) {
+        if (!layout.rows[(NSUInteger)i].takesKeyboard) continue;
+        CGFloat height = NSUnionRect(start, layout.rows[(NSUInteger)i].frame).size.height;
+        if (found >= 0 && height > layout.visibleRowsRect.size.height) break;
+        found = i;
+    }
+    return found;
 }
 
 /* The keyboard chooses a row, and nothing opens */

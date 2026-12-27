@@ -425,6 +425,10 @@ static void test_a_menu_higher_than_the_room_scrolls(void) {
     ASSERT_DOUBLE_EQ([layout scrollOffset:430 byNotches:1], 440, 0);
     options.maximumHeight = 406;
     ASSERT_DOUBLE_EQ([simple_layout(20, 0, options) scrollOffset:0 byNotches:1], 60, 0);
+    /* a number of rows */
+    ASSERT_DOUBLE_EQ([layout heightWithRows:5], 5 * 32 + 6, 0);
+    ASSERT_DOUBLE_EQ([layout heightWithRows:100], 20 * 32 + 6, 0);
+    ASSERT_DOUBLE_EQ([layout heightWithRows:0], 0, 0);
 
     /* only as far as needed */
     ASSERT_DOUBLE_EQ([layout scrollOffset:0 toShowRow:5], 0, 0);

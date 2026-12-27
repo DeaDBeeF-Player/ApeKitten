@@ -150,7 +150,7 @@ static BOOL _cr_run_modern_menu(NSMenu *menu, const RECT *icon, BOOL byKeyboard)
     CGFloat width = (icon->right - icon->left) / scale, height = (icon->bottom - icon->top) / scale;
     /* (from the top left corner of the window, which is no larger than a point) */
     CGFloat y = view.isFlipped ? 0 : view.bounds.size.height - height;
-    _CRModernMenuOpening opening = { CRPopupSideBelow, 0, byKeyboard, 0.0 };
+    _CRModernMenuOpening opening = { CRPopupSideBelow, 0, byKeyboard, 0.0, 0 };
     BOOL shown = _CRModernMenuRun(menu, view, NSMakeRect(0, y, width, height), opening);
     /* Another window of the program does not come forward because this one goes */
     if (GetForegroundWindow() == hwnd) SetForegroundWindow(g_window);

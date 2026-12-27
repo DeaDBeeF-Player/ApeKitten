@@ -6,6 +6,9 @@
 /* NSTextField (labels, editable fields, table cells) and its kinds: secure, search, combo box */
 
 #import "_CRControls.h"
+#import "_CRMenus.h"
+#import "_CRModernMenu.h"
+#import "_CRModernMenuController.h"
 #import "_CRTables.h"
 #import "_CRTextLayout.h"
 #import "backend/_crb_text.h"
@@ -1284,6 +1287,7 @@ NSString *const NSComboBoxWillDismissNotification = @"NSComboBoxWillDismissNotif
 @implementation NSComboBox {
     NSMutableArray *_items;
     NSInteger _selectedIndex;
+    BOOL _modernListOpen;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -1417,6 +1421,61 @@ NSString *const NSComboBoxWillDismissNotification = @"NSComboBoxWillDismissNotif
     }
     self.stringValue = text;
     [self _sendFieldAction];
+}
+
+/* --- The list as a modern menu --- */
+
+/* chosen: the row to begin at, which has the check mark: the item whose text the field shows, else the selected one */
+- (NSMenu *)_modernList:(NSMenuItem **)chosen {
+    NSMenu *list = [[NSMenu alloc] initWithTitle:@""];
+    list.autoenablesItems = NO;
+    list.font = self.font;
+    NSString *text = self.stringValue;
+    NSMenuItem *shown = nil, *selected = nil;
+    NSInteger index = 0;
+    for (id item in _items) {
+        NSMenuItem *row = [list addItemWithTitle:[item description] action:@selector(_modernItemChosen:) keyEquivalent:@""];
+        row.target = self;
+        row.representedObject = item;
+        row.tag = index;
+        if (!shown && [row.title isEqualToString:text]) shown = row;
+        if (index++ == _selectedIndex) selected = row;
+    }
+    *chosen = shown ?: selected;
+    (*chosen).state = NSControlStateValueOn;
+    return list;
+}
+
+- (void)_modernListClosed {
+    if (!_modernListOpen) return;
+    _modernListOpen = NO;
+    [self _peerWillDismiss];
+}
+
+- (void)_modernItemChosen:(NSMenuItem *)row {
+    [self _modernListClosed];
+    NSUInteger index = (NSUInteger)row.tag;
+    if (index >= _items.count || _items[index] != row.representedObject) { /* (the program has changed the items) */
+        for (index = 0; index < _items.count && _items[index] != row.representedObject; index++) {}
+    }
+    [self _peerChoseItemAtIndex:(NSInteger)index]; /* (nothing if it has gone) */
+}
+
+- (BOOL)_showModernList:(unsigned)button {
+    if (!_CRModernMenusInUse()) return NO;
+    if (_modernListOpen || [self.window isKindOfClass:[_CRPopupWindow class]]) return YES;
+    _modernListOpen = YES;
+    [self _peerWillPopUp]; /* (the delegate may fill the list now) */
+    NSMenuItem *chosen = nil;
+    NSMenu *list = [self _modernList:&chosen];
+    if (list.numberOfItems > 0) {
+        /* (with a key too no row is chosen when none has the text of the field) */
+        _CRModernMenuOpening opening = { CRPopupSideBelow, button, button == 0 && chosen, self.bounds.size.width,
+                                         MAX(_numberOfVisibleItems, 0) };
+        _CRContextMenuRun(list, ^{ _CRModernMenuRunAtItem(list, self, self.bounds, opening, chosen); });
+    }
+    [self _modernListClosed];
+    return YES;
 }
 
 @end

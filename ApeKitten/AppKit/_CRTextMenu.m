@@ -60,7 +60,7 @@ BOOL _CRTextMenuShow(NSView *view, NSRect rect, CRPopupSide side, unsigned butto
     if ([view.window isKindOfClass:[_CRPopupWindow class]]) return YES;
     NSMenu *menu = _cr_tm_menu(view);
     /* (by the mouse it opens where that is, on some systems only when the button is up again) */
-    _CRModernMenuOpening opening = { side, button, side != CRPopupSideAtPoint, 0.0 };
+    _CRModernMenuOpening opening = { side, button, side != CRPopupSideAtPoint, 0.0, 0 };
     __block BOOL shown = NO;
     _CRContextMenuRun(menu, ^{ shown = _CRModernMenuRun(menu, view, rect, opening); });
     return shown;

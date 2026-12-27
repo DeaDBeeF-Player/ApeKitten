@@ -316,6 +316,7 @@ static BOOL _cr_router_open_modern_menu(GtkWidget *e, guint btn, NSPoint point) 
     if (btn == GDK_BUTTON_SECONDARY) {
         return (GTK_IS_ENTRY(e) || GTK_IS_TEXT_VIEW(e)) && _cr_text_open_modern_menu(e, point, btn);
     }
+    if (btn == GDK_BUTTON_PRIMARY && GTK_IS_ENTRY(e)) return _cr_combo_box_open_modern_list(e, point, btn);
     GtkWidget *combo = btn == GDK_BUTTON_PRIMARY ? gtk_widget_get_ancestor(e, GTK_TYPE_COMBO_BOX) : NULL;
     return combo && _cr_combo_open_modern_menu(combo, btn);
 }

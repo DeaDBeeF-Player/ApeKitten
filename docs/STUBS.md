@@ -121,9 +121,10 @@ in, and there is no arrow at its row (`_CRModernMenuResult.h`); the pointer on a
 beside it. With GTK 3 all of this is shown in one popup over the others, which Wayland needs. A backend whose popups can be
 anywhere may show each piece (`_CRPopupPiece`) in a window of its own.
 
-With GTK 3 the menu bar, context menus, the lists of pop-up buttons and the menus of text fields and text views are modern
-ones. The toolkit's own dialogs (file panels, the About panel) keep its menus, and so does a window which waits for a sheet
-or a modal session, if the program opens a menu over it. The lists of pop-up buttons don't show submenus, as before.
+With GTK 3 the menu bar, context menus, the lists of pop-up buttons and combo boxes and the menus of text fields and text
+views are modern ones. The list of a combo box doesn't follow items which the program changes while it is open.
+The toolkit's own dialogs (file panels, the About panel) keep its menus, and so does a window which waits for a sheet or a
+modal session, if the program opens a menu over it. The lists of pop-up buttons don't show submenus, as before.
 
 ### `ApeKitten/AppKit/NSMenu.h`, `ApeKitten/AppKit/NSMenu.m`: `NSMenuItem.view`, `highlighted`, `cancelTracking`
 
