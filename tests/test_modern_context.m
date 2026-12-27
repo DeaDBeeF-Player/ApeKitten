@@ -67,10 +67,19 @@ static NSMutableArray<NSString *> *g_told;
 
 /* Its menu is opened by a key too */
 @interface CRContextTestView : NSView
+@property (nonatomic, strong) NSMutableString *buttons; /* what it got of the right one */
 @end
 @implementation CRContextTestView
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)keyDown:(NSEvent *)event { [NSMenu popUpContextMenu:self.menu withEvent:event forView:self]; }
+- (void)rightMouseDown:(NSEvent *)event {
+    [_buttons appendString:@"down "];
+    [super rightMouseDown:event];
+}
+- (void)rightMouseUp:(NSEvent *)event {
+    [_buttons appendString:@"up "];
+    [super rightMouseUp:event];
+}
 @end
 
 typedef struct {
@@ -509,6 +518,61 @@ static void test_context_opens_again_elsewhere(void) {
     pump();
     ASSERT_EQ(left, 0);
     ASSERT_EQ(again, 1);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"update Area", @"open Area", @"close Area", @"do One" ]));
+    end_program(p);
+}
+
+/* As the display does it: it waits for its turn */
+static void queue_button(NSView *view, GdkEventType type, NSPoint at, guint button) {
+    GtkWidget *w = [view _gtkWidget];
+    GdkEvent *event = gdk_event_new(type);
+    double x = 0, y = 0;
+    event->button.window = g_object_ref(_cr_gtk_test_event_window(w, at.x, at.y, &x, &y));
+    event->button.send_event = TRUE; /* (else its time counts for the grab) */
+    event->button.time = _cr_gtk_test_next_time();
+    event->button.x = x;
+    event->button.y = y;
+    event->button.button = button;
+    gdk_event_set_device(event, _cr_gtk_test_pointer_device(w));
+    gdk_event_put(event);
+    gdk_event_free(event);
+}
+
+static gboolean second_menu_cb(gpointer data) { return ((__bridge BOOL (^)(void))data)() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE; }
+
+/* The release of that press is there already when the menu is closed: it still comes after the press. Else the next menu, and
+   the view, wait for it as long as they are there. */
+static void test_context_again_by_a_quick_click(void) {
+    Program p = make_program(YES);
+    p.area.buttons = [NSMutableString string];
+    __block int again = 0, open = 0, ticks = 0;
+    __block _CRPopupSession *first = nil;
+    later(^{
+        first = [_CRPopupSession currentSession];
+        act_at(p.area, NSMakePoint(300, 60), UP, 3);
+        queue_button(p.area, GDK_BUTTON_PRESS, NSMakePoint(10, 10), 3);
+        queue_button(p.area, GDK_BUTTON_RELEASE, NSMakePoint(10, 10), 3);
+    });
+    /* A row of the second menu, once the release has had its time too; then the menu is closed in any case */
+    __attribute__((objc_precise_lifetime)) BOOL (^step)(void) = ^BOOL {
+        _CRPopupSession *session = [_CRPopupSession currentSession];
+        BOOL second = session && session != first;
+        if (++ticks < 150 && (!second || ++open < 5)) return YES;
+        if (second) {
+            again = open_menus();
+            click_row(0, 0);
+        }
+        [[_CRPopupSession currentSession] end];
+        ticks = 150;
+        return NO;
+    };
+    g_timeout_add(20, second_menu_cb, (__bridge void *)step);
+    act_at(p.area, NSMakePoint(300, 60), DOWN, 3);
+    while (ticks < 150) g_main_context_iteration(NULL, TRUE);
+    pump();
+    first = nil;
+    ASSERT_EQ(again, 1);
+    ASSERT_STR_EQ(p.area.buttons.UTF8String, "down up down up ");
     ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"update Area", @"open Area", @"close Area", @"do One" ]));
     end_program(p);
 }
@@ -1282,6 +1346,7 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_submenu_is_in_line);
     RUN_TEST(test_context_is_dismissed);
     RUN_TEST(test_context_opens_again_elsewhere);
+    RUN_TEST(test_context_again_by_a_quick_click);
     RUN_TEST(test_context_by_a_key);
     RUN_TEST(test_context_near_the_edges);
     RUN_TEST(test_context_menu_of_a_field_is_the_only_one);

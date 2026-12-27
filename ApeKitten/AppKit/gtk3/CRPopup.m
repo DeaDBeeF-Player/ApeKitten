@@ -818,6 +818,20 @@ BOOL _crb_popup_session_begin(CRWindowPeer ownerPeer) {
     return YES;
 }
 
+/* The event comes next, before those which wait already. gdk_event_put alone puts it behind them: the release of a press, which
+   is there soon after it, would come first, and who gets the press would wait for its end. */
+static void _cr_put_event_first(GdkEvent *event) {
+    GdkDisplay *display = gdk_window_get_display(event->any.window);
+    GQueue waiting = G_QUEUE_INIT;
+    GdkEvent *next;
+    while ((next = gdk_display_get_event(display))) g_queue_push_tail(&waiting, next);
+    gdk_display_put_event(display, event);
+    while ((next = g_queue_pop_head(&waiting))) {
+        gdk_display_put_event(display, next);
+        gdk_event_free(next);
+    }
+}
+
 void _crb_popup_session_end(BOOL passOn) {
     if (!g.open) return;
     g.open = NO;
@@ -843,7 +857,7 @@ void _crb_popup_session_end(BOOL passOn) {
     } else {
         _cr_set_owner(NULL);
     }
-    if (passOn && g.current && g.current->type == GDK_BUTTON_PRESS) gdk_event_put(g.current);
+    if (passOn && g.current && g.current->type == GDK_BUTTON_PRESS) _cr_put_event_first(g.current);
 }
 
 /* (a menu which is opened while another one is open ends that one: its loop has been told to stop, and returns after this
