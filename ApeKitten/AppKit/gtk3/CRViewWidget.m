@@ -262,7 +262,6 @@ static void _cr_auto_layout_gtk_widget_class_init(_CRAutoLayoutGtkWidgetClass *k
     widget_class->draw = _cr_al_draw;
     widget_class->focus = _cr_al_focus;
     gtk_widget_class_set_css_name(widget_class, "crview");
-    gtk_widget_class_set_accessible_type(widget_class, _cr_view_widget_accessible_type());
     GtkContainerClass *container_class = GTK_CONTAINER_CLASS(klass);
     container_class->add = _cr_al_add;
     container_class->remove = _cr_al_remove;

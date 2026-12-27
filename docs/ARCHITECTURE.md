@@ -181,7 +181,7 @@ ApeKitten/
                           redo on GTK4), CRPopover.m (GtkPopover), CRAnimation.m (the frame clock),
                           CRDebug.m (the widget tree dump)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop), CRPopup.m (popup windows),
-                          CRAccessible.m (the accessible object of a view); compiled for GTK=3
+                          CRAccessible.m (the accessible object of a menu's row); compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop),
                           CRPopup.m, CRAccessible.m (stubs, docs/STUBS.md); compiled for GTK=4
     win32/                the Windows backend (docs/WINDOWS.md). Whole files under #ifdef _WIN32. C++ files for GDI+

@@ -5,7 +5,8 @@
 
 /*
  * What the menus which ApeKitten draws tell a screen reader (_CRModernMenuReader.h), as a reader gets it: the test hears the
- * focus events of the toolkit (ATK) or the system (WinEvents), and asks the object of each for its name, role and states. On
+ * focus events of the toolkit (ATK) or the system (WinEvents), and asks the object of each for its name, role and states.
+ * With ATK it drops the events which Orca drops (why_silent). On
  * Windows a stand-in keeps what is set (win32/accessible_names.h). The events are those of the user (menu_events.h), the
  * clock is the test's. Suite "modernreader", on Windows "modern_reader". GTK 4 has none of these menus.
  */
@@ -97,11 +98,35 @@ static NSString *text_of(NSView *view) { return text_of_window(_cr_win32_window_
 
 static gulong g_hook;
 
+static BOOL has_state(AtkObject *object, AtkStateType state) {
+    AtkStateSet *set = atk_object_ref_state_set(object);
+    BOOL has = atk_state_set_contains_state(set, state);
+    g_object_unref(set);
+    return has;
+}
+
+/* The shortcut is where a menu item of GTK has it: the third part of what its first action says, as GTK writes shortcuts */
+static NSString *shortcut_of(AtkObject *object) {
+    if (!ATK_IS_ACTION(object) || atk_action_get_n_actions(ATK_ACTION(object)) < 1) return nil;
+    const char *keys = atk_action_get_keybinding(ATK_ACTION(object), 0);
+    if (!keys) return nil;
+    NSArray<NSString *> *parts = [@(keys) componentsSeparatedByString:@";"];
+    guint key = 0;
+    GdkModifierType modifiers = 0;
+    if (parts.count == 3) gtk_accelerator_parse(parts[2].UTF8String, &key, &modifiers);
+    if (key == 0) return @"(wrong)";
+    char *label = gtk_accelerator_get_label(key, modifiers);
+    NSString *text = @(label);
+    g_free(label);
+    return text;
+}
+
 static NSString *text_of_object(AtkObject *object) {
     AtkRole role = atk_object_get_role(object);
-    const char *name = atk_object_get_name(object), *shortcut = atk_object_get_description(object);
+    const char *name = atk_object_get_name(object);
     if (role == ATK_ROLE_TEXT && name && *name) return [@(name) stringByAppendingString:@" field"];
     if (role != ATK_ROLE_MENU_ITEM && role != ATK_ROLE_CHECK_MENU_ITEM && role != ATK_ROLE_MENU) return @"-";
+    NSString *shortcut = shortcut_of(object);
     AtkStateSet *set = atk_object_ref_state_set(object);
     BOOL mixed = atk_state_set_contains_state(set, ATK_STATE_INDETERMINATE);
     BOOL checked = atk_state_set_contains_state(set, ATK_STATE_CHECKED);
@@ -110,14 +135,43 @@ static NSString *text_of_object(AtkObject *object) {
     BOOL right = atk_state_set_contains_state(set, ATK_STATE_FOCUSED) && (role == ATK_ROLE_CHECK_MENU_ITEM) == (checked || mixed);
     g_object_unref(set);
     if (!right) return @"(wrong)";
-    return describe(@(name ?: ""), shortcut ? @(shortcut) : nil, role == ATK_ROLE_MENU, open, checked, mixed, disabled);
+    return describe(@(name ?: ""), shortcut, role == ATK_ROLE_MENU, open, checked, mixed, disabled);
+}
+
+/* The object which had the focus last, as a reader keeps it (a weak pointer) */
+static AtkObject *g_focus;
+
+static void set_focus(AtkObject *object) {
+    if (g_focus) g_object_remove_weak_pointer(G_OBJECT(g_focus), (gpointer *)&g_focus);
+    g_focus = object;
+    if (object) g_object_add_weak_pointer(G_OBJECT(object), (gpointer *)&g_focus);
+}
+
+/* Why Orca says nothing about a menu item which gets the focus, nil: it speaks. The object at the top of the way up has to be
+   an active window; one which had the focus already is not told again; and one around the object which still has the focus
+   is not told either. */
+static NSString *why_silent(AtkObject *object) {
+    AtkObject *top = object;
+    for (AtkObject *next = object; next && atk_object_get_role(next) != ATK_ROLE_APPLICATION; next = atk_object_get_parent(next)) {
+        top = next;
+    }
+    if (top == object || !has_state(top, ATK_STATE_ACTIVE)) return @"(not in an active window)";
+    if (object == g_focus) return @"(had the focus)";
+    for (AtkObject *next = g_focus; next && has_state(g_focus, ATK_STATE_FOCUSED); next = atk_object_get_parent(next)) {
+        if (next == object) return @"(around the focus)";
+    }
+    return nil;
 }
 
 static gboolean hears(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
     (void)hint; (void)count; (void)data;
     const char *state = g_value_get_string(&values[1]);
     if (g_strcmp0(state, "focused") == 0 && g_value_get_boolean(&values[2])) {
-        hear(text_of_object(ATK_OBJECT(g_value_get_object(&values[0]))));
+        AtkObject *object = ATK_OBJECT(g_value_get_object(&values[0]));
+        NSString *text = text_of_object(object);
+        BOOL isRow = ![text isEqualToString:@"-"] && ![text hasSuffix:@" field"];
+        hear((isRow ? why_silent(object) : nil) ?: text);
+        set_focus(object);
     }
     return TRUE;
 }
@@ -128,8 +182,16 @@ static guint state_signal(void) {
 }
 
 static void begin_hearing(void) { g_hook = g_signal_add_emission_hook(state_signal(), 0, hears, NULL, NULL); }
-static void end_hearing(void) { g_signal_remove_emission_hook(state_signal(), g_hook); }
-static NSString *text_of(NSView *view) { return text_of_object(gtk_widget_get_accessible([view _gtkWidget])); }
+static void end_hearing(void) {
+    g_signal_remove_emission_hook(state_signal(), g_hook);
+    set_focus(NULL);
+}
+
+/* What the row of the view says without an event; "-": it has none */
+static NSString *text_of(NSView *view) {
+    AtkObject *row = g_object_get_data(G_OBJECT([view _gtkWidget]), CR_ACCESSIBLE_ROW_KEY);
+    return text_of_object(row ?: gtk_widget_get_accessible([view _gtkWidget]));
+}
 
 #endif
 
@@ -320,6 +382,9 @@ static void test_reader_hears_the_search(void) {
     user_type(g_window, 'e');
     ASSERT_HEARD(@"Search field");
     ASSERT_STR_EQ(text_of(controller().menuViews[0]).UTF8String, "-");
+    /* and the field isn't told again at each letter */
+    user_type(g_window, 'b');
+    ASSERT_HEARD(@"");
     end();
 }
 
@@ -333,6 +398,15 @@ static void test_reader_hears_a_context_menu(void) {
     /* (each step after what the one before has put off) */
     void (^last)(void) = ^{
         second = heard();
+        /* (after the menu is closed, and before the reader's turn) */
+        _crb_app_perform_when_idle(^{
+#ifndef _WIN32
+            /* (Without a window manager the window isn't the active one then. GTK itself tells the focus after this as well,
+               so only on Windows does the test show that the reader does.) */
+            _cr_gtk_test_window_focus_change([g_window _gtkWindowWidget], TRUE);
+#endif
+            g_lastWasElsewhere = NO;
+        });
         press(UserKeyEscape);
     };
     void (^next)(void) = ^{
@@ -346,6 +420,9 @@ static void test_reader_hears_a_context_menu(void) {
     ASSERT_TRUE(ran);
     ASSERT_STR_EQ(first.UTF8String, "One");
     ASSERT_STR_EQ(second.UTF8String, "Two");
+    /* the menu and what belongs to it are gone: the focus is told where it was */
+    ASSERT_HEARD(@"");
+    ASSERT_TRUE(g_lastWasElsewhere);
     end();
 }
 

@@ -179,11 +179,15 @@ the right: an `EDIT` takes its alignment when it is created, so this is so for e
 
 The menus which ApeKitten draws itself tell a screen reader the row which is chosen, with its title, shortcut and state (checked,
 disabled, with a submenu, which is open), the item of the bar which the keyboard is on, and the search field. There is no tree
-of accessible objects: the one object which the toolkit has for a view speaks for the row, so a reader can't go through the
-rows by itself, press one, or say how many there are, and the arrow at a search result is not told. A row which only the pointer
-is on is told after the delay of the submenus.
-GTK 3 uses ATK, with the shortcut as the description, and only when the accessibility bus says that there is a reader; Windows
-uses annotations of the window and the focus event. GTK 4 has none of these menus, and `_crb_accessible_has_reader` answers NO.
+of accessible objects: there is one only for the row which is chosen, so a reader can't go through the rows by itself, press
+one, or say how many there are, and the arrow at a search result is not told. A row which only the pointer is on is told after
+the delay of the submenus.
+GTK 3 uses ATK, and only when the accessibility bus says that there is a reader. Each row which is chosen gets a new object,
+whose parent is the active window; the window doesn't list it among its children, and its place on the screen is that of the
+whole menu. Windows uses annotations of the window of the menu and the focus event, so all rows of a menu are the same object
+there. NVDA (as its source says, this was not tried) takes the second focus event of one object for a repeated one, so of the
+rows after the first it may tell the name only, from the event that the name has changed. GTK 4 has none of these menus, and
+`_crb_accessible_has_reader` answers NO.
 
 ### `ApeKitten/AppKit/NSMenu.h`: `alternate` of `NSMenuItem`
 

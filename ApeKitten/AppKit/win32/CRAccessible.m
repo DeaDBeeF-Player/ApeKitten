@@ -10,6 +10,7 @@
  */
 #ifdef _WIN32
 
+#import "../_CREvents.h"
 #import "../backend/_crb_accessible.h"
 #include "_cr_accessible_name.h"
 #import "_cr_win32_ui.h"
@@ -32,7 +33,7 @@ static HWND _cr_window_of(CRViewPeer view) {
     return window ? window->hwnd : NULL;
 }
 
-void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSString *shortcut, CRAccessibleStates states) {
+void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states) {
     HWND hwnd = _cr_window_of(view);
     if (!hwnd) return;
     LONG state = 0;
@@ -42,7 +43,8 @@ void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSString *shortcut
     if (states & CRAccessibleHasSubmenu) {
         state |= STATE_SYSTEM_HASPOPUP | (states & CRAccessibleExpanded ? STATE_SYSTEM_EXPANDED : STATE_SYSTEM_COLLAPSED);
     }
-    WCHAR *text = name ? _cr_win32_wstring(name) : NULL, *key = shortcut ? _cr_win32_wstring(shortcut) : NULL;
+    NSString *keys = shortcut ? _CRMenuItemShortcutText(shortcut) : nil;
+    WCHAR *text = name ? _cr_win32_wstring(name) : NULL, *key = keys ? _cr_win32_wstring(keys) : NULL;
     _cr_accessible_set_row(hwnd, text, key, state);
     free(text);
     free(key);

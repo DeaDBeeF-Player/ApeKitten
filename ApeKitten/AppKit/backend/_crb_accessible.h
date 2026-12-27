@@ -5,8 +5,8 @@
 
 /*
  * _crb_accessible.h: what the menus which ApeKitten draws itself tell assistive technology, such as a screen reader
- * (_CRModernMenuReader.m). There is no tree of accessible objects: the one object which the toolkit has for the view of a
- * menu, or of the menu bar, speaks for the row which is chosen in it, and is said to have the focus.
+ * (_CRModernMenuReader.m). There is no tree of accessible objects: one object speaks for the row which is chosen in the view of
+ * a menu, or of the menu bar, and is said to have the focus. On Windows that is the object of the view's window.
  */
 #ifndef APEKITTEN_CRB_ACCESSIBLE_H
 #define APEKITTEN_CRB_ACCESSIBLE_H
@@ -16,6 +16,8 @@
 #include "CRWindowPeer.h"
 
 NS_ASSUME_NONNULL_BEGIN
+
+@class NSMenuItem;
 
 typedef NS_OPTIONS(NSUInteger, CRAccessibleStates) {
     CRAccessibleChecked = 1 << 0,
@@ -29,9 +31,9 @@ typedef NS_OPTIONS(NSUInteger, CRAccessibleStates) {
    of the other functions needs to be called. */
 extern BOOL _crb_accessible_has_reader(void);
 
-/* The object of the view is a menu item with this name, and has the focus, which the system is told each time. name: nil: it
-   is that of a view again, and nothing is said about the focus. */
-extern void _crb_accessible_set_row(CRViewPeer view, NSString *_Nullable name, NSString *_Nullable shortcut,
+/* A menu item with this name is chosen in the view, and has the focus, which the system is told each time. shortcut: the item
+   whose shortcut the row shows; nil: it shows none. name: nil: none is chosen any more, and nothing gets the focus. */
+extern void _crb_accessible_set_row(CRViewPeer view, NSString *_Nullable name, NSMenuItem *_Nullable shortcut,
                                     CRAccessibleStates states);
 
 /* The name of a view with an object of its own: a text field */

@@ -4,84 +4,114 @@
  */
 
 /*
- * CRAccessible.m (GTK 3): the accessible object of a view (backend/_crb_accessible.h). It is that of any container of GTK,
- * until it speaks for the row of a menu.
+ * CRAccessible.m (GTK 3): what is told of the menus which ApeKitten draws (backend/_crb_accessible.h). The row which is chosen
+ * has an object of its own, a new one each time: a reader says nothing about an object which it takes to have the focus
+ * already, and keeps what it once asked it. It isn't found from above, only by the event that it has the focus.
+ *
+ * Its parent is a window, not the view. Orca drops the focus of an object which is in no active window, and a popup is none;
+ * and it drops that of an object around the one which has the focus, as the view of a menu is around its search field.
  */
 
 #import "../gtk/_cr_internal_gtk.h"
+#import "../_CREvents.h"
 #import "../backend/_crb_accessible.h"
 #include <gtk/gtk-a11y.h>
 
 typedef struct {
-    GtkContainerAccessible parent;
-    char *name; /* of the row, NULL: none, it is the object of a view */
-    char *shortcut;
+    AtkObject parent;
+    AtkObject *view;  /* the object of the menu or bar */
+    char *keybinding; /* NULL: the row has no shortcut */
     CRAccessibleStates states;
-} _CRViewAccessible;
+    BOOL focused;
+} _CRRowAccessible;
 
 typedef struct {
-    GtkContainerAccessibleClass parent_class;
-} _CRViewAccessibleClass;
+    AtkObjectClass parent_class;
+} _CRRowAccessibleClass;
 
-G_DEFINE_TYPE(_CRViewAccessible, _cr_view_accessible, GTK_TYPE_CONTAINER_ACCESSIBLE)
+/* As with the menu items of GTK, which tell their shortcut like this. (No reader is known to press one, and it can't.) */
 
-static const char *_cr_va_name(AtkObject *object) {
-    _CRViewAccessible *self = (_CRViewAccessible *)object;
-    return self->name ? self->name : ATK_OBJECT_CLASS(_cr_view_accessible_parent_class)->get_name(object);
+static gint _cr_ra_n_actions(AtkAction *action) { (void)action; return 1; }
+
+static const gchar *_cr_ra_action_name(AtkAction *action, gint index) {
+    (void)action;
+    return index == 0 ? "click" : NULL;
 }
 
-/* (ATK has a place for shortcuts only with the actions of an object) */
-static const char *_cr_va_description(AtkObject *object) {
-    _CRViewAccessible *self = (_CRViewAccessible *)object;
-    return self->name ? self->shortcut : ATK_OBJECT_CLASS(_cr_view_accessible_parent_class)->get_description(object);
+static const gchar *_cr_ra_keybinding(AtkAction *action, gint index) {
+    return index == 0 ? ((_CRRowAccessible *)action)->keybinding : NULL;
 }
 
-/* As those of GtkMenuItem and GtkCheckMenuItem */
-static AtkRole _cr_va_role(AtkObject *object) {
-    _CRViewAccessible *self = (_CRViewAccessible *)object;
-    if (!self->name) return ATK_OBJECT_CLASS(_cr_view_accessible_parent_class)->get_role(object);
-    if (self->states & CRAccessibleHasSubmenu) return ATK_ROLE_MENU;
-    return self->states & (CRAccessibleChecked | CRAccessibleMixed) ? ATK_ROLE_CHECK_MENU_ITEM : ATK_ROLE_MENU_ITEM;
+static void _cr_ra_action_init(AtkActionIface *iface) {
+    iface->get_n_actions = _cr_ra_n_actions;
+    iface->get_name = _cr_ra_action_name;
+    iface->get_keybinding = _cr_ra_keybinding;
 }
 
-static AtkStateSet *_cr_va_states(AtkObject *object) {
-    _CRViewAccessible *self = (_CRViewAccessible *)object;
-    AtkStateSet *set = ATK_OBJECT_CLASS(_cr_view_accessible_parent_class)->ref_state_set(object);
-    if (!self->name) return set;
+/* (for what follows the focus on the screen, such as a magnifier: the whole menu) */
+static void _cr_ra_extents(AtkComponent *component, gint *x, gint *y, gint *width, gint *height, AtkCoordType type) {
+    atk_component_get_extents(ATK_COMPONENT(((_CRRowAccessible *)component)->view), x, y, width, height, type);
+}
+
+static void _cr_ra_component_init(AtkComponentIface *iface) { iface->get_extents = _cr_ra_extents; }
+
+G_DEFINE_TYPE_WITH_CODE(_CRRowAccessible, _cr_row_accessible, ATK_TYPE_OBJECT,
+                        G_IMPLEMENT_INTERFACE(ATK_TYPE_ACTION, _cr_ra_action_init)
+                        G_IMPLEMENT_INTERFACE(ATK_TYPE_COMPONENT, _cr_ra_component_init))
+
+static AtkStateSet *_cr_ra_states(AtkObject *object) {
+    _CRRowAccessible *self = (_CRRowAccessible *)object;
+    AtkStateSet *set = ATK_OBJECT_CLASS(_cr_row_accessible_parent_class)->ref_state_set(object);
+    atk_state_set_add_state(set, ATK_STATE_VISIBLE);
+    atk_state_set_add_state(set, ATK_STATE_SHOWING);
     atk_state_set_add_state(set, ATK_STATE_FOCUSABLE);
-    atk_state_set_add_state(set, ATK_STATE_FOCUSED);
     atk_state_set_add_state(set, ATK_STATE_SELECTABLE);
-    atk_state_set_add_state(set, ATK_STATE_SELECTED);
+    if (self->focused) {
+        atk_state_set_add_state(set, ATK_STATE_FOCUSED);
+        atk_state_set_add_state(set, ATK_STATE_SELECTED);
+    }
     if (self->states & CRAccessibleChecked) atk_state_set_add_state(set, ATK_STATE_CHECKED);
     if (self->states & CRAccessibleMixed) atk_state_set_add_state(set, ATK_STATE_INDETERMINATE);
     if (self->states & CRAccessibleHasSubmenu) atk_state_set_add_state(set, ATK_STATE_EXPANDABLE);
     if (self->states & CRAccessibleExpanded) atk_state_set_add_state(set, ATK_STATE_EXPANDED);
-    if (self->states & CRAccessibleDisabled) {
-        atk_state_set_remove_state(set, ATK_STATE_ENABLED);
-        atk_state_set_remove_state(set, ATK_STATE_SENSITIVE);
+    if (!(self->states & CRAccessibleDisabled)) {
+        atk_state_set_add_state(set, ATK_STATE_ENABLED);
+        atk_state_set_add_state(set, ATK_STATE_SENSITIVE);
     }
     return set;
 }
 
-static void _cr_va_finalize(GObject *object) {
-    _CRViewAccessible *self = (_CRViewAccessible *)object;
-    g_free(self->name);
-    g_free(self->shortcut);
-    G_OBJECT_CLASS(_cr_view_accessible_parent_class)->finalize(object);
+static void _cr_ra_finalize(GObject *object) {
+    _CRRowAccessible *self = (_CRRowAccessible *)object;
+    g_free(self->keybinding);
+    g_clear_object(&self->view);
+    G_OBJECT_CLASS(_cr_row_accessible_parent_class)->finalize(object);
 }
 
-static void _cr_view_accessible_class_init(_CRViewAccessibleClass *klass) {
-    G_OBJECT_CLASS(klass)->finalize = _cr_va_finalize;
-    AtkObjectClass *object_class = ATK_OBJECT_CLASS(klass);
-    object_class->get_name = _cr_va_name;
-    object_class->get_description = _cr_va_description;
-    object_class->get_role = _cr_va_role;
-    object_class->ref_state_set = _cr_va_states;
+static void _cr_row_accessible_class_init(_CRRowAccessibleClass *klass) {
+    G_OBJECT_CLASS(klass)->finalize = _cr_ra_finalize;
+    ATK_OBJECT_CLASS(klass)->ref_state_set = _cr_ra_states;
 }
 
-static void _cr_view_accessible_init(_CRViewAccessible *self) { (void)self; }
+static void _cr_row_accessible_init(_CRRowAccessible *self) { (void)self; }
 
-GType _cr_view_widget_accessible_type(void) { return _cr_view_accessible_get_type(); }
+/* As those of GtkMenuItem and GtkCheckMenuItem */
+static AtkRole _cr_role_of(CRAccessibleStates states) {
+    if (states & CRAccessibleHasSubmenu) return ATK_ROLE_MENU;
+    return states & (CRAccessibleChecked | CRAccessibleMixed) ? ATK_ROLE_CHECK_MENU_ITEM : ATK_ROLE_MENU_ITEM;
+}
+
+/* The active window: the popup with a text field which has the keys, or else the one which the menus were opened from */
+static GtkWidget *_cr_active_window_of(GtkWidget *view) {
+    GtkWindow *window = GTK_WINDOW(gtk_widget_get_toplevel(view)), *below;
+    while (!gtk_window_is_active(window) && (below = gtk_window_get_transient_for(window))) window = below;
+    return GTK_WIDGET(window);
+}
+
+static void _cr_row_set_focused(_CRRowAccessible *row, BOOL focused) {
+    row->focused = focused;
+    atk_object_notify_state_change(ATK_OBJECT(row), ATK_STATE_FOCUSED, focused);
+}
 
 /* --- Is there a reader? --- */
 
@@ -116,19 +146,31 @@ BOOL _crb_accessible_has_reader(void) {
 
 /* --- What is told --- */
 
-void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSString *shortcut, CRAccessibleStates states) {
-    if (!_cr_view_widget_is_view((GtkWidget *)view)) return;
-    AtkObject *object = gtk_widget_get_accessible((GtkWidget *)view);
-    _CRViewAccessible *self = (_CRViewAccessible *)object;
-    if (!name && !self->name) return;
-    g_free(self->name);
-    g_free(self->shortcut);
-    self->name = name ? g_strdup(name.UTF8String ?: "") : NULL;
-    self->shortcut = name && shortcut ? g_strdup(shortcut.UTF8String) : NULL;
-    self->states = name ? states : 0;
-    g_object_notify(G_OBJECT(object), "accessible-role");
-    g_object_notify(G_OBJECT(object), "accessible-name");
-    atk_object_notify_state_change(object, ATK_STATE_FOCUSED, name != nil);
+void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states) {
+    GtkWidget *widget = (GtkWidget *)view;
+    if (!_cr_view_widget_is_view(widget)) return;
+    _CRRowAccessible *old = g_object_get_data(G_OBJECT(widget), CR_ACCESSIBLE_ROW_KEY);
+    if (old) _cr_row_set_focused(old, NO);
+    _CRRowAccessible *row = NULL;
+    if (name) {
+        row = g_object_new(_cr_row_accessible_get_type(), NULL);
+        row->view = g_object_ref(gtk_widget_get_accessible(widget));
+        row->states = states;
+        CRKey key;
+        NSEventModifierFlags flags;
+        if (shortcut && _CRMenuItemKey(shortcut, &key, &flags)) {
+            /* mnemonic;path of mnemonics;shortcut */
+            char *keys = gtk_accelerator_name(_CRGdkKeyvalFromKey(key), _CRGdkStateFromModifierFlags(flags));
+            row->keybinding = g_strconcat(";;", keys, NULL);
+            g_free(keys);
+        }
+        AtkObject *object = ATK_OBJECT(row);
+        atk_object_set_role(object, _cr_role_of(states));
+        atk_object_set_name(object, name.UTF8String ?: "");
+        atk_object_set_parent(object, gtk_widget_get_accessible(_cr_active_window_of(widget)));
+    }
+    g_object_set_data_full(G_OBJECT(widget), CR_ACCESSIBLE_ROW_KEY, row, row ? g_object_unref : NULL);
+    if (row) _cr_row_set_focused(row, YES);
 }
 
 void _crb_accessible_set_name(CRViewPeer view, NSString *name) {

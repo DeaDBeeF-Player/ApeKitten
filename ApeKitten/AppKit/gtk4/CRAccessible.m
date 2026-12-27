@@ -16,7 +16,7 @@ BOOL _crb_accessible_has_reader(void) { return NO; }
 
 /* None of these is called */
 
-void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSString *shortcut, CRAccessibleStates states) {
+void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states) {
     (void)view; (void)name; (void)shortcut; (void)states;
 }
 

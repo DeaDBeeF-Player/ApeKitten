@@ -18,7 +18,8 @@ BOOL (*_CRModernMenuHasReader)(void) = NULL;
 @public
     NSView *view;
     NSInteger index; /* of the row, or of the item of the bar; -1: the view itself, which is a text field */
-    NSString *name, *shortcut;
+    NSString *name;
+    NSMenuItem *shortcut; /* the item whose shortcut the row shows */
     CRAccessibleStates states;
     BOOL waits; /* it was chosen with the pointer */
 }
@@ -64,8 +65,11 @@ static BOOL _cr_mr_has_reader(void) {
     if (_due || (!_told && !_cr_mr_has_reader())) return;
     _due = YES;
     __weak _CRModernMenuReader *weakSelf = self;
+    /* (the controller of a context menu, and with it this object, would be gone before it tells where the focus is again) */
+    __block _CRModernMenuController *controller = _told ? _controller : nil;
     _crb_app_perform_when_idle(^{
         [weakSelf _tell];
+        controller = nil;
     });
 }
 
@@ -78,7 +82,7 @@ static _CRModernMenuTold *_cr_mr_row(_CRModernMenuView *view, _CRModernMenuState
     told->index = index;
     told->name = row.title.length > 0 ? row.title : row.item.title ?: @"";
     if (row.path.length > 0) told->name = [NSString stringWithFormat:@"%@, %@", told->name, row.path];
-    told->shortcut = row.shortcut;
+    told->shortcut = row.shortcut ? row.item : nil;
     if (row.state == NSControlStateValueOn) told->states |= CRAccessibleChecked;
     if (row.state == NSControlStateValueMixed) told->states |= CRAccessibleMixed;
     if (!row.enabled && !row.view) told->states |= CRAccessibleDisabled;
