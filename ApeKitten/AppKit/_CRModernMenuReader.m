@@ -21,6 +21,7 @@ BOOL (*_CRModernMenuHasReader)(void) = NULL;
     NSString *name;
     NSMenuItem *shortcut; /* the item whose shortcut the row shows */
     CRAccessibleStates states;
+    NSRect frame; /* in the view */
     BOOL waits; /* it was chosen with the pointer */
 }
 @end
@@ -37,6 +38,9 @@ BOOL (*_CRModernMenuHasReader)(void) = NULL;
     NSInteger _index;
     NSString *_name;
     CRAccessibleStates _states;
+
+    /* The menu in which it was said that the search has found nothing, as long as it is so */
+    __weak NSView *_nothingView;
 
     /* What the pointer is on */
     __weak NSView *_nextView;
@@ -82,6 +86,7 @@ static _CRModernMenuTold *_cr_mr_row(_CRModernMenuView *view, _CRModernMenuState
     told->index = index;
     told->name = row.title.length > 0 ? row.title : row.item.title ?: @"";
     if (row.path.length > 0) told->name = [NSString stringWithFormat:@"%@, %@", told->name, row.path];
+    told->frame = [view rectOfRow:index];
     told->shortcut = row.shortcut ? row.item : nil;
     if (row.state == NSControlStateValueOn) told->states |= CRAccessibleChecked;
     if (row.state == NSControlStateValueMixed) told->states |= CRAccessibleMixed;
@@ -124,6 +129,7 @@ static _CRModernMenuTold *_cr_mr_row(_CRModernMenuView *view, _CRModernMenuState
     told->view = controller.bar;
     told->index = index;
     told->name = items[(NSUInteger)index].title ?: @"";
+    told->frame = items[(NSUInteger)index].frame;
     told->states = CRAccessibleHasSubmenu | (count > 0 ? CRAccessibleExpanded : 0);
     told->waits = count > 0;
     return told;
@@ -141,14 +147,20 @@ static _CRModernMenuTold *_cr_mr_row(_CRModernMenuView *view, _CRModernMenuState
 /* The object of the last view is no menu item any more */
 - (void)_takeBack {
     CRViewPeer peer = [_view _peer];
-    if (peer && _index >= 0) _crb_accessible_set_row(peer, nil, nil, 0);
+    if (peer && _index >= 0) _crb_accessible_set_row(peer, nil, nil, 0, NSZeroRect);
     _view = nil;
     _told = NO;
 }
 
 - (void)_tell {
     _due = NO;
+    _CRModernMenuSearch *search = _controller.search;
+    NSView *found = search.foundNothing && _cr_mr_has_reader() ? search.bar.window.contentView : nil;
+    NSView *before = _nothingView;
+    if (before != found && [before _peer]) _crb_accessible_say([before _peer], nil);
+    _nothingView = found;
     [self _tellNow:NO];
+    if (found != before && [found _peer]) _crb_accessible_say([found _peer], _CRMenuSearchNoResultsText());
 }
 
 - (void)_tellNow:(BOOL)now {
@@ -183,7 +195,7 @@ static _CRModernMenuTold *_cr_mr_row(_CRModernMenuView *view, _CRModernMenuState
     _name = chosen->name;
     _states = chosen->states;
     if (_index >= 0) {
-        _crb_accessible_set_row(peer, chosen->name, chosen->shortcut, chosen->states);
+        _crb_accessible_set_row(peer, chosen->name, chosen->shortcut, chosen->states, chosen->frame);
     } else {
         _crb_accessible_set_name(peer, chosen->name);
         _crb_accessible_tell_focus(window, peer);

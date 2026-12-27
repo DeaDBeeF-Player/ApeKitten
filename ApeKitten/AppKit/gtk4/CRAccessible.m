@@ -16,9 +16,12 @@ BOOL _crb_accessible_has_reader(void) { return NO; }
 
 /* None of these is called */
 
-void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states) {
-    (void)view; (void)name; (void)shortcut; (void)states;
+void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states,
+                             NSRect frame) {
+    (void)view; (void)name; (void)shortcut; (void)states; (void)frame;
 }
+
+void _crb_accessible_say(CRViewPeer view, NSString *text) { (void)view; (void)text; }
 
 void _crb_accessible_set_name(CRViewPeer view, NSString *name) { (void)view; (void)name; }
 void _crb_accessible_tell_focus(CRWindowPeer window, CRViewPeer view) { (void)window; (void)view; }

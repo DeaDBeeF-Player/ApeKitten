@@ -34,8 +34,10 @@ HRESULT cr_test_accessible_name(HWND hwnd, wchar_t *name, int size) {
 static struct {
     HWND hwnd;
     wchar_t name[100], shortcut[40];
-    LONG role, states;
+    LONG role, states, liveSetting;
 } g_names[8];
+/* LiveSetting_Property_GUID of UI Automation */
+static const GUID g_liveSetting = { 0xc12bcd8e, 0x2a8e, 0x4950, { 0x8a, 0xe7, 0x36, 0x25, 0x11, 0x1d, 0x58, 0xeb } };
 static DWORD g_registration;
 
 static int index_of(HWND hwnd) {
@@ -51,11 +53,12 @@ const wchar_t *cr_test_annotated_name(HWND hwnd) {
 }
 
 CRTestAnnotations cr_test_annotations(HWND hwnd) {
-    CRTestAnnotations all = { 0, 0, NULL };
+    CRTestAnnotations all = { 0, 0, 0, NULL };
     int i = index_of(hwnd);
     if (i < 0) return all;
     all.role = g_names[i].role;
     all.states = g_names[i].states;
+    all.liveSetting = g_names[i].liveSetting;
     if (g_names[i].shortcut[0]) all.shortcut = g_names[i].shortcut;
     return all;
 }
@@ -100,6 +103,7 @@ static HRESULT WINAPI services_set_number(IAccPropServices *self, HWND hwnd, DWO
     if (i < 0 || object != (DWORD)OBJID_CLIENT || child != CHILDID_SELF || value.vt != VT_I4) return E_INVALIDARG;
     if (IsEqualGUID(&property, &PROPID_ACC_ROLE)) g_names[i].role = value.lVal;
     else if (IsEqualGUID(&property, &PROPID_ACC_STATE)) g_names[i].states = value.lVal;
+    else if (IsEqualGUID(&property, &g_liveSetting)) g_names[i].liveSetting = value.lVal;
     else return E_INVALIDARG;
     return S_OK;
 }

@@ -32,9 +32,13 @@ typedef NS_OPTIONS(NSUInteger, CRAccessibleStates) {
 extern BOOL _crb_accessible_has_reader(void);
 
 /* A menu item with this name is chosen in the view, and has the focus, which the system is told each time. shortcut: the item
-   whose shortcut the row shows; nil: it shows none. name: nil: none is chosen any more, and nothing gets the focus. */
+   whose shortcut the row shows; nil: it shows none. frame: where it is in the view, from its top left (GTK 3; Windows tells
+   the place of the window). name: nil: none is chosen any more, and nothing gets the focus. */
 extern void _crb_accessible_set_row(CRViewPeer view, NSString *_Nullable name, NSMenuItem *_Nullable shortcut,
-                                    CRAccessibleStates states);
+                                    CRAccessibleStates states, NSRect frame);
+
+/* A text in the view which is to be spoken now, while the focus stays where it is. nil: it isn't there any more. */
+extern void _crb_accessible_say(CRViewPeer view, NSString *_Nullable text);
 
 /* The name of a view with an object of its own: a text field */
 extern void _crb_accessible_set_name(CRViewPeer view, NSString *name);

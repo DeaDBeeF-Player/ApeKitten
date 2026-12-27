@@ -297,12 +297,14 @@ static _CRModernMenuRow *_cr_ms_row(_CRMenuSearchResult *result) {
 - (NSArray<_CRModernMenuRow *> *)rows {
     NSMutableArray<_CRModernMenuRow *> *rows = [NSMutableArray arrayWithObject:_fieldRow];
     NSString *text = _bar.field.stringValue;
+    _foundNothing = NO;
     if ([text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length == 0) {
         [rows addObjectsFromArray:_menuRows];
         return rows;
     }
     for (_CRMenuSearchResult *result in [_index resultsForText:text]) [rows addObject:_cr_ms_row(result)];
-    if (rows.count == 1) {
+    _foundNothing = rows.count == 1;
+    if (_foundNothing) {
         [rows addObject:[_CRModernMenuRow rowWithTitle:_CRMenuSearchNoResultsText() path:nil shortcut:nil enabled:NO]];
     }
     return rows;

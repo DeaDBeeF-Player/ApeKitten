@@ -22,9 +22,9 @@ void cr_test_annotations_end(void);
 const wchar_t *cr_test_annotated_name(HWND hwnd);
 
 /* What else it keeps for a window with a name: the role, the states, and the shortcut, NULL for none. role: 0: only the name
-   was set. */
+   was set. liveSetting: that of UI Automation. */
 typedef struct {
-    LONG role, states;
+    LONG role, states, liveSetting;
     const wchar_t *shortcut;
 } CRTestAnnotations;
 CRTestAnnotations cr_test_annotations(HWND hwnd);

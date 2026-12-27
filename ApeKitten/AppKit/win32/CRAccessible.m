@@ -33,7 +33,9 @@ static HWND _cr_window_of(CRViewPeer view) {
     return window ? window->hwnd : NULL;
 }
 
-void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states) {
+void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states,
+                             NSRect frame) {
+    (void)frame; /* (no annotation can tell a place) */
     HWND hwnd = _cr_window_of(view);
     if (!hwnd) return;
     LONG state = 0;
@@ -56,6 +58,14 @@ void _crb_accessible_set_name(CRViewPeer view, NSString *name) {
     WCHAR *text = _cr_win32_wstring(name);
     _cr_accessible_set_name(hwnd, text);
     free(text);
+}
+
+void _crb_accessible_say(CRViewPeer view, NSString *text) {
+    HWND hwnd = _cr_window_of(view);
+    if (!hwnd) return;
+    WCHAR *said = text ? _cr_win32_wstring(text) : NULL;
+    _cr_accessible_say(hwnd, said);
+    free(said);
 }
 
 /* (the focus of the system stays in the program's window while a menu is open, also when a field in the menu has the keys) */

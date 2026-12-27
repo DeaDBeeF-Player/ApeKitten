@@ -32,11 +32,20 @@ static HRESULT set_number(IAccPropServices *services, HWND hwnd, MSAAPROPID prop
     return IAccPropServices_SetHwndProp(services, hwnd, (DWORD)OBJID_CLIENT, CHILDID_SELF, property, value);
 }
 
-static HRESULT annotate(HWND hwnd, const wchar_t *name) {
+/* LiveSetting_Property_GUID of UI Automation, and its values */
+static const MSAAPROPID g_liveSetting = { 0xc12bcd8e, 0x2a8e, 0x4950, { 0x8a, 0xe7, 0x36, 0x25, 0x11, 0x1d, 0x58, 0xeb } };
+enum { LIVE_OFF, LIVE_POLITE };
+#ifndef EVENT_OBJECT_LIVEREGIONCHANGED /* (since Windows 8) */
+#define EVENT_OBJECT_LIVEREGIONCHANGED 0x8019
+#endif
+
+static HRESULT annotate(HWND hwnd, const wchar_t *name, LONG liveSetting) {
     IAccPropServices *services = NULL;
     HRESULT result = get_services(&services);
     if (FAILED(result)) return result;
     result = set_text(services, hwnd, PROPID_ACC_NAME, name);
+    if (SUCCEEDED(result) && liveSetting != LIVE_OFF) result = set_number(services, hwnd, g_liveSetting, liveSetting);
+    if (!name) IAccPropServices_ClearHwndProps(services, hwnd, (DWORD)OBJID_CLIENT, CHILDID_SELF, &g_liveSetting, 1);
     IAccPropServices_Release(services);
     return result;
 }
@@ -46,18 +55,26 @@ static LRESULT CALLBACK named_window_proc(HWND hwnd, UINT message, WPARAM wparam
                                           DWORD_PTR data) {
     (void)data;
     if (message == WM_DESTROY) {
-        annotate(hwnd, NULL);
+        annotate(hwnd, NULL, LIVE_OFF);
         RemoveWindowSubclass(hwnd, named_window_proc, id);
     }
     return DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
-HRESULT _cr_accessible_set_name(HWND hwnd, const wchar_t *name) {
+static HRESULT name_window(HWND hwnd, const wchar_t *name, LONG liveSetting) {
     if (!name && !GetWindowSubclass(hwnd, named_window_proc, CR_NAME_SUBCLASS_ID, NULL)) return S_OK;
-    HRESULT result = annotate(hwnd, name);
+    HRESULT result = annotate(hwnd, name, liveSetting);
     if (FAILED(result)) return result;
     if (name) SetWindowSubclass(hwnd, named_window_proc, CR_NAME_SUBCLASS_ID, 0);
     else RemoveWindowSubclass(hwnd, named_window_proc, CR_NAME_SUBCLASS_ID);
+    return result;
+}
+
+HRESULT _cr_accessible_set_name(HWND hwnd, const wchar_t *name) { return name_window(hwnd, name, LIVE_OFF); }
+
+HRESULT _cr_accessible_say(HWND hwnd, const wchar_t *text) {
+    HRESULT result = name_window(hwnd, text, LIVE_POLITE);
+    if (text && SUCCEEDED(result)) NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, hwnd, OBJID_CLIENT, CHILDID_SELF);
     return result;
 }
 

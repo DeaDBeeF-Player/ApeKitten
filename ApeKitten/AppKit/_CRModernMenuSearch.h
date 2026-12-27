@@ -56,6 +56,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* What the menu shows now: the field, and below it its own rows, the results (their representedObject is the
    _CRMenuSearchResult), or that there are none */
 - (NSArray<_CRModernMenuRow *> *)rows;
+/* -rows said last that there are none */
+@property (nonatomic, readonly) BOOL foundNothing;
 
 /* As the menu was opened; it keeps its width whatever it shows. 0: not laid out yet. */
 @property (nonatomic, assign) CGFloat width;

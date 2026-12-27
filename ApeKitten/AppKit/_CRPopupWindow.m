@@ -331,6 +331,7 @@ static void _cr_fade_out(NSArray<_CRPopupWindow *> *popups, NSTimeInterval durat
     NSSize size = contentView.frame.size;
     _CRPopupWindow *popup = [[_CRPopupWindow alloc] _initWithSize:size transparent:transparent];
     if (![popup _windowPeer]) return nil;
+    if (_popupTitle) popup.title = _popupTitle; /* (before it is shown: a field in it may get the keys then) */
     popup->_session = self;
     popup->_parentPopup = level > 0 ? (_CRPopupWindow *)parent : nil;
     popup->_insets = insets;

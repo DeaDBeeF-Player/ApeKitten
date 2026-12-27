@@ -628,6 +628,8 @@ static BOOL _cr_mc_reads_left(NSMenu *menu) {
     _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:menus[(NSUInteger)level].layout level:level];
     view.dark = [self _isDark];
     if ([self _isSearchView:view]) [self _makeRoomForResults:view];
+    /* (the popup whose field has the keys is the active window for a screen reader, which says its name) */
+    _session.popupTitle = [self _isSearchView:view] ? _search.menu.title : nil;
     [_views addObject:view]; /* (it may be placed, or the session may end, before the next method returns) */
     if ([_session openPopupWithContentView:view
                                     insets:view.insets
@@ -779,6 +781,7 @@ static BOOL _cr_mc_reads_left(NSMenu *menu) {
     [_tracker replaceLayout:[self _layoutOfSearch] atLevel:level time:_cr_mc_now()];
     /* (the view of an item which came back with the menu's own rows may have taken the keys) */
     if ([self _itemViewWithKeys]) [_search.bar.window makeFirstResponder:_search.bar.field];
+    [_reader menusChanged]; /* (it may have found nothing) */
 }
 
 /* The program has changed the menu while results are shown: its rows come back with the empty field */

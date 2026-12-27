@@ -117,6 +117,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, getter=isOpen) BOOL open;
 /* The first one first; without what the pieces are shown in */
 @property (nonatomic, readonly, copy) NSArray<_CRPopupWindow *> *popups;
+/* The title of the popups which are opened from now on. It isn't seen; a screen reader may say it. nil: none. */
+@property (nullable, nonatomic, copy) NSString *popupTitle;
 
 /* Opens a popup beside a rectangle of a view, which is in the owner or in an open popup; the popups which were opened from
    that one, or from the owner, are closed first. The size is that of the content view's frame. insets are its margins (the

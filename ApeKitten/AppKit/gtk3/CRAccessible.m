@@ -20,6 +20,7 @@
 typedef struct {
     AtkObject parent;
     AtkObject *view;  /* the object of the menu or bar */
+    GdkRectangle frame; /* in it */
     char *keybinding; /* NULL: the row has no shortcut */
     CRAccessibleStates states;
     BOOL focused;
@@ -48,9 +49,15 @@ static void _cr_ra_action_init(AtkActionIface *iface) {
     iface->get_keybinding = _cr_ra_keybinding;
 }
 
-/* (for what follows the focus on the screen, such as a magnifier: the whole menu) */
+/* (for what follows the focus on the screen, such as a magnifier) */
 static void _cr_ra_extents(AtkComponent *component, gint *x, gint *y, gint *width, gint *height, AtkCoordType type) {
-    atk_component_get_extents(ATK_COMPONENT(((_CRRowAccessible *)component)->view), x, y, width, height, type);
+    _CRRowAccessible *self = (_CRRowAccessible *)component;
+    gint left = 0, top = 0, all;
+    atk_component_get_extents(ATK_COMPONENT(self->view), &left, &top, &all, &all, type);
+    *x = left + self->frame.x;
+    *y = top + self->frame.y;
+    *width = self->frame.width;
+    *height = self->frame.height;
 }
 
 static void _cr_ra_component_init(AtkComponentIface *iface) { iface->get_extents = _cr_ra_extents; }
@@ -146,7 +153,8 @@ BOOL _crb_accessible_has_reader(void) {
 
 /* --- What is told --- */
 
-void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states) {
+void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortcut, CRAccessibleStates states,
+                             NSRect frame) {
     GtkWidget *widget = (GtkWidget *)view;
     if (!_cr_view_widget_is_view(widget)) return;
     _CRRowAccessible *old = g_object_get_data(G_OBJECT(widget), CR_ACCESSIBLE_ROW_KEY);
@@ -156,6 +164,8 @@ void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortc
         row = g_object_new(_cr_row_accessible_get_type(), NULL);
         row->view = g_object_ref(gtk_widget_get_accessible(widget));
         row->states = states;
+        row->frame = (GdkRectangle){ (int)floor(NSMinX(frame)), (int)floor(NSMinY(frame)), (int)ceil(NSWidth(frame)),
+                                     (int)ceil(NSHeight(frame)) };
         CRKey key;
         NSEventModifierFlags flags;
         if (shortcut && _CRMenuItemKey(shortcut, &key, &flags)) {
@@ -171,6 +181,13 @@ void _crb_accessible_set_row(CRViewPeer view, NSString *name, NSMenuItem *shortc
     }
     g_object_set_data_full(G_OBJECT(widget), CR_ACCESSIBLE_ROW_KEY, row, row ? g_object_unref : NULL);
     if (row) _cr_row_set_focused(row, YES);
+}
+
+/* (ATK has the signal since 2.50; without it the text is not told) */
+void _crb_accessible_say(CRViewPeer view, NSString *text) {
+    if (!text || !g_signal_lookup("notification", ATK_TYPE_OBJECT)) return;
+    enum { polite = 1 }; /* ATK_LIVE_POLITE */
+    g_signal_emit_by_name(gtk_widget_get_accessible((GtkWidget *)view), "notification", text.UTF8String, polite);
 }
 
 void _crb_accessible_set_name(CRViewPeer view, NSString *name) {

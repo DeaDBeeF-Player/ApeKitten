@@ -17,6 +17,10 @@
    the window. Returns the system's result; after a failure the control has the name it had. */
 HRESULT _cr_accessible_set_name(HWND hwnd, const wchar_t *name);
 
+/* The same for a text to be spoken once, while the focus stays where it is: the window is a live region (UI Automation) with
+   this name, and the system is told that it has changed. NULL: it is none any more. */
+HRESULT _cr_accessible_say(HWND hwnd, const wchar_t *text);
+
 /* The same for a window without a name of its own: it is a menu item which has the focus, with this name, the shortcut (NULL:
    none) and these states (STATE_SYSTEM_…), and the system is told that the focus is there. NULL: it is a window again, and
    nothing is told. */

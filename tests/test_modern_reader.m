@@ -24,6 +24,9 @@
 #ifndef ROLE_SYSTEM_MENUITEM /* (these are in oleacc.h, which Objective-C can't include) */
 #define ROLE_SYSTEM_MENUITEM 0xc
 #endif
+#ifndef EVENT_OBJECT_LIVEREGIONCHANGED /* (since Windows 8) */
+#define EVENT_OBJECT_LIVEREGIONCHANGED 0x8019
+#endif
 #ifndef STATE_SYSTEM_HASPOPUP
 #define STATE_SYSTEM_HASPOPUP 0x40000000
 #endif
@@ -76,13 +79,17 @@ static NSString *text_of_window(HWND hwnd) {
 }
 
 static void CALLBACK hears(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child, DWORD thread, DWORD time) {
-    (void)hook; (void)event; (void)thread; (void)time;
-    if (object == OBJID_CLIENT && child == CHILDID_SELF) hear(text_of_window(hwnd));
+    (void)hook; (void)thread; (void)time;
+    if (object != OBJID_CLIENT || child != CHILDID_SELF) return;
+    if (event == EVENT_OBJECT_FOCUS) hear(text_of_window(hwnd));
+    if (event == EVENT_OBJECT_LIVEREGIONCHANGED && cr_test_annotations(hwnd).liveSetting > 0) {
+        [g_heard addObject:[string_of(cr_test_annotated_name(hwnd)) ?: @"" stringByAppendingString:@" said"]];
+    }
 }
 
 static void begin_hearing(void) {
     cr_test_annotations_begin();
-    g_hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, NULL, hears, GetCurrentProcessId(),
+    g_hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_LIVEREGIONCHANGED, NULL, hears, GetCurrentProcessId(),
                              GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
 }
 
@@ -181,9 +188,23 @@ static guint state_signal(void) {
     return g_signal_lookup("state-change", ATK_TYPE_OBJECT);
 }
 
-static void begin_hearing(void) { g_hook = g_signal_add_emission_hook(state_signal(), 0, hears, NULL, NULL); }
+/* What is to be spoken without the focus (since ATK 2.50) */
+static guint said_signal(void) { return g_signal_lookup("notification", ATK_TYPE_OBJECT); }
+static gulong g_saidHook;
+
+static gboolean hears_said(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    (void)hint; (void)count; (void)data;
+    [g_heard addObject:[@(g_value_get_string(&values[1])) stringByAppendingString:@" said"]];
+    return TRUE;
+}
+
+static void begin_hearing(void) {
+    g_hook = g_signal_add_emission_hook(state_signal(), 0, hears, NULL, NULL);
+    g_saidHook = g_signal_add_emission_hook(said_signal(), 0, hears_said, NULL, NULL);
+}
 static void end_hearing(void) {
     g_signal_remove_emission_hook(state_signal(), g_hook);
+    g_signal_remove_emission_hook(said_signal(), g_saidHook);
     set_focus(NULL);
 }
 
@@ -388,6 +409,65 @@ static void test_reader_hears_the_search(void) {
     end();
 }
 
+static void test_reader_hears_that_nothing_was_found(void) {
+    begin(YES);
+    click_bar(2);
+    ASSERT_HEARD(@"Search field");
+    user_type(g_window, 'z');
+    ASSERT_HEARD(@"");
+    user_type(g_window, 'q');
+    ASSERT_HEARD(@"No Results Found said");
+    /* once, while it stays so */
+    user_type(g_window, 'q');
+    ASSERT_HEARD(@"");
+    press(UserKeyDown);
+    ASSERT_HEARD(@"");
+    [controller().search.bar clear];
+    ASSERT_HEARD(@"");
+#ifdef _WIN32
+    ASSERT_TRUE(cr_test_annotated_name(_cr_win32_window_hwnd(controller().menuViews[0].window)) == NULL);
+#endif
+    user_type(g_window, 'q');
+    ASSERT_HEARD(@"No Results Found said");
+    end();
+}
+
+/* The popup which a reader takes for the active window, as it has the text field, is called as its menu in the bar */
+static void test_reader_hears_the_name_of_the_search_popup(void) {
+    begin(YES);
+    click_bar(2);
+    NSWindow *popup = controller().menuViews[0].window;
+    ASSERT_STR_EQ(popup.title.UTF8String, "Help");
+#ifndef _WIN32
+    ASSERT_STR_EQ(atk_object_get_name(gtk_widget_get_accessible([popup _gtkWindowWidget])), "Help");
+#endif
+    end();
+}
+
+#ifndef _WIN32
+/* For a magnifier, which follows the focus */
+static void test_reader_gets_the_place_of_the_row(void) {
+    begin(YES);
+    press(UserKeyF10);
+    press(UserKeyDown);
+    press(UserKeyDown);
+    menu_pump();
+    _CRModernMenuView *view = controller().menuViews[0];
+    AtkObject *row = g_object_get_data(G_OBJECT([view _gtkWidget]), CR_ACCESSIBLE_ROW_KEY);
+    ASSERT_TRUE(row != NULL);
+    int x = 0, y = 0, width = 0, height = 0, menuX = 0, menuY = 0, menuWidth = 0, menuHeight = 0;
+    atk_component_get_extents(ATK_COMPONENT(row), &x, &y, &width, &height, ATK_XY_SCREEN);
+    atk_component_get_extents(ATK_COMPONENT(gtk_widget_get_accessible([view _gtkWidget])), &menuX, &menuY, &menuWidth, &menuHeight,
+                              ATK_XY_SCREEN);
+    NSRect rect = [view rectOfRow:1];
+    ASSERT_EQ(x - menuX, (int)floor(NSMinX(rect)));
+    ASSERT_EQ(y - menuY, (int)floor(NSMinY(rect)));
+    ASSERT_EQ(width, (int)ceil(NSWidth(rect)));
+    ASSERT_EQ(height, (int)ceil(NSHeight(rect)));
+    end();
+}
+#endif
+
 static void test_reader_hears_a_context_menu(void) {
     begin(YES);
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"M"];
@@ -454,6 +534,11 @@ void run_modern_reader_tests(void) {
     RUN_TEST(test_reader_hears_each_row_of_the_keyboard);
     RUN_TEST(test_reader_hears_the_row_the_pointer_rests_on);
     RUN_TEST(test_reader_hears_the_search);
+    RUN_TEST(test_reader_hears_that_nothing_was_found);
+    RUN_TEST(test_reader_hears_the_name_of_the_search_popup);
+#ifndef _WIN32
+    RUN_TEST(test_reader_gets_the_place_of_the_row);
+#endif
     RUN_TEST(test_reader_hears_a_context_menu);
     RUN_TEST(test_reader_is_not_there);
 #else

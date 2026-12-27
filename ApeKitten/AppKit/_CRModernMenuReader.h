@@ -6,7 +6,8 @@
 /*
  * _CRModernMenuReader.h: tells a screen reader what is chosen in the menus which ApeKitten draws itself
  * (backend/_crb_accessible.h): the row with its title, shortcut and state, also that of a search result while the search
- * field has the keys, the item of the bar which the keyboard is on, and the search field. No toolkit header or type.
+ * field has the keys, the item of the bar which the keyboard is on, the search field, and once that a search has found nothing.
+ * No toolkit header or type.
  *
  * A row is told at once when it was chosen with the keyboard, and with the pointer when that has rested on it for
  * tracker.submenuDelay, so what it only passes over is not told. Changes within one event are told once, after it.
