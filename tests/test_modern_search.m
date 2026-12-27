@@ -116,17 +116,145 @@ static NSString *ranges(NSString *title, NSString *text) {
 
 static void test_matches_and_their_order(void) {
     MSTarget *target = [[MSTarget alloc] init];
-    NSMenu *bar = bar_with(@[ @"Display", @"New Playlist", @"Play", @"Pause", @"Replay", @"Play Random" ], target);
-    /* the order of the menu, wherever in the title it is */
-    ASSERT_FOUND(bar, @"pla", "Display | New Playlist | Play | Replay | Play Random");
-    ASSERT_FOUND(bar, @"spl", "Display");
+    NSMenu *bar = bar_with(@[ @"Display", @"New Playlist", @"Play", @"Pause", @"Clear (Playlist)", @"Play Random" ], target);
+    /* the order of the menu, whichever word of the title it is; only the beginning of a word */
+    ASSERT_FOUND(bar, @"pla", "New Playlist | Play | Clear (Playlist) | Play Random");
+    ASSERT_FOUND(bar, @"spl", "");
     ASSERT_FOUND(bar, @"nothing", "");
     ASSERT_FOUND(bar, @"playlists", "");
 }
 
-/* What the Help menu of macOS shows for "pla" with these menus: the order of the menus, the rows of a submenu at its
-   place, a row which opens a submenu, and nothing which has it only in the title of its menu ("Playback") */
-static void test_the_order_of_macos(void) {
+/* Chinese and Japanese have no spaces: any of their characters may begin a word */
+static void test_words_without_spaces(void) {
+    MSTarget *target = [[MSTarget alloc] init];
+    NSMenu *bar = bar_with(@[ @"新建播放列表", @"プレイリストを開く" ], target);
+    ASSERT_FOUND(bar, @"列表", "新建播放列表");
+    ASSERT_FOUND(bar, @"リスト", "プレイリストを開く");
+    ASSERT_FOUND(bar, @"開く", "プレイリストを開く");
+}
+
+/* --- As measured in the Help menu of macOS 27.3 --- */
+
+/* The menus of the program which was used for it, and the Help menu */
+static NSMenu *measured_menus(id target, NSMenu *__strong *help) {
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *quux = add_menu(bar, @"Quux");
+    NSMenu *layouts = add_menu(quux, @"UI Layouts");
+    add(layouts, @"Simple Playlist", target);
+    add(layouts, @"Other Thing", target);
+    add(quux, @"Plain Row", target);
+    NSMenu *rows = add_menu(bar, @"Rows");
+    add(rows, @"Late Zebra", target);
+    add(rows, @"Zebra First", target);
+    NSMenuItem *disabled = add(rows, @"Zebra Disabled", nil);
+    disabled.action = NULL;
+    disabled.enabled = NO;
+    add(rows, @"Zebra Hidden", target).hidden = YES;
+    NSMenu *parent = add_menu(rows, @"Zebra Parent");
+    add(parent, @"Child Row", target);
+    add(parent, @"Zebra Child", target);
+    for (int i = 1; i <= 30; i++) add(rows, [NSString stringWithFormat:@"Zebra %d", i], target);
+    NSMenu *fruit = add_menu(bar, @"Fruit");
+    add(fruit, @"Kiwi A", target);
+    NSMenu *kiwis = add_menu(fruit, @"Kiwi Parent");
+    add(kiwis, @"Kiwi Child 1", target);
+    add(add_menu(kiwis, @"Kiwi Deep"), @"Kiwi Deepest", target);
+    add(kiwis, @"Kiwi Child 2", target);
+    add(fruit, @"Kiwi B", target);
+    add(add_menu(fruit, @"Mango Disabled Parent"), @"Mango Child", target);
+    [fruit itemWithTitle:@"Mango Disabled Parent"].enabled = NO;
+    *help = add_menu(bar, @"Help");
+    add(*help, @"Kiwi Help", target);
+    add(*help, @"Zebra Help", target);
+    return bar;
+}
+
+static void test_macos_words_in_title_and_path(void) {
+    NSMenu *help, *bar = measured_menus([[MSTarget alloc] init], &help);
+    ASSERT_FOUND(bar, @"simple layouts", "UI Layouts > Simple Playlist");
+    ASSERT_FOUND(bar, @"layouts simple", "UI Layouts > Simple Playlist");
+    ASSERT_FOUND(bar, @"playlist simple", "UI Layouts > Simple Playlist");
+    ASSERT_FOUND(bar, @"layouts", "UI Layouts | UI Layouts > Simple Playlist | UI Layouts > Other Thing");
+    ASSERT_FOUND(bar, @"zebra child", "Zebra Parent > Child Row | Zebra Parent > Zebra Child");
+    ASSERT_FOUND(bar, @"child", "Zebra Parent > Child Row | Zebra Parent > Zebra Child | Kiwi Parent > Kiwi Child 1 | "
+                                "Kiwi Parent > Kiwi Child 2");
+    /* found by its path alone: nothing of the title is marked */
+    _CRMenuSearchResult *other = search(bar, @"layouts").lastObject;
+    ASSERT_STR_EQ(other.title.UTF8String, "Other Thing");
+    ASSERT_EQ(other.titleRanges.count, 0);
+}
+
+static void test_macos_title_of_the_menu_of_the_bar(void) {
+    NSMenu *help, *bar = measured_menus([[MSTarget alloc] init], &help);
+    ASSERT_FOUND(bar, @"quux", "");
+    ASSERT_FOUND(bar, @"simple quux", "");
+}
+
+static void test_macos_beginning_of_a_word(void) {
+    NSMenu *help, *bar = measured_menus([[MSTarget alloc] init], &help);
+    ASSERT_FOUND(bar, @"sim play", "UI Layouts > Simple Playlist");
+    ASSERT_FOUND(bar, @"imple", "");
+    ASSERT_FOUND(bar, @"ayouts simple", ""); /* in the path neither */
+}
+
+static void test_macos_shows_the_nearest_submenu(void) {
+    NSMenu *help, *bar = measured_menus([[MSTarget alloc] init], &help);
+    ASSERT_FOUND(bar, @"parent deepest", "Kiwi Deep > Kiwi Deepest");
+    _CRMenuSearchResult *deepest = search(bar, @"parent deepest").firstObject;
+    ASSERT_TRUE([deepest.path isEqualToArray:(@[ @"Kiwi Parent", @"Kiwi Deep" ])]);
+}
+
+static void test_macos_ten_results(void) {
+    NSMenu *help, *bar = measured_menus([[MSTarget alloc] init], &help);
+    bar = [bar copy]; /* (without the Help menu, which is a test of its own) */
+    [bar removeItem:[bar itemWithTitle:@"Help"]];
+    ASSERT_FOUND(bar, @"zebra", "Late Zebra | Zebra First | Zebra Disabled | Zebra Parent | Zebra 1 | Zebra 2 | Zebra 3 | "
+                                "Zebra 4 | Zebra 5 | Zebra 6");
+    ASSERT_FOUND(bar, @"zebra 2", "Zebra 2 | Zebra 20 | Zebra 21 | Zebra 22 | Zebra 23 | Zebra 24 | Zebra 25 | Zebra 26 | "
+                                  "Zebra 27 | Zebra 28");
+    /* those which are left out first fill what is free, at their place */
+    MSTarget *target = [[MSTarget alloc] init];
+    NSMenu *few = bar_with(@[ @"Go A" ], target), *sub = add_menu([few itemAtIndex:0].submenu, @"Go Sub");
+    for (int i = 1; i <= 12; i++) add(sub, [NSString stringWithFormat:@"Row %d", i], target);
+    add([few itemAtIndex:0].submenu, @"Go B", target);
+    ASSERT_FOUND(few, @"go", "Go A | Go Sub | Go Sub > Row 1 | Go Sub > Row 2 | Go Sub > Row 3 | Go Sub > Row 4 | "
+                             "Go Sub > Row 5 | Go Sub > Row 6 | Go Sub > Row 7 | Go B");
+}
+
+static void test_macos_disabled_rows(void) {
+    NSMenu *help, *bar = measured_menus([[MSTarget alloc] init], &help);
+    ASSERT_FOUND(bar, @"disabled", "Zebra Disabled | Mango Disabled Parent");
+    ASSERT_FOUND(bar, @"mango", "Mango Disabled Parent");
+    ASSERT_FOUND(bar, @"hidden", "");
+    _CRMenuSearchResult *mango = search(bar, @"mango").firstObject;
+    ASSERT_TRUE(mango.opensSubmenu);
+    ASSERT_TRUE(!mango.isEnabled);
+    ASSERT_TRUE(_CRMenuSearchSubmenu(mango) == nil);
+}
+
+static void test_macos_leaves_out_the_help_menu(void) {
+    [NSApplication sharedApplication];
+    NSMenu *before = NSApp.helpMenu;
+    MSTarget *target = [[MSTarget alloc] init];
+    NSMenu *help, *bar = measured_menus(target, &help);
+    help.delegate = target;
+    NSApp.helpMenu = help;
+    NSString *kiwi = found(bar, @"kiwi"), *zebra = found(bar, @"zebra help");
+    NSUInteger asked = target->log.count;
+    NSApp.helpMenu = nil;
+    NSString *without = found(bar, @"zebra help");
+    NSApp.helpMenu = before;
+    ASSERT_STR_EQ(kiwi.UTF8String,
+                  "Kiwi A | Kiwi Parent | Kiwi Parent > Kiwi Child 1 | Kiwi Parent > Kiwi Deep | Kiwi Deep > Kiwi Deepest | "
+                  "Kiwi Parent > Kiwi Child 2 | Kiwi B");
+    ASSERT_STR_EQ(zebra.UTF8String, "");
+    ASSERT_EQ(asked, 0); /* it is not brought up to date for nothing */
+    ASSERT_STR_EQ(without.UTF8String, "Zebra Help");
+}
+
+/* What macOS shows for "pla" with the menus of a media player. More than ten match: the rows of "Sort Current Playlist By"
+   are left out, which match only as their submenu does, then the last row, but not the one in "UI Layouts" */
+static void test_macos_ten_results_of_a_player(void) {
     MSTarget *target = [[MSTarget alloc] init];
     NSMenu *bar = [[NSMenu alloc] initWithTitle:@"Main"];
     NSMenu *file = add_menu(bar, @"File");
@@ -140,13 +268,17 @@ static void test_the_order_of_macos(void) {
     NSMenu *playback = add_menu(bar, @"Playback");
     for (NSString *title in @[ @"Previous", @"Play", @"Pause", @"Play Random Track" ]) add(playback, title, target);
     add(add_menu(playback, @"Shuffle"), @"Off", target);
-    for (NSString *title in @[ @"Cursor Follows Playback", @"Scroll Follows Playback" ]) add(playback, title, target);
+    for (NSString *title in @[ @"Cursor Follows Playback", @"Scroll Follows Playback", @"Stop After Current Track",
+                               @"Stop After Playback Queue" ]) {
+        add(playback, title, target);
+    }
     ASSERT_FOUND(bar, @"pla", "New Playlist | Load Playlist | Save Playlist | Clear Current Playlist | "
                               "Sort Current Playlist By | UI Layouts > Simple Playlist + Tabs (Default) | Play | "
                               "Play Random Track | Cursor Follows Playback | Scroll Follows Playback");
 }
 
-/* The start of a word is marked rather than the same letters in the middle of one before it */
+/* --- Details --- */
+
 static void test_a_word_start_after_a_match_inside_of_a_word(void) {
     ASSERT_RANGES(@"Display Playlist", @"pla", "{8,3}");
 }
@@ -154,7 +286,8 @@ static void test_a_word_start_after_a_match_inside_of_a_word(void) {
 static void test_several_words(void) {
     MSTarget *target = [[MSTarget alloc] init];
     NSMenu *bar = bar_with(@[ @"Display a Newer List", @"Playlist, New", @"New Playlist", @"New Window" ], target);
-    ASSERT_FOUND(bar, @"new pla", "Display a Newer List | Playlist, New | New Playlist");
+    ASSERT_FOUND(bar, @"new pla", "Playlist, New | New Playlist");
+    ASSERT_FOUND(bar, @"new list", "Display a Newer List");
     ASSERT_FOUND(bar, @"playlist new", "Playlist, New | New Playlist");
     ASSERT_FOUND(bar, @"new door", "");
 }
@@ -187,16 +320,14 @@ static void test_case_and_accents(void) {
 static void test_ranges_are_utf16_units_of_the_title(void) {
     ASSERT_RANGES(@"New Playlist", @"new pla", "{0,7}");
     ASSERT_RANGES(@"New Playlist", @"pla new", "{0,3}{4,3}");
-    ASSERT_RANGES(@"Display", @"pla", "{3,3}");
     ASSERT_RANGES(@"\U0001F3B5\U0001F3B5 Music", @"mus", "{5,3}");
     ASSERT_RANGES(@"\U0001F3B5\U0001F3B5 Music", @"\U0001F3B5", "{0,2}");
     ASSERT_RANGES(@"Cafe\u0301 Noir", @"cafe", "{0,5}");
     ASSERT_RANGES(@"Cafe\u0301 Noir", @"noir", "{6,4}");
     ASSERT_RANGES(@"Die Straße hier", @"strasse", "{4,6}");
     ASSERT_RANGES(@"Die Straße hier", @"hier stras", "{4,5}{11,4}");
-    ASSERT_RANGES(@"Playlist", @"playl list", "{0,8}"); /* they overlap */
+    ASSERT_RANGES(@"Playlist", @"pla playl", "{0,5}"); /* they overlap */
     ASSERT_RANGES(@"New  Playlist", @"new playlist", "{0,13}");
-    ASSERT_RANGES(@"New Playlist", @"xyz new", "{0,3}"); /* the other word is in the path */
 }
 
 static void test_paths(void) {
@@ -223,19 +354,20 @@ static void test_paths(void) {
     _CRMenuSearchResult *open = search(bar, @"open").firstObject;
     ASSERT_STR_EQ(open.pathText.UTF8String, "Open…");
     ASSERT_EQ(open.path.count, 0);
-    ASSERT_FOUND(bar, @"compact", "UI Layouts > More > Compact");
+    ASSERT_FOUND(bar, @"compact", "More > Compact");
+    _CRMenuSearchResult *compact = search(bar, @"compact").firstObject;
+    ASSERT_TRUE([compact.path isEqualToArray:(@[ @"UI Layouts", @"More" ])]);
 
-    /* one word in the title, others in the path, also in the title of the menu of the bar */
-    ASSERT_FOUND(bar, @"file open", "Open…");
-    ASSERT_FOUND(bar, @"playlist layouts", "UI Layouts > Simple Playlist");
-    ASSERT_FOUND(bar, @"tools convert", "Convert");
-    /* the path alone is not enough */
+    /* the menu of the bar does not count, a submenu which shows its own title does */
     ASSERT_FOUND(bar, @"file", "Layout File");
-    ASSERT_FOUND(bar, @"layouts", "UI Layouts");
-    ASSERT_FOUND(bar, @"view layouts", "UI Layouts");
     ASSERT_FOUND(bar, @"tools", "");
+    NSMenuItem *inner = [[NSMenuItem alloc] init];
+    inner.submenu = [[NSMenu alloc] initWithTitle:@"Extras"];
+    [view addItem:inner];
+    add(inner.submenu, @"Rename", target);
+    ASSERT_FOUND(bar, @"extras rename", "Extras > Rename");
     /* a word is in one part of the path, not across two */
-    ASSERT_FOUND(bar, @"viewui simple", "");
+    ASSERT_FOUND(bar, @"layoutsmore compact", "");
 }
 
 static void test_rows_which_open_a_submenu(void) {
@@ -254,7 +386,7 @@ static void test_rows_which_open_a_submenu(void) {
     add(menu, @"Go Last", target);
     /* before the rows of the submenu; the menu of the bar is not a result */
     ASSERT_FOUND(bar, @"go", "Go First | Go Sub | Go Sub > Go Inside | Go Sub > Go Deeper | "
-                             "Go Sub > Go Deeper > Go Down | Go Untitled | Go Last");
+                             "Go Deeper > Go Down | Go Untitled | Go Last");
 
     NSArray<_CRMenuSearchResult *> *results = search(bar, @"go");
     _CRMenuSearchResult *first = results[0], *opener = results[1];
@@ -312,13 +444,9 @@ static void test_what_is_left_out(void) {
     [menu addItemWithTitle:@"A Quotes" action:@selector(toggleAutomaticQuoteSubstitution:) keyEquivalent:@""];
     [add_menu(menu, @"A Speech") addItemWithTitle:@"A Start" action:@selector(startSpeaking:) keyEquivalent:@""];
     ASSERT_FOUND(bar, @"a", "A Shown | A Opener | A Opener > A Inside");
-    /* (the row without a title has it in the path) */
-    ASSERT_FOUND(bar, @"menu", "");
-
-    /* the Help menu is searched as the others are */
-    NSMenu *help = add_menu(bar, @"Help");
-    add(help, @"Show the Manual", target);
-    ASSERT_FOUND(bar, @"manual", "Show the Manual");
+    /* (a row without a title does not come with its submenu) */
+    add([menu itemWithTitle:@"A Opener"].submenu, @"", target);
+    ASSERT_FOUND(bar, @"opener", "A Opener | A Opener > A Inside");
 }
 
 static void test_disabled_and_validated(void) {
@@ -328,7 +456,7 @@ static void test_disabled_and_validated(void) {
     NSMenuItem *plain = [menu addItemWithTitle:@"Go Four" action:NULL keyEquivalent:@""];
     plain.enabled = NO;
     NSMenu *off = add_menu(menu, @"Go Off");
-    add(off, @"Go Five", target);
+    add(off, @"Go Five", target); /* (nobody gets there) */
     add_menu(off, @"Go Six");
     [menu itemWithTitle:@"Go Off"].enabled = NO;
     target->validate = ^BOOL(NSMenuItem *item) {
@@ -339,7 +467,7 @@ static void test_disabled_and_validated(void) {
     for (_CRMenuSearchResult *result in search(bar, @"go")) {
         [out appendFormat:@"%@%@,", result.title, result.isEnabled ? @"" : @" off"];
     }
-    ASSERT_STR_EQ(out.UTF8String, "Go One,Go Two off,Go Third,Go Four off,Go Off off,Go Five off,Go Six off,");
+    ASSERT_STR_EQ(out.UTF8String, "Go One,Go Two off,Go Third,Go Four off,Go Off off,");
 }
 
 /* --- What the program is asked --- */
@@ -472,10 +600,14 @@ static void test_a_disabled_result_is_not_performed(void) {
     NSMenu *bar = bar_with(@[ @"One" ], target);
     NSMenu *off = add_menu(bar, @"Off");
     add(off, @"Two", target);
-    [bar itemWithTitle:@"Off"].enabled = NO;
     target->validate = ^BOOL(NSMenuItem *item) { return ![item.title isEqualToString:@"One"]; };
-    ASSERT_TRUE(!_CRMenuSearchPerform(search(bar, @"one").firstObject));
-    ASSERT_TRUE(!_CRMenuSearchPerform(search(bar, @"two").firstObject));
+    _CRMenuSearchResult *one = search(bar, @"one").firstObject, *two = search(bar, @"two").firstObject;
+    ASSERT_TRUE(one && !one.isEnabled);
+    ASSERT_TRUE(!_CRMenuSearchPerform(one));
+    /* the menu it is in is disabled since then */
+    ASSERT_TRUE(two && two.isEnabled);
+    [bar itemWithTitle:@"Off"].enabled = NO;
+    ASSERT_TRUE(!_CRMenuSearchPerform(two));
     ASSERT_EQ(target->performed, 0);
 }
 
@@ -533,7 +665,15 @@ static void test_a_menu_in_itself(void) {
 
 void run_modern_search_tests(void) {
     RUN_TEST(test_matches_and_their_order);
-    RUN_TEST(test_the_order_of_macos);
+    RUN_TEST(test_words_without_spaces);
+    RUN_TEST(test_macos_words_in_title_and_path);
+    RUN_TEST(test_macos_title_of_the_menu_of_the_bar);
+    RUN_TEST(test_macos_beginning_of_a_word);
+    RUN_TEST(test_macos_shows_the_nearest_submenu);
+    RUN_TEST(test_macos_ten_results);
+    RUN_TEST(test_macos_ten_results_of_a_player);
+    RUN_TEST(test_macos_disabled_rows);
+    RUN_TEST(test_macos_leaves_out_the_help_menu);
     RUN_TEST(test_a_word_start_after_a_match_inside_of_a_word);
     RUN_TEST(test_several_words);
     RUN_TEST(test_white_space_and_empty_queries);

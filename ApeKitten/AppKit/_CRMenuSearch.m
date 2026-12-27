@@ -37,6 +37,15 @@ typedef struct {
 @implementation _CRFoldedText
 @end
 
+/* Whether the character is of a script which has no spaces between the words (Chinese, Japanese, Thai, Lao, Burmese,
+   Khmer). Where a word begins there takes a dictionary; here each character may begin one. */
+static BOOL _cr_written_without_spaces(uint32_t c) {
+    return (c >= 0x0e00 && c <= 0x0eff) || (c >= 0x1000 && c <= 0x109f) || (c >= 0x1780 && c <= 0x17ff) ||
+           (c >= 0x2e80 && c <= 0x2fdf) || (c >= 0x3005 && c <= 0x3007) || (c >= 0x3040 && c <= 0x312f) ||
+           (c >= 0x31f0 && c <= 0x31ff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) ||
+           (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff66 && c <= 0xff9f) || (c >= 0x20000 && c <= 0x3ffff);
+}
+
 /* The text without case and accents; white space is one space, and none at the ends */
 static _CRFoldedText *_cr_fold(NSString *text) {
     NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
@@ -64,7 +73,8 @@ static _CRFoldedText *_cr_fold(NSString *text) {
             count++;
             continue;
         }
-        BOOL first = YES;
+        BOOL first = YES, withoutSpaces = _cr_written_without_spaces(c);
+        if (withoutSpaces) inWord = NO;
         uint32_t folded[3];
         size_t foldedCount = cr_unicode_fold(c, folded);
         for (size_t f = 0; f < foldedCount; f++) {
@@ -79,7 +89,7 @@ static _CRFoldedText *_cr_fold(NSString *text) {
             }
         }
         if (!first) {
-            inWord = [alphanumerics longCharacterIsMember:c];
+            inWord = !withoutSpaces && [alphanumerics longCharacterIsMember:c];
         } else if (count > 0) {
             /* an accent by itself belongs to the character before it */
             NSUInteger start = units[count - 1].range.location;
@@ -104,11 +114,10 @@ static BOOL _cr_folded_match_at(_CRFoldedText *text, NSUInteger at, const _CRFol
     return YES;
 }
 
-/* The index of the first unit of the word in the text, or NSNotFound */
-static NSUInteger _cr_folded_find(_CRFoldedText *text, const _CRFoldedUnit *word, NSUInteger length, BOOL atWordStart) {
+/* Where a word of the text begins with these units, or NSNotFound */
+static NSUInteger _cr_folded_find(_CRFoldedText *text, const _CRFoldedUnit *word, NSUInteger length) {
     for (NSUInteger at = 0; at + length <= text->_count; at++) {
-        if (atWordStart && !text->_units[at].wordStart) continue;
-        if (_cr_folded_match_at(text, at, word, length)) return at;
+        if (text->_units[at].wordStart && _cr_folded_match_at(text, at, word, length)) return at;
     }
     return (NSUInteger)NSNotFound;
 }
@@ -128,7 +137,7 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
 @public
     NSMenuItem *_item;
     NSString *_title;
-    NSArray<NSString *> *_path; /* with the menu of the bar */
+    NSArray<NSString *> *_path; /* without the menu of the bar */
     BOOL _enabled;
     BOOL _opensSubmenu;
     _CRFoldedText *_foldedTitle;
@@ -177,13 +186,11 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
 - (BOOL)isEnabled { return _row->_enabled; }
 - (BOOL)opensSubmenu { return _row->_opensSubmenu; }
 
-- (NSArray<NSString *> *)path {
-    NSArray<NSString *> *whole = _row->_path;
-    return whole.count > 1 ? [whole subarrayWithRange:NSMakeRange(1, whole.count - 1)] : @[];
-}
+- (NSArray<NSString *> *)path { return _row->_path; }
 
 - (NSString *)pathText {
-    return [[self.path arrayByAddingObject:self.title] componentsJoinedByString:@" > "];
+    NSString *nearest = _row->_path.lastObject;
+    return nearest ? [NSString stringWithFormat:@"%@ > %@", nearest, _row->_title] : _row->_title;
 }
 
 @end
@@ -204,7 +211,7 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
         _rootIsMainMenu = menu && menu == NSApp.mainMenu;
         if (menu) {
             _CRMenuRefreshBegin(nil); /* (_CRMenuEnumerate asks the delegates) */
-            [self _addMenu:menu owners:@[] path:@[] folded:@[] enabled:YES visited:[NSMutableSet set]];
+            [self _addMenu:menu owners:@[] path:@[] folded:@[] visited:[NSMutableSet set]];
             _CRMenuRefreshEnd();
         }
     }
@@ -215,13 +222,13 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
           owners:(NSArray<NSMenuItem *> *)owners
             path:(NSArray<NSString *> *)path
           folded:(NSArray<_CRFoldedText *> *)foldedPath
-         enabled:(BOOL)enabled
          visited:(NSMutableSet<NSMenu *> *)visited {
     if ([visited containsObject:menu]) return;
     [visited addObject:menu];
     _CRMenuEnumerate(menu, ^(NSMenuItem *item, BOOL startsGroup) {
         (void)startsGroup;
         NSMenu *submenu = item.submenu;
+        if (submenu && submenu == NSApp.helpMenu) return;
         if (!submenu) _CRMenuItemValidate(item, nil);
         if (item.isHidden) return;
         NSString *title = submenu ? _CRMenuSubmenuTitle(menu, item) : [item.title copy];
@@ -234,19 +241,18 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
             row->_foldedTitle = foldedTitle;
             row->_path = path;
             row->_foldedPath = foldedPath;
-            row->_enabled = enabled && item.isEnabled;
+            row->_enabled = item.isEnabled;
             row->_opensSubmenu = submenu != nil;
             row->_root = self->_root;
             row->_rootIsMainMenu = self->_rootIsMainMenu;
             row->_owners = owners;
             [self->_rows addObject:row];
         }
-        if (!submenu) return;
+        if (!submenu || !item.isEnabled) return;
         [self _addMenu:submenu
                 owners:[owners arrayByAddingObject:item]
-                  path:[path arrayByAddingObject:title]
-                folded:[foldedPath arrayByAddingObject:foldedTitle]
-               enabled:enabled && item.isEnabled
+                  path:inBar ? @[] : [path arrayByAddingObject:title]
+                folded:inBar ? @[] : [foldedPath arrayByAddingObject:foldedTitle]
                visited:visited];
     });
 }
@@ -268,33 +274,33 @@ static void _cr_add_range(NSMutableArray<NSValue *> *ranges, NSRange range) {
     [ranges insertObject:[NSValue valueWithRange:range] atIndex:at];
 }
 
-/* Whether a row matches (see resultsForText:), and what of its title. words: the ranges of the words in the units of the
-   text. */
+/* Whether a row matches (see resultsForText:), what of its title, and whether its path has all the words already, so that
+   the submenu it is in matches too. words: the ranges of the words in the units of the text. */
 static BOOL _cr_match(_CRMenuSearchRow *row, _CRFoldedText *text, NSArray<NSValue *> *words,
-                      NSMutableArray<NSValue *> *ranges) {
+                      NSMutableArray<NSValue *> *ranges, BOOL *byPath) {
     _CRFoldedText *title = row->_foldedTitle;
-    if (_cr_folded_match_at(title, 0, text->_units, text->_count)) {
-        _cr_add_range(ranges, _cr_folded_range(title, 0, text->_count));
-        return YES;
-    }
+    *byPath = YES;
     for (NSValue *value in words) {
         const _CRFoldedUnit *word = text->_units + value.rangeValue.location;
         NSUInteger length = value.rangeValue.length;
-        /* (the start of a word is marked rather than the middle of one before it) */
-        NSUInteger at = _cr_folded_find(title, word, length, YES);
-        if (at == (NSUInteger)NSNotFound) at = _cr_folded_find(title, word, length, NO);
-        if (at != (NSUInteger)NSNotFound) {
-            _cr_add_range(ranges, _cr_folded_range(title, at, length));
-            continue;
-        }
         BOOL inPath = NO;
         for (_CRFoldedText *part in row->_foldedPath) {
-            inPath = _cr_folded_find(part, word, length, NO) != (NSUInteger)NSNotFound;
+            inPath = _cr_folded_find(part, word, length) != (NSUInteger)NSNotFound;
             if (inPath) break;
         }
-        if (!inPath) return NO;
+        if (!inPath) *byPath = NO;
+        NSUInteger at = _cr_folded_find(title, word, length);
+        if (at != (NSUInteger)NSNotFound) {
+            _cr_add_range(ranges, _cr_folded_range(title, at, length));
+        } else if (!inPath) {
+            return NO;
+        }
     }
-    return ranges.count > 0;
+    /* the text as it is at the beginning of the title: the spaces are marked too */
+    if (_cr_folded_match_at(title, 0, text->_units, text->_count)) {
+        _cr_add_range(ranges, _cr_folded_range(title, 0, text->_count));
+    }
+    return YES;
 }
 
 - (NSArray<_CRMenuSearchResult *> *)resultsForText:(NSString *)string {
@@ -307,11 +313,25 @@ static BOOL _cr_match(_CRMenuSearchRow *row, _CRFoldedText *text, NSArray<NSValu
         [words addObject:[NSValue valueWithRange:NSMakeRange(start, i - start)]];
         start = i + 1;
     }
+    /* Which ones are left out when there are too many is derived from two observations on macOS 27.3, not from a
+       documented rule. "zebra" left out the rows in "Zebra Parent" and kept later ones. "pla" in a player left out those
+       in "Sort Current Playlist By" and the last row of all, but kept "UI Layouts > Simple Playlist". So it is not the
+       depth: the rows which come with a submenu that matches by itself give way, then the last ones. */
     NSMutableArray<_CRMenuSearchResult *> *found = [NSMutableArray array];
+    NSMutableIndexSet *own = [NSMutableIndexSet indexSet], *withSubmenu = [NSMutableIndexSet indexSet];
     for (_CRMenuSearchRow *row in _rows) {
         NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
-        if (!_cr_match(row, text, words, ranges)) continue;
+        BOOL byPath;
+        if (!_cr_match(row, text, words, ranges, &byPath)) continue;
+        NSMutableIndexSet *kind = byPath ? withSubmenu : own;
+        if (kind.count == _CRMenuSearchMaximumResults) continue;
+        [kind addIndex:found.count];
         [found addObject:[[_CRMenuSearchResult alloc] _initWithRow:row ranges:ranges]];
+    }
+    while (own.count + withSubmenu.count > _CRMenuSearchMaximumResults) [withSubmenu removeIndex:withSubmenu.lastIndex];
+    [own addIndexes:withSubmenu];
+    for (NSUInteger i = found.count; i-- > 0;) {
+        if (![own containsIndex:i]) [found removeObjectAtIndex:i];
     }
     return found;
 }

@@ -29,38 +29,44 @@ NS_ASSUME_NONNULL_BEGIN
 /* The titles of the submenus the item is in, the outer one first, without the menu of the bar: @[ @"UI Layouts" ].
    Empty for an item directly in a menu of the bar. */
 @property (nonatomic, readonly, copy) NSArray<NSString *> *path;
-/* The same with the title, as one text: "UI Layouts > Simple Playlist". It ends with the title, so the title begins at
-   pathText.length - title.length. */
+/* What is shown for the result: the title, after the one of the nearest submenu if it is in one: "UI Layouts > Simple
+   Playlist". It ends with the title, so the title begins at pathText.length - title.length. */
 @property (nonatomic, readonly, copy) NSString *pathText;
-/* NO: the item, or an item whose submenu it is in, is disabled */
+/* NO: the item is disabled */
 @property (nonatomic, readonly, getter=isEnabled) BOOL enabled;
 /* YES: the row is not a command, it opens a submenu */
 @property (nonatomic, readonly) BOOL opensSubmenu;
-/* The parts of the title which matched, for drawing them bold (NSRange in UTF-16 units, in order, not overlapping; at
-   least one). Whole characters: "stras" marks "Straß". */
+/* The parts of the title which matched, for drawing them bold (NSRange in UTF-16 units, in order, not overlapping).
+   Whole characters: "stras" marks "Straß". Empty when all the words were found in the path. */
 @property (nonatomic, readonly, copy) NSArray<NSValue *> *titleRanges;
 @end
+
+/* No more results than this, as on macOS */
+enum { _CRMenuSearchMaximumResults = 10 };
 
 @interface _CRMenuSearchIndex : NSObject
 /* Brings every menu up to date as if it opened (menuNeedsUpdate: and validateMenuItem:, but not menuWillOpen:), without
    having the menu bars built again, and remembers its rows, also those which open a submenu. Left out are the menus of
-   the bar themselves, separators, and items which are hidden, not available here or without a title; with a hidden or
-   unavailable item also all in its submenu. Disabled items are kept. A menu which is there twice, or in itself, is
-   looked at once.
+   the bar themselves, NSApp.helpMenu with all in it (its delegate is not asked either), separators, and items which are
+   hidden, not available here or without a title. Disabled items are kept. What is in the submenu of a hidden,
+   unavailable or disabled item is left out. A menu which is there twice, or in itself, is looked at once.
 
    To be made once, when the menu with the field opens: before the field has the focus, since items without a target are
-   validated by the responder chain, and before the items of that menu are read for display, since its delegate may
-   replace them here. */
+   validated by the responder chain, and, if that menu is not NSApp.helpMenu, before its items are read for display,
+   since its delegate may replace them here. */
 - (instancetype)initWithMenu:(nullable NSMenu *)menu NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 /* The rows which match the text, in the order of the menus: a row which opens a submenu comes before the rows in it. No
    place of a match in the title is better than another.
-   At least one word of the text is in the title. The other ones are there too or in the path, that is in the title of a
-   submenu or of the menu of the bar: "file open" finds File > Open, "file" alone does not. (macOS does not show rows
-   which match only by their path; what it does with several words is not known.)
-   Case, accents and the amount of white space don't matter, a word may be found in the middle of another one. Nothing
-   for a text without a word. All of them: how many are shown is up to the caller. */
+   Each word of the text is in the title or in the title of any submenu the row is in, at the beginning of a word there
+   ("sim lay" finds UI Layouts > Simple Playlist, "imple" does not), in any order. So a submenu which matches comes with
+   the rows in it. The title of the menu of the bar does not count. In scripts without spaces between the words, such as
+   Chinese and Japanese, each character may begin one.
+   Case and the amount of white space don't matter. Accents neither, which is meant to be different from macOS: there
+   "cafe" does not find "Café". Nothing for a text without a word.
+   At most _CRMenuSearchMaximumResults. When more rows match, those which come with a submenu that matches are left out
+   first, then the last ones. */
 - (NSArray<_CRMenuSearchResult *> *)resultsForText:(NSString *)text;
 @end
 
