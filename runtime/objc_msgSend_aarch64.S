@@ -61,6 +61,40 @@ objc_msgSend:
 
 .size objc_msgSend, .-objc_msgSend
 
+/* What objc_runtime_lookup gives for a message which another object is to get (-forwardingTargetForSelector:): the same
+ * message again, with self = objc_runtime_forward(self, _cmd) */
+.global _objc_msgForward
+.type _objc_msgForward, %function
+_objc_msgForward:
+    stp     x29, x30, [sp, #-224]!
+    mov     x29, sp
+    stp     x0, x1, [sp, #16]
+    stp     x2, x3, [sp, #32]
+    stp     x4, x5, [sp, #48]
+    stp     x6, x7, [sp, #64]
+    str     x8, [sp, #80]
+    stp     q0, q1, [sp, #96]
+    stp     q2, q3, [sp, #128]
+    stp     q4, q5, [sp, #160]
+    stp     q6, q7, [sp, #192]
+
+    bl      objc_runtime_forward
+    str     x0, [sp, #16]
+
+    ldp     q6, q7, [sp, #192]
+    ldp     q4, q5, [sp, #160]
+    ldp     q2, q3, [sp, #128]
+    ldp     q0, q1, [sp, #96]
+    ldr     x8, [sp, #80]
+    ldp     x6, x7, [sp, #64]
+    ldp     x4, x5, [sp, #48]
+    ldp     x2, x3, [sp, #32]
+    ldp     x0, x1, [sp, #16]
+    ldp     x29, x30, [sp], #224
+    b       objc_msgSend
+
+.size _objc_msgForward, .-_objc_msgForward
+
 /*
  * objc_msgSendSuper(struct objc_super *super, SEL _cmd, ...): looks _cmd up in super->super_class and calls
  * the IMP with self = super->receiver. A nil super or receiver returns zero.

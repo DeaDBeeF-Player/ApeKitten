@@ -11,17 +11,8 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CATextLayer.h>
 #import <QuartzCore/CATransaction.h>
-
-typedef NSString *CAMediaTimingFunctionName;
-extern CAMediaTimingFunctionName const kCAMediaTimingFunctionLinear;
-extern CAMediaTimingFunctionName const kCAMediaTimingFunctionEaseIn;
-extern CAMediaTimingFunctionName const kCAMediaTimingFunctionEaseOut;
-extern CAMediaTimingFunctionName const kCAMediaTimingFunctionEaseInEaseOut;
-extern CAMediaTimingFunctionName const kCAMediaTimingFunctionDefault;
-
-@interface CAMediaTimingFunction : NSObject
-+ (instancetype)functionWithName:(CAMediaTimingFunctionName)name;
-@end
+#import <QuartzCore/CAMediaTimingFunction.h>
+#import <QuartzCore/CAAnimation.h>
 
 #ifndef CA_EXTERN
 #define CA_EXTERN extern __attribute__((visibility("default")))

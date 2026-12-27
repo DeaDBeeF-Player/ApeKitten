@@ -744,6 +744,19 @@ static inline void ensure_class_initialized(Class cls) {
     }
 }
 
+/* A message which the class of the receiver has no method for goes to the object which its -forwardingTargetForSelector:
+ * answers. (NSObject has no such method here: a class which forwards implements it.) */
+static struct objc_selector g_forwarding_selector = { "forwardingTargetForSelector:", NULL };
+/* objc_msgSend_*.S: keep the arguments, put the other receiver in, and send again */
+extern void _objc_msgForward(void);
+#ifdef __x86_64__
+extern void _objc_msgForward_stret(void);
+#endif
+
+static IMP lookup_forwarding(Class cls) {
+    return lookup_method_cached(cls, &g_forwarding_selector) ? (IMP)(void *)_objc_msgForward : (IMP)unimplemented_method;
+}
+
 IMP objc_runtime_lookup(id self, SEL sel) {
     if (!self) {
         return NULL;
@@ -761,7 +774,17 @@ IMP objc_runtime_lookup(id self, SEL sel) {
         }
     }
     IMP imp = lookup_method_cached(cls, sel);
-    return imp ? imp : (IMP)unimplemented_method;
+    return imp ? imp : lookup_forwarding(cls);
+}
+
+/* Used by _objc_msgForward: the object which gets a message in the place of self */
+id objc_runtime_forward(id self, SEL sel) {
+    IMP imp = lookup_method_cached(get_object_class(self), &g_forwarding_selector);
+    id target = imp ? ((id (*)(id, SEL, SEL))(void *)imp)(self, &g_forwarding_selector, sel) : NULL;
+    if (!target || target == self) {
+        unimplemented_method(self, sel);
+    }
+    return target;
 }
 
 #ifdef __x86_64__
@@ -778,7 +801,7 @@ IMP objc_runtime_lookup_stret(id self, SEL sel) {
     if (imp == (IMP)unimplemented_method) {
         return (IMP)(void *)unimplemented_method_stret;
     }
-    return imp;
+    return imp == (IMP)(void *)_objc_msgForward ? (IMP)(void *)_objc_msgForward_stret : imp;
 }
 #endif
 

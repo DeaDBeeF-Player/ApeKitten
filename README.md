@@ -157,7 +157,7 @@ These compile and link, but do nothing or return a fixed value. Classes and meth
 - **MediaPlayer:** `MPRemoteCommandCenter`, `MPRemoteCommand`, `MPNowPlayingInfoCenter`, `MPMediaItemArtwork` (no system media controls)
 - **CoreImage:** `CIImage`, `CIFilter` (no output image)
 - **UniformTypeIdentifiers:** the `UTType*` constants are `nil`; `UTType` only stores an identifier
-- **Animation:** `-animator` returns the object itself, `NSAnimationContext` applies changes at once, `CATransaction +begin`, `+commit`, `+flush` do nothing
+- **Animation:** `-animator` animates the opacity of a window and the properties which a class or a program gives an animation; everything else, frames too, is set at once; layers have no animations; `CATransaction +begin`, `+commit`, `+flush` do nothing
 - **Appearance and text:** `NSVisualEffectView` is a plain view, `NSLayoutManager` is empty, `NSCursor -set` does nothing
 - **Application and windows:** `NSApplication -windows`, `-currentEvent`, `-stopModal`, `-stopModalWithCode:`; `NSWindow -recalculateKeyViewLoop`, `-sendEvent:`
 - **Views and controls:** `NSView -scrollPoint:`, `-autoscroll:`; `NSClipView -scrollToPoint:`; `NSControl -sizeToFit`

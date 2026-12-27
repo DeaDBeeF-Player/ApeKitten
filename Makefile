@@ -123,6 +123,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/CRCoreGraphics.o \
 	$(BUILD_DIR)/Metal.o \
 	$(BUILD_DIR)/QuartzCore.o \
+	$(BUILD_DIR)/CAAnimation.o \
 	$(BUILD_DIR)/MediaPlayer.o \
 	$(BUILD_DIR)/CoreImage.o \
 	$(BUILD_DIR)/UniformTypeIdentifiers.o \
@@ -181,6 +182,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSPopover.o \
 	$(BUILD_DIR)/_CRPopupWindow.o \
 	$(BUILD_DIR)/NSViewExtras.o \
+	$(BUILD_DIR)/NSAnimationContext.o \
+	$(BUILD_DIR)/CRAnimation.o \
 	$(BUILD_DIR)/NSViewAppearance.o \
 	$(BUILD_DIR)/CRContainer.o \
 	$(BUILD_DIR)/CRSegmented.o \
@@ -341,6 +344,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_color_panel.o \
 	$(BUILD_DIR)/test_menu_access_keys.o \
 	$(BUILD_DIR)/test_menu_alternates.o \
+	$(BUILD_DIR)/test_animation.o \
 	$(BUILD_DIR)/test_modern_behaviour.o \
 	$(BUILD_DIR)/test_modern_layout.o \
 	$(BUILD_DIR)/test_selection_loop.o \
@@ -576,6 +580,9 @@ $(BUILD_DIR)/Metal.o: ApeKitten/Metal/Metal.m | $(BUILD_DIR)
 $(BUILD_DIR)/QuartzCore.o: ApeKitten/QuartzCore/QuartzCore.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/CAAnimation.o: ApeKitten/QuartzCore/CAAnimation.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/MediaPlayer.o: ApeKitten/MediaPlayer/MediaPlayer.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -735,6 +742,12 @@ $(BUILD_DIR)/_CRPopupWindow.o: ApeKitten/AppKit/_CRPopupWindow.m | $(BUILD_DIR)
 
 $(BUILD_DIR)/NSViewExtras.o: ApeKitten/AppKit/NSViewExtras.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSAnimationContext.o: ApeKitten/AppKit/NSAnimationContext.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRAnimation.o: ApeKitten/AppKit/gtk/CRAnimation.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 # The shared menus, toolbar and popup button: no GTK flags
 $(BUILD_DIR)/NSMenu.o: ApeKitten/AppKit/NSMenu.m | $(BUILD_DIR)
@@ -1191,6 +1204,9 @@ $(BUILD_DIR)/test_menu_access_keys.o: tests/test_menu_access_keys.m tests/test_h
 	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_menu_alternates.o: tests/test_menu_alternates.m tests/test_harness.h tests/gtk_test_helpers.h tests/gtk_quiet_pump.h ApeKitten/AppKit/_CRMenuAlternates.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRMenus.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_animation.o: tests/test_animation.m tests/test_harness.h tests/gtk_quiet_pump.h ApeKitten/AppKit/_CRAnimation.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_behaviour.o: tests/test_modern_behaviour.m tests/test_harness.h ApeKitten/AppKit/_CRModernMenuTracker.h ApeKitten/AppKit/_CRModernMenuLayout.h | $(BUILD_DIR)

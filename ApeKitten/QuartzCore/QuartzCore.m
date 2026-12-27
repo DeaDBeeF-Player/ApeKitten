@@ -31,12 +31,6 @@ CALayerContentsGravity const kCAGravityResize = @"resize";
 CALayerContentsGravity const kCAGravityResizeAspect = @"resizeAspect";
 CALayerContentsGravity const kCAGravityResizeAspectFill = @"resizeAspectFill";
 
-CAMediaTimingFunctionName const kCAMediaTimingFunctionLinear = @"linear";
-CAMediaTimingFunctionName const kCAMediaTimingFunctionEaseIn = @"easeIn";
-CAMediaTimingFunctionName const kCAMediaTimingFunctionEaseOut = @"easeOut";
-CAMediaTimingFunctionName const kCAMediaTimingFunctionEaseInEaseOut = @"easeInEaseOut";
-CAMediaTimingFunctionName const kCAMediaTimingFunctionDefault = @"default";
-
 CFTimeInterval CACurrentMediaTime(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
@@ -337,17 +331,6 @@ static CFTimeInterval _cr_ca_animation_duration = 0.25;
     if ([key isEqualToString:kCATransactionDisableActions] && [anObject respondsToSelector:@selector(boolValue)]) {
         _cr_ca_disable_actions = [anObject boolValue];
     }
-}
-
-@end
-
-/* --- CAMediaTimingFunction --- */
-
-@implementation CAMediaTimingFunction
-
-+ (instancetype)functionWithName:(CAMediaTimingFunctionName)name {
-    (void)name;
-    return [[self alloc] init];
 }
 
 @end

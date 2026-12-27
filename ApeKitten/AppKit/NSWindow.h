@@ -58,7 +58,7 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @class NSScreen;
 @class NSColor;
 
-@interface NSWindow : NSResponder
+@interface NSWindow : NSResponder <NSAnimatablePropertyContainer>
 
 @property (nonatomic, copy) NSString *title;
 @property (nullable, nonatomic, strong) NSView *contentView;

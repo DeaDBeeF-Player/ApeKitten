@@ -32,7 +32,8 @@ ApeKitten/
                           CGBase.h, CGImage.h, CGColorSpace.h, CGContext.h and CGBitmapContext.h, which it
                           includes, hold the declarations with Apple's annotations (each nullability audited as a whole).
                           CGContextRef and CGImageRef are Cairo types on Linux
-  QuartzCore/ Metal/ simd/ MediaPlayer/ CoreImage/ UniformTypeIdentifiers/   layers and stubs, no GTK
+  QuartzCore/ Metal/ simd/ MediaPlayer/ CoreImage/ UniformTypeIdentifiers/   layers, timing curves (CAAnimation.m)
+                          and stubs, no GTK
   PDF/                    PDF icon support: parser (pdficon*.c, plain C with zlib) and its replay
                           through CoreGraphics (pdficon_cg.m); used by NSImage; no GTK
   AppKit/                 AppKit headers and implementation
@@ -73,8 +74,11 @@ ApeKitten/
                           (backend/_crb_popup.h); no toolkit header or type
     NSSegmentedControl.m NSColorWell.m NSTextView.m NSGridView.m NSViewExtras.m
                           the segmented control and the color well (_CRContainers.h), the text view and its storage, the
-                          grid view (constraints only), the visual effect view, tracking area and animation context; no
-                          toolkit header or type
+                          grid view (constraints only), the visual effect view and tracking area; no toolkit header or
+                          type
+    NSAnimationContext.m  animations: the groups, the animator of views and windows, and what sets the animated properties
+                          for each picture (_CRAnimation.h), over the clock of backend/_crb_animation.h; no toolkit header
+                          or type
     NSImage.m _CRImageCache.m _CRBuiltinImages.m NSBitmapImageRep.m NSAppearance.m
                           images: the model, loading, drawing and template tinting, the bitmap cache of PDF and
                           handler images, the built-in system images drawn with CG (_CRImage.h); the appearance
@@ -152,7 +156,8 @@ ApeKitten/
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
                           (the popup of a popover), _crb_popup.h (popup windows for menus), _crb_textview.h (the multi line text widget),
                           _crb_pasteboard.h (the system's clipboard), _crb_panel.h (the file dialogs, the eyedropper),
-                          _crb_workspace.h (open an address, show files in the file manager, move files to the trash)
+                          _crb_workspace.h (open an address, show files in the file manager, move files to the trash),
+                          _crb_animation.h (a call for each picture of a window)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), _cr_internal_gtk.h
                           (what the GTK files declare to each other and to the tests), CRPasteboard.m, CRPanels.m (the
                           file dialogs), CREyedropper.m (the eyedropper: X11 through the functions of _cr_x11.h, the
@@ -170,7 +175,8 @@ ApeKitten/
                           from the menu model, the menu bar, context menus), CRToolbar.m (style classes and pictures of
                           the toolbar's widgets), CRContainer.m (GtkScrolledWindow, GtkNotebook, the split view's panes),
                           CRSegmented.m (linked toggle buttons, the color button), CRTextView.m (GtkTextView; undo and
-                          redo on GTK4), CRPopover.m (GtkPopover), CRDebug.m (the widget tree dump)
+                          redo on GTK4), CRPopover.m (GtkPopover), CRAnimation.m (the frame clock),
+                          CRDebug.m (the widget tree dump)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop), CRPopup.m (popup windows);
                           compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop),
@@ -192,7 +198,7 @@ ApeKitten/
                           Bin, IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
                           CRPasteboard.m (the formats of the clipboard and of drags), CRClipboardSystem.c (the
                           clipboard's system calls, mocked by the tests), CRDrag.m (drag and drop), CRDragOLE.cpp
-                          (its OLE objects); app.manifest and app.rc, linked
+                          (its OLE objects); CRAnimation.m (a call for each picture of the compositor); app.manifest and app.rc, linked
                           into every program; CRActCtx.m and app_dll.rc (the same manifest in libapekitten.dll,
                           docs/WINDOWS.md); CRCxxRuntime.c (__cxa_pure_virtual for the C++ files, no C++ library)
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink, modern-menu

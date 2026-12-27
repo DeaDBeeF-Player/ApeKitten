@@ -322,6 +322,7 @@ extern void run_modern_layout_tests(void);
 extern void run_modern_behaviour_tests(void);
 extern void run_menu_access_keys_tests(void);
 extern void run_menu_alternates_tests(void);
+extern void run_animation_tests(void);
 extern void run_key_events_tests(void);
 extern void run_focus_chain_tests(void);
 extern void run_recycle_tests(void);
@@ -358,7 +359,7 @@ static const TestSuite g_suites[] = {
     SUITE(table_attributed), SUITE(tabs_text), SUITE(text_smoothing), SUITE(text_runs), SUITE(textlayout), SUITE(labelruns), SUITE(truncation), SUITE(fonttraits), SUITE(textutf16), SUITE(menu_shortcuts), SUITE(menu_literal), SUITE(modernmenu),SUITE(menus_toolbars), SUITE(search_index), SUITE(pasteboard), SUITE(view_layout), SUITE(progress), SUITE(scroll_notifications), SUITE(popover_fit), SUITE(undo), SUITE(localization), SUITE(text_signatures),
     SUITE(modern_search), SUITE(modern_popup), SUITE(modern_open), SUITE(modern_result), SUITE(win32_popup), SUITE(win32_menus),
     SUITE(tabsfit), SUITE(drag_image), SUITE(toolbarmetrics), SUITE(button_types), SUITE(copying),
-    SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel), SUITE(save_panel),SUITE(color_panel), SUITE(modern_layout), SUITE(modern_behaviour), SUITE(menu_access_keys), SUITE(menu_alternates),SUITE(win32_action), SUITE(win32_icon),SUITE(win32_dnd),
+    SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel), SUITE(save_panel),SUITE(color_panel), SUITE(modern_layout), SUITE(modern_behaviour), SUITE(menu_access_keys), SUITE(menu_alternates), SUITE(animation), SUITE(win32_action), SUITE(win32_icon),SUITE(win32_dnd),
     SUITE(win32_appearance), SUITE(win32_dark),SUITE(win32_workspace), SUITE(win32_sidebar), SUITE(win32_combo_box),
     SUITE(win32_toolbar), SUITE(win32_session), SUITE(win32_status), SUITE(win32_sample), SUITE(win32_dll),
 };

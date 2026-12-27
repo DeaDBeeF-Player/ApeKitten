@@ -80,9 +80,9 @@ BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTex
 	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRFocus.o CRControl.o CRDarkControls.o CRTextField.o CRAlert.o CRMenu.o CRStatus.o \
 	CRContainer.o CRPopover.o CRPopup.o CRTabView.o CRTextView.o CRPanels.o CREyedropper.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o \
 	CRPasteboard.o CRClipboardSystem.o CRDrag.o CRDragOLE.o CRActCtx.o CRShellOpenSystem.o CRAccessibleName.o \
-	CRCxxRuntime.o
+	CRAnimation.o CRCxxRuntime.o
 # The shared AppKit code and what it takes along
-SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o Metal.o MediaPlayer.o \
+SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o CAAnimation.o Metal.o MediaPlayer.o \
 	CoreImage.o UniformTypeIdentifiers.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
 APPKIT_OBJS := $(addprefix $(BUILD_DIR)/,$(BACKEND_OBJS) $(SHARED_OBJS))
 # The manifest every program carries (common controls 6, per monitor DPI)
@@ -112,7 +112,7 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_win32_controls.o test_win32_containers.o test_win32_samples.o test_affine_transform.o test_view_order.o \
 	test_app_modal.o test_url_session.o test_win32_files.o test_about_rtf.o test_win32_about.o \
 	test_win32_panel.o test_save_panel.o save_dialog_driver.o test_color_panel.o test_modern_layout.o \
-	test_modern_behaviour.o test_menu_access_keys.o test_menu_alternates.o \
+	test_modern_behaviour.o test_menu_access_keys.o test_menu_alternates.o test_animation.o \
 	test_key_events.o test_recycle.o test_stack_layout.o test_table_layout.o test_view_layout.o test_progress_indicator.o test_scroll_notifications.o test_popover_fit.o test_undo.o test_win32_dll.o \
 	test_bitmap_context.o test_win32_tabs_text.o test_win32_popover.o test_win32_cell_editing.o test_text_signatures.o test_win32_actions.o test_win32_icon.o \
 	test_win32_dnd.o test_win32_appearance.o test_win32_dark.o test_win32_workspace.o test_win32_sidebar.o test_win32_combo_box.o \

@@ -30,8 +30,9 @@
 /* integer registers (8 * 8 bytes) and xmm0-xmm7 (8 * 16 bytes); a multiple of 16 keeps the stack aligned */
 #define FRAME_SIZE 192
 
-/* Calls lookup(self_reg, cmd_reg) with every argument register saved, then jumps to the returned IMP. */
-.macro LOOKUP_AND_JUMP lookup, self_reg, cmd_reg, super_reg=
+/* Calls lookup(self_reg, cmd_reg) with every argument register saved, then jumps to the returned IMP. forward: what is
+ * returned is another receiver, for which it jumps there. */
+.macro LOOKUP_AND_JUMP lookup, self_reg, cmd_reg, super_reg=, forward=
     pushq   %rbp
     .cfi_def_cfa_offset 16
     .cfi_offset %rbp, -16
@@ -90,7 +91,12 @@
     .endif
 
     /* Tail-call IMP */
+    .ifnb \forward
+    movq    %r11, \self_reg
+    jmp     \forward@PLT
+    .else
     jmpq    *%r11
+    .endif
 .endm
 
 /* Zero in every register a value can be returned in, except x87. */
@@ -146,6 +152,16 @@ ENTRY objc_msgSend_fpret
     fldz
     ret
 END objc_msgSend_fpret
+
+/* What the lookup gives for a message which another object is to get (-forwardingTargetForSelector:): the same message
+ * again, with self = objc_runtime_forward(self, _cmd) */
+ENTRY _objc_msgForward
+    LOOKUP_AND_JUMP objc_runtime_forward, %rdi, %rsi, , objc_msgSend
+END _objc_msgForward
+
+ENTRY _objc_msgForward_stret
+    LOOKUP_AND_JUMP objc_runtime_forward, %rsi, %rdx, , objc_msgSend_stret
+END _objc_msgForward_stret
 
 /* objc_msgSendSuper(struct objc_super *super, SEL _cmd, ...): looks _cmd up in super->super_class and calls the
  * IMP with self = super->receiver. A nil super or receiver returns zero. */
@@ -217,8 +233,9 @@ END objc_msgSendSuper2_stret
 /* shadow space (32), xmm0-xmm3 (4 * 16), rcx rdx r8 r9 (4 * 8); with the pushed rbp the stack is 16 byte aligned */
 #define WIN_FRAME_SIZE 128
 
-/* Calls lookup(self_reg, cmd_reg) with every argument register saved, then jumps to the returned IMP */
-.macro LOOKUP_AND_JUMP lookup, self_reg, cmd_reg, super_reg=
+/* Calls lookup(self_reg, cmd_reg) with every argument register saved, then jumps to the returned IMP. forward: what is
+ * returned is another receiver, for which it jumps there. */
+.macro LOOKUP_AND_JUMP lookup, self_reg, cmd_reg, super_reg=, forward=
     pushq   %rbp
     .seh_pushreg %rbp
     movq    %rsp, %rbp
@@ -264,7 +281,12 @@ END objc_msgSendSuper2_stret
     .endif
 
     /* Tail-call IMP */
+    .ifnb \forward
+    movq    %rax, \self_reg
+    jmp     \forward
+    .else
     rex64 jmpq *%rax
+    .endif
 .endm
 
 .macro ENTRY name
@@ -299,6 +321,15 @@ ENTRY objc_msgSend_fpret
     jz      objc_msgSend_nil_stret
     LOOKUP_AND_JUMP objc_runtime_lookup_stret, %rdx, %r8
 END objc_msgSend_fpret
+
+/* The same message for another object, as above */
+ENTRY _objc_msgForward
+    LOOKUP_AND_JUMP objc_runtime_forward, %rcx, %rdx, , objc_msgSend
+END _objc_msgForward
+
+ENTRY _objc_msgForward_stret
+    LOOKUP_AND_JUMP objc_runtime_forward, %rdx, %r8, , objc_msgSend_stret
+END _objc_msgForward_stret
 
 /* objc_msgSendSuper(struct objc_super *super, SEL _cmd, ...) */
 ENTRY objc_msgSendSuper

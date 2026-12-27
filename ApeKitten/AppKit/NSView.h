@@ -7,6 +7,7 @@
 #define APEKITTEN_APPKIT_NSVIEW_H
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSAnimationContext.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSPasteboard.h>
 
@@ -72,7 +73,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m constant:(CGFloat)c NS_SWIFT_NAME(constraint(equalTo:multiplier:constant:));
 @end
 
-@interface NSView : NSResponder
+@interface NSView : NSResponder <NSAnimatablePropertyContainer>
 
 @property (nonatomic, assign) NSRect frame;
 @property (nonatomic, readonly) NSRect bounds;

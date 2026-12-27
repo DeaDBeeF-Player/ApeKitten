@@ -221,6 +221,7 @@ extern void run_modern_layout_tests(void);
 extern void run_modern_behaviour_tests(void);
 extern void run_menu_access_keys_tests(void);
 extern void run_menu_alternates_tests(void);
+extern void run_animation_tests(void);
 extern void run_selection_loop_tests(void);
 extern void run_styling_tests(void);
 extern void run_table_attributed_tests(void);
@@ -357,7 +358,8 @@ static const TestSuite g_suites[] = {
     { "modernbehaviour", 0, run_modern_behaviour_tests },
     { "menuaccesskeys", 0, run_menu_access_keys_tests },
     { "menualternates", 0, run_menu_alternates_tests },
-    { "selectionloop", 0, run_selection_loop_tests },
+    { "animation", 0, run_animation_tests },
+    { "selectionloop", 0,run_selection_loop_tests },
     { "styling", 0, run_styling_tests },
     { "tableattributed", 0, run_table_attributed_tests },
     { "dragimage", 0, run_drag_image_tests },

@@ -7,6 +7,7 @@
    peer (backend/_crb_window.h). No toolkit header or type. */
 
 #import "_CRWindow.h"
+#import "_CRAnimation.h"
 #import "_CRControls.h"
 #import "_CRModernMenu.h"
 #import "_CRModernMenuController.h"
@@ -535,6 +536,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
 @implementation NSWindow
 
+@synthesize animations = _animations;
+
 - (instancetype)initWithContentRect:(NSRect)contentRect
                           styleMask:(NSWindowStyleMask)style
                             backing:(NSBackingStoreType)backingStoreType
@@ -553,6 +556,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _hidesOnDeactivate = panel && !(style & NSWindowStyleMaskNonactivatingPanel) &&
                              ![self isKindOfClass:[NSSavePanel class]];
         _maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
+        _alphaValue = 1.0;
         if ([self _crIsListed]) _cr_window_registry_add(self);
         _peer = [self _crCreatePeerOfSize:contentRect.size];
         _CRScreensChanged(); /* (the peer may have the address of the one whose scale is kept) */
@@ -1167,7 +1171,20 @@ static void _cr_view_backing_changed(NSView *view) {
 }
 
 - (instancetype)animator {
-    return self;
+    return _CRAnimatorOf(self);
+}
+
+- (id)animationForKey:(NSAnimatablePropertyKey)key {
+    return self.animations[key] ?: [[self class] defaultAnimationForKey:key];
+}
+
++ (id)defaultAnimationForKey:(NSAnimatablePropertyKey)key {
+    return [key isEqualToString:@"alphaValue"] ? [CABasicAnimation animation] : nil;
+}
+
+- (void)setAlphaValue:(CGFloat)alphaValue {
+    _alphaValue = alphaValue;
+    _CRAnimationValueWasSet(self, @"alphaValue");
 }
 
 /* The one the window made, else (until it has made one) the delegate's, asked every time; a delegate which has none

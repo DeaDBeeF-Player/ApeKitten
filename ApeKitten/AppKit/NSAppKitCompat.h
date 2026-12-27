@@ -862,15 +862,6 @@ typedef struct {
                     userInfo:(nullable NSDictionary *)userInfo;
 @end
 
-@interface NSAnimationContext : NSObject
-@property (nonatomic, assign) NSTimeInterval duration;
-@property (nonatomic, assign) BOOL allowsImplicitAnimation;
-@property (nullable, nonatomic, strong) id timingFunction;
-@property (class, readonly, strong) NSAnimationContext *currentContext;
-+ (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
-        completionHandler:(nullable void (^)(void))completionHandler;
-@end
-
 @interface NSAppearance : NSObject
 @property (readonly, copy) NSString *name;
 + (nullable NSAppearance *)appearanceNamed:(NSString *)name;

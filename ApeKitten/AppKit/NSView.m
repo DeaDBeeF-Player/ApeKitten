@@ -13,6 +13,7 @@
 #import "_CRControls.h"
 #import "_CRToolbar.h"
 #import "_CRWindow.h"
+#import "_CRAnimation.h"
 #import "backend/_crb_drawing.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -80,6 +81,8 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
 }
 
 @implementation NSView
+
+@synthesize animations = _animations;
 
 - (instancetype)init {
     return [self initWithFrame:NSZeroRect];
@@ -908,7 +911,14 @@ NSArray<NSView *> *_CRTrackingViews(void) {
     NSRect now = scroll.documentVisibleRect;
     return now.origin.x != shown.origin.x || now.origin.y != shown.origin.y;
 }
-- (instancetype)animator { return self; }
+- (instancetype)animator { return _CRAnimatorOf(self); }
+- (id)animationForKey:(NSAnimatablePropertyKey)key {
+    return self.animations[key] ?: [[self class] defaultAnimationForKey:key];
+}
++ (id)defaultAnimationForKey:(NSAnimatablePropertyKey)key {
+    (void)key;
+    return nil;
+}
 - (BOOL)isFlipped { return NO; }
 
 /* --- Coordinate spaces ---

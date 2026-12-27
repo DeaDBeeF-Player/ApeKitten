@@ -244,6 +244,51 @@ static void test_runtime_msgsend_abi(void) {
     ASSERT_STR_EQ([small UTF8String], "abc");
 }
 
+@interface TestForwarder : NSObject
+@property (nonatomic, strong) id target;
+@property (nonatomic, assign) int asked;
+- (float)floatFrom:(float)x;
+@end
+
+@implementation TestForwarder
+- (id)forwardingTargetForSelector:(SEL)selector {
+    (void)selector;
+    self.asked++;
+    return self.target;
+}
+- (float)floatFrom:(float)x { return -x; }
+@end
+
+/* A message without a method goes to the object which -forwardingTargetForSelector: names, with all its arguments and every
+   kind of return value */
+static void test_runtime_forwarding(void) {
+    TestForwarder *forwarder = [[TestForwarder alloc] init], *outer = [[TestForwarder alloc] init];
+    forwarder.target = [[TestABI alloc] init];
+    TestABI *a = (TestABI *)(id)forwarder;
+    ASSERT_DOUBLE_EQ([a sumNine:1 :1 :1 :1 :1 :1 :1 :1 :1], 45.0, 1e-9);
+    ASSERT_DOUBLE_EQ(([a sumCount:10, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]), 55.0, 1e-9);
+    TestRect rect = { 1, 2, 3, 4 };
+    ASSERT_DOUBLE_EQ([a sumRect:rect plus:5], 15.0, 1e-9);
+    ASSERT_DOUBLE_EQ((double)[a longDoubleFrom:1.25], 2.5, 1e-9);
+    TestBig big = [a bigFrom:10 scale:2.0];
+    ASSERT_EQ(big.values[0], 20);
+    ASSERT_EQ(big.values[4], 28);
+    ASSERT_EQ(forwarder.asked, 5);
+    /* a method of its own is not forwarded */
+    ASSERT_DOUBLE_EQ([a floatFrom:1.0f], -1.0, 1e-6);
+    ASSERT_EQ(forwarder.asked, 5);
+    /* another target from now on, which forwards as well */
+    outer.target = forwarder;
+    TestBase *base = [[TestBase alloc] init];
+    forwarder.target = base;
+    TestBase *b = (TestBase *)(id)outer;
+    ASSERT_EQ(([b sumManyInts:1 b:2 c:3 d:4 e:5 f:6 g:7 h:8]), 36);
+    TestRect r = [b makeRectX:10.0 y:20.0 w:300.0 h:400.0];
+    ASSERT_DOUBLE_EQ(r.x + r.y + r.width + r.height, 730.0, 1e-9);
+    b.baseValue = 4;
+    ASSERT_EQ(base.baseValue, 4);
+}
+
 static void test_runtime_categories_and_introspection(void) {
     TestDerived *d = [[TestDerived alloc] init];
     d.extra = 21;
@@ -651,6 +696,7 @@ void run_runtime_tests(void) {
     RUN_TEST(test_runtime_inheritance_and_super);
     RUN_TEST(test_runtime_msgsend_args_and_returns);
     RUN_TEST(test_runtime_msgsend_abi);
+    RUN_TEST(test_runtime_forwarding);
     RUN_TEST(test_runtime_categories_and_introspection);
     RUN_TEST(test_runtime_protocols_and_lifecycle);
     RUN_TEST(test_runtime_synchronized_and_fast_enum);

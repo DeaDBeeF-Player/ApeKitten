@@ -105,6 +105,24 @@ The property is stored, with AppKit's defaults (YES for a panel, NO for a window
 panels), and has no effect with any backend. This is on purpose: programs on Linux and Windows desktops keep their panels
 on the screen while another program is the active one.
 
+### `ApeKitten/AppKit/NSAnimationContext.h`: `NSAnimationContext`, `animator`
+
+- Works: groups, also nested ones (`beginGrouping`, `endGrouping`, `runAnimationGroup:`), `duration`, `timingFunction`,
+  `completionHandler`; the `animator` of a view or a window with a `CABasicAnimation` for the property (`animations`,
+  `animationForKey:`, `+defaultAnimationForKey:`), for properties which are a `CGFloat`, a `float`, a point, a size or a
+  rectangle.
+- By default only `alphaValue` of a window is animated (AppKit: also the frames of windows and views, and more). It shows
+  where the window's peer has an opacity: a popup of a menu. Another window only keeps the number.
+  Everything else which is set through an animator is set at once, and a group in which nothing is animated calls its
+  completion at its end.
+- Setting a value without the animator ends its animation. The getter of an animated property gives the value of the
+  moment, also through the animator.
+- `allowsImplicitAnimation` is only kept. Outside of a group `currentContext` is one object for the whole program, which
+  keeps what is set to it (AppKit has one for each turn of the run loop).
+- `ApeKitten/QuartzCore/CAAnimation.h`: animations describe what an animator does. `-[CALayer addAnimation:forKey:]` does not
+  exist, nor do `CAKeyframeAnimation`, `CASpringAnimation`, `CAAnimationGroup`, `CATransition`, the delegate and the
+  properties of `CAMediaTiming` but `duration`; `toValue` is only kept.
+
 ### `gtk4/CRPopup.m`: popup windows
 
 The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GTK 3 and on Windows. With GTK 4
