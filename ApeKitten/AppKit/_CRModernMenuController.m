@@ -92,7 +92,13 @@ static unsigned _cr_mc_button(NSEvent *event) {
     NSRect _contextRect;
     CRPopupSide _contextSide;
     NSMenuItem *_chosen; /* to be performed when the loop has ended */
+
+    /* The pointer is on the view of an item in this menu (NSMenuItem.view), and was there last */
+    __weak _CRPopupWindow *_itemViewPopup;
+    NSPoint _itemViewPoint;
 }
+
+static __weak _CRModernMenuController *g_open; /* which has the session */
 
 - (instancetype)initWithWindow:(NSWindow *)window {
     self = [super init];
@@ -197,7 +203,8 @@ static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMe
     for (NSUInteger i = 0; i < a.count; i++) {
         _CRModernMenuRow *x = a[i], *y = b[i];
         if (x.kind != y.kind || x.item != y.item || x.enabled != y.enabled || x.state != y.state ||
-            x.hasSubmenu != y.hasSubmenu || x.image != y.image) return NO;
+            x.hasSubmenu != y.hasSubmenu || x.image != y.image ||
+            x.view != y.view) return NO;
         if (x.title != y.title && ![x.title isEqualToString:y.title]) return NO;
         if (x.shortcut != y.shortcut && ![x.shortcut isEqualToString:y.shortcut]) return NO;
     }
@@ -306,14 +313,73 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
                                        NSMakePoint(inView.x - menu.origin.x, inView.y - menu.origin.y));
     }
     _cr_mc_add_screen_point(&place, event.window, point);
-    BOOL taken = YES;
+    BOOL taken = YES, viewHadPress = _tracker.itemViewHasPress;
     [self _tellTracker:event at:place taken:&taken];
-    return taken;
+    if (!_session || viewHadPress || _tracker.itemViewHasPress) return taken;
+    return [self _giveItemViewEvent:event at:place popup:popup taken:taken];
+}
+
+/* The popup session gives the views what was not taken, but it can do that only with a press which they got, and with moves
+   without a button. The rest of what the view of an item gets it has from here. */
+- (BOOL)_giveItemViewEvent:(NSEvent *)event
+                        at:(_CRModernMenuPlace)place
+                     popup:(_CRPopupWindow *)popup
+                     taken:(BOOL)taken {
+    NSPoint point = event.locationInWindow, last = _itemViewPoint;
+    _CRPopupWindow *before = _itemViewPopup;
+    BOOL inView = [_tracker isInItemView:place];
+    _itemViewPopup = inView ? popup : nil;
+    _itemViewPoint = point;
+    if (before && before != _itemViewPopup) _CRWindowPointerLeft(before);
+    if (!inView || taken) return taken;
+    NSView *view = [popup.contentView hitTest:point]; /* (it fills the window) */
+    switch (event.type) {
+        case NSEventTypeLeftMouseDragged:
+        case NSEventTypeRightMouseDragged:
+        case NSEventTypeOtherMouseDragged:
+            if (before != popup) last = point;
+            _CRViewMouseDraggedButton(view, _cr_mc_button(event), event.modifierFlags, point, point.x - last.x, last.y - point.y);
+            return YES;
+        case NSEventTypeLeftMouseUp:
+        case NSEventTypeRightMouseUp:
+        case NSEventTypeOtherMouseUp:
+            _CRViewMouseUp(view, _cr_mc_button(event), 1, event.modifierFlags, point);
+            return YES;
+        default: return NO;
+    }
+}
+
+/* The first responder of the menu which was opened last, if it is in the view of an item */
+- (NSView *)_itemViewWithKeys {
+    NSResponder *responder = _views.lastObject.window.firstResponder;
+    if (![responder isKindOfClass:[NSView class]]) return nil;
+    return ((NSView *)responder).enclosingMenuItem ? (NSView *)responder : nil;
 }
 
 - (BOOL)popupSession:(_CRPopupSession *)session keyEvent:(NSEvent *)event {
-    (void)session;
-    return [self _keyEvent:event];
+    CR_MC_KEEP_SELF;
+    if (session != _session) return YES;
+    NSView *view = event.type == NSEventTypeFlagsChanged ? nil : [self _itemViewWithKeys];
+    NSString *characters = view ? event.charactersIgnoringModifiers : nil;
+    unichar key = characters.length > 0 ? [characters characterAtIndex:0] : 0;
+    /* Closing the menu, its access keys, and what the system does with Alt stay as they are */
+    if (!view || key == 0x1b || key == NSF10FunctionKey || (event.modifierFlags & NSEventModifierFlagOption)) {
+        return [self _keyEvent:event];
+    }
+    if ([view isKindOfClass:[NSTextField class]] || [view isKindOfClass:[NSText class]]) {
+        BOOL leaves = key == NSUpArrowFunctionKey || key == NSDownArrowFunctionKey || key == '\t' || key == 0x19;
+        return leaves ? [self _keyEvent:event] : NO; /* (the session gives it to the text) */
+    }
+    event.window = view.window;
+    if (event.type == NSEventTypeKeyUp) {
+        [view keyUp:event];
+        return !_session || [self _keyEvent:event];
+    }
+    g_cr_key_down_unhandled = NO;
+    [view keyDown:event];
+    BOOL unhandled = g_cr_key_down_unhandled;
+    g_cr_key_down_unhandled = NO;
+    return !unhandled || !_session || [self _keyEvent:event];
 }
 
 - (void)popupSession:(_CRPopupSession *)session didEnd:(CRPopupEnd)reason {
@@ -322,7 +388,9 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     if (session != _session) return; /* (the tracker has ended it) */
     _session = nil;
     [self _forgetSearch];
+    NSArray<_CRModernMenuView *> *views = [_views copy];
     [_views removeAllObjects];
+    for (_CRModernMenuView *view in views) [view giveViewsBack];
     [_tracker endSession];
 }
 
@@ -343,6 +411,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     if (!window || [window _isBlockedByModal] || window.attachedSheet) return NO;
     [self _chooseStyle];
     _session = [_CRPopupSession sessionWithOwner:window delegate:self];
+    if (_session) g_open = self;
     return _session != nil;
 }
 
@@ -482,11 +551,18 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 - (void)tracker:(_CRModernMenuTracker *)tracker closeMenuAtLevel:(NSInteger)level {
     (void)tracker;
     _CRPopupWindow *popup = [self _popupAtLevel:level];
+    _CRModernMenuView *view = nil;
     if (level >= 0 && level < (NSInteger)_views.count) {
-        if ([self _isSearchView:_views[(NSUInteger)level]]) [self _forgetSearch];
+        view = _views[(NSUInteger)level];
+        if ([self _isSearchView:view]) [self _forgetSearch];
         [_views removeObjectAtIndex:(NSUInteger)level];
     }
+    if (popup && popup == _itemViewPopup) {
+        _itemViewPopup = nil;
+        _CRWindowPointerLeft(popup);
+    }
     if (popup) [_session closePopup:popup];
+    [view giveViewsBack];
 }
 
 - (void)tracker:(_CRModernMenuTracker *)tracker stateChangedAtLevel:(NSInteger)level {
@@ -582,6 +658,8 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     if (level < 0) return;
     _tracker.viewHasText = _search.hasText;
     [_tracker replaceLayout:[self _layoutOfSearch] atLevel:level time:_cr_mc_now()];
+    /* (the view of an item which came back with the menu's own rows may have taken the keys) */
+    if ([self _itemViewWithKeys]) [_search.bar.window makeFirstResponder:_search.bar.field];
 }
 
 /* The program has changed the menu while results are shown: its rows come back with the empty field */
@@ -752,6 +830,28 @@ BOOL _CRModernMenuRunAtItem(NSMenu *menu, NSView *view, NSRect rect, _CRModernMe
     if (!menu || !window || [window isKindOfClass:[_CRPopupWindow class]]) return NO;
     _CRModernMenuController *controller = [[_CRModernMenuController alloc] initWithWindow:window];
     return [controller _runMenu:menu view:view rect:rect opening:opening atItem:item];
+}
+
+/* --- What the program asks of the menu which is open --- */
+
+BOOL _CRModernMenuItemIsHighlighted(NSMenuItem *item) {
+    _CRModernMenuController *controller = g_open;
+    if (!controller.session) return NO;
+    for (_CRModernMenuState *state in controller.tracker.menus) {
+        NSArray<_CRModernMenuRow *> *rows = state.layout.rows;
+        NSInteger current = state.focusedRow >= 0 ? state.focusedRow : state.highlightedRow, open = state.openRow;
+        if (current >= 0 && rows[(NSUInteger)current].item == item) return YES;
+        if (open >= 0 && rows[(NSUInteger)open].item == item) return YES;
+    }
+    return NO;
+}
+
+void _CRModernMenuCancel(NSMenu *menu) {
+    _CRModernMenuController *controller = g_open;
+    if (!controller.session) return;
+    BOOL open = menu == controller.barMenu;
+    for (_CRModernMenuState *state in controller.tracker.menus) open = open || state.menu == menu;
+    if (open) [controller endSession];
 }
 
 /* --- What the window gets --- */

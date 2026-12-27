@@ -298,6 +298,53 @@ static void test_rows_which_are_not_from_the_menu(void) {
     ASSERT_TRUE(around.superview == nil);
 }
 
+/* The view of an item: nothing else of the item is in the menu */
+static void test_view_of_an_item(void) {
+    [NSApplication sharedApplication];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"M"];
+    menu.autoenablesItems = NO;
+    add(menu, @"One", @"", 0);
+    NSMenuItem *item = add(menu, @"A title which would make the menu a lot wider than it is without this one", @"e", CTRL);
+    item.state = NSControlStateValueOn;
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(5, 7, 300, 50)];
+    NSView *inner = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    [view addSubview:inner];
+    ASSERT_TRUE(inner.enclosingMenuItem == nil);
+    item.view = view;
+    ASSERT_TRUE(view.enclosingMenuItem == item && inner.enclosingMenuItem == item);
+    ASSERT_TRUE(((NSMenuItem *)[item copy]).view == nil);
+    ASSERT_TRUE(!item.highlighted);
+    [menu cancelTracking]; /* (it is not open) */
+
+    _CRModernMenuLayout *layout = layout_of(menu, kShadow);
+    ASSERT_DOUBLE_EQ(layout.size.width, 302, 0);
+    ASSERT_DOUBLE_EQ(layout.size.height, 3 + 32 + 50 + 3, 0);
+    ASSERT_DOUBLE_EQ(layout.titleX, layout.checkX, 0);
+    ASSERT_TRUE(layout.rows[1].hasItemView && layout.rows[1].selectable && !layout.rows[0].hasItemView);
+
+    /* one which is narrower than the menu stays so, or goes where its mask says */
+    view.frame = NSMakeRect(0, 0, 40, 20);
+    item.view = nil;
+    item.view = view;
+    ASSERT_TRUE(NSEqualRects(layout_of(menu, kShadow).rows[1].viewFrame, NSMakeRect(0, 0, 40, 20)));
+    view.autoresizingMask = NSViewMinXMargin;
+    double small = layout_of(menu, kShadow).rows[1].frame.size.width;
+    ASSERT_DOUBLE_EQ(small, 231 - 2, 0);
+    ASSERT_TRUE(NSEqualRects(layout_of(menu, kShadow).rows[1].viewFrame, NSMakeRect(small - 40, 0, 40, 20)));
+    view.autoresizingMask = NSViewWidthSizable;
+    _CRModernMenuView *shown = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(menu, kShadow) level:0];
+    ASSERT_DOUBLE_EQ(view.frame.size.width, small, 0);
+    ASSERT_DOUBLE_EQ(view.frame.size.height, 20, 0);
+    ASSERT_TRUE(NSEqualRects([view.superview convertRect:view.frame toView:shown], [shown rectOfRow:1]));
+    ASSERT_DOUBLE_EQ(layout_of(menu, kShadow).rows[1].frame.size.width, small, 0); /* it does not grow each time */
+    [shown giveViewsBack];
+    ASSERT_TRUE(view.superview == nil);
+
+    item.view = nil;
+    ASSERT_TRUE(view.enclosingMenuItem == nil);
+    ASSERT_STR_EQ(layout_of(menu, kShadow).rows[1].title.UTF8String, item.title.UTF8String);
+}
+
 /* --- Points and keys --- */
 
 static void test_row_at_a_point(void) {
@@ -1379,6 +1426,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_rows_follow_the_menu);
     RUN_TEST(test_texts_of_shortcuts);
     RUN_TEST(test_rows_which_are_not_from_the_menu);
+    RUN_TEST(test_view_of_an_item);
     RUN_TEST(test_row_at_a_point);
     RUN_TEST(test_next_and_previous_row);
     RUN_TEST(test_a_menu_higher_than_the_room_scrolls);

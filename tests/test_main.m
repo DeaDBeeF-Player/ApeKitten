@@ -239,6 +239,7 @@ extern void run_modern_popup_tests(void);
 extern void run_modern_open_tests(void);
 extern void run_modern_field_tests(void);
 extern void run_modern_context_tests(void);
+extern void run_modern_item_views_tests(void);
 #if CR_GTK == 3
 extern int run_styling_scenario(const char *name);
 #endif
@@ -372,6 +373,7 @@ static const TestSuite g_suites[] = {
     { "modernopen", 0, run_modern_open_tests },
     { "modernfield", 0, run_modern_field_tests },
     { "moderncontext", 0, run_modern_context_tests },
+    { "modernitemviews", 0, run_modern_item_views_tests },
     { "hidpi", 0, run_hidpi_tests },
     { "pdf", 1, run_pdf_tests },
     { "utf", 1, run_utf_tests },

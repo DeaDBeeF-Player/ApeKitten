@@ -24,6 +24,11 @@ extern void _CRMenuEnumerateUpdated(NSMenu *menu, void (^block)(NSMenuItem *item
 /* The label of an item of menu which opens a submenu */
 extern NSString *_CRMenuSubmenuTitle(NSMenu *menu, NSMenuItem *item);
 
+@interface NSMenuItem (CRView)
+/* What the menu has to be as wide as for the item's view */
+- (CGFloat)_leastViewWidth;
+@end
+
 /* Around bringing a menu which is already built up to date: asks the delegates of the menu and of its submenus (menu may
    be nil) and, until _CRMenuRefreshEnd, a change of an item does not rebuild the menu bars */
 extern void _CRMenuRefreshBegin(NSMenu *_Nullable menu);

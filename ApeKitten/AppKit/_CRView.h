@@ -28,6 +28,7 @@
     /* The window which shows this view outside of its content view: that of a toolbar, and the content of a popover which
        is not in a window of its own */
     __weak NSWindow *_hostWindow;
+    __weak NSMenuItem *_menuItem; /* whose view this is */
     BOOL _outOfWindow; /* a hidden toolbar: its peer is in the window, but the view and those in it are not */
     BOOL _keptInToolbar; /* the toolbar is built again: the view is not told of the moves meanwhile */
     BOOL _wantsLayer;

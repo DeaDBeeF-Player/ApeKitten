@@ -231,6 +231,7 @@ static NSRange _cr_folded_range(_CRFoldedText *text, NSUInteger at, NSUInteger l
         if (submenu && submenu == NSApp.helpMenu) return;
         if (!submenu) _CRMenuItemValidate(item, nil);
         if (item.isHidden) return;
+        if (item.view && !submenu && !item.action) return; /* (only its view can do something) */
         NSString *title = submenu ? _CRMenuSubmenuTitle(menu, item) : [item.title copy];
         _CRFoldedText *foldedTitle = _cr_fold(title);
         BOOL inBar = owners.count == 0;

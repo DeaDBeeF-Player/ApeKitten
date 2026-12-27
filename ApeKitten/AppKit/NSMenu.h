@@ -40,9 +40,28 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nullable, nonatomic, strong) id representedObject;
 @property (readonly, getter=isSeparatorItem) BOOL separatorItem;
 
+/* A view in the place of the row, as in AppKit. It draws all of it, and the row is as high as the view is. The menu is at
+   least as wide as the view; with NSViewWidthSizable in its autoresizing mask the view gets the width of the menu, and the
+   width it has when it is set here is its least one. The view gets the mouse, also a drag and a release whose press was
+   elsewhere, and if it makes itself the first responder of its window (in -viewDidMoveToWindow) the keys, but not Escape.
+   What it does not do with a key the menu does. A click does not close the menu: the view calls -cancelTracking of
+   enclosingMenuItem.menu. It is in a window only while the menu is open. A copy of the item has no view.
+   APEKITTEN STUB: only the menus of CRModernMenu.h show it, those of the system and of the toolkits show the title of the
+   item (docs/STUBS.md) */
+@property (nullable, nonatomic, strong) NSView *view;
+/* With the pointer or the keyboard on it, or with its submenu open: for the drawing of the view, which is drawn again when
+   that changes. A disabled item never is.
+   APEKITTEN STUB: always NO in the menus of the system and of the toolkits (docs/STUBS.md) */
+@property (readonly, getter=isHighlighted) BOOL highlighted;
+
 + (NSMenuItem *)separatorItem;
 - (instancetype)initWithTitle:(NSString *)string action:(SEL _Nullable)selector keyEquivalent:(NSString *)charCode NS_DESIGNATED_INITIALIZER;
 
+@end
+
+@interface NSView (NSViewEnclosingMenuItem)
+/* The item whose view this is, or is in; nil for none */
+@property (nullable, readonly, strong) NSMenuItem *enclosingMenuItem;
 @end
 
 @interface NSMenu : NSObject <NSCopying>
@@ -82,6 +101,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSInteger)indexOfItemWithTarget:(nullable id)target andAction:(nullable SEL)actionSelector;
 
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view;
+
+/* Closes the menu, which is open, with all others which are open with it. No item is performed. (The menus have no
+   animation when they close: both do the same.)
+   APEKITTEN STUB: only for the menus of CRModernMenu.h, does nothing with those of the system and of the toolkits
+   (docs/STUBS.md) */
+- (void)cancelTracking;
+- (void)cancelTrackingWithoutAnimation;
 
 @end
 

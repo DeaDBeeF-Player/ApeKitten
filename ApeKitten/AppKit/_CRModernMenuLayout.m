@@ -10,6 +10,7 @@
 #import "_CRDrawing.h"
 #import "_CREvents.h"
 #import "_CRMenus.h"
+#import "_CRViewLayout.h"
 #import "backend/_crb_text.h"
 #import <math.h>
 #import <string.h>
@@ -224,7 +225,7 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
     NSControlStateValue _state;
     NSImage *_image;
     NSView *_view;
-    CGFloat _viewHeight;
+    CGFloat _viewHeight, _viewWidth;
     NSRect _frame;
 }
 @end
@@ -238,9 +239,18 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
     _CRModernMenuRow *row = [[self alloc] init];
     row->_kind = _CRModernMenuRowItem;
     row.item = item;
+    row->_enabled = item.isEnabled;
+    if (item.view) {
+        /* (nothing but the view is drawn, so the menu needs no columns for the rest) */
+        row->_kind = _CRModernMenuRowView;
+        row->_title = @"";
+        row->_view = item.view;
+        row->_viewHeight = ceil(item.view.frame.size.height);
+        row->_viewWidth = ceil([item _leastViewWidth]);
+        return row;
+    }
     row->_hasSubmenu = item.submenu != nil;
     row->_title = _cr_mm_one_line(row->_hasSubmenu ? _CRMenuSubmenuTitle(menu, item) : item.title);
-    row->_enabled = item.isEnabled;
     row->_state = row->_hasSubmenu ? NSControlStateValueOff : item.state;
     row->_shortcut = row->_hasSubmenu ? nil : _CRMenuItemShortcutText(item);
     row->_image = item.image;
@@ -318,7 +328,16 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
 
 - (BOOL)selectable {
     if (_isResult) return YES;
-    return _enabled && (_kind == _CRModernMenuRowItem || _kind == _CRModernMenuRowText);
+    return _enabled && (_kind == _CRModernMenuRowItem || _kind == _CRModernMenuRowText || self.hasItemView);
+}
+
+- (BOOL)hasItemView { return _view && _item; }
+
+- (NSRect)viewFrame {
+    if (!self.hasItemView) return NSMakeRect(0.0, 0.0, _frame.size.width, _viewHeight);
+    NSSize size = NSMakeSize(_viewWidth, _viewHeight);
+    return _CRFrameAutoresized(NSMakeRect(0.0, 0.0, size.width, size.height), _view.autoresizingMask, size,
+                               NSMakeSize(_frame.size.width, size.height));
 }
 @end
 
@@ -366,7 +385,10 @@ NSString *_CRModernMenuFitResult(NSString *text, NSUInteger titleStart, NSArray<
         CGFloat height = 0.0;
         switch (row->_kind) {
             case _CRModernMenuRowSeparator: height = CR_MM_SEPARATOR_HEIGHT + 2 * CR_MM_SEPARATOR_MARGIN; break;
-            case _CRModernMenuRowView: height = row->_viewHeight; break;
+            case _CRModernMenuRowView:
+                height = row->_viewHeight;
+                width = fmax(width, row->_viewWidth + 2 * CR_MM_MENU_BORDER);
+                break;
             default:
                 height = shortcuts && !row->_hasSubmenu ? CR_MM_ROW_HEIGHT_SHORTCUTS : CR_MM_ROW_HEIGHT;
                 if (row->_isResult) height = CR_MM_ROW_HEIGHT_SHORTCUTS; /* (they don't move with each letter typed) */

@@ -117,6 +117,14 @@ With GTK 3 the menu bar, context menus, the lists of pop-up buttons and the menu
 ones. The toolkit's own dialogs (file panels, the About panel) keep its menus, and so does a window which waits for a sheet
 or a modal session, if the program opens a menu over it. The lists of pop-up buttons don't show submenus, as before.
 
+### `ApeKitten/AppKit/NSMenu.h`, `ApeKitten/AppKit/NSMenu.m`: `NSMenuItem.view`, `highlighted`, `cancelTracking`
+
+Only the menus which ApeKitten draws itself show the view of an item. The menus of the toolkits and of Windows (always with
+GTK 4 and on Windows, with GTK 3 when the modern menus are switched off) show the title of the item in its place, and perform
+its action; an item with a view should have both. There `highlighted` is always NO, and `-[NSMenu cancelTracking]` and
+`-cancelTrackingWithoutAnimation` do nothing. A copy of an item has no view (AppKit archives and unarchives it), and a view
+which gets another height while its menu is open gets the row for it at the next opening.
+
 ### `ApeKitten/AppKit/NSMenu.h`: `font`
 
 Only the menus which ApeKitten draws itself follow it, when they are opened without a menu bar: with the size of the font,

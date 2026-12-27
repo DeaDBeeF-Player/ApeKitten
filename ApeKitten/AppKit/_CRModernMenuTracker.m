@@ -45,7 +45,7 @@ typedef struct {
     BOOL _pressed, _showsKeys, _opensLeft;
     CGFloat _scrollOffset;
     NSArray<NSString *> *_keys; /* of the rows, also while they are not shown */
-    NSInteger _viewRow;         /* the row with a view, -1 for none */
+    NSInteger _viewRow;         /* the row with the search field, -1 for none; not one with the view of an item */
     _CRModernMenuShown _shown;
 }
 @end
@@ -71,7 +71,7 @@ typedef struct {
     NSMutableArray<NSString *> *titles = [NSMutableArray array];
     NSInteger index = 0;
     for (_CRModernMenuRow *row in layout.rows) {
-        if (row.kind == _CRModernMenuRowView && _viewRow < 0) _viewRow = index;
+        if (row.kind == _CRModernMenuRowView && !row.hasItemView && _viewRow < 0) _viewRow = index;
         [titles addObject:row.title];
         index++;
     }
@@ -169,6 +169,7 @@ typedef struct {
     unsigned _pressedButton;           /* on a row, or on an item of the bar */
     NSInteger _pressedBarItem;
     unsigned _viewButton;              /* pressed in the view of a row */
+    BOOL _itemViewHasPress;            /* and that is the view of an item: the pointer is the view's until the release */
 
     /* The keyboard */
     BOOL _altDown, _altAlone;
@@ -323,6 +324,7 @@ typedef struct {
     _focusedBarItem = _pressedBarItem = -1;
     _pressedKey = CRKeyNone;
     _openButton = _pressedButton = _viewButton = 0;
+    _itemViewHasPress = NO;
     _viewHasText = NO;
     [self _tellChanges];
     [_delegate tracker:self didEnd:reason passPressOn:passPressOn];
@@ -438,7 +440,7 @@ typedef struct {
 
 - (void)_performRow:(NSInteger)index atLevel:(NSInteger)level {
     _CRModernMenuRow *row = [_open[(NSUInteger)level] _rowAt:index];
-    if (!row.selectable) return;
+    if (!row.selectable || (row.hasItemView && !row.item.action)) return;
     [self _end:_CRModernMenuEndPerformed passPressOn:NO];
     _performs = YES;
     _performRow = row;
@@ -640,7 +642,15 @@ typedef struct {
     _place = place;
     _hasPlace = YES;
     _changedLevel = NSIntegerMax;
-    if (moved || force) [self _hover:place];
+    if ((moved || force) && !_itemViewHasPress) [self _hover:place];
+}
+
+- (BOOL)itemViewHasPress { return _itemViewHasPress; }
+
+- (BOOL)isInItemView:(_CRModernMenuPlace)place {
+    if (place.kind != _CRModernMenuPlaceMenu || place.level < 0 || place.level >= (NSInteger)_open.count) return NO;
+    _CRModernMenuState *state = _open[(NSUInteger)place.level];
+    return [state _rowAt:[state->_layout rowAtPoint:place.point scrollOffset:state->_scrollOffset]].hasItemView;
 }
 
 - (void)_hover:(_CRModernMenuPlace)place {
@@ -711,7 +721,7 @@ typedef struct {
     return [self _handle:^BOOL {
         self->_now = time;
         [self _pointerAt:place force:NO];
-        return self->_active && !self->_viewButton;
+        return self->_active && !self->_viewButton && ![self isInItemView:place];
     }];
 }
 
@@ -730,6 +740,7 @@ typedef struct {
         self->_showsKeys = NO;
         self->_pressedKey = CRKeyNone;
         self->_openButton = 0;
+        self->_itemViewHasPress = NO;
         NSInteger openBefore = self->_openBarItem;
         [self _pointerAt:place force:YES];
         if (place.kind == _CRModernMenuPlaceBar && !self->_context) {
@@ -781,6 +792,12 @@ typedef struct {
         _viewButton = button;
         return NO;
     }
+    if ([state _rowAt:row].hasItemView) {
+        _pressedLevel = _pressedRow = -1;
+        _viewButton = button;
+        _itemViewHasPress = YES;
+        return NO;
+    }
     if (![state _rowAt:row].selectable) return YES;
     _pressedLevel = place.level;
     _pressedRow = row;
@@ -792,7 +809,9 @@ typedef struct {
     return [self _handle:^BOOL {
         self->_now = time;
         if (self->_viewButton == button) {
-            [self _pointerAt:place force:NO];
+            BOOL ofItem = self->_itemViewHasPress;
+            self->_itemViewHasPress = NO;
+            [self _pointerAt:place force:ofItem]; /* (what it was moved over meanwhile didn't count) */
             self->_viewButton = 0;
             return NO;
         }
@@ -813,7 +832,9 @@ typedef struct {
         BOOL pressedHere = row >= 0 && self->_pressedLevel == place.level && self->_pressedRow == row &&
                            self->_pressedButton == button;
         self->_pressedLevel = self->_pressedRow = -1;
-        if (row < 0 || (opened && !self->_dragged)) return YES;
+        if (opened && !self->_dragged) return YES;
+        if ([self isInItemView:place]) return NO; /* (the view closes the menu if it wants to) */
+        if (row < 0) return YES;
         /* Any button opens a submenu, only the primary one performs, or the one which opened the menu */
         if (_cr_mt_opens_submenu([self->_open[(NSUInteger)place.level] _rowAt:row])) {
             [self _openSubmenuOfRow:row atLevel:place.level byKeyboard:NO];
@@ -834,7 +855,9 @@ typedef struct {
         if (place.kind != _CRModernMenuPlaceMenu || place.level < 0 || place.level >= (NSInteger)self->_open.count) return YES;
         _CRModernMenuState *state = self->_open[(NSUInteger)place.level];
         CGFloat offset = [state->_layout scrollOffset:state->_scrollOffset byNotches:notches];
-        if (offset == state->_scrollOffset) return YES;
+        if (offset == state->_scrollOffset) {
+            return state->_layout.maximumScrollOffset > 0.0 || ![self isInItemView:place];
+        }
         /* The wheel is the pointer's: the row which is under it now gets the highlight */
         state->_scrollOffset = offset;
         [self _hover:place];

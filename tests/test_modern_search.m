@@ -449,6 +449,16 @@ static void test_what_is_left_out(void) {
     ASSERT_FOUND(bar, @"opener", "A Opener | A Opener > A Inside");
 }
 
+/* An item with a view is a command only if it has a title and an action */
+static void test_items_with_a_view(void) {
+    MSTarget *target = [[MSTarget alloc] init];
+    NSMenu *bar = bar_with(@[ @"Tag Both", @"Tag Title", @"", @"Tag Plain" ], target);
+    NSMenu *menu = [bar itemAtIndex:0].submenu;
+    for (NSInteger i = 0; i < 3; i++) [menu itemAtIndex:i].view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    [menu itemAtIndex:1].action = NULL;
+    ASSERT_FOUND(bar, @"tag", "Tag Both | Tag Plain");
+}
+
 static void test_disabled_and_validated(void) {
     MSTarget *target = [[MSTarget alloc] init];
     NSMenu *bar = bar_with(@[ @"Go One", @"Go Two", @"Go Three" ], target);
@@ -682,6 +692,7 @@ void run_modern_search_tests(void) {
     RUN_TEST(test_paths);
     RUN_TEST(test_rows_which_open_a_submenu);
     RUN_TEST(test_what_is_left_out);
+    RUN_TEST(test_items_with_a_view);
     RUN_TEST(test_disabled_and_validated);
     RUN_TEST(test_delegates_are_asked_once_per_index);
     RUN_TEST(test_no_menu_bar_is_built_again);

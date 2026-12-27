@@ -35,7 +35,8 @@ typedef NS_ENUM(NSInteger, _CRModernMenuRowKind) {
 
 @interface _CRModernMenuRow : NSObject
 
-/* Takes the title, state, shortcut and so on which the item has now. menu: the one it is in. */
+/* Takes the title, state, shortcut and so on which the item has now. menu: the one it is in. An item with a view
+   (NSMenuItem.view) gives a row with this view, in its height, and nothing else. */
 + (instancetype)rowWithItem:(NSMenuItem *)item inMenu:(NSMenu *)menu;
 + (instancetype)separatorRow;
 /* The view gets the width of the menu within the border, and this height */
@@ -75,6 +76,10 @@ typedef NS_ENUM(NSInteger, _CRModernMenuRowKind) {
 @property (nonatomic, readonly) BOOL hasSubmenu;
 @property (nullable, nonatomic, readonly, strong) NSImage *image;
 @property (nullable, nonatomic, readonly, strong) NSView *view;
+/* The view is that of the item, which the program has given it: it gets the mouse and the keys as it wants them */
+@property (nonatomic, readonly) BOOL hasItemView;
+/* Where the view is in the row, y down: all of it, or for an item's view what its autoresizing mask makes of its width */
+@property (nonatomic, readonly) NSRect viewFrame;
 /* Up and Down stop at it, and the pointer highlights it: an enabled item or text. As in WinUI, where only what can have
    the focus counts, disabled rows are skipped, but not those of rowWithResult: (as on macOS). */
 @property (nonatomic, readonly) BOOL selectable;

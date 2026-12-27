@@ -378,7 +378,9 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         [clips addObject:clip];
     }
     for (_CRModernMenuRowClip *old in _clips) {
-        if (![clips containsObject:old]) [old removeFromSuperview];
+        if ([clips containsObject:old]) continue;
+        [old removeFromSuperview];
+        if (old.content.superview == old) [old.content removeFromSuperview];
     }
     _clips = clips;
     _menuLayout = layout;
@@ -393,6 +395,13 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     }
     [self _placeViews];
     [self setNeedsDisplay:YES];
+}
+
+- (void)giveViewsBack {
+    /* (one may be in another menu by now) */
+    for (_CRModernMenuRowClip *clip in _clips) {
+        if (clip.content.superview == clip) [clip.content removeFromSuperview];
+    }
 }
 
 /* --- Where things are --- */
@@ -448,7 +457,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
             double top = fmin(fmax(NSMinY(rect), NSMinY(shown)), NSMaxY(shown));
             double bottom = fmin(fmax(NSMaxY(rect), top), fmax(NSMaxY(shown), top));
             clip.frame = NSMakeRect(NSMinX(rect), top, rect.size.width, bottom - top);
-            row.view.frame = NSMakeRect(0.0, NSMinY(rect) - top, rect.size.width, rect.size.height);
+            row.view.frame = NSOffsetRect(row.viewFrame, 0.0, NSMinY(rect) - top);
         }
         index++;
     }
@@ -461,6 +470,11 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
 - (void)_invalidateRow:(NSInteger)row {
     NSRect rect = [self rectOfRow:row];
     if (rect.size.height <= 0.0) return;
+    _CRModernMenuRow *shown = _menuLayout.rows[(NSUInteger)row];
+    if (shown.hasItemView) {
+        [shown.view setNeedsDisplay:YES]; /* (it may draw a highlight) */
+        return;
+    }
     if (row != _focusedRow) rect = NSInsetRect(rect, CR_MM_HIGHLIGHT_MARGIN_X, CR_MM_HIGHLIGHT_MARGIN_Y);
     [self setNeedsDisplayInRect:rect];
 }

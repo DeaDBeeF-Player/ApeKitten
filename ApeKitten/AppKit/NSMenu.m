@@ -24,6 +24,7 @@
 @interface NSMenuItem () {
 @public
     BOOL _separatorItem;
+    CGFloat _viewWidth; /* of the view when it was set */
 }
 @end
 
@@ -96,7 +97,8 @@ static void _cr_main_menu_changed(NSMenu *menu) {
     return self;
 }
 
-/* As in AppKit: an item of no menu, with a copy of the submenu */
+/* As in AppKit: an item of no menu, with a copy of the submenu. (AppKit copies the view too, by archiving it: a view can't be
+   archived here.) */
 - (id)copyWithZone:(NSZone *)zone {
     (void)zone;
     NSMenuItem *copy = [[[self class] alloc] init];
@@ -156,6 +158,34 @@ static void _cr_main_menu_changed(NSMenu *menu) {
     }
 }
 
+/* --- Its view --- */
+
+- (void)setView:(NSView *)view {
+    if (_view == view) return;
+    if (_view && _view->_menuItem == self) _view->_menuItem = nil;
+    _view = view;
+    _viewWidth = view.frame.size.width;
+    if (view) view->_menuItem = self;
+    _cr_main_menu_changed(_menu);
+}
+
+- (CGFloat)_leastViewWidth {
+    return _view.autoresizingMask & NSViewWidthSizable ? _viewWidth : _view.frame.size.width;
+}
+
+/* APEKITTEN STUB: NO in the menus of the backends */
+- (BOOL)isHighlighted { return _CRModernMenuItemIsHighlighted(self); }
+
+@end
+
+@implementation NSView (NSViewEnclosingMenuItem)
+- (NSMenuItem *)enclosingMenuItem {
+    for (NSView *view = self; view; view = view->_superview) {
+        NSMenuItem *item = view->_menuItem;
+        if (item) return item;
+    }
+    return nil;
+}
 @end
 
 /* --- What a backend builds a menu from --- */
@@ -503,6 +533,10 @@ static BOOL _cr_run_modern_context_menu(NSMenu *menu, NSView *view, const NSPoin
         if (!_cr_run_modern_context_menu(menu, view, at, cause)) _crb_menu_popup(menu, view, at);
     });
 }
+
+/* APEKITTEN STUB: not for the menus of the backends */
+- (void)cancelTracking { _CRModernMenuCancel(self); }
+- (void)cancelTrackingWithoutAnimation { _CRModernMenuCancel(self); }
 
 @end
 

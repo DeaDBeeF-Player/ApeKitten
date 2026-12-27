@@ -1419,6 +1419,121 @@ static void test_the_item_for_what_does_not_fit_opens_its_rows(void) {
     ASSERT_EQ(depth(f), 2);
 }
 
+/* --- The view of an item --- */
+
+/* 0 One, 1 the view, 2 Two; with a height of 24 */
+static NSMenu *menu_with_view(BehaviourLog *f, SEL action) {
+    NSMenu *menu = menu_of(@"Views", @[ @"One", @"Tags", @"Two" ], f);
+    NSMenuItem *item = [menu itemAtIndex:1];
+    item.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 60, 24)];
+    item.action = action;
+    item.enabled = YES;
+    menu.autoenablesItems = NO;
+    return menu;
+}
+
+static BehaviourLog *with_view(SEL action, BOOL keyboard) {
+    BehaviourLog *f = fixture();
+    open_context(f, menu_with_view(f, action), 0, keyboard);
+    told(f);
+    return f;
+}
+
+static BOOL moves_to(BehaviourLog *f, _CRModernMenuPlace place) { return [f.tracker pointerMovedTo:place time:f.now / 1000]; }
+
+static void test_the_view_of_an_item_gets_the_pointer(void) {
+    BehaviourLog *f = with_view(NULL, NO);
+    ASSERT_TRUE(moves_to(f, row_at(f, 0, 0, -3)));
+    ASSERT_TRUE(!moves_to(f, row_at(f, 0, 1, 0)));
+    ASSERT_EQ(highlighted(f, 0), 1);
+    ASSERT_TRUE(!f.tracker.itemViewHasPress);
+    ASSERT_TRUE(moves_to(f, row_at(f, 0, 2, 0)));
+    ASSERT_EQ(highlighted(f, 0), 2);
+    /* a click performs nothing and closes nothing */
+    ASSERT_TRUE(!press(f, LEFT_BUTTON, row_at(f, 0, 1, 0)));
+    ASSERT_TRUE(f.tracker.itemViewHasPress);
+    ASSERT_TRUE(!f.tracker.menus[0].pressed);
+    /* until the release everything is the view's, and no other row lights up */
+    ASSERT_TRUE(!moves_to(f, row_at(f, 0, 2, 0)));
+    ASSERT_EQ(highlighted(f, 0), 1);
+    ASSERT_TRUE(!release(f, LEFT_BUTTON, row_at(f, 0, 2, 0)));
+    ASSERT_TRUE(!f.tracker.itemViewHasPress);
+    ASSERT_EQ(highlighted(f, 0), 2);
+    TOLD(f, "");
+    /* a menu which does not scroll leaves it the wheel */
+    ASSERT_TRUE(![f.tracker wheelTurnedBy:1 at:row_at(f, 0, 1, 0) time:0]);
+    ASSERT_TRUE([f.tracker wheelTurnedBy:1 at:row_at(f, 0, 2, 0) time:0]);
+}
+
+static void test_a_release_on_the_view_of_an_item_is_the_views(void) {
+    BehaviourLog *f = with_view(@selector(description), NO);
+    hover(f, 0, 0);
+    ASSERT_TRUE(press(f, LEFT_BUTTON, row_at(f, 0, 0, 0)));
+    ASSERT_TRUE(!moves_to(f, row_at(f, 0, 1, 0)));
+    ASSERT_TRUE(!release(f, LEFT_BUTTON, row_at(f, 0, 1, 0)));
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+
+    /* the press which opened the menu */
+    f = fixture();
+    open_context(f, menu_with_view(f, NULL), RIGHT_BUTTON, NO);
+    told(f);
+    move(f, row_at(f, 0, 1, -10));
+    ASSERT_TRUE(release(f, RIGHT_BUTTON, row_at(f, 0, 1, -10))); /* a click: it was not moved */
+    f = fixture();
+    open_context(f, menu_with_view(f, NULL), RIGHT_BUTTON, NO);
+    told(f);
+    move(f, row_at(f, 0, 1, -10));
+    move(f, row_at(f, 0, 1, 10));
+    ASSERT_TRUE(!release(f, RIGHT_BUTTON, row_at(f, 0, 1, 10)));
+    TOLD(f, "");
+}
+
+static void test_the_keyboard_goes_through_the_view_of_an_item(void) {
+    BehaviourLog *f = with_view(NULL, YES);
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 1);
+    type(f, CRKeyReturn); /* there is no action */
+    TOLD(f, "");
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 2);
+    type(f, CRKeyEscape);
+    TOLD(f, "close 0, end escape");
+
+    f = with_view(@selector(description), YES);
+    type(f, CRKeyDown);
+    type(f, CRKeyReturn);
+    TOLD(f, "close 0, end performed, perform Tags");
+}
+
+static void test_the_view_of_a_disabled_item(void) {
+    BehaviourLog *f = fixture();
+    NSMenu *menu = menu_with_view(f, NULL);
+    [menu itemAtIndex:1].enabled = NO;
+    open_context(f, menu, 0, NO);
+    move(f, row_at(f, 0, 0, 0));
+    ASSERT_TRUE(!moves_to(f, row_at(f, 0, 1, 0)));
+    ASSERT_EQ(highlighted(f, 0), -1);
+    ASSERT_TRUE(!press(f, LEFT_BUTTON, row_at(f, 0, 1, 0)));
+    ASSERT_TRUE(!release(f, LEFT_BUTTON, row_at(f, 0, 1, 0)));
+    type(f, CRKeyDown);
+    type(f, CRKeyDown);
+    ASSERT_EQ(focused(f, 0), 2);
+}
+
+/* The other rows of a menu with such a view have their access keys, and what is typed is not for a field */
+static void test_the_view_of_an_item_is_no_search_field(void) {
+    BehaviourLog *f = fixture();
+    NSArray<NSMenu *> *all = @[ menu_with_view(f, NULL) ];
+    set_bar(f, all);
+    type_alt(f, 'v');
+    ASSERT_EQ(depth(f), 1);
+    NSArray<NSString *> *keys = f.tracker.menus[0].accessKeys;
+    ASSERT_EQ(keys.count, 3);
+    ASSERT_TRUE(keys[0].length > 0 && keys[1].length == 0 && keys[2].length > 0);
+    TOLD(f, "equivalent v, begin, open 0"); /* no "view 0.1" */
+}
+
 /* --- A row with a view: the search field --- */
 
 static _CRModernMenuLayout *search_layout(NSArray<NSString *> *results) {
@@ -1883,6 +1998,11 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_a_bar_without_items);
     RUN_TEST(test_a_disabled_item_of_the_bar_is_passed_over);
     RUN_TEST(test_the_item_for_what_does_not_fit_opens_its_rows);
+    RUN_TEST(test_the_view_of_an_item_gets_the_pointer);
+    RUN_TEST(test_a_release_on_the_view_of_an_item_is_the_views);
+    RUN_TEST(test_the_keyboard_goes_through_the_view_of_an_item);
+    RUN_TEST(test_the_view_of_a_disabled_item);
+    RUN_TEST(test_the_view_of_an_item_is_no_search_field);
     RUN_TEST(test_the_field_has_the_focus_when_its_menu_opens);
     RUN_TEST(test_the_field_gets_what_is_typed);
     RUN_TEST(test_left_and_right_are_the_fields_while_it_has_text);

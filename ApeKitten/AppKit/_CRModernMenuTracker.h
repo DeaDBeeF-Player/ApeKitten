@@ -194,7 +194,18 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
    without a session when the window loses the activation, since then the release of Alt isn't seen. */
 - (void)endSession;
 
-/* --- Input. YES: it is used up. NO: a view of a menu gets it (the search field), or without a session the window. --- */
+/* --- Input. YES: it is used up. NO: a view of a menu gets it (the search field, or the view of an item), or without a
+   session the window. ---
+
+   The view of an item (NSMenuItem.view) gets what the pointer does on it, whether the item is enabled or not, also a drag and
+   the release of a button which was pressed elsewhere, and all of a press on it until the release. The wheel is for the
+   menu if that scrolls. Its row has a highlight as the others, if the item is enabled, but a click performs nothing;
+   Return does, if the item has an action. The keys come here only when the view did nothing with them. */
+
+/* Is the place on the view of an item, enabled or not? */
+- (BOOL)isInItemView:(_CRModernMenuPlace)place;
+/* A button is held which was pressed on the view of an item */
+@property (nonatomic, readonly) BOOL itemViewHasPress;
 
 /* A move, with or without a button, and also when the pointer left the window (the place is outside then) */
 - (BOOL)pointerMovedTo:(_CRModernMenuPlace)place time:(NSTimeInterval)time;

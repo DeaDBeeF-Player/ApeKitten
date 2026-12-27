@@ -46,6 +46,11 @@ extern BOOL _CRModernMenuRun(NSMenu *menu, NSView *view, NSRect rect, _CRModernM
 extern BOOL _CRModernMenuRunAtItem(NSMenu *menu, NSView *view, NSRect rect, _CRModernMenuOpening opening,
                                    NSMenuItem *_Nullable item);
 
+/* For NSMenuItem.highlighted and -[NSMenu cancelTracking]. NO, and nothing, if the item or the menu is in no menu of these
+   which is open. The menu may also be that of the bar. */
+extern BOOL _CRModernMenuItemIsHighlighted(NSMenuItem *item);
+extern void _CRModernMenuCancel(NSMenu *menu);
+
 /* --- The menu bar of a window --- */
 
 @interface _CRModernMenuController : NSObject <_CRModernMenuTrackerDelegate, _CRPopupSessionDelegate>
