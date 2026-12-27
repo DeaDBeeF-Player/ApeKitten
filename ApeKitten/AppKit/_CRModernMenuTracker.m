@@ -478,6 +478,18 @@ typedef struct {
     return _active && _context;
 }
 
+- (void)chooseRow:(NSInteger)row byKeyboard:(BOOL)byKeyboard {
+    [self _handle:^BOOL {
+        _CRModernMenuState *state = self->_open.firstObject;
+        if (![state _rowAt:row].selectable) return NO;
+        [self _clearRows];
+        if (byKeyboard) state->_focusedRow = row;
+        else state->_highlightedRow = row;
+        [state _scrollToRow:row];
+        return YES;
+    }];
+}
+
 - (BOOL)openBarItem:(NSInteger)item time:(NSTimeInterval)time {
     [self _handle:^BOOL {
         self->_now = time;
@@ -658,7 +670,10 @@ typedef struct {
     _hoverRow = index;
     if (level < 0) {
         [self _cancelOpening];
-        for (_CRModernMenuState *state in _open) state->_highlightedRow = -1;
+        /* (a row which was chosen when the menu opened stays so until the pointer comes to another one) */
+        if (fromLevel >= 0) {
+            for (_CRModernMenuState *state in _open) state->_highlightedRow = -1;
+        }
         _pressedLevel = _pressedRow = -1;
         /* From a submenu the pointer may leave without closing it, from the first menu not */
         if (fromLevel == 0 && _open.count > 1 && _closeLevel < 0) [self _closeLater:1];

@@ -709,7 +709,11 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 
 /* --- A menu without a bar --- */
 
-- (BOOL)_runMenu:(NSMenu *)menu view:(NSView *)view rect:(NSRect)rect opening:(_CRModernMenuOpening)opening {
+- (BOOL)_runMenu:(NSMenu *)menu
+            view:(NSView *)view
+            rect:(NSRect)rect
+         opening:(_CRModernMenuOpening)opening
+          atItem:(NSMenuItem *)item {
     CR_MC_KEEP_SELF;
     _contextMenu = menu;
     _contextView = view;
@@ -726,6 +730,9 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
                               time:_cr_mc_now()]) {
         return NO;
     }
+    for (NSUInteger i = 0; item && i < rows.count; i++) {
+        if (rows[i].item == item) [_tracker chooseRow:(NSInteger)i byKeyboard:opening.byKeyboard];
+    }
     [_session runUntilEnd];
     [_tracker endSession];
     NSMenuItem *chosen = _chosen;
@@ -737,10 +744,14 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 @end
 
 BOOL _CRModernMenuRun(NSMenu *menu, NSView *view, NSRect rect, _CRModernMenuOpening opening) {
+    return _CRModernMenuRunAtItem(menu, view, rect, opening, nil);
+}
+
+BOOL _CRModernMenuRunAtItem(NSMenu *menu, NSView *view, NSRect rect, _CRModernMenuOpening opening, NSMenuItem *item) {
     NSWindow *window = view.window;
     if (!menu || !window || [window isKindOfClass:[_CRPopupWindow class]]) return NO;
     _CRModernMenuController *controller = [[_CRModernMenuController alloc] initWithWindow:window];
-    return [controller _runMenu:menu view:view rect:rect opening:opening];
+    return [controller _runMenu:menu view:view rect:rect opening:opening atItem:item];
 }
 
 /* --- What the window gets --- */

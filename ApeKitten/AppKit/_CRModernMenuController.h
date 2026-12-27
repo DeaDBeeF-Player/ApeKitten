@@ -42,6 +42,9 @@ typedef struct {
    The delegates of the submenus hear when these open and close; that the menu itself does tells the caller, by calling
    this from the block of _CRContextMenuRun (_CRMenus.h). */
 extern BOOL _CRModernMenuRun(NSMenu *menu, NSView *view, NSRect rect, _CRModernMenuOpening opening);
+/* The same with the row of this item chosen at first, however the menu is opened: the list of a pop-up button */
+extern BOOL _CRModernMenuRunAtItem(NSMenu *menu, NSView *view, NSRect rect, _CRModernMenuOpening opening,
+                                   NSMenuItem *_Nullable item);
 
 /* --- The menu bar of a window --- */
 

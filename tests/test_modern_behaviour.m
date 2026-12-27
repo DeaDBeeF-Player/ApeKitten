@@ -894,6 +894,30 @@ static void test_another_key_takes_enter_back(void) {
     TOLD(f, "");
 }
 
+/* The present choice of a pop-up button: the first row to be highlighted */
+static void test_a_row_can_be_chosen_when_the_menu_opens(void) {
+    BehaviourLog *f = with_context(0, NO);
+    [f.tracker chooseRow:1 byKeyboard:NO];
+    ASSERT_EQ(highlighted(f, 0), 1);
+    ASSERT_EQ(focused(f, 0), -1);
+    /* the pointer, which has not been in the menu, doesn't take it away before it comes to a row */
+    move(f, window_at(500));
+    ASSERT_EQ(highlighted(f, 0), 1);
+    move(f, row_at(f, 0, 5, 0));
+    ASSERT_EQ(highlighted(f, 0), 5);
+    move(f, window_at(500));
+    ASSERT_EQ(highlighted(f, 0), -1);
+    /* with the keyboard */
+    f = with_context(0, YES);
+    [f.tracker chooseRow:5 byKeyboard:YES];
+    ASSERT_EQ(focused(f, 0), 5);
+    ASSERT_EQ(highlighted(f, 0), -1);
+    /* not one which can't be chosen */
+    [f.tracker chooseRow:4 byKeyboard:YES];
+    [f.tracker chooseRow:99 byKeyboard:YES];
+    ASSERT_EQ(focused(f, 0), 5);
+}
+
 static void test_right_opens_a_submenu_at_once_with_its_first_row(void) {
     CRKey keys[] = { CRKeyRight, CRKeyReturn, ' ' };
     for (int i = 0; i < 3; i++) {
@@ -1824,6 +1848,7 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_enter_and_space_perform_on_the_release);
     RUN_TEST(test_a_held_enter_which_opened_a_menu_performs_nothing);
     RUN_TEST(test_another_key_takes_enter_back);
+    RUN_TEST(test_a_row_can_be_chosen_when_the_menu_opens);
     RUN_TEST(test_right_opens_a_submenu_at_once_with_its_first_row);
     RUN_TEST(test_left_and_escape_close_a_submenu_and_go_to_its_row);
     RUN_TEST(test_the_keys_are_the_same_when_a_submenu_opened_to_the_left);
