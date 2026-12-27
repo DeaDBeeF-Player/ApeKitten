@@ -7,6 +7,7 @@
 #ifdef _WIN32
 
 #import "../backend/_crb_drawing.h"
+#import "../backend/_crb_image.h"
 #import "../backend/_crb_text.h"
 #import "_cr_win32.h"
 
@@ -47,6 +48,14 @@ void _crb_font_metrics(NSString *family, CGFloat size, CRFontTraits traits, CGFl
 CGFloat _crb_text_measure_run(NSString *family, CGFloat size, CRFontTraits traits, const char *utf8,
                               size_t byteLength) {
     return _cr_gp_run_measure([family UTF8String], size, (int)traits, utf8, byteLength);
+}
+
+/* GDI+ fits the letters to the pixels they are drawn with */
+CGFloat _crb_text_measure_drawn_run(CGContextRef context, NSString *family, CGFloat size, CRFontTraits traits,
+                                    const char *utf8, size_t byteLength) {
+    double scale = _crb_context_pixel_scale(context);
+    if (scale <= 0.0) scale = 1.0;
+    return _crb_text_measure_run(family, size * scale, traits, utf8, byteLength) / scale;
 }
 
 void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size,

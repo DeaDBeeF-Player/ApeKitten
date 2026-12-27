@@ -129,10 +129,11 @@ static double _cr_mm_baseline(double centerY, double fontSize, double scale) {
     return _cr_mm_snap(centerY + CR_MM_BASELINE_DOWN * fontSize, scale);
 }
 
-/* The width as it is drawn: hinting makes the letters of a small font a bit wider or narrower than those of a large one, so
-   what the layout measured isn't exactly half of the width at a scale of 2 */
-static double _cr_mm_drawn_width(NSString *text, double fontSize, double scale) {
-    return _CRModernMenuTextWidth(text, fontSize * scale) / scale;
+/* The width as it is drawn, which at a scale of 2 may differ a bit from what the layout measured */
+static double _cr_mm_drawn_width(CGContextRef c, NSString *text, double fontSize) {
+    const char *utf8 = text.UTF8String;
+    if (!utf8) return 0.0;
+    return _crb_text_measure_drawn_run(c, _CRModernMenuFontFamily(), fontSize, CRFontTraitsRegular, utf8, strlen(utf8));
 }
 
 /* A text of one line from x on, cut at `end` */
@@ -168,7 +169,7 @@ static void _cr_mm_result(CGContextRef c, _CRModernMenuRow *row, double x, doubl
         CRFontTraits traits = isBold ? CRFontTraitBold : CRFontTraitsRegular;
         size_t length = strlen(utf8);
         _crb_text_draw_run(c, at, baseline, _CRModernMenuFontFamily(), CR_MM_TITLE_FONT_SIZE, traits, rgba, utf8, length);
-        at += _crb_text_measure_run(_CRModernMenuFontFamily(), CR_MM_TITLE_FONT_SIZE * scale, traits, utf8, length) / scale;
+        at += _crb_text_measure_drawn_run(c, _CRModernMenuFontFamily(), CR_MM_TITLE_FONT_SIZE, traits, utf8, length);
     });
 }
 
@@ -664,7 +665,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     } else if (row.shortcut) {
         double start = trailing - _menuLayout.shortcutWidth;
         if (CR_MM_SHORTCUT_ALIGN_RIGHT) {
-            start = trailing - _cr_mm_drawn_width(row.shortcut, CR_MM_SHORTCUT_FONT_SIZE * factor, scale);
+            start = trailing - _cr_mm_drawn_width(c, row.shortcut, CR_MM_SHORTCUT_FONT_SIZE * factor);
         }
         _cr_mm_text(c, row.shortcut, start, trailing + 1.0, (top + CR_MM_SHORTCUT_DOWN * factor + bottom) / 2,
                     CR_MM_SHORTCUT_FONT_SIZE * factor, scale, secondary);
@@ -688,7 +689,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         x = fmax(menu.origin.x + x, 0.0);
         NSRect label = _cr_mm_snap_rect(NSMakeRect(x, NSMidY(row) - height / 2, width, height), scale);
         _cr_mm_fill(c, label, 0.0, colors->keyBackground);
-        _cr_mm_text(c, key, NSMidX(label) - _cr_mm_drawn_width(key, fontSize, scale) / 2, NSMaxX(label) + 1.0, NSMidY(label),
+        _cr_mm_text(c, key, NSMidX(label) - _cr_mm_drawn_width(c, key, fontSize) / 2, NSMaxX(label) + 1.0, NSMidY(label),
                     fontSize, scale, colors->keyText);
     }
 }
@@ -827,8 +828,8 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
         NSRange range = key.length > 0 ? [item.title rangeOfString:key options:NSCaseInsensitiveSearch]
                                        : NSMakeRange(NSNotFound, 0);
         if (range.location != NSNotFound) {
-            double from = _cr_mm_drawn_width([item.title substringToIndex:range.location], CR_MM_TITLE_FONT_SIZE, scale);
-            double to = _cr_mm_drawn_width([item.title substringToIndex:NSMaxRange(range)], CR_MM_TITLE_FONT_SIZE, scale);
+            double from = _cr_mm_drawn_width(c, [item.title substringToIndex:range.location], CR_MM_TITLE_FONT_SIZE);
+            double to = _cr_mm_drawn_width(c, [item.title substringToIndex:NSMaxRange(range)], CR_MM_TITLE_FONT_SIZE);
             double y = _cr_mm_baseline(middle, CR_MM_TITLE_FONT_SIZE, scale) + CR_MM_KEY_UNDERLINE_DOWN;
             NSRect line = _cr_mm_snap_rect(NSMakeRect(x + from, y, to - from, 0.0), scale);
             line.size.height = _cr_mm_line(CR_MM_KEY_UNDERLINE, scale);

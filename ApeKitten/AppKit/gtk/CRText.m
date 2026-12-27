@@ -219,15 +219,27 @@ void _crb_font_metrics(NSString *family, CGFloat size, CRFontTraits traits, CGFl
     if (leading) *leading = l;
 }
 
-CGFloat _crb_text_measure_run(NSString *family, CGFloat size, CRFontTraits traits, const char *utf8,
-                              size_t byteLength) {
-    if (!utf8 || !byteLength) return 0;
-    CRTextLayoutRef layout = _cr_run_layout(NULL, family, size, traits, utf8, byteLength);
+/* (gives the layout back) */
+static CGFloat _cr_run_advance(CRTextLayoutRef layout) {
     if (!layout) return 0;
     PangoRectangle logical;
     pango_layout_line_get_extents(pango_layout_get_line_readonly(_cr_layout(layout), 0), NULL, &logical);
     _crb_text_release(layout);
     return (CGFloat)logical.width / PANGO_SCALE;
+}
+
+CGFloat _crb_text_measure_run(NSString *family, CGFloat size, CRFontTraits traits, const char *utf8,
+                              size_t byteLength) {
+    if (!utf8 || !byteLength) return 0;
+    return _cr_run_advance(_cr_run_layout(NULL, family, size, traits, utf8, byteLength));
+}
+
+/* Pango rounds the places of the letters in the user space, as its transform is: the scale of a window's surface doesn't
+   count, one which is set for a bitmap does. */
+CGFloat _crb_text_measure_drawn_run(CGContextRef context, NSString *family, CGFloat size, CRFontTraits traits,
+                                    const char *utf8, size_t byteLength) {
+    if (!context || !utf8 || !byteLength || _cr_cg_singular(context)) return 0;
+    return _cr_run_advance(_cr_run_layout(context, family, size, traits, utf8, byteLength));
 }
 
 void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size,

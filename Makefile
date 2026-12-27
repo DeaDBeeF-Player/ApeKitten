@@ -1184,8 +1184,8 @@ $(BUILD_DIR)/test_menu_access_keys.o: tests/test_menu_access_keys.m tests/test_h
 $(BUILD_DIR)/test_modern_behaviour.o: tests/test_modern_behaviour.m tests/test_harness.h ApeKitten/AppKit/_CRModernMenuTracker.h ApeKitten/AppKit/_CRModernMenuLayout.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
 
-$(BUILD_DIR)/test_modern_layout.o: tests/test_modern_layout.m tests/test_harness.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuView.h | $(BUILD_DIR)
-	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
+$(BUILD_DIR)/test_modern_layout.o: tests/test_modern_layout.m tests/test_harness.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuResult.h ApeKitten/AppKit/_CRModernMenuView.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_selection_loop.o: tests/test_selection_loop.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@

@@ -22,6 +22,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <zlib.h>
+#ifdef CR_GTK
+#include <cairo.h>
+#endif
 
 static const _CRModernMenuOptions kShadow = { _CRModernMenuStyleShadow, 0, 0, 0 };
 static const _CRModernMenuOptions kPlain = { _CRModernMenuStylePlain, 0, 0, 0 };
@@ -1338,6 +1341,53 @@ static void test_a_result_has_the_width_of_its_row(void) {
     for (_CRModernMenuRow *row in layout.rows) ASSERT_EQ((int)row.frame.size.height, 33);
 }
 
+/* As in a window of a screen with this scale. With GTK the letters are not where they are in a bitmap whose transform has
+   the scale: the surface has it. */
+static Shot shot_in_window_of(NSView *view, double scale) {
+#ifdef CR_GTK
+    Shot shot = new_shot(view.frame.size.width, view.frame.size.height, scale);
+    cairo_surface_t *surface = cairo_image_surface_create_for_data((unsigned char *)shot.pixels, CAIRO_FORMAT_ARGB32, shot.width,
+                                                                   shot.height, shot.width * 4);
+    cairo_surface_set_device_scale(surface, scale, scale);
+    cairo_t *cr = cairo_create(surface);
+    _CRGraphicsContextPush(cr, view.frame.size.height, YES);
+    [view drawRect:view.bounds];
+    _CRGraphicsContextPop();
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+    return shot;
+#else
+    return shot_of(view, scale);
+#endif
+}
+
+/* Where the last letter of a result begins; bold: that letter */
+static double start_of_last_letter(NSString *text, BOOL bold, double scale) {
+    NSArray<NSValue *> *ranges = bold ? @[ [NSValue valueWithRange:NSMakeRange(text.length - 1, 1)] ] : @[];
+    _CRModernMenuRow *row = [_CRModernMenuRow rowWithResult:text titleStart:0 boldRanges:ranges shortcut:nil opensSubmenu:NO enabled:YES];
+    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:[[_CRModernMenuLayout alloc] initWithRows:@[ row ] options:kPlain]
+                                                                      level:0];
+    Shot shot = shot_in_window_of(view, scale);
+    double first = -1, before = -1;
+    for (double x = view.menuLayout.size.width - 4; x > 4; x -= 1 / scale) {
+        if (ink(shot, view, NSMakeRect(x, 8, 1 / scale, 20), 0xFFF9F9F9) >= 60) first = x;
+        else if (first >= 0 && before < 0) before = first; /* (the first column without ink left of it) */
+    }
+    free(shot.pixels);
+    return before;
+}
+
+/* A bold part begins where the same letters which are not bold would, at every scale */
+static void test_bold_parts_are_not_too_near(void) {
+    [NSApplication sharedApplication];
+    NSString *text = @"Error or mirror or terror or horror H";
+    for (int scale = 1; scale <= 2; scale++) {
+        double regular = start_of_last_letter(text, NO, scale), bold = start_of_last_letter(text, YES, scale);
+        ASSERT_TRUE(regular > 100);
+        ASSERT_DOUBLE_EQ(bold, regular, 1);
+    }
+}
+
 /* --- Pictures --- */
 
 static unsigned char *chunk(unsigned char *out, const char *type, const unsigned char *data, size_t length) {
@@ -1610,6 +1660,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_long_results_are_cut);
     RUN_TEST(test_a_result_can_be_chosen_when_disabled);
     RUN_TEST(test_a_result_has_the_width_of_its_row);
+    RUN_TEST(test_bold_parts_are_not_too_near);
     RUN_TEST(test_pictures);
     RUN_TEST(test_pictures_of_sizes);
 }

@@ -65,6 +65,10 @@ extern void _crb_font_metrics(NSString *family, CGFloat size, CRFontTraits trait
    (and kerning). */
 extern CGFloat _crb_text_measure_run(NSString *family, CGFloat size, CRFontTraits traits, const char *_Nullable utf8,
                                      size_t byteLength);
+/* The same as _crb_text_draw_run draws it in this context: where a point has more than one pixel the letters may be a bit
+   narrower or wider. For what is drawn right behind the run, or ends at a line. */
+extern CGFloat _crb_text_measure_drawn_run(CGContextRef context, NSString *family, CGFloat size, CRFontTraits traits,
+                                           const char *_Nullable utf8, size_t byteLength);
 
 /* Draws the run with the left end of its baseline at (x, baselineY) of the user space of the context, whose y axis
    points down (the contract of _crb_text_draw: the same transform, scale, smoothing and colour handling; rgba is not
