@@ -90,7 +90,7 @@ static WPARAM _cr_button_mask(unsigned button) {
     }
 }
 
-static int _cr_click_count(_CRWin32Window *w, unsigned button, int px, int py) {
+int _cr_win32_click_count(_CRWin32Window *w, unsigned button, int px, int py) {
     DWORD time = (DWORD)GetMessageTime();
     BOOL again = w->clickButton == button && time - w->clickTime <= GetDoubleClickTime() &&
                  abs(px - w->clickPoint.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
@@ -107,7 +107,7 @@ static void _cr_press(_CRWin32Window *w, unsigned button, int px, int py) {
     NSWindow *window = (__bridge NSWindow *)w->nsWindow;
     _cr_win32_window_layout_if_needed(w);
     _CRCursorMouseMoved();
-    int count = _cr_click_count(w, button, px, py);
+    int count = _cr_win32_click_count(w, button, px, py);
     NSEventModifierFlags flags = _cr_win32_modifiers();
     NSPoint point = _cr_window_point(w, px, py);
     /* the window sees every press first; a window subclass which swallows it takes it from everybody */

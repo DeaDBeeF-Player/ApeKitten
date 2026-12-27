@@ -738,7 +738,7 @@ static void test_win32_menus_search_field_mouse(void) {
         /* a double click selects a word, a drag after it by words */
         at_character(field, 8, 0, WM_LBUTTONDOWN, MK_LBUTTON);
         at_character(field, 8, 0, WM_LBUTTONUP, 0);
-        at_character(field, 8, 0, WM_LBUTTONDBLCLK, MK_LBUTTON);
+        at_character(field, 8, 0, WM_LBUTTONDOWN, MK_LBUTTON);
         ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(6, 10));
         at_character(field, 13, 0, WM_MOUSEMOVE, MK_LBUTTON);
         ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(6, 16));
@@ -754,6 +754,51 @@ static void test_win32_menus_search_field_mouse(void) {
         at_character(field, 2, -1, WM_LBUTTONDOWN, MK_LBUTTON);
         at_character(field, 2, -1, WM_LBUTTONUP, 0);
         ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(2, 2));
+        end_program(p);
+    }
+}
+
+/* A click as the system sends it: to the owner, which has the capture. Its window is told of no double click, only of two
+   presses. */
+static void click_character(NSTextField *field, int index, int dx) {
+    HWND edit = control_of(field), owner = GetCapture();
+    LRESULT at = SendMessageW(edit, EM_POSFROMCHAR, (WPARAM)index, 0);
+    POINT p = { (short)LOWORD(at) + dx, (short)HIWORD(at) + 5 };
+    MapWindowPoints(edit, owner, &p, 1);
+    PostMessageW(owner, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(p.x, p.y));
+    PostMessageW(owner, WM_LBUTTONUP, 0, MAKELPARAM(p.x, p.y));
+    menu_pump();
+}
+
+static void test_win32_menus_search_field_double_click(void) {
+    for (int transparent = 0; transparent < 2; transparent++) {
+        Program p = make_program(YES);
+        CRSetModernMenuTransparencyEnabled(transparent);
+        NSTextField *field = open_search(p);
+        ASSERT_TRUE(field != nil);
+        HWND edit = control_of(field), owner = _cr_win32_window_hwnd(p.window);
+        ASSERT_TRUE(GetCapture() == owner && !(GetClassLongPtrW(owner, GCL_STYLE) & CS_DBLCLKS));
+        SetWindowTextW(edit, L"alpha beta gamma");
+        menu_pump();
+        click_character(field, 8, 0);
+        ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(8, 8));
+        click_character(field, 8, 1);
+        ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(6, 10));
+        /* the third press is one of its own, as in the system's fields */
+        click_character(field, 8, 0);
+        ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(8, 8));
+        /* two presses at different places are no double click */
+        click_character(field, 2, 0);
+        click_character(field, 13, 0);
+        ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(13, 13));
+        /* nor are two with too much time between them (the first one is made older) */
+        click_character(field, 3, 0);
+        _cr_win32_window_peer(field.window)->clickTime -= GetDoubleClickTime() + 1;
+        click_character(field, 3, 0);
+        ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(3, 3));
+        click_character(field, 3, 0);
+        ASSERT_EQ((int)selection_of(edit), (int)MAKELONG(0, 5));
+        ASSERT_EQ(open_menus(), 1);
         end_program(p);
     }
 }
@@ -884,6 +929,7 @@ void run_win32_menus_tests(void) {
     RUN_TEST(test_win32_menus_search_shortcut);
     RUN_TEST(test_win32_menus_search_field_is_see_through);
     RUN_TEST(test_win32_menus_search_field_mouse);
+    RUN_TEST(test_win32_menus_search_field_double_click);
     RUN_TEST(test_win32_menus_search_field_input_method);
     RUN_TEST(test_win32_menus_switched_off);
 }

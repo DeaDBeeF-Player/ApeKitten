@@ -319,6 +319,9 @@ void _cr_win32_input_take_press(_CRWin32Window *w);
 /* The tool tip of a native control (a peer with an hwnd) follows the peer's toolTip */
 void _cr_win32_native_tip_changed(_CRWin32View *v);
 
+/* A press at a point of the client area (pixels), whose message is being handled: 1, or more if it follows the last one so
+   soon and so near that it belongs to a double click. (The class of the windows gets no double clicks from the system.) */
+int _cr_win32_click_count(_CRWin32Window *w, unsigned button, int px, int py);
 /* Mouse and key messages of a window; NO: the message is left to DefWindowProc */
 BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
 

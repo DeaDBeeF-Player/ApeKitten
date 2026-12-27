@@ -704,12 +704,16 @@ static void _cr_input_method_completes(void);
 /* YES: the press was in the field */
 static BOOL _cr_field_pressed(_CRWin32Window *found, UINT message, POINT screen) {
     if ((message != WM_LBUTTONDOWN && message != WM_LBUTTONDBLCLK) || !_cr_is_over_field(found, screen)) return NO;
+    /* (the message comes to the owner, as a plain press each time; the third one is a single click again) */
+    POINT client = screen;
+    ScreenToClient(found->hwnd, &client);
+    BOOL second = _cr_win32_click_count(found, CRButtonPrimary, client.x, client.y) % 2 == 0;
     _cr_input_method_completes(); /* (which changes the text, so the program may do anything) */
     _CRWin32View *field = g.open ? _cr_text_field() : nil;
     if (!field) return YES;
     int under, at = _cr_index_at(field->hwnd, screen, &under);
     g_drag.on = YES;
-    g_drag.byWords = message == WM_LBUTTONDBLCLK;
+    g_drag.byWords = second;
     if (g_drag.byWords) {
         _cr_word_at(field->hwnd, under, &g_drag.from, &g_drag.to);
         g_drag.anchor = g_drag.from;
