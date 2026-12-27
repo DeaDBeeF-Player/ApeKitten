@@ -255,6 +255,11 @@ static BOOL _cr_menu_has_search_key(void) {
            _cr_find_key_item(main, '?', control);
 }
 
+BOOL _CRKeyEventOpensMenuSearch(NSEvent *event) {
+    return event.type == NSEventTypeKeyDown && !event.isARepeat &&
+           _CRModernMenuIsSearchKey(event->_key, event->_hardwareKeyCode, event.modifierFlags) && !_cr_menu_has_search_key();
+}
+
 BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
     return _cr_perform_menu_key(key, key, 0, flags);
 }

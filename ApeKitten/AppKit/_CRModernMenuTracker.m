@@ -1167,7 +1167,11 @@ typedef struct {
 - (BOOL)_barKey:(CRKey)key flags:(NSEventModifierFlags)held isRepeat:(BOOL)isRepeat {
     uint32_t character = CRKeyUnicode(key);
     BOOL alt = held == NSEventModifierFlagOption;
-    if ((held & ~(NSEventModifierFlags)NSEventModifierFlagShift) && !(alt && character > ' ')) return !alt;
+    if ((held & ~(NSEventModifierFlags)NSEventModifierFlagShift) && !(alt && character > ' ')) {
+        /* (the system's: Alt+F4, Alt+Space) */
+        BOOL used = !isRepeat && !(alt && (key == ' ' || key == CRKeyF1 + 3)) && [self _performShortcut:key flags:held];
+        return used || !alt;
+    }
     switch (key) {
         case CRKeyLeft:
         case CRKeyRight: {
@@ -1188,10 +1192,18 @@ typedef struct {
         case CRKeyEscape:
             [self _end:_CRModernMenuEndEscape passPressOn:NO];
             return YES;
+        case CRKeyTab:
+        case CRKeyBackTab:
+            return YES;
         default: break;
     }
+    if (character <= ' ') {
+        /* a shortcut without Control or Alt: F5, Delete */
+        if (!isRepeat) [self _performShortcut:key flags:held];
+        return YES;
+    }
     if (!_showsKeys && !alt) {
-        if (character <= ' ' || isRepeat) return YES;
+        if (isRepeat) return YES;
         [self _addTyped:character];
         NSArray<_CRModernMenuBarItem *> *items = _barLayout.items;
         NSInteger typed = [self _typedAmong:items.count title:^NSString *(NSUInteger i) {
@@ -1202,6 +1214,7 @@ typedef struct {
     }
     NSInteger item = [self _barItemOfLetter:&character];
     if (item >= 0) [self _useBarItem:item];
+    else if (alt && !isRepeat) [self _performShortcut:key flags:held];
     return YES;
 }
 

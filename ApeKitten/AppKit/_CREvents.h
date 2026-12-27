@@ -156,6 +156,8 @@ extern BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags);
 /* The item which a key-down event would perform in the main menu, validated and enabled; nil for none. Nothing is
    performed. */
 extern NSMenuItem *_CRMenuItemOfKeyEvent(NSEvent *event);
+/* Is it a press of the shortcut of the search in the modern menus, which no item of the main menu has? */
+extern BOOL _CRKeyEventOpensMenuSearch(NSEvent *event);
 /* Sends an item's action; contextView is the view a context menu was opened on, or nil */
 extern void _CRMenuItemPerform(NSMenuItem *item, NSView *contextView);
 /* Asks the item's target whether it is available (validateMenuItem:) */

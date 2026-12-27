@@ -1400,6 +1400,69 @@ static void test_a_repeated_key_is_no_shortcut(void) {
     TOLD(f, "");
 }
 
+/* The keyboard is in the bar and no menu is open: after Escape, F10 or Alt */
+static BehaviourLog *with_keys_in_bar(int how) {
+    BehaviourLog *f = with_bar();
+    if (how == 0) {
+        click(f, item_at(f, 0, 0));
+        type(f, CRKeyEscape);
+    } else if (how == 1) {
+        type(f, KEY_F10);
+    } else {
+        down_with(f, CRKeyOption, ALT);
+        up(f, CRKeyOption);
+    }
+    told(f);
+    return f;
+}
+
+static void test_a_shortcut_in_the_bar_performs_its_item(void) {
+    NSMenuItem *save = [[NSMenuItem alloc] initWithTitle:@"Save" action:@selector(description) keyEquivalent:@"s"];
+    const struct { CRKey key; NSEventModifierFlags flags; const char *told; } keys[] = {
+        { 's', CTRL, "shortcut s, end performed, perform Save" },
+        { 's', CTRL | ALT, "shortcut s, end performed, perform Save" },
+        { 'x', ALT, "shortcut x, end performed, perform Save" }, /* no access key */
+        { CRKeyF1 + 4, 0, "shortcut F5, end performed, perform Save" },
+        { CRKeyF1 + 4, ALT, "shortcut F5, end performed, perform Save" },
+    };
+    for (int how = 0; how < 3; how++) {
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+            BehaviourLog *f = with_keys_in_bar(how);
+            ASSERT_TRUE(f.tracker.active);
+            f.shortcutItem = save;
+            ASSERT_TRUE(down_with(f, keys[i].key, keys[i].flags));
+            TOLD(f, keys[i].told);
+            ASSERT_TRUE(!f.tracker.active);
+        }
+    }
+}
+
+static void test_other_keys_in_the_bar_are_no_shortcuts(void) {
+    NSMenuItem *save = [[NSMenuItem alloc] initWithTitle:@"Save" action:@selector(description) keyEquivalent:@"s"];
+    for (int how = 0; how < 3; how++) {
+        BehaviourLog *f = with_keys_in_bar(how);
+        /* of no item: the bar keeps the keyboard */
+        ASSERT_TRUE(down_with(f, 's', CTRL));
+        TOLD(f, "shortcut s");
+        ASSERT_EQ(f.tracker.focusedBarItem, 0);
+        f.shortcutItem = save;
+        ASSERT_TRUE([f.tracker keyPressed:'s' flags:CTRL isRepeat:YES time:0]);
+        type(f, 'x');
+        type(f, CRKeyTab);
+        type(f, CRKeyRight);
+        TOLD(f, "");
+        ASSERT_EQ(f.tracker.focusedBarItem, 1);
+        /* the system's */
+        ASSERT_TRUE(!down_with(f, CRKeyF1 + 3, ALT));
+        ASSERT_TRUE(!down_with(f, ' ', ALT));
+        TOLD(f, "");
+        /* an access key goes first */
+        down_with(f, 'v', ALT);
+        TOLD(f, "open 0");
+        ASSERT_EQ(f.tracker.openBarItem, 2);
+    }
+}
+
 /* The row chosen before is still visible, 6 of them show */
 static void test_page_keys_choose_a_row_of_a_list(void) {
     BehaviourLog *f = with_long(YES);
@@ -2785,6 +2848,8 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_a_shortcut_closes_the_menus_and_performs_its_item);
     RUN_TEST(test_a_shortcut_of_no_item_does_nothing);
     RUN_TEST(test_a_repeated_key_is_no_shortcut);
+    RUN_TEST(test_a_shortcut_in_the_bar_performs_its_item);
+    RUN_TEST(test_other_keys_in_the_bar_are_no_shortcuts);
     RUN_TEST(test_the_field_keeps_the_shortcuts_of_a_text);
     RUN_TEST(test_the_wheel_scrolls_and_highlights_what_comes_under_the_pointer);
     RUN_TEST(test_alt_alone_goes_to_the_bar_and_shows_the_keys);

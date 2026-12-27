@@ -503,6 +503,60 @@ static void test_open_key_equivalent_with_a_menu_open(void) {
     end_program(p);
 }
 
+#ifdef _WIN32
+#define KEY_SLASH VK_OEM_2
+#else
+#define KEY_SLASH GDK_KEY_question
+#endif
+
+/* The keyboard is in the bar and no menu is open: after Escape, F10 or Alt, also with the focus in a text field */
+static void test_open_key_equivalents_in_the_bar(void) {
+    const NSEventModifierFlags control = NSEventModifierFlagControl;
+    Program p = make_program(YES);
+    NSMenuItem *copy = p.edit.itemArray[0];
+    copy.keyEquivalent = @"k";
+    copy.keyEquivalentModifierMask = control;
+    NSMenu *help = add_menu(NSApp.mainMenu, @"Help", p.target);
+    add(help, @"Contents", p.target);
+    NSApp.helpMenu = help;
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 20, 200, 24)];
+    [p.window.contentView addSubview:field];
+    pump();
+    for (int how = 0; how < 6; how++) {
+        [p.window makeFirstResponder:how < 3 ? nil : field];
+        for (int search = 0; search < 2; search++) {
+            if (how % 3 == 0) {
+                click_bar(p, 0);
+                key(p, UserKeyEscape);
+            } else if (how % 3 == 1) {
+                key(p, UserKeyF10);
+            } else {
+                alt(p, YES);
+                alt(p, NO);
+            }
+            ASSERT_EQ(open_menus(p), 0);
+            ASSERT_TRUE(menu_of(p).bar.focusedItem >= 0); /* (the one which was open last) */
+            [g_told removeAllObjects];
+            if (!search) {
+                user_key(p.window, 'k', control);
+                ASSERT_TRUE(logged(@[ @"do Copy" ]));
+                ASSERT_TRUE(menu_of(p).session == nil);
+                continue;
+            }
+            user_key(p.window, KEY_SLASH, control | NSEventModifierFlagShift);
+            ASSERT_EQ(open_menus(p), 1);
+            ASSERT_EQ((int)menu_of(p).bar.openItem, 2);
+            ASSERT_TRUE(menu_of(p).search.bar != nil);
+            key(p, UserKeyEscape);
+            key(p, UserKeyEscape);
+            ASSERT_TRUE(menu_of(p).session == nil);
+        }
+        pump();
+    }
+    NSApp.helpMenu = nil;
+    end_program(p);
+}
+
 static void test_open_alternate_item(void) {
     Program p = make_program(YES);
     p.file.itemArray.lastObject.keyEquivalent = @"w";
@@ -934,6 +988,7 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_by_alt);
     RUN_TEST(test_open_key_equivalents_work);
     RUN_TEST(test_open_key_equivalent_with_a_menu_open);
+    RUN_TEST(test_open_key_equivalents_in_the_bar);
     RUN_TEST(test_open_alternate_item);
     RUN_TEST(test_open_ends_with_the_activation);
     RUN_TEST(test_open_ends_with_the_window);
