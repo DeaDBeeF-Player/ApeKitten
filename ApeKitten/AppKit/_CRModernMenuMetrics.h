@@ -73,11 +73,10 @@
 /* --- The search field, a row of its menu --- */
 
 #define CR_MM_SEARCH_WIDTH 400.0      /* own: the menu is at least that wide (macOS: 360, but it shows no shortcuts) */
-#define CR_MM_SEARCH_ROW_HEIGHT 40.0  /* own: the field and 4 above and below */
-#define CR_MM_SEARCH_FIELD_HEIGHT 32.0 /* WinUI: a text field */
-#define CR_MM_SEARCH_FIELD_RADIUS 4.0 /* WinUI */
+#define CR_MM_SEARCH_ROW_HEIGHT 34.0  /* own: the field and 4 above and below */
+#define CR_MM_SEARCH_FIELD_HEIGHT 26.0 /* own: about that of a search field; its ends are half circles, as there */
 #define CR_MM_SEARCH_TEXT_HEIGHT 22.0 /* own: the view in which the text is typed */
-#define CR_MM_SEARCH_ACCENT 2.0       /* WinUI: the line at the lower edge of a field with the focus */
+#define CR_MM_SEARCH_BORDER 1.0       /* own; it has no focus ring, since it is the only place to type while it is there */
 #define CR_MM_SEARCH_ICON 16.0        /* own: the square of the magnifier, whose left edge is that of the titles */
 #define CR_MM_SEARCH_ICON_GAP 8.0     /* own: between it and the text */
 #define CR_MM_SEARCH_LENS { 1.5, 1.5, 9.5, 9.5 } /* own: the circle in that square (x, y, width, height)... */
@@ -200,8 +199,7 @@ typedef struct {
     uint32_t focusOuter, focusInner;
     uint32_t keyBackground, keyText; /* the label with an access key */
     uint32_t scrollBar;
-    uint32_t fieldBackground, fieldBorder; /* the search field, which has the focus */
-    uint32_t fieldLine;          /* its lower edge; 0: the accent colour of the system */
+    uint32_t fieldBackground, fieldBorder; /* the search field */
     uint32_t fieldText, fieldSymbol, fieldPlaceholder;
     /* The arrow at a search result. 0: the accent colour of the system, and a lighter one for its second arrowhead. */
     uint32_t marker;
@@ -237,7 +235,7 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .keyText = 0xFFFFFFFF,        /* measured */
         .scrollBar = 0x72000000,      /* WinUI */
         .fieldBackground = 0xFFFFFFFF, /* WinUI */
-        .fieldBorder = 0x1F000000,    /* own (WinUI: 0x0F, which is hard to see on the menu) */
+        .fieldBorder = 0x33000000,    /* own (WinUI: 0x0F, which is hard to see on the menu) */
         .fieldText = 0xE4000000,      /* WinUI */
         .fieldSymbol = 0x9E000000,    /* WinUI */
         .fieldPlaceholder = 0x9E000000, /* WinUI */
@@ -267,7 +265,7 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .keyText = 0xFFFFFFFF,        /* measured */
         .scrollBar = 0x8BFFFFFF,      /* WinUI */
         .fieldBackground = 0xB31E1E1E, /* WinUI */
-        .fieldBorder = 0x1FFFFFFF,    /* own (WinUI: 0x12) */
+        .fieldBorder = 0x33FFFFFF,    /* own (WinUI: 0x12) */
         .fieldText = 0xFFFFFFFF,      /* WinUI */
         .fieldSymbol = 0xC5FFFFFF,    /* WinUI */
         .fieldPlaceholder = 0xC5FFFFFF, /* WinUI */

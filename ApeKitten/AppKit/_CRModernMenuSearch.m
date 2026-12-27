@@ -185,26 +185,14 @@ static NSColor *_cr_ms_color(uint32_t argb) {
     const _CRModernMenuColors *colors = _CRModernMenuColorsFor(_dark);
     NSRect box = [self _box];
     [_cr_ms_color(colors->fieldBackground) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:CR_MM_SEARCH_FIELD_RADIUS
-                                     yRadius:CR_MM_SEARCH_FIELD_RADIUS] fill];
-    /* the line which shows the focus follows the lower corners: the same shape, of which only its lower edge shows */
-    [NSGraphicsContext saveGraphicsState];
-    [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMinX(box), NSMaxY(box) - CR_MM_SEARCH_ACCENT, box.size.width,
-                                                 CR_MM_SEARCH_ACCENT)] setClip];
-    [colors->fieldLine ? _cr_ms_color(colors->fieldLine) : [NSColor controlAccentColor] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:CR_MM_SEARCH_FIELD_RADIUS
-                                     yRadius:CR_MM_SEARCH_FIELD_RADIUS] fill];
-    [NSGraphicsContext restoreGraphicsState];
-    [NSGraphicsContext saveGraphicsState];
-    [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMinX(box), NSMinY(box), box.size.width,
-                                                 box.size.height - CR_MM_SEARCH_ACCENT)] setClip];
+    /* (up to the middle of the frame, so that nothing of it is seen around that) */
+    NSRect middle = NSInsetRect(box, CR_MM_SEARCH_BORDER / 2, CR_MM_SEARCH_BORDER / 2);
+    CGFloat radius = middle.size.height / 2;
+    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:middle xRadius:radius yRadius:radius];
+    [shape fill];
     [_cr_ms_color(colors->fieldBorder) setStroke];
-    NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(box, 0.5, 0.5)
-                                                           xRadius:CR_MM_SEARCH_FIELD_RADIUS - 0.5
-                                                           yRadius:CR_MM_SEARCH_FIELD_RADIUS - 0.5];
-    border.lineWidth = 1.0;
-    [border stroke];
-    [NSGraphicsContext restoreGraphicsState];
+    shape.lineWidth = CR_MM_SEARCH_BORDER;
+    [shape stroke];
 
     static const double lens[4] = CR_MM_SEARCH_LENS, handle[2][2] = CR_MM_SEARCH_HANDLE;
     NSRect icon = [self _iconRect];
@@ -235,9 +223,8 @@ static NSColor *_cr_ms_color(uint32_t argb) {
     if (button.size.width <= 0.0) return;
     if (_clearPressed && _pointerInClear) {
         [_cr_ms_color(colors->highlight) setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(button, CR_MM_SEARCH_CLEAR_MARGIN, CR_MM_SEARCH_CLEAR_MARGIN)
-                                         xRadius:CR_MM_HIGHLIGHT_RADIUS
-                                         yRadius:CR_MM_HIGHLIGHT_RADIUS] fill];
+        NSRect pressed = NSInsetRect(button, CR_MM_SEARCH_CLEAR_MARGIN, CR_MM_SEARCH_CLEAR_MARGIN);
+        [[NSBezierPath bezierPathWithRoundedRect:pressed xRadius:pressed.size.height / 2 yRadius:pressed.size.height / 2] fill];
         [_cr_ms_color(colors->highlightSecondary) setStroke];
     }
     CGFloat half = CR_MM_SEARCH_CROSS / 2, x = NSMidX(button), y = NSMidY(button);

@@ -2004,11 +2004,14 @@ static void check_contrast_search(void) {
     for (int typed = 0; typed < 2; typed++) {
         if (typed) bar.field.stringValue = @"x";
         Shot shot = shot_of(bar, 2);
-        ASSERT_PIXEL(pixel(shot, 300, 16), FIELD, 0);
-        ASSERT_PIXEL(pixel(shot, 300, 8), FIELD_TEXT, 1);    /* the border... */
-        ASSERT_PIXEL(pixel(shot, 8, 40), FIELD_TEXT, 1);
-        ASSERT_PIXEL(pixel(shot, 300, 68), FIELD_TEXT, 1);   /* ...with its strong lower edge */
-        ASSERT_PIXEL(pixel(shot, 300, 71), FIELD_TEXT, 1);
+        ASSERT_PIXEL(pixel(shot, 300, 20), FIELD, 0);
+        ASSERT_PIXEL(pixel(shot, 300, 14), FIELD_TEXT, 1);   /* the border, a point all around */
+        ASSERT_PIXEL(pixel(shot, 300, 65), FIELD_TEXT, 1);
+        ASSERT_PIXEL(pixel(shot, 300, 17), FIELD, 0);
+        ASSERT_PIXEL(pixel(shot, 9, 40), FIELD_TEXT, 16);
+        ASSERT_PIXEL(pixel(shot, 590, 40), FIELD_TEXT, 16);
+        ASSERT_EQ(pixel(shot, 10, 16) >> 24, 0);             /* round ends */
+        ASSERT_EQ(pixel(shot, 589, 63) >> 24, 0);
         ASSERT_HAS(shot, NSMakeRect(15, 12, 16, 16), FIELD_TEXT); /* the lens */
         if (typed) ASSERT_HAS(shot, bar.clearButtonRect, FIELD_TEXT);
         else ASSERT_HAS(shot, NSMakeRect(39, 10, 60, 20), DISABLED);

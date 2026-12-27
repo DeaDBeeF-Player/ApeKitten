@@ -72,7 +72,6 @@ const _CRModernMenuColors *_CRModernMenuContrastColors(void) {
         .scrollBar = text,
         .fieldBackground = _cr_mm_argb(c->fieldBackground),
         .fieldBorder = fieldText,
-        .fieldLine = fieldText,
         .fieldText = fieldText,
         .fieldSymbol = fieldText,
         .fieldPlaceholder = disabled,
