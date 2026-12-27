@@ -1,0 +1,884 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The menus without a menu bar which ApeKitten draws: context menus of views, the lists of pop-up buttons, the menus of text
+ * fields and text views. How they open and where, what is chosen at first, what is performed and when, how they are
+ * closed, and that the toolkit's own menus are there as before when the modern ones are switched off or can't be shown.
+ * The events are those of GTK, the clock is the test's. A menu runs its loop until it is closed, so the user of a test acts
+ * from the main loop. Suite "moderncontext" (--suite=moderncontext). GTK 4: only that its own menus stay.
+ */
+#import <Cocoa/Cocoa.h>
+#import <AppKit/CRModernMenu.h>
+#import "test_harness.h"
+#include "render_view.h"
+#include <unistd.h>
+#import "../ApeKitten/AppKit/_CRAppKitInternal.h"
+#import "../ApeKitten/AppKit/_CRMenus.h"
+#import "../ApeKitten/AppKit/_CRModernMenu.h"
+#import "../ApeKitten/AppKit/_CRModernMenuController.h"
+
+static void pump(void) {
+    for (int i = 0; i < 20; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+#if CR_GTK == 3
+
+/* --- The program --- */
+
+static NSMutableArray<NSString *> *g_told;
+
+@interface CRContextTestTarget : NSObject <NSMenuDelegate>
+@property (nonatomic, copy) void (^onAction)(void);
+@end
+@implementation CRContextTestTarget
+- (void)act:(NSMenuItem *)sender {
+    [g_told addObject:[@"do " stringByAppendingString:sender.title]];
+    if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
+    if (self.onAction) self.onAction();
+}
+- (void)choose:(NSPopUpButton *)sender {
+    [g_told addObject:[@"chose " stringByAppendingString:sender.titleOfSelectedItem ?: @"nothing"]];
+    if ([_CRPopupSession currentSession]) [g_told addObject:@"(a session is open)"];
+}
+- (void)menuNeedsUpdate:(NSMenu *)menu { [g_told addObject:[@"update " stringByAppendingString:menu.title]]; }
+- (void)menuWillOpen:(NSMenu *)menu { [g_told addObject:[@"open " stringByAppendingString:menu.title]]; }
+- (void)menuDidClose:(NSMenu *)menu { [g_told addObject:[@"close " stringByAppendingString:menu.title]]; }
+@end
+
+/* Its menu is opened by a key too */
+@interface CRContextTestView : NSView
+@end
+@implementation CRContextTestView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)event { [NSMenu popUpContextMenu:self.menu withEvent:event forView:self]; }
+@end
+
+typedef struct {
+    NSWindow *window;
+    CRContextTestView *area; /* with a menu: One, Two, -, More > (Deep), Three */
+    NSPopUpButton *popup;    /* Red, Green (selected), Blue (disabled), Black */
+    NSTextField *field;
+    NSTextView *text;
+    CRContextTestTarget *target;
+} Program;
+
+static NSTimeInterval test_clock(void) { return 100.0; }
+
+static NSMenuItem *add(NSMenu *menu, NSString *title, id target) {
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(act:) keyEquivalent:@""];
+    item.target = target;
+    return item;
+}
+
+static NSMenu *make_menu(NSString *title, id target) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
+    menu.delegate = target;
+    add(menu, @"One", target);
+    add(menu, @"Two", target);
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *more = [menu addItemWithTitle:@"More" action:NULL keyEquivalent:@""];
+    more.submenu = [[NSMenu alloc] initWithTitle:@"More"];
+    more.submenu.delegate = target;
+    add(more.submenu, @"Deep", target);
+    add(menu, @"Three", target);
+    return menu;
+}
+
+static void begin(BOOL modern) {
+    render_prepare_colours();
+    g_told = [NSMutableArray array];
+    _CRModernMenuResetForTests(modern ? -1 : 0);
+    CRSetModernMenusEnabled(YES);
+    _CRModernMenuClock = test_clock;
+}
+
+static Program make_program(BOOL modern) {
+    begin(modern);
+    Program p;
+    p.target = [[CRContextTestTarget alloc] init];
+    p.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300)
+                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                     NSWindowStyleMaskResizable
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+    p.window.releasedWhenClosed = NO;
+    NSView *content = p.window.contentView;
+    p.area = [[CRContextTestView alloc] initWithFrame:NSMakeRect(0, 0, 400, 100)];
+    p.area.menu = make_menu(@"Area", p.target);
+    [content addSubview:p.area];
+    p.popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(20, 250, 240, 26) pullsDown:NO];
+    [p.popup addItemsWithTitles:@[ @"Red", @"Green", @"Blue", @"Black" ]];
+    [p.popup itemAtIndex:2].enabled = NO;
+    [p.popup selectItemAtIndex:1];
+    p.popup.target = p.target;
+    p.popup.action = @selector(choose:);
+    [content addSubview:p.popup];
+    p.field = [[NSTextField alloc] initWithFrame:NSMakeRect(280, 250, 110, 24)];
+    p.field.stringValue = @"some words";
+    [content addSubview:p.field];
+    p.text = [[NSTextView alloc] initWithFrame:NSMakeRect(20, 120, 300, 100)];
+    p.text.string = @"more words";
+    [content addSubview:p.text];
+    render_make_key(p.window);
+    pump();
+    [g_told removeAllObjects];
+    return p;
+}
+
+static void end_program(Program p) {
+    p.target.onAction = nil;
+    [p.window close];
+    pump();
+    _CRModernMenuClock = NULL;
+    _CRModernMenuResetForTests(-1);
+}
+
+static BOOL logged(NSArray<NSString *> *wanted) {
+    BOOL same = [g_told isEqual:wanted];
+    if (!same) fprintf(stderr, "  got: %s\n", [g_told componentsJoinedByString:@", "].UTF8String);
+    [g_told removeAllObjects];
+    return same;
+}
+
+/* --- What is open --- */
+
+static int open_menus(void) { return (int)[_CRPopupSession currentSession].popups.count; }
+
+static _CRModernMenuView *menu_view(int level) {
+    NSArray<_CRPopupWindow *> *popups = [_CRPopupSession currentSession].popups;
+    return level < (int)popups.count ? (_CRModernMenuView *)popups[(NSUInteger)level].contentView : nil;
+}
+
+/* The titles of the rows: "-" a separator, "!" before a disabled one, "*" before one with a check mark */
+static NSString *rows_of(int level) {
+    NSMutableArray *titles = [NSMutableArray array];
+    for (_CRModernMenuRow *row in menu_view(level).menuLayout.rows) {
+        NSString *title = row.title.length > 0 ? row.title : @"-";
+        if (row.title.length > 0 && !row.enabled) title = [@"!" stringByAppendingString:title];
+        if (row.state == NSControlStateValueOn) title = [@"*" stringByAppendingString:title];
+        [titles addObject:title];
+    }
+    return [titles componentsJoinedByString:@","];
+}
+
+/* The menu of GTK which is open, or NULL */
+static GtkWidget *native_menu(void) {
+    GtkWidget *found = NULL;
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l && !found; l = l->next) {
+        GtkWidget *child = gtk_widget_get_mapped(l->data) ? gtk_bin_get_child(GTK_BIN(l->data)) : NULL;
+        if (child && GTK_IS_MENU(child)) found = child;
+    }
+    _cr_gtk_toplevels_free(tops);
+    return found;
+}
+
+/* --- The user --- */
+
+typedef enum { MOVE, DOWN, UP } Act;
+
+static void act_on(GtkWidget *w, NSPoint at, Act act, guint button) {
+    guint held = button == 3 ? GDK_BUTTON3_MASK : button ? GDK_BUTTON1_MASK : 0;
+    if (act == MOVE) _cr_gtk_test_motion(w, at.x, at.y, held);
+    else if (act == DOWN) _cr_gtk_test_press(w, at.x, at.y, button, 1, 0);
+    else _cr_gtk_test_release(w, at.x, at.y, button, 0);
+}
+
+static void act_at(NSView *view, NSPoint at, Act act, guint button) { act_on([view _gtkWidget], at, act, button); }
+
+static void click(NSView *view, NSPoint at, guint button) {
+    act_at(view, at, DOWN, button);
+    act_at(view, at, UP, button);
+}
+
+static void on_row(int level, int row, Act act, guint button) {
+    _CRModernMenuView *view = menu_view(level);
+    if (!view) return;
+    NSRect r = [view rectOfRow:row];
+    act_at(view, NSMakePoint(floor(NSMidX(r)), floor(NSMidY(r))), act, button);
+}
+
+/* The first move in a menu which has just opened may be none */
+static void go_to_row(int level, int row, guint button) {
+    on_row(level, row ? 0 : 1, MOVE, button);
+    on_row(level, row, MOVE, button);
+}
+
+static void click_row(int level, int row) {
+    go_to_row(level, row, 0);
+    on_row(level, row, DOWN, 1);
+    on_row(level, row, UP, 1);
+}
+
+static void key(NSWindow *window, guint keyval) { _cr_gtk_test_window_key([window _gtkWindowWidget], keyval, 0, 0); }
+
+static gboolean later_cb(gpointer data) {
+    void (^block)(void) = (__bridge_transfer void (^)(void))data;
+    block();
+    return G_SOURCE_REMOVE;
+}
+
+/* From the main loop, also from the loop of a menu which was opened from here (the main queue does not run its next block
+   before the one it runs is over) */
+static void later(void (^block)(void)) {
+    g_idle_add_full(G_PRIORITY_DEFAULT, later_cb, (__bridge_retained void *)[block copy], NULL);
+}
+
+/* What the user does once the loop of the menu runs. A menu which is still open after that is closed: the test fails then, but
+   does not hang. */
+static void user(void (^acts)(void)) {
+    later(^{
+        acts();
+        [[_CRPopupSession currentSession] end];
+        GtkWidget *menu = native_menu();
+        if (menu) gtk_menu_shell_deactivate(GTK_MENU_SHELL(menu));
+    });
+}
+
+/* --- Context menus --- */
+
+static void test_context_opens_at_the_pointer(void) {
+    Program p = make_program(YES);
+    __block int count = 0, x = 0, y = 0, stays = 0, highlighted = 0, focused = 0;
+    __block NSString *rows = nil;
+    __block BOOL native = YES;
+    NSPoint at = NSMakePoint(60, 30);
+    user(^{
+        _CRModernMenuView *view = menu_view(0);
+        count = open_menus();
+        rows = rows_of(0);
+        native = native_menu() != NULL;
+        highlighted = (int)view.highlightedRow;
+        focused = (int)view.focusedRow;
+        gdk_window_get_origin(gtk_widget_get_window([view.window _gtkWindowWidget]), &x, &y);
+        x += (int)view.menuRect.origin.x;
+        y += (int)view.menuRect.origin.y;
+        /* the release of the click which opened it leaves it open */
+        act_at(p.area, at, UP, 3);
+        stays = open_menus();
+        click_row(0, 1);
+    });
+    act_at(p.area, at, DOWN, 3);
+    ASSERT_EQ(count, 1);
+    ASSERT_STR_EQ(rows.UTF8String, "One,Two,-,More,Three");
+    ASSERT_TRUE(!native);
+    ASSERT_EQ(highlighted, -1);
+    ASSERT_EQ(focused, -1);
+    ASSERT_EQ(stays, 1);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do Two" ]));
+    int wx, wy, ax, ay;
+    GtkWidget *top = [p.window _gtkWindowWidget];
+    gdk_window_get_origin(gtk_widget_get_window(top), &wx, &wy);
+    gtk_widget_translate_coordinates([p.area _gtkWidget], top, (int)at.x, (int)at.y, &ax, &ay);
+    ASSERT_EQ(x, wx + ax);
+    ASSERT_EQ(y, wy + ay);
+    pump();
+    ASSERT_TRUE(logged(@[]));
+    ASSERT_TRUE(native_menu() == NULL);
+    end_program(p);
+}
+
+static void test_context_press_drag_release(void) {
+    Program p = make_program(YES);
+    user(^{
+        go_to_row(0, 4, 3);
+        on_row(0, 4, UP, 3);
+    });
+    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do Three" ]));
+    end_program(p);
+}
+
+static void test_context_submenu(void) {
+    Program p = make_program(YES);
+    __block int count = 0;
+    user(^{
+        act_at(p.area, NSMakePoint(60, 30), UP, 3);
+        click_row(0, 3);
+        count = open_menus();
+        click_row(1, 0);
+    });
+    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+    ASSERT_EQ(count, 2);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"update More", @"open More", @"close More", @"close Area", @"do Deep" ]));
+    end_program(p);
+}
+
+static void test_context_is_dismissed(void) {
+    Program p = make_program(YES);
+    for (int how = 0; how < 2; how++) {
+        __block int left = -1;
+        user(^{
+            act_at(p.area, NSMakePoint(60, 30), UP, 3);
+            if (how == 0) key(p.window, GDK_KEY_Escape);
+            else click(p.window.contentView, NSMakePoint(395, 110), 1);
+            left = open_menus();
+        });
+        act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+        ASSERT_EQ(left, 0);
+        ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area" ]));
+        pump();
+    }
+    end_program(p);
+}
+
+/* A secondary press outside closes the menu and opens the one of the view it is on */
+static void test_context_opens_again_elsewhere(void) {
+    Program p = make_program(YES);
+    __block int left = -1, again = 0;
+    user(^{
+        act_at(p.area, NSMakePoint(300, 60), UP, 3);
+        act_at(p.area, NSMakePoint(10, 10), DOWN, 3);
+        left = open_menus();
+    });
+    act_at(p.area, NSMakePoint(300, 60), DOWN, 3);
+    /* the release and the press come from the main loop now, with its next frames */
+    dispatch_source_t wait = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(wait, DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC, 0);
+    dispatch_source_set_event_handler(wait, ^{
+        if (open_menus() == 0) return;
+        again = open_menus();
+        act_at(p.area, NSMakePoint(10, 10), UP, 3);
+        click_row(0, 0);
+    });
+    dispatch_resume(wait);
+    for (int i = 0; i < 20 && !again; i++) pump();
+    dispatch_source_cancel(wait);
+    pump();
+    ASSERT_EQ(left, 0);
+    ASSERT_EQ(again, 1);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"update Area", @"open Area", @"close Area", @"do One" ]));
+    end_program(p);
+}
+
+static void test_context_by_a_key(void) {
+    Program p = make_program(YES);
+    [p.window makeFirstResponder:p.area];
+    __block int focused = -2;
+    user(^{
+        focused = (int)menu_view(0).focusedRow;
+        key(p.window, GDK_KEY_Down);
+        key(p.window, GDK_KEY_Return);
+    });
+    key(p.window, GDK_KEY_m);
+    ASSERT_EQ(focused, 0);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do Two" ]));
+    end_program(p);
+}
+
+/* In a corner of the screen the whole menu is on it */
+static void test_context_near_the_edges(void) {
+    Program p = make_program(YES);
+    GdkMonitor *monitor = gdk_display_get_primary_monitor(gdk_display_get_default());
+    if (!monitor) monitor = gdk_display_get_monitor(gdk_display_get_default(), 0);
+    GdkRectangle screen;
+    gdk_monitor_get_workarea(monitor, &screen);
+    gtk_window_move(GTK_WINDOW([p.window _gtkWindowWidget]), screen.x + screen.width - 400, screen.y + screen.height - 300);
+    pump();
+    __block NSRect menu = NSZeroRect;
+    user(^{
+        _CRModernMenuView *view = menu_view(0);
+        int x, y;
+        gdk_window_get_origin(gtk_widget_get_window([view.window _gtkWindowWidget]), &x, &y);
+        menu = NSOffsetRect(view.menuRect, x, y);
+    });
+    act_at(p.area, NSMakePoint(395, 95), DOWN, 3);
+    ASSERT_TRUE(menu.size.width > 0.0);
+    ASSERT_TRUE(NSMaxX(menu) <= screen.x + screen.width && NSMaxY(menu) <= screen.y + screen.height);
+    ASSERT_TRUE(NSMinX(menu) >= screen.x && NSMinY(menu) >= screen.y);
+    end_program(p);
+}
+
+/* Counts the presses which a widget gets */
+static gboolean count_presses_cb(GtkWidget *w, GdkEvent *event, gpointer count) {
+    (void)w;
+    if (event->type == GDK_BUTTON_PRESS) (*(int *)count)++;
+    return FALSE;
+}
+
+/* The view has taken the press: the widget under it does not get it after the menu of the view, and shows none of its own */
+static void test_context_menu_of_a_field_is_the_only_one(void) {
+    Program p = make_program(YES);
+    p.field.menu = make_menu(@"Field", p.target);
+    int presses = 0;
+    g_signal_connect([p.field _gtkWidget], "event", G_CALLBACK(count_presses_cb), &presses);
+    __block NSString *rows = nil;
+    user(^{
+        rows = rows_of(0);
+        act_at(p.field, NSMakePoint(20, 10), UP, 3);
+        key(p.window, GDK_KEY_Escape);
+    });
+    act_at(p.field, NSMakePoint(20, 10), DOWN, 3);
+    ASSERT_STR_EQ(rows.UTF8String, "One,Two,-,More,Three");
+    ASSERT_TRUE(logged(@[ @"update Field", @"open Field", @"close Field" ]));
+    pump();
+    ASSERT_TRUE(native_menu() == NULL);
+    ASSERT_EQ(open_menus(), 0);
+    ASSERT_EQ(presses, 0);
+    end_program(p);
+}
+
+/* The program opens a menu while the loop of another one runs: the first is closed, the second works */
+static void test_context_opened_while_another_is_open(void) {
+    Program p = make_program(YES);
+    NSMenu *second = make_menu(@"Second", p.target);
+    __block int inner = 0;
+    user(^{
+        user(^{
+            inner = open_menus();
+            click_row(0, 0);
+        });
+        [NSMenu popUpContextMenu:second withEvent:(NSEvent * _Nonnull)nil forView:p.popup];
+    });
+    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+    ASSERT_EQ(inner, 1);
+    ASSERT_TRUE([g_told containsObject:@"close Area"] && [g_told containsObject:@"close Second"]);
+    ASSERT_TRUE([g_told containsObject:@"do One"]);
+    ASSERT_EQ(open_menus(), 0);
+    end_program(p);
+}
+
+static void test_context_whose_view_or_window_goes_away(void) {
+    for (int how = 0; how < 2; how++) {
+        Program p = make_program(YES);
+        __block int left = -1;
+        user(^{
+            if (how == 0) {
+                [p.area removeFromSuperview];
+                key(p.window, GDK_KEY_Escape);
+            } else {
+                [p.window close];
+            }
+            left = open_menus();
+        });
+        act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+        ASSERT_EQ(left, 0);
+        ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area" ]));
+        end_program(p);
+    }
+}
+
+/* The action runs a modal session; menus work in there */
+static void test_context_in_a_modal_session(void) {
+    Program p = make_program(YES);
+    __block int inside = 0;
+    p.target.onAction = ^{
+        p.target.onAction = nil;
+        NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(150, 150, 200, 120)
+                                                    styleMask:NSWindowStyleMaskTitled
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+        panel.releasedWhenClosed = NO;
+        CRContextTestView *view = [[CRContextTestView alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)];
+        view.menu = make_menu(@"Panel", p.target);
+        [panel.contentView addSubview:view];
+        later(^{
+            pump();
+            user(^{
+                inside = open_menus();
+                act_at(view, NSMakePoint(10, 10), UP, 3);
+                click_row(0, 1);
+            });
+            act_at(view, NSMakePoint(10, 10), DOWN, 3);
+            [NSApp stopModal];
+        });
+        [NSApp runModalForWindow:panel];
+        [panel close];
+    };
+    user(^{
+        act_at(p.area, NSMakePoint(60, 30), UP, 3);
+        click_row(0, 0);
+    });
+    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+    ASSERT_EQ(inside, 1);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do One", @"update Panel", @"open Panel",
+                          @"close Panel", @"do Two" ]));
+    end_program(p);
+}
+
+static void test_context_in_a_sheet_and_over_a_blocked_window(void) {
+    Program p = make_program(YES);
+    NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    sheet.releasedWhenClosed = NO;
+    CRContextTestView *view = [[CRContextTestView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    view.menu = make_menu(@"Sheet", p.target);
+    [sheet.contentView addSubview:view];
+    [p.window beginSheet:sheet completionHandler:nil];
+    pump();
+    __block int inside = 0, blocked = -1;
+    __block BOOL native = NO;
+    user(^{
+        inside = open_menus();
+        act_at(view, NSMakePoint(10, 10), UP, 3);
+        click_row(0, 1);
+    });
+    act_at(view, NSMakePoint(10, 10), DOWN, 3);
+    ASSERT_EQ(inside, 1);
+    ASSERT_TRUE(logged(@[ @"update Sheet", @"open Sheet", @"close Sheet", @"do Two" ]));
+    /* the program opens one over the window which waits for the sheet: it can't be a modern one */
+    user(^{
+        blocked = open_menus();
+        native = native_menu() != NULL;
+    });
+    [NSMenu popUpContextMenu:p.area.menu withEvent:(NSEvent * _Nonnull)nil forView:p.area];
+    pump();
+    ASSERT_EQ(blocked, 0);
+    ASSERT_TRUE(native);
+    [p.window endSheet:sheet];
+    pump();
+    end_program(p);
+}
+
+static void test_context_in_a_popover(void) {
+    Program p = make_program(YES);
+    NSPopover *popover = [NSPopover new];
+    popover.behavior = NSPopoverBehaviorTransient;
+    NSViewController *controller = [NSViewController new];
+    CRContextTestView *view = [[CRContextTestView alloc] initWithFrame:NSMakeRect(0, 0, 160, 80)];
+    view.menu = make_menu(@"Popover", p.target);
+    controller.view = view;
+    popover.contentSize = NSMakeSize(160, 80);
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSMakeRect(100, 200, 10, 10) ofView:p.window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    ASSERT_TRUE(popover.shown);
+    __block int inside = 0;
+    user(^{
+        inside = open_menus();
+        act_at(view, NSMakePoint(10, 10), UP, 3);
+        click_row(0, 1);
+    });
+    act_at(view, NSMakePoint(10, 10), DOWN, 3);
+    ASSERT_EQ(inside, 1);
+    ASSERT_TRUE(logged(@[ @"update Popover", @"open Popover", @"close Popover", @"do Two" ]));
+    ASSERT_TRUE(popover.shown); /* choosing from its menu is no click outside of it */
+    [popover close];
+    pump();
+    end_program(p);
+}
+
+/* --- Pop-up buttons --- */
+
+static GtkWidget *combo_of(Program p) { return _cr_gtk_test_find_type([p.popup _gtkWidget], GTK_TYPE_COMBO_BOX); }
+
+static void find_toggle_cb(GtkWidget *w, gpointer data) {
+    GtkWidget **found = data;
+    if (GTK_IS_TOGGLE_BUTTON(w)) *found = w;
+    else if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), find_toggle_cb, data);
+}
+
+/* The part of the combo box which is pressed */
+static GtkWidget *toggle_of(Program p) {
+    GtkWidget *found = NULL;
+    find_toggle_cb(combo_of(p), &found);
+    return found;
+}
+
+static void press_popup(Program p, Act act) { act_on(toggle_of(p), NSMakePoint(30, 10), act, 1); }
+
+static BOOL popup_is_pressed(Program p) { return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(toggle_of(p))); }
+
+static void test_context_popup_button(void) {
+    Program p = make_program(YES);
+    p.popup.menu.title = @"List";
+    p.popup.menu.delegate = p.target;
+    __block NSString *rows = nil;
+    __block int highlighted = -2, focused = -2, x = 0, y = 0, stays = 0;
+    __block double width = 0;
+    __block BOOL pressed = NO, native = YES;
+    [g_told removeAllObjects];
+    user(^{
+        _CRModernMenuView *view = menu_view(0);
+        rows = rows_of(0);
+        highlighted = (int)view.highlightedRow;
+        focused = (int)view.focusedRow;
+        width = view.menuRect.size.width;
+        pressed = popup_is_pressed(p);
+        native = native_menu() != NULL;
+        gdk_window_get_origin(gtk_widget_get_window([view.window _gtkWindowWidget]), &x, &y);
+        x += (int)view.menuRect.origin.x;
+        y += (int)view.menuRect.origin.y;
+        press_popup(p, UP);
+        stays = open_menus();
+        click_row(0, 3);
+    });
+    press_popup(p, DOWN);
+    ASSERT_STR_EQ(rows.UTF8String, "Red,*Green,!Blue,Black");
+    ASSERT_EQ(highlighted, 1);
+    ASSERT_EQ(focused, -1);
+    ASSERT_TRUE(width >= 240.0);
+    ASSERT_TRUE(pressed && !native);
+    ASSERT_EQ(stays, 1);
+    int wx, wy, bx, by;
+    GtkWidget *top = [p.window _gtkWindowWidget], *button = [p.popup _gtkWidget];
+    gdk_window_get_origin(gtk_widget_get_window(top), &wx, &wy);
+    gtk_widget_translate_coordinates(button, top, 0, gtk_widget_get_allocated_height(button), &bx, &by);
+    ASSERT_EQ(x, wx + bx);
+    ASSERT_EQ(y, wy + by);
+    ASSERT_TRUE(logged(@[ @"update List", @"open List", @"close List", @"chose Black" ]));
+    ASSERT_EQ((int)p.popup.indexOfSelectedItem, 3);
+    ASSERT_TRUE(!popup_is_pressed(p));
+    pump();
+    ASSERT_TRUE(logged(@[]));
+    ASSERT_TRUE(!popup_is_pressed(p) && native_menu() == NULL && open_menus() == 0);
+    /* the selected one again is no change, and a dismissed list neither */
+    user(^{ press_popup(p, UP); click_row(0, 3); });
+    press_popup(p, DOWN);
+    pump();
+    user(^{ press_popup(p, UP); key(p.window, GDK_KEY_Escape); });
+    press_popup(p, DOWN);
+    pump();
+    ASSERT_TRUE(logged(@[ @"update List", @"open List", @"close List", @"update List", @"open List", @"close List" ]));
+    ASSERT_EQ((int)p.popup.indexOfSelectedItem, 3);
+    ASSERT_TRUE(!popup_is_pressed(p));
+    end_program(p);
+}
+
+static void test_context_popup_button_press_drag_release(void) {
+    Program p = make_program(YES);
+    user(^{
+        go_to_row(0, 0, 1);
+        on_row(0, 0, UP, 1);
+    });
+    press_popup(p, DOWN);
+    ASSERT_TRUE(logged(@[ @"chose Red" ]));
+    pump();
+    ASSERT_TRUE(!popup_is_pressed(p) && native_menu() == NULL && open_menus() == 0);
+    end_program(p);
+}
+
+static void test_context_popup_button_by_a_key(void) {
+    Program p = make_program(YES);
+    __block int focused = -2;
+    user(^{
+        focused = (int)menu_view(0).focusedRow;
+        key(p.window, GDK_KEY_Down); /* over the disabled one */
+        key(p.window, GDK_KEY_Return);
+    });
+    _cr_gtk_test_popup_open(combo_of(p));
+    ASSERT_EQ(focused, 1);
+    ASSERT_TRUE(logged(@[ @"chose Black" ]));
+    ASSERT_TRUE(!popup_is_pressed(p));
+    end_program(p);
+}
+
+static void test_context_pull_down_button(void) {
+    Program p = make_program(YES);
+    p.popup.pullsDown = YES;
+    pump();
+    __block NSString *rows = nil;
+    __block int highlighted = -2;
+    user(^{
+        rows = rows_of(0);
+        highlighted = (int)menu_view(0).highlightedRow;
+        press_popup(p, UP);
+        click_row(0, 0);
+    });
+    press_popup(p, DOWN);
+    ASSERT_STR_EQ(rows.UTF8String, "Green,!Blue,Black");
+    ASSERT_EQ(highlighted, -1);
+    ASSERT_TRUE(logged(@[ @"chose Green" ]));
+    ASSERT_STR_EQ(p.popup.title.UTF8String, "Red"); /* the title is that of the first item */
+    end_program(p);
+}
+
+/* --- Text --- */
+
+static NSPasteboard *board_with(NSString *string) {
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    [board setString:string forType:NSPasteboardTypeString];
+    return board;
+}
+
+static void test_context_menu_of_a_text_field(void) {
+    Program p = make_program(YES);
+    NSPasteboard *board = board_with(@"pasted");
+    __block NSString *rows = nil;
+    __block BOOL native = YES;
+    NSPoint at = NSMakePoint(20, 10);
+    /* (a window which has just opened has the text of its first field selected) */
+    [p.window makeFirstResponder:p.area];
+    gtk_editable_select_region(GTK_EDITABLE([p.field _gtkWidget]), 0, 0);
+    user(^{
+        rows = rows_of(0);
+        native = native_menu() != NULL;
+        act_at(p.field, at, UP, 3);
+        click_row(0, 5);
+    });
+    act_at(p.field, at, DOWN, 3);
+    ASSERT_STR_EQ(rows.UTF8String, "!Cut,!Copy,Paste,!Delete,-,Select All");
+    ASSERT_TRUE(!native);
+    pump();
+    ASSERT_TRUE(native_menu() == NULL);
+    /* the click gave it the focus, and the command selected the text, which can be cut now */
+    ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW([p.window _gtkWindowWidget])) == [p.field _gtkWidget]);
+    user(^{
+        rows = rows_of(0);
+        act_at(p.field, at, UP, 3);
+        click_row(0, 0);
+    });
+    act_at(p.field, at, DOWN, 3);
+    ASSERT_STR_EQ(rows.UTF8String, "Cut,Copy,Paste,Delete,-,Select All");
+    pump();
+    ASSERT_STR_EQ(p.field.stringValue.UTF8String, "");
+    ASSERT_STR_EQ([board stringForType:NSPasteboardTypeString].UTF8String, "some words");
+    user(^{
+        act_at(p.field, at, UP, 3);
+        click_row(0, 2);
+    });
+    act_at(p.field, at, DOWN, 3);
+    pump();
+    ASSERT_STR_EQ(p.field.stringValue.UTF8String, "some words");
+    end_program(p);
+}
+
+static void test_context_menu_of_a_text_view(void) {
+    Program p = make_program(YES);
+    board_with(@"pasted");
+    __block NSString *rows = nil;
+    user(^{
+        rows = rows_of(0);
+        act_at(p.text, NSMakePoint(200, 60), UP, 3);
+        click_row(0, 5);
+    });
+    act_at(p.text, NSMakePoint(200, 60), DOWN, 3);
+    ASSERT_STR_EQ(rows.UTF8String, "!Cut,!Copy,Paste,!Delete,-,Select All");
+    ASSERT_EQ((int)p.text.selectedRange.length, 10);
+    /* the keys for it: at the caret, the first command which is possible has the focus frame */
+    __block int focused = -2;
+    user(^{
+        rows = rows_of(0);
+        focused = (int)menu_view(0).focusedRow;
+        key(p.window, GDK_KEY_Up);
+        key(p.window, GDK_KEY_Up);
+        key(p.window, GDK_KEY_Return);
+    });
+    _cr_gtk_test_window_key([p.window _gtkWindowWidget], GDK_KEY_F10, 0, GDK_SHIFT_MASK);
+    ASSERT_STR_EQ(rows.UTF8String, "Cut,Copy,Paste,Delete,-,Select All");
+    ASSERT_EQ(focused, 0);
+    ASSERT_STR_EQ(p.text.string.UTF8String, "");
+    pump();
+    ASSERT_TRUE(native_menu() == NULL);
+    end_program(p);
+}
+
+/* Text which can't be edited can be copied; a password can't */
+static void test_context_menu_of_other_text(void) {
+    Program p = make_program(YES);
+    board_with(@"pasted");
+    p.text.editable = NO;
+    [p.text selectAll:nil];
+    __block NSString *rows = nil;
+    user(^{ rows = rows_of(0); });
+    click(p.text, NSMakePoint(200, 60), 3);
+    pump();
+    ASSERT_STR_EQ(rows.UTF8String, "!Cut,Copy,!Paste,!Delete,-,Select All");
+    NSSecureTextField *secret = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(280, 220, 110, 24)];
+    secret.stringValue = @"secret";
+    [p.window.contentView addSubview:secret];
+    pump();
+    [secret selectText:nil];
+    user(^{ rows = rows_of(0); });
+    click(secret, NSMakePoint(20, 10), 3);
+    pump();
+    ASSERT_STR_EQ(rows.UTF8String, "!Cut,!Copy,Paste,Delete,-,Select All");
+    end_program(p);
+}
+
+/* --- Switched off --- */
+
+static void test_context_switched_off(void) {
+    Program p = make_program(NO);
+    __block int modern = -1;
+    __block BOOL native = NO;
+    user(^{
+        modern = open_menus();
+        native = native_menu() != NULL;
+    });
+    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+    act_at(p.area, NSMakePoint(60, 30), UP, 3);
+    ASSERT_EQ(modern, 0);
+    ASSERT_TRUE(native);
+    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"update More", @"close Area" ])); /* (GTK's submenus are built at once) */
+    pump();
+    GtkWidget *combo = combo_of(p);
+    _cr_gtk_test_popup_open(combo);
+    pump();
+    ASSERT_TRUE(_cr_gtk_test_popup_showing(combo));
+    ASSERT_EQ(open_menus(), 0);
+    _cr_gtk_test_popup_close(combo);
+    pump();
+    act_at(p.field, NSMakePoint(20, 10), DOWN, 3);
+    pump();
+    native = native_menu() != NULL;
+    if (native) gtk_menu_shell_deactivate(GTK_MENU_SHELL(native_menu()));
+    act_at(p.field, NSMakePoint(20, 10), UP, 3);
+    pump();
+    ASSERT_TRUE(native);
+    ASSERT_EQ(open_menus(), 0);
+    end_program(p);
+}
+
+#else
+
+static void test_context_stays_native(void) {
+    _CRModernMenuResetForTests(-1);
+    CRSetModernMenusEnabled(YES);
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 100, 26) pullsDown:NO];
+    [popup addItemWithTitle:@"One"];
+    ASSERT_TRUE(!_CRTextMenuShow(view, NSZeroRect, CRPopupSideBelow, 0));
+    ASSERT_TRUE(![popup _showModernMenu:0]);
+    pump();
+    _CRModernMenuResetForTests(-1);
+}
+
+#endif /* CR_GTK == 3 */
+
+/* What the toolkit calls the commands of a text, with the access key */
+static void test_context_titles_of_the_text_commands(void) {
+    ASSERT_STR_EQ(_crb_edit_title(@selector(cut:)).UTF8String, "Cu&t");
+    ASSERT_STR_EQ(_crb_edit_title(@selector(selectAll:)).UTF8String, "Select &All");
+    ASSERT_TRUE(_crb_edit_title(@selector(undo:)) == nil);
+}
+
+void run_modern_context_tests(void) {
+    RUN_TEST(test_context_titles_of_the_text_commands);
+#if CR_GTK == 3
+    alarm(60); /* a menu which does not close would keep the program for ever */
+    RUN_TEST(test_context_opens_at_the_pointer);
+    RUN_TEST(test_context_press_drag_release);
+    RUN_TEST(test_context_submenu);
+    RUN_TEST(test_context_is_dismissed);
+    RUN_TEST(test_context_opens_again_elsewhere);
+    RUN_TEST(test_context_by_a_key);
+    RUN_TEST(test_context_near_the_edges);
+    RUN_TEST(test_context_menu_of_a_field_is_the_only_one);
+    RUN_TEST(test_context_opened_while_another_is_open);
+    RUN_TEST(test_context_whose_view_or_window_goes_away);
+    RUN_TEST(test_context_in_a_modal_session);
+    RUN_TEST(test_context_in_a_sheet_and_over_a_blocked_window);
+    RUN_TEST(test_context_in_a_popover);
+    RUN_TEST(test_context_popup_button);
+    RUN_TEST(test_context_popup_button_press_drag_release);
+    RUN_TEST(test_context_popup_button_by_a_key);
+    RUN_TEST(test_context_pull_down_button);
+    RUN_TEST(test_context_menu_of_a_text_field);
+    RUN_TEST(test_context_menu_of_a_text_view);
+    RUN_TEST(test_context_menu_of_other_text);
+    RUN_TEST(test_context_switched_off);
+    alarm(0);
+#else
+    RUN_TEST(test_context_stays_native);
+#endif
+}

@@ -160,6 +160,9 @@ extern void _crb_field_set_selection(CRViewPeer peer, NSRange range);
 /* Whether the action is available now */
 extern BOOL _crb_edit_validate(CRViewPeer _Nullable peer, SEL action);
 extern void _crb_edit_perform(CRViewPeer _Nullable peer, SEL action);
+/* What the toolkit calls cut:, copy:, paste:, delete: or selectAll: in the menu of a text, in the user's language, with "&"
+   before the access key; nil if it has no names of its own */
+extern NSString *_Nullable _crb_edit_title(SEL action);
 
 /* --- A text field as the cell of a table. The table and the field keep the state (_CRTableRows.m, NSTextField.m): a
    cell is an ordinary field which the backend shows as text until it is edited (_crb_field_set_look's idleCell). --- */

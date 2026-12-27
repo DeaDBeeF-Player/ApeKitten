@@ -221,6 +221,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CRModernMenuLayout.o \
 	$(BUILD_DIR)/_CRModernMenuView.o \
 	$(BUILD_DIR)/_CRModernMenuController.o \
+	$(BUILD_DIR)/_CRTextMenu.o \
 	$(BUILD_DIR)/_CRMenuSearch.o \
 	$(BUILD_DIR)/_CRModernMenuSearch.o \
 	$(BUILD_DIR)/CREvents.o \
@@ -356,6 +357,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_modern_popup.o \
 	$(BUILD_DIR)/test_modern_open.o \
 	$(BUILD_DIR)/test_modern_field.o \
+	$(BUILD_DIR)/test_modern_context.o \
 	$(BUILD_DIR)/test_hidpi.o \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/gtk_test_messages.o \
@@ -877,6 +879,9 @@ $(BUILD_DIR)/_CRModernMenuController.o: ApeKitten/AppKit/_CRModernMenuController
 $(BUILD_DIR)/_CRModernMenuSearch.o: ApeKitten/AppKit/_CRModernMenuSearch.m ApeKitten/AppKit/_CRModernMenuSearch.h ApeKitten/AppKit/_CRMenuSearch.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRTextMenu.o: ApeKitten/AppKit/_CRTextMenu.m ApeKitten/AppKit/_CRModernMenuController.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/_CRMenuSearch.o: ApeKitten/AppKit/_CRMenuSearch.m ApeKitten/AppKit/_CRMenuSearch.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -1108,6 +1113,9 @@ $(BUILD_DIR)/test_modern_field.o: tests/test_modern_field.m tests/test_harness.h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_open.o: tests/test_modern_open.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_modern_context.o: tests/test_modern_context.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_app_modal.o: tests/test_app_modal.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

@@ -113,7 +113,9 @@ with GTK 3 only: elsewhere `CRModernMenusInUse()` answers NO, and a program show
 On Windows `_crb_window_set_menu_view` (`win32/CRWindow.m`), which puts their menu bar into the window, does nothing and
 is not called.
 
-With GTK 3 the context menus and the menus of pop-up buttons are still those of the toolkit.
+With GTK 3 the menu bar, context menus, the lists of pop-up buttons and the menus of text fields and text views are modern
+ones. The toolkit's own dialogs (file panels, the About panel) keep its menus, and so does a window which waits for a sheet
+or a modal session, if the program opens a menu over it. The lists of pop-up buttons don't show submenus, as before.
 
 ### `ApeKitten/AppKit/NSMenu.h`: `font`
 

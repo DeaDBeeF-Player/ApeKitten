@@ -8,6 +8,7 @@
    inert (the pointer goes through it to the table) until it is edited; the table decides about the clicks. */
 
 #import "_cr_internal_gtk.h"
+#import "../_CRModernMenu.h"
 #import <objc/runtime.h>
 #import <string.h>
 
@@ -413,8 +414,55 @@ static void _cr_entry_connect_focus(GtkWidget *entry, void *field) {
 #else /* GTK 3 has no focus controller: the focus is "focus-in/out-event" (out also with the window) */
     g_signal_connect(entry, "focus-out-event", G_CALLBACK(_cr_entry_focus_out_cb), field);
     g_signal_connect(entry, "focus-in-event", G_CALLBACK(_cr_entry_focus_in_cb), field);
+    _cr_text_connect_menu_keys(entry);
 #endif
 }
+
+#if CR_GTK == 3
+/* --- The modern menu of a text widget, in the place of GTK's --- */
+
+BOOL _cr_text_open_modern_menu(GtkWidget *text, NSPoint point, unsigned button) {
+    NSView *view = (__bridge NSView *)g_object_get_data(G_OBJECT(text), "cr-nsview");
+    if (!view || !_CRModernMenusInUse()) return NO;
+    /* as with GTK's own menu, the text gets the focus and keeps its selection */
+    if (!gtk_widget_has_focus(text)) {
+        if (GTK_IS_ENTRY(text)) gtk_entry_grab_focus_without_selecting(GTK_ENTRY(text));
+        else gtk_widget_grab_focus(text);
+    }
+    NSPoint at = [view convertPoint:point fromView:nil];
+    return _CRTextMenuShow(view, NSMakeRect(at.x, at.y, 0.0, 0.0), CRPopupSideAtPoint, button);
+}
+
+/* "popup-menu": below the caret of a text view, below a field */
+static gboolean _cr_text_popup_menu_cb(GtkWidget *text, gpointer data) {
+    (void)data;
+    NSView *view = (__bridge NSView *)g_object_get_data(G_OBJECT(text), "cr-nsview");
+    if (!view) return FALSE;
+    NSRect rect = view.bounds;
+    if (GTK_IS_TEXT_VIEW(text)) {
+        GtkTextView *tv = GTK_TEXT_VIEW(text);
+        GdkRectangle caret, shown;
+        gtk_text_view_get_cursor_locations(tv, NULL, &caret, NULL);
+        gtk_text_view_get_visible_rect(tv, &shown);
+        /* (the caret may be scrolled away) */
+        int x = CLAMP(caret.x, shown.x, shown.x + shown.width);
+        int y = CLAMP(caret.y, shown.y, shown.y + MAX(shown.height - caret.height, 0));
+        gtk_text_view_buffer_to_window_coords(tv, GTK_TEXT_WINDOW_WIDGET, x, y, &x, &y);
+        NSWindow *window = view.window;
+        NSView *content = window.contentView;
+        GtkWidget *root = content ? [content _gtkWidget] : NULL;
+        if (root && gtk_widget_translate_coordinates(text, root, x, y, &x, &y)) {
+            NSRect inWindow = NSMakeRect(x, _cr_gtk_height(root) - y - caret.height, 0.0, caret.height);
+            rect = [view convertRect:inWindow fromView:nil];
+        }
+    }
+    return _CRTextMenuShow(view, rect, CRPopupSideBelow, 0) ? TRUE : FALSE;
+}
+
+void _cr_text_connect_menu_keys(GtkWidget *text) {
+    g_signal_connect(text, "popup-menu", G_CALLBACK(_cr_text_popup_menu_cb), NULL);
+}
+#endif
 
 CRViewPeer _crb_field_create(void *field) {
     GtkWidget *entry = gtk_entry_new();
@@ -751,4 +799,18 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
     else if (GTK_IS_TEXT_VIEW(target) && (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0)) {
         _cr_text_view_undo(target, strcmp(name, "redo:") == 0);
     }
+}
+
+/* The titles of GTK's own menu, from its translations */
+NSString *_crb_edit_title(SEL action) {
+    static const char *const titles[][2] = {
+        { "cut:", "Cu_t" }, { "copy:", "_Copy" }, { "paste:", "_Paste" }, { "delete:", "_Delete" },
+        { "selectAll:", "Select _All" },
+    };
+    for (size_t i = 0; i < sizeof(titles) / sizeof(titles[0]); i++) {
+        if (strcmp(sel_getName(action), titles[i][0]) != 0) continue;
+        const char *title = g_dgettext(CR_GTK == 4 ? "gtk40" : "gtk30", titles[i][1]);
+        return [[NSString stringWithUTF8String:title] stringByReplacingOccurrencesOfString:@"_" withString:@"&"];
+    }
+    return nil;
 }

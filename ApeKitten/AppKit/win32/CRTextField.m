@@ -1093,4 +1093,10 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
     else if (strcmp(name, "delete:") == 0) SendMessageW(e->edit, WM_CLEAR, 0, 0);
 }
 
+/* (Windows gives a program no names for them: the shared code has its own) */
+NSString *_crb_edit_title(SEL action) {
+    (void)action;
+    return nil;
+}
+
 #endif /* _WIN32 */

@@ -14,6 +14,7 @@
 #import <AppKit/AppKit.h>
 #import "_CRView.h"
 #import "backend/_crb_control.h"
+#import "backend/_crb_popup.h"
 
 /* Puts a control's font on its (possibly new) peer */
 @interface NSControl (CRFont)
@@ -39,7 +40,14 @@
 
 @interface NSPopUpButton (CRPeerEvents)
 - (void)_peerSelectionChanged;
+/* The list is to open. Shows it as a modern menu, where those are in use, and returns when it is closed and the choice is
+   made. NO: it was not shown, the peer opens its own. button: the one (CRButton...) which is held, 0: opened by a key. */
+- (BOOL)_showModernMenu:(unsigned)button;
 @end
+
+/* The menu of a text (cut, copy, paste, ...) as a modern one, beside a rectangle of the view of the text, for a backend whose
+   text widgets have a menu of their own. NO: it was not shown, the widget shows its own. button as above. (_CRTextMenu.m) */
+extern BOOL _CRTextMenuShow(NSView *view, NSRect rect, CRPopupSide side, unsigned button);
 
 @interface NSSlider (CRPeerEvents)
 - (void)_peerValueChanged;

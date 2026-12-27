@@ -310,6 +310,16 @@ static NSView *_cr_router_secondary_view(GtkWidget *e) {
     return view;
 }
 
+/* A press on a native control which opens a modern menu in the place of the control's own */
+static BOOL _cr_router_open_modern_menu(GtkWidget *e, guint btn, NSPoint point) {
+    if (!e || !gtk_widget_is_sensitive(e)) return NO;
+    if (btn == GDK_BUTTON_SECONDARY) {
+        return (GTK_IS_ENTRY(e) || GTK_IS_TEXT_VIEW(e)) && _cr_text_open_modern_menu(e, point, btn);
+    }
+    GtkWidget *combo = btn == GDK_BUTTON_PRIMARY ? gtk_widget_get_ancestor(e, GTK_TYPE_COMBO_BOX) : NULL;
+    return combo && _cr_combo_open_modern_menu(combo, btn);
+}
+
 static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, gdouble x, gdouble y, gpointer data) {
     _CRInputRouter *r = _cr_router_of(data);
     if (!r) return;
@@ -333,6 +343,10 @@ static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, g
     if (!onDivider && !_cr_router_view_in_front(e, d)) {
         /* a native control: a secondary click is for its view all the same */
         hit = btn == GDK_BUTTON_SECONDARY ? _cr_router_secondary_view(e) : nil;
+        if (!hit && _cr_router_open_modern_menu(e, btn, point)) {
+            gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+            return;
+        }
     }
     if (!hit) return;
 

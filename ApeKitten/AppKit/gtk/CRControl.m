@@ -10,6 +10,7 @@
 #import "_cr_cg_gtk.h"
 #import "_cr_internal_gtk.h"
 #import "../backend/_crb_theme.h"
+#import "../_CRModernMenu.h"
 #import <objc/runtime.h>
 #include <math.h>
 
@@ -495,6 +496,44 @@ static void _cr_combo_style_cb(GtkWidget *combo, gpointer user_data) {
     g_list_free(renderers);
 }
 
+/* The toggle button in the combo box: it is down while the list is open */
+static void _cr_combo_find_button_cb(GtkWidget *child, gpointer data) {
+    GtkWidget **found = data;
+    if (*found) return;
+    if (GTK_IS_TOGGLE_BUTTON(child)) *found = child;
+    else if (GTK_IS_CONTAINER(child)) gtk_container_forall(GTK_CONTAINER(child), _cr_combo_find_button_cb, data);
+}
+
+static guint g_comboPressButton; /* the button which is pressed on the combo box, 0: a key opens its list */
+
+/* "popup": the list opens, by a key, the program or the toggle button. (Runs before GTK shows its own.) */
+static void _cr_combo_popup_cb(GtkComboBox *combo, gpointer user_data) {
+    NSPopUpButton *view = (__bridge NSPopUpButton *)user_data;
+    guint button = g_comboPressButton;
+    g_comboPressButton = 0;
+    g_object_ref(combo);
+    if ([view _showModernMenu:button]) {
+        g_signal_stop_emission_by_name(combo, "popup");
+        GtkWidget *toggle = NULL;
+        gtk_container_forall(GTK_CONTAINER(combo), _cr_combo_find_button_cb, &toggle);
+        if (toggle) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(toggle), FALSE);
+    }
+    g_object_unref(combo);
+}
+
+BOOL _cr_combo_open_modern_menu(GtkWidget *combo, unsigned button) {
+    if (!_CRModernMenusInUse() || !gtk_widget_get_mapped(combo)) return NO;
+    GtkWidget *toggle = NULL;
+    gtk_container_forall(GTK_CONTAINER(combo), _cr_combo_find_button_cb, &toggle);
+    if (!toggle || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(toggle))) return NO;
+    /* what GTK does with a press */
+    if (gtk_widget_get_focus_on_click(combo) && !gtk_widget_has_focus(toggle)) gtk_widget_grab_focus(toggle);
+    g_comboPressButton = button;
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(toggle), TRUE); /* (which opens the list) */
+    g_comboPressButton = 0;
+    return YES;
+}
+
 CRViewPeer _crb_popup_create(void *view) {
     GtkWidget *combo = gtk_combo_box_text_new();
     /* a title which does not fit ends with an ellipsis (the renderer of the shown item; the list of the menu is not made
@@ -507,6 +546,7 @@ CRViewPeer _crb_popup_create(void *view) {
     _cr_combo_style_cb(combo, NULL);
     g_signal_connect(combo, "style-updated", G_CALLBACK(_cr_combo_style_cb), NULL);
     g_signal_connect(combo, "changed", G_CALLBACK(_cr_combo_changed_cb), view);
+    g_signal_connect(combo, "popup", G_CALLBACK(_cr_combo_popup_cb), view);
     return combo;
 }
 

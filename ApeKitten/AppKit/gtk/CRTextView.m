@@ -449,6 +449,9 @@ CRViewPeer _crb_text_view_create(void) {
     _cr_text_history_setup(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv))); /* allowsUndo turns it on */
     g_textViews = g_list_prepend(g_textViews, tv);
     g_object_weak_ref(G_OBJECT(tv), _cr_text_view_gone, NULL);
+#if CR_GTK == 3
+    _cr_text_connect_menu_keys(tv);
+#endif
     return tv;
 }
 

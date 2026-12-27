@@ -9,6 +9,9 @@
  */
 
 #import "_CRControls.h"
+#import "_CRMenus.h"
+#import "_CRModernMenu.h"
+#import "_CRModernMenuController.h"
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -152,6 +155,56 @@
         IMP imp = class_getMethodImplementation(object_getClass(target), act);
         if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, act, self);
     }
+}
+
+/* --- The list as a modern menu --- */
+
+/* The items as the list shows them: a check mark at the selected one, and choosing one makes the choice of the button,
+   whatever action the item has (as with the lists of the toolkits). A pull-down list is without its first item, the title.
+   chosen: the row to begin at. */
+- (NSMenu *)_modernList:(NSMenuItem **)chosen {
+    NSMenu *list = [[NSMenu alloc] initWithTitle:@""];
+    NSInteger selected = _pullsDown ? -1 : self.indexOfSelectedItem;
+    NSMenuItem *title = _pullsDown ? [_itemsMenu itemAtIndex:0] : nil;
+    __block NSMenuItem *selectedRow = nil;
+    _CRMenuEnumerateUpdated(_itemsMenu, ^(NSMenuItem *item, BOOL startsGroup) {
+        if (item == title) return;
+        if (startsGroup && list.numberOfItems > 0) [list addItem:[NSMenuItem separatorItem]];
+        NSMenuItem *row = [list addItemWithTitle:item.title action:@selector(_modernItemChosen:) keyEquivalent:@""];
+        row.target = self;
+        row.representedObject = item;
+        row.image = item.image;
+        row.enabled = item.isEnabled;
+        row.state = item.state;
+        if ([self->_itemsMenu indexOfItem:item] != selected) return;
+        row.state = NSControlStateValueOn;
+        selectedRow = row;
+    });
+    *chosen = selectedRow;
+    return list;
+}
+
+- (void)_modernItemChosen:(NSMenuItem *)row {
+    NSInteger index = [_itemsMenu indexOfItem:row.representedObject]; /* (the program may have changed the items) */
+    if (_peer && index >= 0) _crb_popup_select(_peer, index); /* (-_peerSelectionChanged does the rest) */
+}
+
+- (BOOL)_showModernMenu:(unsigned)button {
+    if (!_CRModernMenusInUse()) return NO;
+    if ([self.window isKindOfClass:[_CRPopupWindow class]]) return YES;
+    __block BOOL shown = NO;
+    _CRContextMenuRun(_itemsMenu, ^{
+        NSMenuItem *chosen = nil;
+        NSMenu *list = [self _modernList:&chosen];
+        if (list.numberOfItems == 0) {
+            shown = YES; /* (there is nothing to show) */
+            return;
+        }
+        /* Below the button and at least as wide, as the lists of the drop-down buttons of current Windows programs */
+        _CRModernMenuOpening opening = { CRPopupSideBelow, button, button == 0, self.bounds.size.width };
+        shown = _CRModernMenuRunAtItem(list, self, self.bounds, opening, chosen);
+    });
+    return shown;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {

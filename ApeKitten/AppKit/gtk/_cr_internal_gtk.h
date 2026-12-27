@@ -133,6 +133,14 @@ extern GtkWidget *_cr_window_peer_widget(CRWindowPeer peer);
 #if CR_GTK == 3
 /* The window peer of a popup (gtk3/CRPopup.m) over a new GTK_WINDOW_POPUP */
 extern CRWindowPeer _cr_popup_window_peer_create(GtkWidget *popup, void *window, NSSize size);
+
+/* The modern menus which take the place of those of a native widget; NO: there are none, the widget is to show its own.
+   The list of a pop-up button (gtk/CRControl.m), whose combo box was pressed... */
+extern BOOL _cr_combo_open_modern_menu(GtkWidget *combo, unsigned button);
+/* ...and the menu of a text widget (gtk/CRTextField.m) at a point (window coordinates) */
+extern BOOL _cr_text_open_modern_menu(GtkWidget *text, NSPoint point, unsigned button);
+/* The keys for the menu of a text widget (the Menu key, Shift+F10) open the modern one */
+extern void _cr_text_connect_menu_keys(GtkWidget *text);
 #endif
 
 @interface NSView (CRGtkGeometry)

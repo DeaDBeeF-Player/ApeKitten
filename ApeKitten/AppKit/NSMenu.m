@@ -11,6 +11,8 @@
 #import <objc/runtime.h>
 #import "_CRMenus.h"
 #import "_CREvents.h"
+#import "_CRModernMenu.h"
+#import "_CRModernMenuController.h"
 #import "_CRView.h"
 #import "_CRWindow.h"
 #import "backend/_crb_menu.h"
@@ -289,6 +291,31 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     return [view.window _getPointerLocation:at];
 }
 
+/* The button (CRButton…) of a press which is still held, 0 for none: its release over an item chooses that */
+static unsigned _cr_button_still_held(NSEvent *event) {
+    NSInteger number;
+    switch (event.type) {
+        case NSEventTypeLeftMouseDown: case NSEventTypeLeftMouseDragged: number = 0; break;
+        case NSEventTypeRightMouseDown: case NSEventTypeRightMouseDragged: number = 1; break;
+        case NSEventTypeOtherMouseDown: case NSEventTypeOtherMouseDragged: number = event.buttonNumber; break;
+        default: return 0;
+    }
+    if (!(_CRPressedButtonsMask & ((NSUInteger)1 << (number & 31)))) return 0;
+    if (number == 0) return CRButtonPrimary;
+    if (number == 1) return CRButtonSecondary;
+    return number == 2 ? CRButtonMiddle : (unsigned)number + 5; /* (see _CRButtonNumber) */
+}
+
+/* Shows the menu as a modern one, where those are in use. NO: it is not shown. cause: the event which opens it. */
+static BOOL _cr_run_modern_context_menu(NSMenu *menu, NSView *view, const NSPoint *at, NSEvent *cause) {
+    if (!_CRModernMenusInUse()) return NO;
+    /* (a menu of the toolkit could not be used while the popup it belongs to has the input) */
+    if ([view.window isKindOfClass:[_CRPopupWindow class]]) return YES;
+    _CRModernMenuOpening opening = { at ? CRPopupSideAtPoint : CRPopupSideBelow, _cr_button_still_held(cause),
+                                     cause.type == NSEventTypeKeyDown, 0.0 };
+    return _CRModernMenuRun(menu, view, at ? NSMakeRect(at->x, at->y, 0.0, 0.0) : view.bounds, opening);
+}
+
 @implementation NSMenu {
     NSMutableArray<NSMenuItem *> *_items;
 }
@@ -471,7 +498,10 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     BOOL located = _cr_context_menu_location(event, view, &where);
     if (located) where = [view convertPoint:where fromView:nil];
     const NSPoint *at = located ? &where : NULL;
-    _CRContextMenuRun(menu, ^{ _crb_menu_popup(menu, view, at); });
+    NSEvent *cause = event ?: _CRCurrentEvent();
+    _CRContextMenuRun(menu, ^{
+        if (!_cr_run_modern_context_menu(menu, view, at, cause)) _crb_menu_popup(menu, view, at);
+    });
 }
 
 @end
