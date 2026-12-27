@@ -112,6 +112,8 @@ extern BOOL _CRPopupMouseInput(const CRPopupMouse *_Nonnull mouse);
 /* A key, also a modifier key alone. NO: the text field gets it which has the keyboard (the first responder of a popup, if
    it edits text), else nobody. A key which an input method uses for the text it is composing is not told. */
 extern BOOL _CRPopupKeyInput(BOOL press, CRKey key, unsigned keycode, NSEventModifierFlags flags);
+/* That text appears in the field, or is gone. Not told when the field loses the keyboard. */
+extern void _CRPopupComposing(BOOL composing);
 
 extern void _CRPopupPlaced(void *_Nonnull window, CRPopupPlacement placement);
 

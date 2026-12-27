@@ -11,6 +11,7 @@
 #import "_CREvents.h"
 #import "_CRMenus.h"
 #import "_CRModernMenuController.h"
+#import "_CRModernMenuSearch.h"
 #import "_CRWindow.h"
 #import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
@@ -234,6 +235,14 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, unsigned keycode, NSEve
     return YES;
 }
 
+/* An item of the program has Control+Shift+/, or the "?" which that is on many layouts */
+static BOOL _cr_menu_has_search_key(void) {
+    NSMenu *main = NSApp.mainMenu;
+    const NSEventModifierFlags control = NSEventModifierFlagControl, shift = NSEventModifierFlagShift;
+    return _cr_find_key_item(main, '/', control | shift) || _cr_find_key_item(main, '?', control | shift) ||
+           _cr_find_key_item(main, '?', control);
+}
+
 BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
     return _cr_perform_menu_key(key, key, 0, flags);
 }
@@ -422,7 +431,10 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
             return YES;
         }
         if (editing && editingKey) return NO;
-        return _cr_perform_menu_key(typed, key, keycode, flags);
+        if (_cr_perform_menu_key(typed, key, keycode, flags)) return YES;
+        /* Control+Shift+/ is the search in the modern menus, unless an item has it, also one which is disabled now */
+        return _CRModernMenuIsSearchKey(typed, keycode, flags) && !_cr_menu_has_search_key() &&
+               _CRModernMenuWindowOpenSearch(window);
     }
     /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
        set the mask to 0), as in AppKit, before the view sees the key. Not while text is typed (a text field, a text

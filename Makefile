@@ -222,6 +222,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CRModernMenuView.o \
 	$(BUILD_DIR)/_CRModernMenuController.o \
 	$(BUILD_DIR)/_CRMenuSearch.o \
+	$(BUILD_DIR)/_CRModernMenuSearch.o \
 	$(BUILD_DIR)/CREvents.o \
 	$(BUILD_DIR)/NSLayoutConstraint.o \
 	$(BUILD_DIR)/NSViewLayout.o \
@@ -354,6 +355,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_popover_fit.o \
 	$(BUILD_DIR)/test_modern_popup.o \
 	$(BUILD_DIR)/test_modern_open.o \
+	$(BUILD_DIR)/test_modern_field.o \
 	$(BUILD_DIR)/test_hidpi.o \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/gtk_test_messages.o \
@@ -872,6 +874,9 @@ $(BUILD_DIR)/_CRModernMenuView.o: ApeKitten/AppKit/_CRModernMenuView.m ApeKitten
 $(BUILD_DIR)/_CRModernMenuController.o: ApeKitten/AppKit/_CRModernMenuController.m ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/_CRModernMenuTracker.h ApeKitten/AppKit/_CRModernMenuView.h ApeKitten/AppKit/_CRPopupWindow.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRModernMenuSearch.o: ApeKitten/AppKit/_CRModernMenuSearch.m ApeKitten/AppKit/_CRModernMenuSearch.h ApeKitten/AppKit/_CRMenuSearch.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/_CRModernMenuMetrics.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/_CRMenuSearch.o: ApeKitten/AppKit/_CRMenuSearch.m ApeKitten/AppKit/_CRMenuSearch.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -1097,6 +1102,9 @@ $(BUILD_DIR)/test_popover_fit.o: tests/test_popover_fit.m tests/test_harness.h t
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_popup.o: tests/test_modern_popup.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_modern_field.o: tests/test_modern_field.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/_CRModernMenuSearch.h ApeKitten/AppKit/_CRModernMenuLayout.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_open.o: tests/test_modern_open.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

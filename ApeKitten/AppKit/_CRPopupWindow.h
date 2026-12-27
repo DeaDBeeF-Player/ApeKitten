@@ -70,6 +70,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* popup.placement is known, or has changed. The popup is not drawn yet, or not in the new size: now its views can be laid
    out for the height it has. Called before -openPopup... returns, or a little later where the system decides. */
 - (void)popupSession:(_CRPopupSession *)session didPlacePopup:(_CRPopupWindow *)popup;
+/* An input method shows a text in the text field which has the keyboard that is not yet the field's, or does so no more */
+- (void)popupSession:(_CRPopupSession *)session isComposing:(BOOL)composing;
 @end
 
 @interface _CRPopupSession : NSObject

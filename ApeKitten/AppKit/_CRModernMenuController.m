@@ -141,6 +141,7 @@ static unsigned _cr_mc_button(NSEvent *event) {
     BOOL dark = [self _isDark];
     _bar.dark = dark;
     for (_CRModernMenuView *view in _views) view.dark = dark;
+    _search.bar.dark = dark;
 }
 
 /* --- The bar --- */
@@ -207,7 +208,7 @@ static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMe
 - (void)_updateOpenMenus {
     for (NSUInteger level = 0; level < _tracker.menus.count; level++) {
         _CRModernMenuState *state = _tracker.menus[level];
-        if (!state.menu) continue;
+        if (!state.menu || [self _keepsResultsOfMenu:state.menu]) continue;
         _CRModernMenuLayout *layout = [self _layoutOfMenu:state.menu atLevel:(NSInteger)level askDelegate:NO];
         if (_cr_mc_same_rows(state.layout.rows, layout.rows)) continue;
         if (layout.rows.count == 0) {
@@ -320,6 +321,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     CR_MC_KEEP_SELF;
     if (session != _session) return; /* (the tracker has ended it) */
     _session = nil;
+    [self _forgetSearch];
     [_views removeAllObjects];
     [_tracker endSession];
 }
@@ -329,6 +331,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     if (session != _session) return;
     NSUInteger level = [_views indexOfObject:(_CRModernMenuView *)popup.contentView];
     if (level == NSNotFound) return;
+    if ([self _isSearchView:_views[level]] && [self _searchPopupPlaced:popup level:(NSInteger)level]) return;
     [_tracker menuPlacedAtLevel:(NSInteger)level left:popup.placement.left height:popup.placement.height];
 }
 
@@ -347,6 +350,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     (void)tracker; (void)reason;
     _CRPopupSession *session = _session;
     _session = nil;
+    [self _forgetSearch];
     [_views removeAllObjects];
     if (passPressOn) [session endAndPassEventOn];
     else [session end];
@@ -382,6 +386,8 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 
 - (_CRModernMenuLayout *)_layoutOfMenu:(NSMenu *)menu atLevel:(NSInteger)level askDelegate:(BOOL)askDelegate {
     if (!menu) return nil;
+    BOOL searches = askDelegate ? _bar && menu == _CRModernMenuSearchMenu() : menu == _search.menu;
+    if (searches) return [self _layoutOfSearchMenu:menu askDelegate:askDelegate];
     /* (the delegate may set the font) */
     NSArray<_CRModernMenuRow *> *rows = [_CRModernMenuRow rowsOfMenu:menu contextView:_contextView askDelegate:askDelegate];
     return [self _layoutOfRows:rows minimumWidth:0.0 font:[self _fontOfMenu:menu atLevel:level]];
@@ -396,7 +402,9 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 }
 
 - (_CRModernMenuLayout *)tracker:(_CRModernMenuTracker *)tracker layoutOfSubmenuOfRow:(NSInteger)row atLevel:(NSInteger)level {
-    return [self _layoutOfMenu:tracker.menus[(NSUInteger)level].layout.rows[(NSUInteger)row].item.submenu
+    _CRModernMenuRow *owner = tracker.menus[(NSUInteger)level].layout.rows[(NSUInteger)row];
+    _CRMenuSearchResult *result = owner.representedObject;
+    return [self _layoutOfMenu:result ? _CRMenuSearchSubmenu(result) : owner.item.submenu
                        atLevel:level + 1
                    askDelegate:YES];
 }
@@ -448,6 +456,7 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     }
     _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:menus[(NSUInteger)level].layout level:level];
     view.dark = [self _isDark];
+    if ([self _isSearchView:view]) [self _makeRoomForResults:view];
     [_views addObject:view]; /* (it may be placed, or the session may end, before the next method returns) */
     if ([_session openPopupWithContentView:view
                                     insets:view.insets
@@ -473,7 +482,10 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 - (void)tracker:(_CRModernMenuTracker *)tracker closeMenuAtLevel:(NSInteger)level {
     (void)tracker;
     _CRPopupWindow *popup = [self _popupAtLevel:level];
-    if (level >= 0 && level < (NSInteger)_views.count) [_views removeObjectAtIndex:(NSUInteger)level];
+    if (level >= 0 && level < (NSInteger)_views.count) {
+        if ([self _isSearchView:_views[(NSUInteger)level]]) [self _forgetSearch];
+        [_views removeObjectAtIndex:(NSUInteger)level];
+    }
     if (popup) [_session closePopup:popup];
 }
 
@@ -503,9 +515,130 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
     view.menuLayout = tracker.menus[(NSUInteger)level].layout;
     _CRPopupWindow *popup = [self _popupAtLevel:level];
     if (!resize || !popup) return;
-    if (![_session resizePopup:popup toSize:view.frame.size]) {
+    NSSize size = view.frame.size;
+    if ([self _isSearchView:view]) {
+        if (!_search.placed) return; /* (it gets its size when it is) */
+        size.height = MIN(size.height, popup.placement.room + popup.insets.top + popup.insets.bottom);
+    }
+    if (![_session resizePopup:popup toSize:size]) {
         [_tracker menuPlacedAtLevel:level left:popup.placement.left height:popup.placement.height];
     }
+}
+
+/* --- The search field in the Help menu (_CRModernMenuSearch.h) --- */
+
+- (void)popupSession:(_CRPopupSession *)session isComposing:(BOOL)composing {
+    if (session == _session) _search.bar.composing = composing;
+}
+
+- (_CRModernMenuLayout *)_layoutOfSearch {
+    NSArray<_CRModernMenuRow *> *rows = _search.rows;
+    CGFloat width = _search.width > 0.0 ? _search.width : CR_MM_SEARCH_WIDTH;
+    _CRModernMenuLayout *layout = [self _layoutOfRows:rows minimumWidth:width font:nil];
+    if (_search.width <= 0.0) {
+        _search.width = layout.size.width; /* from now on */
+        return layout;
+    }
+    CGFloat missing = _search.fixedHeight - layout.size.height;
+    if (missing > 0.0) rows = [rows arrayByAddingObject:[_CRModernMenuRow spaceRowWithHeight:missing]];
+    if (missing <= 0.0 && layout.size.width <= width) return layout;
+    _CRModernMenuOptions options = { layout.style, width, width, 0.0 };
+    return [[_CRModernMenuLayout alloc] initWithRows:rows options:options];
+}
+
+/* askDelegate: the menu opens. The other menus are brought up to date before the rows of this one are read, and before the
+   field has the focus. */
+- (_CRModernMenuLayout *)_layoutOfSearchMenu:(NSMenu *)menu askDelegate:(BOOL)askDelegate {
+    if (askDelegate) {
+        _CRModernMenuSearch *search = [[_CRModernMenuSearch alloc] initWithMenu:menu mainMenu:NSApp.mainMenu];
+        search.bar.dark = [self _isDark];
+        __weak _CRModernMenuController *weakSelf = self;
+        search.bar.onChange = ^{ [weakSelf _searchTextChanged]; };
+        _search = search;
+    }
+    _search.menuRows = [_CRModernMenuRow rowsOfMenu:menu contextView:nil askDelegate:askDelegate];
+    return [self _layoutOfSearch];
+}
+
+- (void)_forgetSearch {
+    _search.bar.onChange = nil;
+    _search = nil;
+}
+
+- (BOOL)_isSearchView:(_CRModernMenuView *)view {
+    return _search && view.menuLayout.rows.firstObject.view == _search.bar;
+}
+
+- (NSInteger)_searchLevel {
+    for (NSUInteger level = 0; level < _views.count; level++) {
+        if ([self _isSearchView:_views[level]]) return (NSInteger)level;
+    }
+    return -1;
+}
+
+- (void)_searchTextChanged {
+    CR_MC_KEEP_SELF;
+    NSInteger level = [self _searchLevel];
+    if (level < 0) return;
+    _tracker.viewHasText = _search.hasText;
+    [_tracker replaceLayout:[self _layoutOfSearch] atLevel:level time:_cr_mc_now()];
+}
+
+/* The program has changed the menu while results are shown: its rows come back with the empty field */
+- (BOOL)_keepsResultsOfMenu:(NSMenu *)menu {
+    if (menu != _search.menu || !_search.hasText) return NO;
+    _search.menuRows = [_CRModernMenuRow rowsOfMenu:menu contextView:nil askDelegate:NO];
+    return YES;
+}
+
+/* The popup is opened as high as the results can need. So the system looks for a place where they have room, and on
+   Wayland, where a popup which is shown gets no more room, it can grow to that height. When the place is known, and before
+   anything is drawn, it gets the height it needs. */
+- (void)_makeRoomForResults:(_CRModernMenuView *)view {
+    NSSize size = view.frame.size;
+    NSEdgeInsets insets = view.insets;
+    size.height = MAX(size.height, [_CRModernMenuSearch greatestHeight] + insets.top + insets.bottom);
+    [view setFrameSize:size];
+}
+
+/* YES: the tracker has been told the place */
+- (BOOL)_searchPopupPlaced:(_CRPopupWindow *)popup level:(NSInteger)level {
+    if (_search.placed) return NO;
+    _search.placed = YES;
+    _CRModernMenuView *view = _views[(NSUInteger)level];
+    NSSize size = view.menuLayout.size;
+    NSEdgeInsets insets = view.insets;
+    CRPopupPlacement placement = popup.placement;
+    if (!placement.above && size.height < placement.height &&
+        [_session resizePopup:popup toSize:NSMakeSize(size.width + insets.left + insets.right,
+                                                      size.height + insets.top + insets.bottom)]) {
+        return YES; /* (this method was called again for it) */
+    }
+    if (size.height >= placement.height) return NO;
+    /* It stands above the bar, where the field would move with each other number of results, or can't be made lower */
+    _search.fixedHeight = placement.height;
+    [_tracker menuPlacedAtLevel:level left:placement.left height:placement.height];
+    [_tracker replaceLayout:[self _layoutOfSearch] atLevel:level time:_cr_mc_now()];
+    return YES;
+}
+
+- (BOOL)_openSearch {
+    CR_MC_KEEP_SELF;
+    NSMenu *menu = _CRModernMenuSearchMenu();
+    if (!menu || !_bar || _tracker.active) return NO;
+    NSArray<_CRModernMenuBarItem *> *items = _tracker.barLayout.items;
+    for (NSUInteger i = 0; i < items.count; i++) {
+        if (items[i].item.submenu == menu) return [_tracker openBarItem:(NSInteger)i time:_cr_mc_now()];
+    }
+    if (items.count == 0 || items.lastObject.item) return NO;
+    /* it is among those which don't fit into the bar */
+    NSArray<_CRModernMenuRow *> *rows = [_tracker.barLayout overflowRows];
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        if (rows[i].item.submenu != menu) continue;
+        return [_tracker openBarItem:(NSInteger)items.count - 1 time:_cr_mc_now()] &&
+               [_tracker openSubmenuOfRow:(NSInteger)i time:_cr_mc_now()];
+    }
+    return NO;
 }
 
 /* --- Views in rows --- */
@@ -519,11 +652,13 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 - (void)tracker:(_CRModernMenuTracker *)tracker focusViewOfRow:(NSInteger)row atLevel:(NSInteger)level {
     (void)tracker;
     NSView *view = [self _viewOfRow:row atLevel:level];
+    if (view && view == _search.bar) view = _search.bar.field;
     if (view) [view.window makeFirstResponder:view];
 }
 
 - (void)tracker:(_CRModernMenuTracker *)tracker clearViewOfRow:(NSInteger)row atLevel:(NSInteger)level {
     NSView *view = [self _viewOfRow:row atLevel:level];
+    if (view && view == _search.bar) [_search.bar clear];
     if ([view isKindOfClass:[NSTextField class]]) ((NSTextField *)view).stringValue = @"";
     tracker.viewHasText = NO;
 }
@@ -557,7 +692,11 @@ static void _cr_mc_add_screen_point(_CRModernMenuPlace *place, NSWindow *window,
 /* --- Performing --- */
 
 - (void)tracker:(_CRModernMenuTracker *)tracker performItem:(NSMenuItem *)item row:(_CRModernMenuRow *)row {
-    (void)tracker; (void)row;
+    (void)tracker;
+    if (row.representedObject) {
+        _CRMenuSearchPerform(row.representedObject); /* (does nothing for a disabled one) */
+        return;
+    }
     if (!item) return;
     if (_contextMenu) _chosen = item; /* the loop of the menu is still running */
     else _CRMenuItemPerform(item, nil);
@@ -609,6 +748,10 @@ BOOL _CRModernMenuRun(NSMenu *menu, NSView *view, NSRect rect, _CRModernMenuOpen
 BOOL _CRModernMenuWindowKeyEvent(NSWindow *window, NSEvent *event) {
     _CRModernMenuController *controller = [window _modernMenu];
     return controller && [controller _keyEvent:event];
+}
+
+BOOL _CRModernMenuWindowOpenSearch(NSWindow *window) {
+    return [[window _modernMenu] _openSearch];
 }
 
 void _CRModernMenuWindowPressed(NSWindow *window, unsigned button, NSPoint point) {

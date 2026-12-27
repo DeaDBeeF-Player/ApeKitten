@@ -50,6 +50,9 @@ extern CRKey _crb_key_without_shift(CRKey key, unsigned keycode);
    layouts which are installed, whichever is active: ф for the key of A with a Russian one. The number of them, at most
    `max`, which is also 0 where the layouts are not known. */
 extern NSUInteger _crb_letters_in_layouts(unsigned keycode, uint32_t *letters, NSUInteger max);
+/* Whether the layout with which the hardware key typed `key` has the letters of another script than Latin. For the keys
+   whose characters don't tell it: a Russian layout has "." and "," where a US one has "/" and "?". */
+extern BOOL _crb_layout_has_other_script(CRKey key, unsigned keycode);
 
 /* --- The widget with the keyboard focus ---
    `focus` is what the backend gave to _CRWindowKeyPressed, NULL if no widget has the focus. */

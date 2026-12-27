@@ -20,7 +20,7 @@ static const NSEventModifierFlags kModifiers = NSEventModifierFlagShift | NSEven
                                                NSEventModifierFlagOption | NSEventModifierFlagCommand;
 
 static BOOL _cr_mt_opens_submenu(_CRModernMenuRow *row) {
-    return row.hasSubmenu || row.item.submenu != nil;
+    return row.enabled && (row.hasSubmenu || row.item.submenu != nil); /* (a disabled search result can be chosen) */
 }
 
 static BOOL _cr_mt_bar_item_has_menu(_CRModernMenuBarItem *item) {
@@ -488,6 +488,17 @@ typedef struct {
         return [self _openBarItem:item byKeyboard:YES];
     }];
     return _active && item >= 0 && _openBarItem == item;
+}
+
+- (BOOL)openSubmenuOfRow:(NSInteger)row time:(NSTimeInterval)time {
+    NSInteger level = (NSInteger)_open.count - 1;
+    if (level < 0) return NO;
+    [self _handle:^BOOL {
+        self->_now = time;
+        [self _openSubmenuOfRow:row atLevel:level byKeyboard:YES];
+        return YES;
+    }];
+    return (NSInteger)_open.count == level + 2 && _open[(NSUInteger)level]->_openRow == row;
 }
 
 - (void)endSession {

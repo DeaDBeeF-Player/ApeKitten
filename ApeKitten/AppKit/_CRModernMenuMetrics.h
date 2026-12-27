@@ -66,6 +66,22 @@
 #define CR_MM_SHORTCUT_ALIGN_RIGHT 1
 #define CR_MM_PATH_GAP 12.0           /* own: between the title of a search result and its path */
 
+/* --- The search field, a row of its menu --- */
+
+#define CR_MM_SEARCH_WIDTH 400.0      /* own: the menu is at least that wide (macOS: 360, but it shows no shortcuts) */
+#define CR_MM_SEARCH_ROW_HEIGHT 40.0  /* own: the field and 4 above and below */
+#define CR_MM_SEARCH_FIELD_HEIGHT 32.0 /* WinUI: a text field */
+#define CR_MM_SEARCH_FIELD_RADIUS 4.0 /* WinUI */
+#define CR_MM_SEARCH_TEXT_HEIGHT 22.0 /* own: the view in which the text is typed */
+#define CR_MM_SEARCH_ACCENT 2.0       /* WinUI: the line at the lower edge of a field with the focus */
+#define CR_MM_SEARCH_ICON 16.0        /* own: the square of the magnifier, whose left edge is that of the titles */
+#define CR_MM_SEARCH_ICON_GAP 8.0     /* own: between it and the text */
+#define CR_MM_SEARCH_LENS { 1.5, 1.5, 9.5, 9.5 } /* own: the circle in that square (x, y, width, height)... */
+#define CR_MM_SEARCH_HANDLE { { 9.7, 9.7 }, { 14.0, 14.0 } } /* ...and the line from it */
+#define CR_MM_SEARCH_CLEAR_WIDTH 30.0 /* WinUI: the button at the right end */
+#define CR_MM_SEARCH_CLEAR_MARGIN 4.0 /* WinUI: free around what is drawn when it is pressed */
+#define CR_MM_SEARCH_CROSS 8.0        /* own: the square of its cross */
+
 /* --- Text --- */
 
 #define CR_MM_TITLE_FONT_SIZE 14.0    /* WinUI: rows and bar */
@@ -153,6 +169,7 @@ typedef struct {
     uint32_t focusOuter, focusInner;
     uint32_t keyBackground, keyText; /* the label with an access key */
     uint32_t scrollBar;
+    uint32_t fieldBackground, fieldBorder; /* the search field, which has the focus */
     double iconDisabled;         /* the opacity of the icon of a disabled row */
     double shadowOpacity;        /* one layer */
     double shadowOpacityFirst;   /* the first of two */
@@ -177,6 +194,8 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .keyBackground = 0xFF767676,  /* measured */
         .keyText = 0xFFFFFFFF,        /* measured */
         .scrollBar = 0x72000000,      /* WinUI */
+        .fieldBackground = 0xFFFFFFFF, /* WinUI */
+        .fieldBorder = 0x1F000000,    /* own (WinUI: 0x0F, which is hard to see on the menu) */
         .iconDisabled = 0.36,         /* WinUI: as the text */
         .shadowOpacity = 0.14,        /* WinUI */
         .shadowOpacityFirst = 0.19,   /* WinUI */
@@ -199,6 +218,8 @@ static inline const _CRModernMenuColors *_CRModernMenuColorsFor(BOOL dark) {
         .keyBackground = 0xFF767676,  /* measured */
         .keyText = 0xFFFFFFFF,        /* measured */
         .scrollBar = 0x8BFFFFFF,      /* WinUI */
+        .fieldBackground = 0xB31E1E1E, /* WinUI */
+        .fieldBorder = 0x1FFFFFFF,    /* own (WinUI: 0x12) */
         .iconDisabled = 0.36,         /* WinUI */
         .shadowOpacity = 0.26,        /* WinUI */
         .shadowOpacityFirst = 0.37,   /* WinUI */

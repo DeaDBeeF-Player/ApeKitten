@@ -167,6 +167,14 @@ void _CRPopupPlaced(void *window, CRPopupPlacement placement) {
     }
 }
 
+void _CRPopupComposing(BOOL composing) {
+    _CRPopupSession *session = g_session;
+    id<_CRPopupSessionDelegate> delegate = session ? session->_delegate : nil;
+    if ([delegate respondsToSelector:@selector(popupSession:isComposing:)]) {
+        [delegate popupSession:session isComposing:composing];
+    }
+}
+
 /* --- The session --- */
 
 @implementation _CRPopupSession

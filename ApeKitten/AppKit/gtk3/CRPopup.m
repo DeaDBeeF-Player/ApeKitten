@@ -135,7 +135,10 @@ static void _cr_send_focus(GtkWidget *widget, BOOL in, BOOL window) {
 
 static void _cr_preedit_changed_cb(GtkWidget *widget, const char *text, gpointer data) {
     (void)widget; (void)data;
-    g.composing = text && *text;
+    BOOL composing = text && *text;
+    if (composing == g.composing) return;
+    g.composing = composing;
+    _CRPopupComposing(composing);
 }
 
 static void _cr_typing_end(void) {

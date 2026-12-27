@@ -161,6 +161,19 @@ NSUInteger _crb_letters_in_layouts(unsigned keycode, uint32_t *letters, NSUInteg
     return found;
 }
 
+BOOL _crb_layout_has_other_script(CRKey key, unsigned keycode) {
+    (void)key; (void)keycode; /* (the thread has one active layout) */
+    const UINT keyOfA = 0x1e;
+    UINT virtualKey = MapVirtualKeyW(keyOfA, MAPVK_VSC_TO_VK);
+    if (!virtualKey) return NO;
+    BYTE state[256] = { 0 };
+    WCHAR text[4] = { 0 };
+    int n = _cr_win32_layout_translate
+        ? _cr_win32_layout_translate(virtualKey, keyOfA, state, text, 4)
+        : ToUnicodeEx(virtualKey, keyOfA, state, text, 4, 4, GetKeyboardLayout(0));
+    return n == 1 && text[0] > 0x24f;
+}
+
 /* The hardware key code here is the scan code with the extended bit already (CRInput.m) */
 unsigned _crb_scan_code(unsigned keycode) {
     return keycode;

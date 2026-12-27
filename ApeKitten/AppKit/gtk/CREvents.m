@@ -125,6 +125,41 @@ NSUInteger _crb_letters_in_layouts(unsigned keycode, uint32_t *letters, NSUInteg
     return found;
 }
 
+static BOOL _cr_keymap_of_keycode(unsigned keycode, GdkKeymapKey **keys, guint **keyvals, gint *count) {
+    GdkDisplay *display = gdk_display_get_default();
+#if CR_GTK == 3
+    return gdk_keymap_get_entries_for_keycode(gdk_keymap_get_for_display(display), keycode, keys, keyvals, count);
+#else
+    return gdk_display_map_keycode(display, keycode, keys, keyvals, count);
+#endif
+}
+
+BOOL _crb_layout_has_other_script(CRKey key, unsigned keycode) {
+    /* The layouts are the groups. Which one is active is not asked: it is the one in which this key types that character.
+       When a Latin one does so too, it is that. */
+    const unsigned keyOfA = 38;
+    guint keyval = _CRGdkKeyvalFromKey(key), *keyvals = NULL, *letters = NULL;
+    GdkKeymapKey *keys = NULL, *letterKeys = NULL;
+    gint count = 0, letterCount = 0;
+    BOOL other = NO, latin = NO;
+    if (_cr_keymap_of_keycode(keycode, &keys, &keyvals, &count) &&
+        _cr_keymap_of_keycode(keyOfA, &letterKeys, &letters, &letterCount)) {
+        for (gint i = 0; i < count; i++) {
+            if (keyvals[i] != keyval) continue;
+            for (gint j = 0; j < letterCount; j++) {
+                if (letterKeys[j].group != keys[i].group || letterKeys[j].level != 0) continue;
+                if (gdk_keyval_to_unicode(letters[j]) > 0x24f) other = YES;
+                else latin = YES;
+            }
+        }
+    }
+    g_free(keys);
+    g_free(keyvals);
+    g_free(letterKeys);
+    g_free(letters);
+    return other && !latin;
+}
+
 CRKey _CRKeyFromGdk(guint keyval) {
     for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {
         if (g_namedKeys[i].keyval == keyval) return g_namedKeys[i].key;

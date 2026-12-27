@@ -17,6 +17,7 @@
 #define APEKITTEN_CRMODERNMENUCONTROLLER_H
 
 #import <AppKit/AppKit.h>
+#import "_CRModernMenuSearch.h"
 #import "_CRModernMenuTracker.h"
 #import "_CRModernMenuView.h"
 #import "_CRPopupWindow.h"
@@ -62,6 +63,8 @@ extern BOOL _CRModernMenuRun(NSMenu *menu, NSView *view, NSRect rect, _CRModernM
 /* What is open */
 @property (nullable, nonatomic, readonly, strong) _CRPopupSession *session;
 @property (nonatomic, readonly, copy) NSArray<_CRModernMenuView *> *menuViews;
+/* The search field and what it finds, while the program's Help menu is open; in that menu of the bar only */
+@property (nullable, nonatomic, readonly, strong) _CRModernMenuSearch *search;
 
 /* Closes everything: the window lost the activation */
 - (void)endSession;
@@ -82,6 +85,9 @@ extern BOOL _CRModernMenuRun(NSMenu *menu, NSView *view, NSRect rect, _CRModernM
 /* What the window gets while no menu is open. The key events: YES if it was used up. */
 extern BOOL _CRModernMenuWindowKeyEvent(NSWindow *window, NSEvent *event);
 extern void _CRModernMenuWindowPressed(NSWindow *window, unsigned button, NSPoint point);
+/* Opens the program's Help menu, which has the search field. NO: the window has no modern menu bar, or that menu is not in
+   it. */
+extern BOOL _CRModernMenuWindowOpenSearch(NSWindow *window);
 
 /* The one clock of the menus, in seconds. A test sets its own; then no real timer is used either. NULL: the system's. */
 extern NSTimeInterval (*_Nullable _CRModernMenuClock)(void);

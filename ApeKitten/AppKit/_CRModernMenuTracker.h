@@ -185,6 +185,8 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
                    time:(NSTimeInterval)time;
 /* Opens the menu of an item of the bar as with the keyboard, for a shortcut of the program */
 - (BOOL)openBarItem:(NSInteger)item time:(NSTimeInterval)time;
+/* The same for the submenu of a row of the menu which was opened last */
+- (BOOL)openSubmenuOfRow:(NSInteger)row time:(NSTimeInterval)time;
 /* Ends the session: the window lost the activation, the popups were taken away, the program wants it. Also to be called
    without a session when the window loses the activation, since then the release of Alt isn't seen. */
 - (void)endSession;
