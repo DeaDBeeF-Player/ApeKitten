@@ -868,9 +868,7 @@ static NSView *_cr_mc_action_view(NSView *contextView) {
     __block BOOL performs = NO;
     [self _pointerOfSearch:^{
         [self->_tracker pointerMovedTo:place time:_cr_mc_now()];
-        if (!release) return;
-        performs = [self->_tracker releasePerforms:_cr_mc_button(event)];
-        [self->_tracker buttonReleased:_cr_mc_button(event) at:place time:_cr_mc_now()];
+        if (release) performs = [self->_tracker buttonReleasedInOtherMenu:_cr_mc_button(event)];
     }];
     BOOL inView = NO;
     NSMenuItem *item = [_shownResult mouseEvent:event inPiece:piece atPoint:point performs:performs inItemView:&inView];

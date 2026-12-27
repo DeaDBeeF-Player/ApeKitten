@@ -477,34 +477,108 @@ static void test_a_drag_into_a_submenu_performs_there(void) {
     TOLD(f, "close 1, close 0, end performed, perform a.txt");
 }
 
-/* A disabled row, a separator and what is not a menu; on a row with a submenu that opens */
+/* A disabled row and a separator; on a row with a submenu that opens */
 static void test_a_release_after_a_drag_which_performs_nothing(void) {
-    BehaviourLog *f = with_context(0, NO);
-    _CRModernMenuPlace places[] = { row_at(f, 0, 3, 0), row_at(f, 0, 4, 0), window_at(300), kOutside };
-    for (int i = 0; i < 4; i++) {
-        press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
-        move(f, places[i]);
+    unsigned buttons[] = { LEFT_BUTTON, RIGHT_BUTTON };
+    for (int b = 0; b < 2; b++) {
+        BehaviourLog *f = with_context(0, NO);
+        for (int row = 3; row <= 4; row++) {
+            press(f, buttons[b], row_at(f, 0, 0, 0));
+            move(f, row_at(f, 0, row, 0));
+            told(f);
+            release(f, buttons[b], row_at(f, 0, row, 0));
+            TOLD(f, "");
+            ASSERT_EQ(depth(f), 1);
+            /* the button is up: another release without a press does nothing */
+            move(f, row_at(f, 0, 1, 0));
+            release(f, buttons[b], row_at(f, 0, 1, 0));
+            TOLD(f, "");
+        }
+        press(f, buttons[b], row_at(f, 0, 0, 0));
+        move(f, row_at(f, 0, 2, 0));
         told(f);
-        release(f, LEFT_BUTTON, places[i]);
-        TOLD(f, "");
-        ASSERT_EQ(depth(f), 1);
-        /* the button is up: another release without a press does nothing */
-        move(f, row_at(f, 0, 1, 0));
-        release(f, LEFT_BUTTON, row_at(f, 0, 1, 0));
-        TOLD(f, "");
+        release(f, buttons[b], row_at(f, 0, 2, 0));
+        TOLD(f, "open 1, timer off");
     }
+}
+
+/* Outside is where no menu and no item of the bar is */
+static void test_a_press_in_a_menu_released_outside_closes_all_menus(void) {
+    unsigned buttons[] = { LEFT_BUTTON, RIGHT_BUTTON };
+    for (int b = 0; b < 2; b++) {
+        for (int where = 0; where < 5; where++) {
+            for (int from = 0; from < 5; from += 2) { /* a row, one with a submenu, a disabled one */
+                BehaviourLog *f = where < 3 ? with_context(0, NO) : with_bar();
+                if (where >= 3) click(f, item_at(f, 0, 0));
+                NSSize size = f.tracker.menus[0].layout.size;
+                _CRModernMenuPlace shadow = _CRModernMenuPlaceMake(_CRModernMenuPlaceMenu, 0, NSMakePoint(20, size.height + 4));
+                NSRect last = f.tracker.barLayout.items.lastObject.frame;
+                _CRModernMenuPlace bar = _CRModernMenuPlaceMake(_CRModernMenuPlaceBar, 0, NSMakePoint(NSMaxX(last) + 100, NSMidY(last)));
+                _CRModernMenuPlace places[] = { window_at(300), kOutside, shadow, window_at(300), bar };
+                press(f, buttons[b], row_at(f, 0, from, 0));
+                move(f, places[where]);
+                told(f);
+                ASSERT_TRUE(release(f, buttons[b], places[where]));
+                TOLD(f, "close 0, end press");
+                ASSERT_TRUE(!release(f, buttons[b], places[where]));
+                TOLD(f, "");
+            }
+        }
+    }
+    /* on an item of the bar, whose menu has opened, it stays */
+    BehaviourLog *f = with_bar();
+    click(f, item_at(f, 0, 0));
     press(f, LEFT_BUTTON, row_at(f, 0, 0, 0));
-    move(f, row_at(f, 0, 2, 0));
+    move(f, item_at(f, 1, 0));
     told(f);
-    release(f, LEFT_BUTTON, row_at(f, 0, 2, 0));
-    TOLD(f, "open 1, timer off");
-    /* the secondary button performs nothing with a click either */
-    f = with_context(0, NO);
-    press(f, RIGHT_BUTTON, row_at(f, 0, 0, 0));
-    move(f, row_at(f, 0, 1, 0));
-    told(f);
-    release(f, RIGHT_BUTTON, row_at(f, 0, 1, 0));
+    release(f, LEFT_BUTTON, item_at(f, 1, 0));
     TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+    /* a release without a press closes nothing */
+    move(f, window_at(300));
+    release(f, LEFT_BUTTON, window_at(300));
+    TOLD(f, "");
+}
+
+/* The press which opened the menu, too, when it was over the rows, but not where it went down */
+static void test_the_press_which_opened_a_menu_released_outside(void) {
+    _CRModernMenuPlace near = window_at(100), slipped = window_at(110), far = window_at(200);
+    near.hasScreenPoint = slipped.hasScreenPoint = far.hasScreenPoint = YES;
+    near.screenPoint = NSMakePoint(500, 500);
+    slipped.screenPoint = NSMakePoint(510, 500);
+    far.screenPoint = NSMakePoint(600, 500);
+    BehaviourLog *f = with_context(RIGHT_BUTTON, NO);
+    told(f);
+    move(f, near);
+    move(f, row_at(f, 0, 0, 0)); /* (which is at the pointer) */
+    move(f, slipped);
+    told(f);
+    release(f, RIGHT_BUTTON, slipped);
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+    f = with_context(RIGHT_BUTTON, NO);
+    move(f, near);
+    move(f, row_at(f, 0, 0, 0));
+    move(f, far);
+    told(f);
+    release(f, RIGHT_BUTTON, far);
+    TOLD(f, "close 0, end press");
+    /* it was not in the menu */
+    f = with_context(RIGHT_BUTTON, NO);
+    told(f);
+    move(f, near);
+    move(f, far);
+    release(f, RIGHT_BUTTON, far);
+    TOLD(f, "");
+    ASSERT_EQ(depth(f), 1);
+    /* from the bar */
+    f = with_bar();
+    press(f, LEFT_BUTTON, item_at(f, 0, 0));
+    move(f, row_at(f, 0, 0, 0));
+    move(f, window_at(300));
+    told(f);
+    release(f, LEFT_BUTTON, window_at(300));
+    TOLD(f, "close 0, end press");
 }
 
 static void test_disabled_rows_and_separators_do_nothing(void) {
@@ -544,17 +618,29 @@ static void test_a_right_press_outside_closes_and_is_passed_on(void) {
     TOLD(f, "close 0, end press");
 }
 
-static void test_the_right_button_performs_no_row_but_opens_a_submenu(void) {
+static void test_the_right_button_is_as_the_left_one_in_the_menus(void) {
+    for (int bar = 0; bar < 2; bar++) {
+        BehaviourLog *f = bar ? with_bar() : with_context(0, NO);
+        if (bar) click(f, item_at(f, 0, 0));
+        told(f);
+        press(f, RIGHT_BUTTON, row_at(f, 0, 2, 0));
+        release(f, RIGHT_BUTTON, row_at(f, 0, 2, 0));
+        TOLD(f, "timer 400, open 1, timer off");
+        press(f, RIGHT_BUTTON, row_at(f, 0, 0, 0));
+        ASSERT_TRUE(f.tracker.menus[0].pressed);
+        told(f);
+        move(f, row_at(f, 0, 1, 0));
+        release(f, RIGHT_BUTTON, row_at(f, 0, 1, 0));
+        TOLD(f, "close 1, close 0, timer off, end performed, perform Open");
+    }
+    /* another one performs nothing */
     BehaviourLog *f = with_context(0, NO);
     hover(f, 0, 0);
     told(f);
-    press(f, RIGHT_BUTTON, row_at(f, 0, 0, 0));
+    press(f, CRButtonMiddle, row_at(f, 0, 0, 0));
     ASSERT_TRUE(!f.tracker.menus[0].pressed);
-    release(f, RIGHT_BUTTON, row_at(f, 0, 0, 0));
+    release(f, CRButtonMiddle, row_at(f, 0, 0, 0));
     TOLD(f, "");
-    press(f, RIGHT_BUTTON, row_at(f, 0, 2, 0));
-    release(f, RIGHT_BUTTON, row_at(f, 0, 2, 0));
-    TOLD(f, "timer 400, open 1, timer off");
 }
 
 /* --- Context menus --- */
@@ -2632,10 +2718,12 @@ void run_modern_behaviour_tests(void) {
     RUN_TEST(test_a_release_performs_the_row_under_the_pointer);
     RUN_TEST(test_a_drag_into_a_submenu_performs_there);
     RUN_TEST(test_a_release_after_a_drag_which_performs_nothing);
+    RUN_TEST(test_a_press_in_a_menu_released_outside_closes_all_menus);
+    RUN_TEST(test_the_press_which_opened_a_menu_released_outside);
     RUN_TEST(test_disabled_rows_and_separators_do_nothing);
     RUN_TEST(test_a_left_press_outside_only_closes);
     RUN_TEST(test_a_right_press_outside_closes_and_is_passed_on);
-    RUN_TEST(test_the_right_button_performs_no_row_but_opens_a_submenu);
+    RUN_TEST(test_the_right_button_is_as_the_left_one_in_the_menus);
     RUN_TEST(test_the_release_right_after_a_context_menu_opened_does_nothing);
     RUN_TEST(test_a_release_after_a_drag_in_a_context_menu_performs);
     RUN_TEST(test_a_context_menu_opened_by_the_keyboard_has_its_first_row_chosen);

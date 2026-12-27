@@ -519,14 +519,16 @@ static void test_result_click_in_the_menus(void) {
 }
 
 /* Press in one view, release in another */
-static void drag_from(NSView *from, NSPoint start, NSView *to, NSPoint end) {
+static void drag_with(unsigned button, NSView *from, NSPoint start, NSView *to, NSPoint end) {
     point_at(from, start);
-    user_act(from, start, DOWN, 1);
-    user_act(to, NSMakePoint(end.x + 3, end.y), MOVE, 1);
-    user_act(to, end, MOVE, 1);
-    user_act(to, end, UP, 1);
+    user_act(from, start, DOWN, button);
+    user_act(to, NSMakePoint(end.x + 3, end.y), MOVE, button);
+    user_act(to, end, MOVE, button);
+    user_act(to, end, UP, button);
     pump();
 }
+
+static void drag_from(NSView *from, NSPoint start, NSView *to, NSPoint end) { drag_with(1, from, start, to, end); }
 
 /* The menus with the results and those of a result are one for a button which is held */
 static void test_result_release_on_another_row(void) {
@@ -540,6 +542,35 @@ static void test_result_release_on_another_row(void) {
         drag_from(from, middle([from rectOfRow:way == 1 ? 1 : 0]), to, middle([to rectOfRow:2]));
         ASSERT_TRUE([_CRPopupSession currentSession] == nil);
         ASSERT_TRUE([g_told.lastObject isEqualToString:@"do Quiet"]);
+        end_program(p);
+    }
+}
+
+/* The right button does the same, a release beside all menus closes them, and one on a disabled row leaves them */
+static void test_result_right_button_and_release_outside(void) {
+    for (unsigned button = 1; button <= 3; button += 2) {
+        for (int from = 0; from < 2; from++) {
+            Program p = search("qui");
+            down(p);
+            _CRModernMenuView *start = from ? results_of(p) : shown(p)[0];
+            [g_told removeAllObjects];
+            NSView *content = p.window.contentView;
+            /* (below the menus) */
+            drag_with(button, start, middle([start rectOfRow:from]), content, NSMakePoint(30, content.bounds.size.height - 10));
+            ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+            for (NSString *line in g_told) ASSERT_TRUE(![line hasPrefix:@"do "]);
+            end_program(p);
+        }
+        Program p = search("xyl");
+        down(p);
+        _CRModernMenuView *file = shown(p)[0];
+        [g_told removeAllObjects];
+        drag_with(button, file, middle([file rectOfRow:0]), file, middle([file rectOfRow:2])); /* Xylo is disabled */
+        ASSERT_EQ((int)shown(p).count, 1);
+        ASSERT_TRUE(logged(@[]));
+        drag_with(button, file, middle([file rectOfRow:0]), file, middle([file rectOfRow:0]));
+        ASSERT_TRUE([_CRPopupSession currentSession] == nil);
+        ASSERT_TRUE([g_told.lastObject isEqualToString:@"do New"]);
         end_program(p);
     }
 }
@@ -743,6 +774,7 @@ void run_modern_result_tests(void) {
     RUN_TEST(test_result_pointer_goes_into_the_menus);
     RUN_TEST(test_result_click_in_the_menus);
     RUN_TEST(test_result_release_on_another_row);
+    RUN_TEST(test_result_right_button_and_release_outside);
     RUN_TEST(test_result_selecting_text_performs_nothing);
     RUN_TEST(test_result_with_the_view_of_an_item);
     RUN_TEST(test_result_only_the_menus_are_there);

@@ -42,6 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* How far the pointer has to go, in points, while the button is held which opened a menu, for its release to choose a row
    (own: a hand which shakes must not perform what happens to be under it) */
 #define CR_MM_DRAG_DISTANCE 4.0
+/* The same for its release beside the menus to close them (own) */
+#define CR_MM_CLOSE_DISTANCE 20.0
 
 /* --- Where the pointer is --- */
 
@@ -88,7 +90,7 @@ static inline _CRModernMenuPlace _CRModernMenuPlaceMake(_CRModernMenuPlaceKind k
 typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
     _CRModernMenuEndPerformed = 0, /* an item was chosen */
     _CRModernMenuEndEscape,        /* Esc */
-    _CRModernMenuEndPressOutside,  /* a press outside of the menus and the items of the bar */
+    _CRModernMenuEndPressOutside,  /* a press outside of the menus and the items of the bar, or its release there */
     _CRModernMenuEndPressOnBar,    /* a press on the item of the bar whose menu is open */
     _CRModernMenuEndMenuKey,       /* Alt alone, or F10 */
     _CRModernMenuEndNotOpened,     /* the window of the menu could not be opened */
@@ -223,11 +225,10 @@ typedef NS_ENUM(NSInteger, _CRModernMenuEnd) {
 - (BOOL)buttonPressed:(unsigned)button at:(_CRModernMenuPlace)place time:(NSTimeInterval)time;
 - (BOOL)buttonReleased:(unsigned)button at:(_CRModernMenuPlace)place time:(NSTimeInterval)time;
 /* Menus which are not the tracker's, those of a search result, are one with its menus for a button which is held: a release
-   performs the row under the pointer, wherever in the menus the button went down. A press in one of them is told here (0:
-   it is a view's), a release as one outside. */
+   performs the row under the pointer, wherever in the menus the button went down. A press and a release in one of them are
+   told here, after the move there as one outside. button: 0 for a press which is a view's. The release: does it perform? */
 - (void)buttonPressedInOtherMenu:(unsigned)button;
-/* Would the release of this button perform a row now? To be asked before it is told. */
-- (BOOL)releasePerforms:(unsigned)button;
+- (BOOL)buttonReleasedInOtherMenu:(unsigned)button;
 /* notches: positive is down */
 - (BOOL)wheelTurnedBy:(CGFloat)notches at:(_CRModernMenuPlace)place time:(NSTimeInterval)time;
 

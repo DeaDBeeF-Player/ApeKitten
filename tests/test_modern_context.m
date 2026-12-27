@@ -312,16 +312,44 @@ static void test_context_press_drag_release(void) {
 
 /* The menu was opened by a click; then a press on one row is released on another */
 static void test_context_release_on_another_row(void) {
+    for (guint button = 1; button <= 3; button += 2) {
+        Program p = make_program(YES);
+        user(^{
+            act_at(p.area, NSMakePoint(60, 30), UP, 3);
+            go_to_row(0, 1, 0);
+            on_row(0, 1, DOWN, button);
+            on_row(0, 4, MOVE, button);
+            on_row(0, 4, UP, button);
+        });
+        act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+        ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do Three" ]));
+        end_program(p);
+    }
+}
+
+/* ...or outside: that closes the menu. Then the next one opens as ever. */
+static void test_context_release_outside(void) {
     Program p = make_program(YES);
-    user(^{
-        act_at(p.area, NSMakePoint(60, 30), UP, 3);
-        go_to_row(0, 1, 0);
-        on_row(0, 1, DOWN, 1);
-        on_row(0, 4, MOVE, 1);
-        on_row(0, 4, UP, 1);
-    });
-    act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
-    ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area", @"do Three" ]));
+    for (guint button = 1; button <= 3; button += 2) {
+        __block int pressed = 0, left = -1;
+        user(^{
+            act_at(p.area, NSMakePoint(60, 30), UP, 3);
+            go_to_row(0, 1, 0);
+            on_row(0, 1, DOWN, button);
+            act_at(p.area, NSMakePoint(12, 10), MOVE, button);
+            act_at(p.area, NSMakePoint(10, 10), MOVE, button);
+            pressed = open_menus();
+            act_at(p.area, NSMakePoint(10, 10), UP, button);
+            left = open_menus();
+        });
+        act_at(p.area, NSMakePoint(60, 30), DOWN, 3);
+        ASSERT_EQ(pressed, 1);
+        ASSERT_EQ(left, 0);
+        ASSERT_TRUE(logged(@[ @"update Area", @"open Area", @"close Area" ]));
+        pump();
+        ASSERT_TRUE(logged(@[]));
+        ASSERT_EQ(open_menus(), 0);
+    }
     end_program(p);
 }
 
@@ -1247,6 +1275,7 @@ void run_modern_context_tests(void) {
     RUN_TEST(test_context_opens_at_the_pointer);
     RUN_TEST(test_context_press_drag_release);
     RUN_TEST(test_context_release_on_another_row);
+    RUN_TEST(test_context_release_outside);
     RUN_TEST(test_context_key_equivalent_of_the_main_menu);
     RUN_TEST(test_context_alternate_item);
     RUN_TEST(test_context_submenu);

@@ -29,6 +29,12 @@ static BOOL _cr_mt_bar_item_has_menu(_CRModernMenuBarItem *item) {
     return !item.item || item.item.submenu != nil;
 }
 
+/* The primary and the secondary button are the same in the menus, as in AppKit. Another one performs only if it opened the
+   menu. */
+static BOOL _cr_mt_performs(unsigned button) {
+    return button == CRButtonPrimary || button == CRButtonSecondary;
+}
+
 /* The keys which go on to work while Alt is held for the alternate items */
 static BOOL _cr_mt_is_menu_key(CRKey key) {
     switch (key) {
@@ -179,6 +185,7 @@ typedef struct {
     NSInteger _changedLevel;           /* menus from this one on opened or closed since the last input of the pointer */
     NSInteger _hoverLevel, _hoverRow;  /* what it was on when it moved last; level -1: in no menu */
     unsigned _openButton;              /* the button which opened a menu and is still held */
+    BOOL _openButtonWasInMenu;         /* the pointer was over a menu since */
     BOOL _hasAnchor, _dragged;
     _CRModernMenuPlace _anchor;
     NSInteger _pressedLevel, _pressedRow;
@@ -260,7 +267,7 @@ typedef struct {
     for (NSUInteger i = 0; i < _open.count; i++) {
         _CRModernMenuState *state = _open[i];
         state->_showsKeys = _showsKeys;
-        state->_pressed = _pressedLevel == (NSInteger)i && _pressedButton == CRButtonPrimary &&
+        state->_pressed = _pressedLevel == (NSInteger)i && _cr_mt_performs(_pressedButton) &&
                           state->_highlightedRow >= 0 && state->_highlightedRow == _pressedRow;
         if (![state _looksDifferent]) continue;
         state->_shown = [state _now];
@@ -545,7 +552,7 @@ typedef struct {
         if (layout.rows.count == 0 || ![self _begin]) return NO;
         self->_context = YES;
         self->_openButton = button;
-        self->_dragged = self->_hasAnchor = NO;
+        self->_dragged = self->_openButtonWasInMenu = self->_hasAnchor = NO;
         if (![self _push:layout menu:menu byKeyboard:byKeyboard]) {
             [self _end:_CRModernMenuEndNotOpened passPressOn:NO];
         }
@@ -719,6 +726,7 @@ typedef struct {
             _dragged = YES;
         }
     }
+    if (_openButton && place.kind == _CRModernMenuPlaceMenu && ![self _isOutside:place]) _openButtonWasInMenu = YES;
     _place = place;
     _hasPlace = YES;
     _changedLevel = NSIntegerMax;
@@ -866,7 +874,7 @@ typedef struct {
     _pressedButton = button;
     if (_openBarItem == index) {
         _openButton = button;
-        _dragged = NO;
+        _dragged = _openButtonWasInMenu = NO;
         _anchor = place;
         _hasAnchor = YES;
     }
@@ -902,10 +910,49 @@ typedef struct {
     _menuButton = button;
 }
 
-/* Only the primary button performs, or the one which opened the menu */
-- (BOOL)releasePerforms:(unsigned)button {
+- (BOOL)buttonReleasedInOtherMenu:(unsigned)button {
+    BOOL performs = _viewButton != button && [self _releaseCounts:button];
+    if (_viewButton == button) {
+        _viewButton = 0;
+        _itemViewHasPress = NO;
+    }
+    if (_openButton == button) _openButton = 0;
+    if (_menuButton == button) _menuButton = 0;
+    _pressedLevel = _pressedRow = -1;
+    return performs;
+}
+
+/* Does the release of this button choose what is under the pointer? It went down in the menus, or it opened them and the
+   pointer has moved since. */
+- (BOOL)_releaseCounts:(unsigned)button {
     if (!_active || button == 0) return NO;
-    return (_menuButton == button && button == CRButtonPrimary) || (_openButton == button && _dragged);
+    return (_menuButton == button && _cr_mt_performs(button)) || (_openButton == button && _dragged);
+}
+
+/* Is there neither a menu nor an item of the bar? (The shadow of a menu is none.) */
+- (BOOL)_isOutside:(_CRModernMenuPlace)place {
+    switch (place.kind) {
+        case _CRModernMenuPlaceBar:
+            return _context || [_barLayout itemAtPoint:place.point] < 0;
+        case _CRModernMenuPlaceMenu: {
+            if (place.level < 0 || place.level >= (NSInteger)_open.count) return NO;
+            NSSize size = _open[(NSUInteger)place.level]->_layout.size;
+            return !NSPointInRect(place.point, NSMakeRect(0.0, 0.0, size.width, size.height));
+        }
+        default: return YES;
+    }
+}
+
+/* Is it away from where the button went down which opened the menu? Points which can't be compared are. */
+- (BOOL)_isAwayFromAnchor:(_CRModernMenuPlace)place {
+    NSPoint from = _anchor.point, to = place.point;
+    if (_anchor.hasScreenPoint && place.hasScreenPoint) {
+        from = _anchor.screenPoint;
+        to = place.screenPoint;
+    } else if (![self _isInSamePart:place as:_anchor]) {
+        return YES;
+    }
+    return hypot(to.x - from.x, to.y - from.y) > CR_MM_CLOSE_DISTANCE;
 }
 
 - (BOOL)buttonReleased:(unsigned)button at:(_CRModernMenuPlace)place time:(NSTimeInterval)time {
@@ -920,7 +967,7 @@ typedef struct {
         }
         BOOL opened = self->_openButton == button;
         [self _pointerAt:place force:NO];
-        BOOL performs = [self releasePerforms:button];
+        BOOL counts = [self _releaseCounts:button];
         if (opened) self->_openButton = 0;
         if (self->_menuButton == button) self->_menuButton = 0;
         if (self->_pressedBarItem >= 0 && self->_pressedButton == button) {
@@ -938,6 +985,14 @@ typedef struct {
                            self->_pressedButton == button;
         self->_pressedLevel = self->_pressedRow = -1;
         if (opened && !self->_dragged) return YES;
+        if ([self _isOutside:place]) {
+            /* As in AppKit, that is the end. The press which opened the menu has to have been over the rows: a hand which
+               shakes doesn't close what it has just opened. */
+            if (counts && (!opened || (self->_openButtonWasInMenu && [self _isAwayFromAnchor:place]))) {
+                [self _end:_CRModernMenuEndPressOutside passPressOn:NO];
+            }
+            return YES;
+        }
         if ([self isInItemView:place]) return NO; /* (the view closes the menu if it wants to) */
         if (row < 0) return YES;
         /* (a modifier key may have gone up or down since the press) */
@@ -947,7 +1002,7 @@ typedef struct {
            Windows (in WinUI a click has to begin and end on the row). */
         if (_cr_mt_opens_submenu(shown)) {
             [self _openSubmenuOfRow:row atLevel:place.level byKeyboard:NO];
-        } else if (performs) {
+        } else if (counts) {
             [self _performRow:shown];
         }
         return YES;

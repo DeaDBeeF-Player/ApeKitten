@@ -502,12 +502,13 @@ static _CRModernMenuLayout *_cr_mr_fit(_CRModernMenuLayout *layout, _CRModernMen
             if (row.hasItemView) {
                 _itemViewHasPress = YES;
                 _itemViewButton = event.buttonNumber;
-            } else if (selectable >= 0 && event.type == NSEventTypeLeftMouseDown) {
+            } else if (selectable >= 0 && event.type != NSEventTypeOtherMouseDown) {
                 _pressedLevel = index;
                 _pressedRow = selectable;
             }
             break;
         case NSEventTypeLeftMouseUp:
+        case NSEventTypeRightMouseUp:
             _pressedLevel = _pressedRow = -1;
             break;
         default:
