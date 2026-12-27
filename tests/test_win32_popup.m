@@ -21,7 +21,7 @@
 @interface CRWinPopupView : NSView
 @property (nonatomic) NSEdgeInsets margins;
 @property (nonatomic) CGFloat radius;
-@property (nonatomic) int presses, releases, moves;
+@property (nonatomic) int presses, secondaryPresses, releases, moves;
 @property (nonatomic, copy) void (^onPress)(void);
 @end
 @implementation CRWinPopupView
@@ -37,6 +37,7 @@
     self.presses++;
     if (self.onPress) self.onPress();
 }
+- (void)rightMouseDown:(NSEvent *)event { (void)event; self.secondaryPresses++; }
 - (void)mouseUp:(NSEvent *)event { (void)event; self.releases++; }
 - (void)mouseMoved:(NSEvent *)event { (void)event; self.moves++; }
 @end
@@ -628,6 +629,35 @@ static void test_win32_popup_press_passed_on_to_the_owner(void) {
     }
 }
 
+/* A secondary press in another window of the program ends the session and goes on to that window, which becomes the active
+   one: a menu of it may open. A primary press is used up. */
+static void test_win32_popup_press_passed_on_to_another_window(void) {
+    for (int button = 1; button <= 3; button += 2) {
+        for (int enabled = 0; enabled < 2; enabled++) {
+            Owner other = make_owner(), o = make_owner();
+            SetWindowPos(other.hwnd, NULL, 760, 150, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            menu_pump();
+            if (!enabled) EnableWindow(other.hwnd, FALSE);
+            _CRPopupSession *s = begin(o);
+            open_popup(s, make_view(100, 100, NO), NO, o.anchor, CRPopupSideBelow);
+            o.delegate.onMouse = ^(_CRPopupSession *session, NSEvent *event, CRPopupPlace where) {
+                if (event.type != NSEventTypeMouseMoved && where == CRPopupPlaceOutside) [session end];
+            };
+            user_act(other.anchor, NSMakePoint(5, 5), DOWN, (unsigned)button);
+            ASSERT_EQ(o.delegate.ends, 1);
+            menu_pump();
+            BOOL goesOn = button == 3 && enabled;
+            ASSERT_EQ(other.anchor.presses + other.anchor.secondaryPresses, goesOn);
+            ASSERT_EQ(o.anchor.presses + o.anchor.secondaryPresses, 0);
+            ASSERT_TRUE(GetActiveWindow() == (goesOn ? other.hwnd : o.hwnd));
+            user_act(other.anchor, NSMakePoint(5, 5), UP, (unsigned)button);
+            EnableWindow(other.hwnd, TRUE);
+            end_owner(o);
+            end_owner(other);
+        }
+    }
+}
+
 /* --- The loop --- */
 
 static void test_win32_popup_run_until_the_end(void) {
@@ -747,6 +777,7 @@ void run_win32_popup_tests(void) {
     RUN_TEST(test_win32_popup_scale);
     RUN_TEST(test_win32_popup_opened_by_a_press_which_goes_on);
     RUN_TEST(test_win32_popup_press_passed_on_to_the_owner);
+    RUN_TEST(test_win32_popup_press_passed_on_to_another_window);
     RUN_TEST(test_win32_popup_run_until_the_end);
     RUN_TEST(test_win32_popup_program_ends);
     RUN_TEST(test_win32_popup_text_field);

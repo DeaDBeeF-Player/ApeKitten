@@ -504,14 +504,14 @@ static NSEventType _cr_mouse_type(_CRMouseKind kind, unsigned button) {
     }
 }
 
-/* Another window of the program lies over the owner at the point */
-static BOOL _cr_is_covered(POINT screen) {
+/* The window of the program at the point, if that is not the owner; else NULL */
+static HWND _cr_other_window_at(POINT screen, _CRWin32Window *owner) {
     HWND under = WindowFromPoint(screen), root = under ? GetAncestor(under, GA_ROOT) : NULL;
-    if (!root || root == g_owner->hwnd) return NO;
+    if (!root || root == owner->hwnd) return NULL;
     for (NSWindow *window in _CRAllWindows()) {
-        if (_cr_win32_window_hwnd(window) == root) return YES;
+        if (_cr_win32_window_hwnd(window) == root) return root;
     }
-    return NO;
+    return NULL;
 }
 
 /* Where a point of the screen is, and the window it belongs to; nil if that one is going away */
@@ -534,7 +534,7 @@ static _CRWin32Window *_cr_locate(POINT screen, CRPopupMouse *mouse) {
         ScreenToClient(found->hwnd, &client);
         RECT all;
         GetClientRect(found->hwnd, &all);
-        if (PtInRect(&all, client) && !_cr_is_covered(screen)) mouse->place = CRPopupPlaceOwner;
+        if (PtInRect(&all, client) && !_cr_other_window_at(screen, g_owner)) mouse->place = CRPopupPlaceOwner;
     }
     if (!found->nsWindow) return nil;
     mouse->window = found->nsWindow;
@@ -557,12 +557,12 @@ static void _cr_set_hover(_CRWin32Window *w) {
     if (old && old->nsWindow) _CRWindowPointerLeft((__bridge NSWindow *)old->nsWindow);
 }
 
-/* The press which has closed the menus comes once more, for the owner or the native control in it which is there. (It is
+/* The press which has closed the menus comes once more, for the window or the native control in it which is there. (It is
    posted: nothing of the menus is on the stack when it is handled.) */
-static void _cr_post_press(_CRWin32Window *owner, UINT message, WPARAM wparam, POINT screen) {
-    if (!owner->hwnd) return;
+static void _cr_post_press(HWND window, UINT message, WPARAM wparam, POINT screen) {
+    if (!window) return;
     HWND target = WindowFromPoint(screen);
-    if (!target || !IsChild(owner->hwnd, target)) target = owner->hwnd;
+    if (!target || !IsChild(window, target)) target = window;
     ScreenToClient(target, &screen);
     PostMessageW(target, message, wparam, MAKELPARAM(screen.x, screen.y));
 }
@@ -600,7 +600,16 @@ static void _cr_take_mouse(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
     BOOL passOn = g.passOn && kind == _CRMousePress;
     g.passOn = NO;
     if (passOn) {
-        _cr_post_press(owner, message, wparam, screen);
+        _cr_post_press(owner->hwnd, message, wparam, screen);
+        return;
+    }
+    /* The secondary button may open a menu of another window, which a press makes the active one. (That window has not got
+       this one: the owner has the capture.) */
+    if (kind == _CRMousePress && mouse.button == CRButtonSecondary && mouse.place == CRPopupPlaceOutside && !g.open) {
+        HWND other = _cr_other_window_at(screen, owner);
+        if (!other || !IsWindowEnabled(other)) return;
+        SetActiveWindow(other);
+        _cr_post_press(other, message, wparam, screen);
         return;
     }
     if (g.open && _cr_field_is_dragged(kind, wparam, mouse.button, screen)) return;
