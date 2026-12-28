@@ -995,6 +995,71 @@ static void test_json_numbers_in_a_locale_with_a_decimal_comma(void) {
     ASSERT_TRUE([read[0] doubleValue] == 0.5 && [read[1] doubleValue] == -1.25e-30 && [read[2] integerValue] == 7);
 }
 
+/* The digits of the keys k0 to k7 which the cache holds. This uses them, in this order. */
+static const char *cache_keys(NSCache *cache) {
+    static char keys[9];
+    int n = 0;
+    for (int i = 0; i < 8; i++) {
+        if ([cache objectForKey:[NSString stringWithFormat:@"k%d", i]]) keys[n++] = (char)('0' + i);
+    }
+    keys[n] = '\0';
+    return keys;
+}
+
+static NSCache *cache_with(NSUInteger costLimit, const NSUInteger *costs, int count) {
+    NSCache *cache = [[NSCache alloc] init];
+    cache.totalCostLimit = costLimit;
+    for (int i = 0; i < count; i++) {
+        [cache setObject:@(i) forKey:[NSString stringWithFormat:@"k%d", i] cost:costs[i]];
+    }
+    return cache;
+}
+
+static void test_nscache_cost_limit(void) {
+    ASSERT_STR_EQ(cache_keys(cache_with(0, (NSUInteger[]){ 4, 4, 4 }, 3)), "012");
+    ASSERT_STR_EQ(cache_keys(cache_with(12, (NSUInteger[]){ 4, 4, 4 }, 3)), "012");
+    ASSERT_STR_EQ(cache_keys(cache_with(10, (NSUInteger[]){ 4, 4, 4 }, 3)), "12");
+    /* an object which costs more than the limit does not stay, nor do the others */
+    ASSERT_STR_EQ(cache_keys(cache_with(10, (NSUInteger[]){ 2, 3, 20 }, 3)), "");
+
+    /* the cost of what is removed does not count any more */
+    NSCache *cache = cache_with(10, (NSUInteger[]){ 5, 5 }, 2);
+    [cache removeObjectForKey:@"k0"];
+    [cache setObject:@2 forKey:@"k2" cost:5];
+    ASSERT_STR_EQ(cache_keys(cache), "12");
+    [cache removeAllObjects];
+    [cache setObject:@3 forKey:@"k3" cost:9];
+    ASSERT_STR_EQ(cache_keys(cache), "3");
+
+    /* nor that of an object which is replaced */
+    [cache setObject:@4 forKey:@"k3" cost:2];
+    [cache setObject:@4 forKey:@"k4" cost:8];
+    ASSERT_STR_EQ(cache_keys(cache), "34");
+    ASSERT_EQ([[cache objectForKey:@"k3"] intValue], 4);
+
+    /* a lower limit counts at once */
+    cache = cache_with(0, (NSUInteger[]){ 4, 4, 4 }, 3);
+    cache.totalCostLimit = 10;
+    ASSERT_STR_EQ(cache_keys(cache), "12");
+    cache.countLimit = 1;
+    ASSERT_STR_EQ(cache_keys(cache), "2");
+}
+
+static void test_nscache_drops_the_object_not_used_for_the_longest_time(void) {
+    NSCache *cache = cache_with(10, (NSUInteger[]){ 4, 4 }, 2);
+    ASSERT_TRUE([cache objectForKey:@"k0"] != nil);
+    [cache setObject:@2 forKey:@"k2" cost:4];
+    ASSERT_STR_EQ(cache_keys(cache), "02");
+
+    cache = [[NSCache alloc] init];
+    cache.countLimit = 2;
+    [cache setObject:@0 forKey:@"k0"];
+    [cache setObject:@1 forKey:@"k1"];
+    ASSERT_TRUE([cache objectForKey:@"k0"] != nil);
+    [cache setObject:@2 forKey:@"k2"];
+    ASSERT_STR_EQ(cache_keys(cache), "02");
+}
+
 static void test_foundation_extras_and_geometry(void) {
     /* NSSet / NSMutableSet / NSOrderedSet / NSHashTable / NSCache / NSNull */
     ASSERT_TRUE([NSNull null] == [NSNull null]);
@@ -2469,6 +2534,8 @@ void run_foundation_tests(void) {
     RUN_TEST(test_reading_numbers_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_writing_numbers_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_json_numbers_in_a_locale_with_a_decimal_comma);
+    RUN_TEST(test_nscache_cost_limit);
+    RUN_TEST(test_nscache_drops_the_object_not_used_for_the_longest_time);
     RUN_TEST(test_foundation_extras_and_geometry);
     RUN_TEST(test_nshashtable_fast_enumeration);
     RUN_TEST(test_nshashtable_holds_its_objects_weakly);
