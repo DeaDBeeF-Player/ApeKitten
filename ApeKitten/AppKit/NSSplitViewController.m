@@ -240,6 +240,7 @@
     [_splitView _setSubview:view expandHandler:^{ weakItem.collapsed = NO; }];
 }
 
+/* APEKITTEN STUB: takes the first item which can collapse, AppKit only one with the behavior of a sidebar */
 - (void)toggleSidebar:(id)sender {
     (void)sender;
     for (NSSplitViewItem *item in _items) {
