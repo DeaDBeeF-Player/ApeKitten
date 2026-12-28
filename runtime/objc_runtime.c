@@ -563,25 +563,71 @@ typedef struct {
     unsigned long generation;
 } MethodCacheEntry;
 
-static _Thread_local MethodCacheEntry tls_method_cache[METHOD_CACHE_SIZE];
+/* Allocated by the first message of the thread, freed when the thread ends. (As a thread-local array it would be 64 KB of
+ * every thread, also of those which send no message, and 64 KB of zeros in the file of a DLL.) */
+static _Thread_local MethodCacheEntry *tls_method_cache;
+static _Thread_local BOOL tls_thread_ended;
+
+static pthread_key_t g_thread_key; /* only for its destructor, which runs when a thread with one of the buffers ends */
+static pthread_once_t g_thread_key_once = PTHREAD_ONCE_INIT;
+
+static void pool_thread_ended(void);
+
+/* Objects which are released here send messages. Once the cache is gone, messages are looked up without one: the
+ * destructors of other keys may still send some, and nothing would free another cache. */
+static void thread_ended(void *unused) {
+    (void)unused;
+    pool_thread_ended();
+    tls_thread_ended = YES;
+    free(tls_method_cache);
+    tls_method_cache = NULL;
+}
+
+static void create_thread_key(void) {
+    if (pthread_key_create(&g_thread_key, thread_ended) != 0) {
+        abort();
+    }
+}
+
+/* Has thread_ended called at the end of this thread */
+static BOOL watch_thread_end(void) {
+    pthread_once(&g_thread_key_once, create_thread_key);
+    return pthread_setspecific(g_thread_key, &g_thread_key) == 0; /* any value but NULL */
+}
+
+static inline size_t method_cache_index(Class cls, const char *name) {
+    uintptr_t hash = ((uintptr_t)cls >> 4) * 31 + ((uintptr_t)name >> 2);
+    return (hash ^ (hash >> 11)) & (METHOD_CACHE_SIZE - 1);
+}
+
+/* Out of line: the message which finds its method in the cache needs none of this */
+__attribute__((noinline)) static IMP lookup_method_missed(Class cls, SEL sel) {
+    if (!tls_method_cache && !tls_thread_ended && watch_thread_end()) {
+        tls_method_cache = calloc(METHOD_CACHE_SIZE, sizeof(MethodCacheEntry));
+    }
+    /* read before looking: a method added meanwhile makes the entry outdated */
+    unsigned long generation = __atomic_load_n(&g_method_generation, __ATOMIC_ACQUIRE);
+    IMP imp = lookup_method_in_class(cls, sel);
+    /* without memory for the cache it works, only slowly */
+    if (tls_method_cache) {
+        tls_method_cache[method_cache_index(cls, sel->name)] = (MethodCacheEntry){ cls, sel->name, imp, generation };
+    }
+    return imp;
+}
 
 static inline IMP lookup_method_cached(Class cls, SEL sel) {
     if (!sel || !sel->name) {
         return NULL;
     }
-    uintptr_t hash = ((uintptr_t)cls >> 4) * 31 + ((uintptr_t)sel->name >> 2);
-    MethodCacheEntry *e = &tls_method_cache[(hash ^ (hash >> 11)) & (METHOD_CACHE_SIZE - 1)];
-    /* read before looking: a method added meanwhile makes the entry outdated */
-    unsigned long generation = __atomic_load_n(&g_method_generation, __ATOMIC_ACQUIRE);
-    if (e->cls == cls && e->name == sel->name && e->generation == generation) {
-        return e->imp;
+    const MethodCacheEntry *cache = tls_method_cache;
+    if (__builtin_expect(cache != NULL, 1)) {
+        const MethodCacheEntry *e = &cache[method_cache_index(cls, sel->name)];
+        if (e->cls == cls && e->name == sel->name &&
+            e->generation == __atomic_load_n(&g_method_generation, __ATOMIC_ACQUIRE)) {
+            return e->imp;
+        }
     }
-    IMP imp = lookup_method_in_class(cls, sel);
-    e->cls = cls;
-    e->name = sel->name;
-    e->imp = imp;
-    e->generation = generation;
-    return imp;
+    return lookup_method_missed(cls, sel);
 }
 
 const char *class_getMethodTypeEncoding(Class cls, SEL sel) {
@@ -1260,13 +1306,10 @@ typedef struct {
 } AutoreleaseStack;
 
 static _Thread_local AutoreleaseStack tls_pool = { NULL, 0, 0 };
-static pthread_key_t g_pool_key; /* only for its destructor, which runs when a thread with a buffer ends */
-static pthread_once_t g_pool_key_once = PTHREAD_ONCE_INIT;
 
 /* The thread ends: what was autoreleased outside of a pool is released, as Apple's runtime does, and the buffer goes.
  * An object released here may autorelease others: the loop takes them, too. */
-static void pool_thread_ended(void *unused) {
-    (void)unused;
+static void pool_thread_ended(void) {
 #ifndef _WIN32
     while (tls_pool.count > 0) {
         id obj = tls_pool.items[--tls_pool.count];
@@ -1281,16 +1324,9 @@ static void pool_thread_ended(void *unused) {
     tls_pool = (AutoreleaseStack){ NULL, 0, 0 };
 }
 
-static void pool_create_key(void) {
-    if (pthread_key_create(&g_pool_key, pool_thread_ended) != 0) {
-        abort();
-    }
-}
-
 static void pool_push_item(id item) {
     if (!tls_pool.items) {
-        pthread_once(&g_pool_key_once, pool_create_key);
-        pthread_setspecific(g_pool_key, &g_pool_key); /* any value but NULL */
+        watch_thread_end();
     }
     if (tls_pool.count == tls_pool.cap) {
         size_t new_cap = tls_pool.cap ? tls_pool.cap * 2 : 128;

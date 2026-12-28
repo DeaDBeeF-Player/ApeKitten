@@ -6,12 +6,21 @@
 /* The runtime while it changes: +initialize, class registration and class_addMethod against other threads which send
    messages and look classes up; the shared objects of the library, first used by several threads */
 
+#ifdef __linux__
+#define _GNU_SOURCE /* dl_iterate_phdr */
+#include <link.h>
+#include <malloc.h>
+#endif
 #import <AppKit/AppKit.h>
 #import <MediaPlayer/MediaPlayer.h>
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <malloc.h>
+#endif
 #import "hidden_ivars.h"
 #import "test_harness.h"
 
@@ -234,6 +243,133 @@ static void test_runtime_threads_read_while_registering(void) {
     ASSERT_TRUE(objc_getClass("TestNewClass1999") != Nil);
     g_receiver = nil;
 }
+
+/* --- The method cache, which every thread has for itself --- */
+
+#if defined(__linux__) || defined(_WIN32)
+
+#ifdef __linux__
+static int read_tls_size(struct dl_phdr_info *info, size_t size, void *result) {
+    (void)size;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        if (info->dlpi_phdr[i].p_type == PT_TLS) *(size_t *)result = info->dlpi_phdr[i].p_memsz;
+    }
+    return 1; /* the program is the first one: no other */
+}
+#endif
+
+/* The bytes of thread-local variables which every new thread gets from this program (the runtime is linked into it) */
+static size_t thread_local_size(void) {
+    size_t size = 0;
+#ifdef __linux__
+    dl_iterate_phdr(read_tls_size, &size);
+#else
+    const char *base = (const char *)GetModuleHandleW(NULL);
+    const IMAGE_NT_HEADERS *headers = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+    DWORD address = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS].VirtualAddress;
+    if (address) {
+        const IMAGE_TLS_DIRECTORY *tls = (const IMAGE_TLS_DIRECTORY *)(base + address);
+        size = (size_t)(tls->EndAddressOfRawData - tls->StartAddressOfRawData) + tls->SizeOfZeroFill;
+    }
+#endif
+    return size;
+}
+
+static size_t allocated_size(void) {
+#ifdef __linux__
+    struct mallinfo2 info = mallinfo2();
+    return info.uordblks + info.hblkhd;
+#else
+    size_t size = 0;
+    _HEAPINFO entry = { 0 };
+    while (_heapwalk(&entry) == _HEAPOK) {
+        if (entry._useflag == _USEDENTRY) size += entry._size;
+    }
+    return size;
+#endif
+}
+
+/* A thread which sends no message does not pay for the cache */
+static void test_runtime_threads_start_without_a_method_cache(void) {
+    ASSERT_TRUE(thread_local_size() > 0);
+    ASSERT_TRUE(thread_local_size() < 16 * 1024);
+}
+
+static void *one_message_body(void *arg) {
+    (void)arg;
+    return (void *)(intptr_t)send_long(g_receiver, g_stable);
+}
+
+static int run_message_threads(int count) {
+    int right = 0;
+    for (int i = 0; i < count; i++) {
+        pthread_t thread;
+        void *result = NULL;
+        if (pthread_create(&thread, NULL, one_message_body, NULL) != 0) abort();
+        pthread_join(thread, &result);
+        right += (intptr_t)result == 7;
+    }
+    return right;
+}
+
+static void test_runtime_threads_free_the_method_cache(void) {
+    Class cls = objc_allocateClassPair([NSObject class], "TestCacheTarget", 0);
+    g_stable = sel_registerName("stableMethod");
+    ASSERT_TRUE(class_addMethod(cls, g_stable, (IMP)(void *)seven, "q16@0:8"));
+    objc_registerClassPair(cls);
+    g_receiver = class_createInstance(cls, 0);
+
+    ASSERT_EQ(run_message_threads(4), 4); /* what the first threads leave for the later ones */
+    size_t before = allocated_size();
+    ASSERT_EQ(run_message_threads(64), 64); /* 4 MB of caches */
+    size_t after = allocated_size();
+    ASSERT_TRUE(after < before + 1024 * 1024);
+    g_receiver = nil;
+}
+
+static pthread_key_t g_late_key;
+static int g_late_calls;
+static long g_late_result;
+static BOOL g_late_responds;
+
+/* Runs at the end of a thread too, before or after the destructor of the runtime. The first call asks for another one,
+   which comes after it. */
+static void late_messages(void *value) {
+    if (g_late_calls++ == 0) {
+        pthread_setspecific(g_late_key, value);
+        return;
+    }
+    g_late_result = send_long(g_receiver, g_stable);
+    g_late_responds = [g_receiver respondsToSelector:@selector(count)];
+}
+
+static void *late_body(void *arg) {
+    (void)arg;
+    pthread_setspecific(g_late_key, &g_late_key);
+    return (void *)(intptr_t)send_long(g_receiver, g_stable);
+}
+
+static void test_runtime_threads_send_messages_while_they_end(void) {
+    Class cls = objc_allocateClassPair([NSObject class], "TestLateTarget", 0);
+    g_stable = sel_registerName("stableMethod");
+    ASSERT_TRUE(class_addMethod(cls, g_stable, (IMP)(void *)seven, "q16@0:8"));
+    objc_registerClassPair(cls);
+    g_receiver = class_createInstance(cls, 0);
+    ASSERT_EQ(pthread_key_create(&g_late_key, late_messages), 0);
+
+    pthread_t thread;
+    void *result = NULL;
+    ASSERT_EQ(pthread_create(&thread, NULL, late_body, NULL), 0);
+    pthread_join(thread, &result);
+    ASSERT_EQ((intptr_t)result, 7);
+    ASSERT_EQ(g_late_calls, 2);
+    ASSERT_EQ(g_late_result, 7);
+    ASSERT_TRUE(!g_late_responds);
+    pthread_key_delete(g_late_key);
+    g_receiver = nil;
+}
+
+#endif
 
 /* --- Atomic properties --- */
 
@@ -881,4 +1017,9 @@ void run_runtime_thread_tests(void) {
     RUN_TEST(test_runtime_threads_wait_for_initialize);
     RUN_TEST(test_runtime_threads_add_methods);
     RUN_TEST(test_runtime_threads_read_while_registering);
+#if defined(__linux__) || defined(_WIN32)
+    RUN_TEST(test_runtime_threads_start_without_a_method_cache);
+    RUN_TEST(test_runtime_threads_free_the_method_cache);
+    RUN_TEST(test_runtime_threads_send_messages_while_they_end);
+#endif
 }
