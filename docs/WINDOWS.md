@@ -29,7 +29,7 @@ test. The tests are one program: a scoped run links all of it, and builds only w
 takes the same as `--suite=` and `--only=`; the GTK test program (`tests/test_main.m`) takes `--only=` too.
 
 A run which takes more than 10 seconds ends with its slowest suites and tests, and `build/windows/test-times.txt` has the
-time of every test. `make test` stops the program after 10 minutes, so a new test should not wait longer than it has to:
+time of every test. `make test` stops the program after 20 minutes, so a new test should not wait longer than it has to:
 `cr_test_pump_until_quiet()` (`tests/win32/quiet_pump.h`) runs the main loop until nothing is left to do, for a given
 time at most. `_CRPlatformPumpMainLoop()` always takes the whole time: it is for a check that nothing happens later, and
 for a wait which counts its steps.
