@@ -1374,6 +1374,57 @@ static void test_popup_in_a_smaller_container_keeps_its_border(void) {
     [window close];
 }
 
+static LRESULT CALLBACK counts_places(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR identifier,
+                                      DWORD_PTR data) {
+    (void)identifier;
+    if (message == WM_WINDOWPOSCHANGING) (*(int *)data)++;
+    return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
+/* A layout leaves the controls alone which stay where they are: each of them would be placed and painted again, at every
+   step of a window which changes its size */
+static void test_layout_leaves_a_control_in_its_place_alone(void) {
+    NSWindow *window = new_window(300, 200);
+    NSView *box = [[NSView alloc] initWithFrame:NSZeroRect];
+    box.clipsToBounds = YES;
+    place(window, box, 10, 10, 200, 100);
+    NSButton *whole = [NSButton buttonWithTitle:@"Whole" target:nil action:NULL];
+    NSButton *cut = [NSButton buttonWithTitle:@"Cut" target:nil action:NULL];
+    whole.frame = NSMakeRect(10, 40, 80, 24);
+    cut.frame = NSMakeRect(150, 40, 80, 24);
+    [box addSubview:whole];
+    [box addSubview:cut];
+    /* (the system makes it as tall as it likes) */
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(10, 5, 100, 22) pullsDown:NO];
+    [popup addItemWithTitle:@"One"];
+    [box addSubview:popup];
+    pump();
+    NSView *buttons[] = { whole, cut, popup };
+    int counts[3] = { 0, 0, 0 };
+    RECT part[3], box_of;
+    for (int i = 0; i < 3; i++) {
+        SetWindowSubclass(native_of(buttons[i]), counts_places, 5, (DWORD_PTR)&counts[i]);
+        if (GetWindowRgnBox(native_of(buttons[i]), &part[i]) == ERROR) SetRectEmpty(&part[i]);
+    }
+    ASSERT_TRUE(IsRectEmpty(&part[0]) && !IsRectEmpty(&part[1]));
+    _cr_win32_schedule_layout(peer_of(box));
+    pump();
+    ASSERT_EQ(counts[0], 0);
+    ASSERT_EQ(counts[1], 0);
+    ASSERT_EQ(counts[2], 0);
+    /* another place, another cut, and none */
+    whole.frame = NSMakeRect(20, 40, 80, 24);
+    cut.frame = NSMakeRect(170, 40, 80, 24);
+    pump();
+    ASSERT_TRUE(counts[0] > 0 && counts[1] > 0);
+    ASSERT_TRUE(GetWindowRgnBox(native_of(cut), &box_of) != ERROR && box_of.right < part[1].right);
+    box.frame = NSMakeRect(box.frame.origin.x, box.frame.origin.y, 280, 100);
+    pump();
+    ASSERT_TRUE(GetWindowRgnBox(native_of(cut), &box_of) == ERROR);
+    for (int i = 0; i < 3; i++) RemoveWindowSubclass(native_of(buttons[i]), counts_places, 5);
+    [window close];
+}
+
 void run_win32_control_tests(void) {
     [NSApplication sharedApplication];
     /* (each with a pool of its own, so that what it made goes away right after it) */
@@ -1406,6 +1457,7 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_color_well);
     RUN_AND_DRAIN(test_separator_spinner_and_image_view);
     RUN_AND_DRAIN(test_clipping_hiding_and_moving);
+    RUN_AND_DRAIN(test_layout_leaves_a_control_in_its_place_alone);
     RUN_AND_DRAIN(test_toolbar_selection);
 }
 

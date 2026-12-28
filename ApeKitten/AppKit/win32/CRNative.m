@@ -729,7 +729,18 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
     RECT part;
     BOOL inside = _cr_visible_part(self, px, py, &part);
     RECT r = [self nativeRectForFrame:frame scale:scale];
-    SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    /* A control which stays where it is, cut as before, is left alone: both calls below would have it painted again, and
+       every step of a window which changes its size lays all of them out */
+    RECT place;
+    GetWindowRect(hwnd, &place);
+    MapWindowPoints(NULL, w->hwnd, (POINT *)&place, 2);
+    BOOL stays = EqualRect(&place, &placed) && EqualRect(&r, &placeAsked);
+    if (!stays) {
+        SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        GetWindowRect(hwnd, &placed);
+        MapWindowPoints(NULL, w->hwnd, (POINT *)&placed, 2);
+        placeAsked = r;
+    }
     shown = shown && !inert && inside;
     if (shown) {
         /* An edge which the ancestors do not cut (or by no more than the peer tolerates) leaves the window's own edge
@@ -738,15 +749,17 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
         int tolerance = [self clipTolerance];
         BOOL cutLeft = part.left - px > tolerance, cutTop = part.top - py > tolerance,
              cutRight = px + width - part.right > tolerance, cutBottom = py + height - part.bottom > tolerance;
-        HRGN region = NULL;
-        if (cutLeft || cutTop || cutRight || cutBottom) {
-            int w = r.right - r.left, h = r.bottom - r.top;
-            region = CreateRectRgn(cutLeft ? (int)(part.left * scale + 0.5) - r.left : 0,
-                                   cutTop ? (int)(part.top * scale + 0.5) - r.top : 0,
-                                   cutRight ? (int)(part.right * scale + 0.5) - r.left : w,
-                                   cutBottom ? (int)(part.bottom * scale + 0.5) - r.top : h);
+        BOOL cut = cutLeft || cutTop || cutRight || cutBottom;
+        RECT rest = { cutLeft ? (LONG)(part.left * scale + 0.5) - r.left : 0,
+                      cutTop ? (LONG)(part.top * scale + 0.5) - r.top : 0,
+                      cutRight ? (LONG)(part.right * scale + 0.5) - r.left : r.right - r.left,
+                      cutBottom ? (LONG)(part.bottom * scale + 0.5) - r.top : r.bottom - r.top };
+        RECT before;
+        BOOL wasCut = GetWindowRgnBox(hwnd, &before) != ERROR;
+        if (!stays || cut != wasCut || (cut && !EqualRect(&before, &rest))) {
+            /* the system owns the region from now on */
+            SetWindowRgn(hwnd, cut ? CreateRectRgnIndirect(&rest) : NULL, TRUE);
         }
-        SetWindowRgn(hwnd, region, TRUE); /* the system owns the region from now on */
     }
     /* (ShowWindow tells nothing about a window whose parent is hidden: its own style does) */
     BOOL was = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
