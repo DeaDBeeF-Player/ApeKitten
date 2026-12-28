@@ -112,6 +112,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     BOOL _changingChrome; /* the menu bar, the toolbar or the content is being replaced: the size in between is not kept */
     BOOL _chromeBuilt; /* the menu bar and the toolbar were made for the peer: a new content view needs no more */
     BOOL _countedOpen;
+    NSUInteger _broughtToFront; /* when it last came to the front or got the keys: higher is later */
     BOOL _deallocating;    /* -dealloc runs: not to be handed out any more */
     BOOL _blockedByModal;  /* another window has a modal session */
     BOOL _sendEventForwardedToSuper;
@@ -182,6 +183,8 @@ static __unsafe_unretained NSWindow *g_menuWindow;
 static __unsafe_unretained NSWindow *g_lastKeyWindow;
 /* The main window, and the one which was it when the program stopped being the active one: it is again when it is active */
 static __unsafe_unretained NSWindow *g_mainWindow, *g_mainWhenActive;
+/* The last value of _broughtToFront */
+static NSUInteger g_broughtToFront;
 
 static void _cr_window_registry_add(NSWindow *w) {
     if (g_windowCount == g_windowCapacity) {
@@ -346,6 +349,7 @@ void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
         return;
     }
     g_lastKeyWindow = win;
+    win->_broughtToFront = ++g_broughtToFront;
     _CRToolbarsNeedValidation();
     /* The order is AppKit's: the main window comes after the key one, but before it for a sheet and when the program
        becomes the active one */
@@ -1654,6 +1658,25 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (g_lastKeyWindow == sheetWindow) g_lastKeyWindow = self;
 }
 
+/* The end of a sheet doesn't change the order of the windows in AppKit. Here a window comes to the front when it gets the
+   keys, so those which were brought to the front over the sheet without them are put over it again. */
+- (void)_takeKeysBackFromSheetWhichCame:(NSUInteger)sheetCame {
+    NSMutableArray<NSWindow *> *over = [NSMutableArray array];
+    for (NSWindow *w in _CRAllWindows()) {
+        if (w != self && w->_peer && w->_broughtToFront > sheetCame && [w isVisible] && ![w isMiniaturized]) {
+            [over addObject:w];
+        }
+    }
+    [over sortUsingComparator:^NSComparisonResult(NSWindow *a, NSWindow *b) {
+        return a->_broughtToFront < b->_broughtToFront ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    _crb_window_present(_peer);
+    for (NSWindow *w in over) {
+        BOOL floating = [w isKindOfClass:[NSPanel class]] && ((NSPanel *)w).floatingPanel;
+        _crb_window_present_inactive(w->_peer, floating);
+    }
+}
+
 - (void)endSheet:(NSWindow *)sheetWindow {
     [self endSheet:sheetWindow returnCode:NSModalResponseStop];
 }
@@ -1668,12 +1691,15 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (attached) [sheetWindow _endAllSheets]; /* its own sheets go first */
     [_sheets removeObjectAtIndex:index];
     if (attached) {
+        NSWindow *last = g_lastKeyWindow;
+        BOOL keysAreElsewhere = last && last != sheetWindow && last != self && [last isVisible];
+        NSUInteger sheetCame = sheetWindow->_broughtToFront;
         [self _detachSheet:sheetWindow];
         if (_sheets.count) {
             [self _presentSheet];
         } else if (_peer) {
             _crb_window_sheets_ended(_peer);
-            if (_crb_window_is_visible(_peer)) _crb_window_present(_peer);
+            if (!keysAreElsewhere && _crb_window_is_visible(_peer)) [self _takeKeysBackFromSheetWhichCame:sheetCame];
         }
     }
     if (entry.handler) entry.handler(returnCode);
@@ -1950,6 +1976,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
             g_menuWindow = self;
         }
         if (activating) g_lastKeyWindow = self;
+        _broughtToFront = ++g_broughtToFront;
         _crb_window_set_accepts_key(_peer, [self canBecomeKeyWindow]);
         [self _rebuildChrome];
         if (!_countedOpen && [self _crKeepsApplicationOpen]) {

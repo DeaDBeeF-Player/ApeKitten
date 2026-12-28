@@ -2875,6 +2875,100 @@ static void test_main_window_stays_while_a_panel_or_a_sheet_is_key(void) {
     pump();
 }
 
+/* The first window is nearer to the user than the second one, by the system's own order */
+static BOOL is_in_front_of(NSWindow *front, NSWindow *back) {
+#ifdef _WIN32
+    HWND wanted = _cr_win32_window_hwnd(front);
+    for (HWND h = GetWindow(_cr_win32_window_hwnd(back), GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV)) {
+        if (h == wanted) return YES;
+    }
+    return NO;
+#else
+    /* (no window manager: the windows are the children of the root window, the one in front is the last) */
+    unsigned long (*xid)(GdkWindow *) = (unsigned long (*)(GdkWindow *))dlsym(RTLD_DEFAULT, "gdk_x11_window_get_xid");
+    void *(*display)(GdkDisplay *) = (void *(*)(GdkDisplay *))dlsym(RTLD_DEFAULT, "gdk_x11_display_get_xdisplay");
+    int (*tree)(void *, unsigned long, unsigned long *, unsigned long *, unsigned long **, unsigned int *) =
+        (int (*)(void *, unsigned long, unsigned long *, unsigned long *, unsigned long **, unsigned int *))dlsym(
+            RTLD_DEFAULT, "XQueryTree");
+    int (*release)(void *) = (int (*)(void *))dlsym(RTLD_DEFAULT, "XFree");
+    if (!xid || !display || !tree || !release) return NO;
+    unsigned long a = xid(gtk_widget_get_window([front _gtkWindowWidget]));
+    unsigned long b = xid(gtk_widget_get_window([back _gtkWindowWidget]));
+    unsigned long root = 0, parent = 0, *children = NULL;
+    unsigned int count = 0;
+    int placeOfA = -1, placeOfB = -1;
+    if (!tree(display(gdk_display_get_default()), xid(gdk_get_default_root_window()), &root, &parent, &children, &count)) {
+        return NO;
+    }
+    for (unsigned int i = 0; i < count; i++) {
+        if (children[i] == a) placeOfA = (int)i;
+        if (children[i] == b) placeOfB = (int)i;
+    }
+    if (children) release(children);
+    return placeOfA >= 0 && placeOfB >= 0 && placeOfA > placeOfB;
+#endif
+}
+
+/* As measured on macOS: the end of a sheet doesn't change the order of the windows. A window which was opened over the
+   sheet meanwhile, such as one with the errors of the work the sheet shows, isn't covered by the sheet's window, and
+   keeps the keys if it has them. */
+static void test_end_of_a_sheet_leaves_the_windows_in_their_order(void) {
+    close_shown_windows();
+    NSWindow *parent = show_window(300, 200), *other = new_window(200, 100), *sheet = new_window(100, 50);
+    give_focus(parent);
+    [parent beginSheet:sheet completionHandler:nil];
+    give_focus(sheet);
+    pump();
+    /* it takes the keys */
+    [other makeKeyAndOrderFront:nil];
+    give_focus(other);
+    pump();
+    BOOL openedInFront = is_in_front_of(other, parent) && other.isKeyWindow;
+    [parent endSheet:sheet];
+    pump();
+    BOOL staysInFront = is_in_front_of(other, parent), keepsKeys = other.isKeyWindow;
+
+    /* it comes to the front without the keys: these go from the sheet to its window */
+    give_focus(parent);
+    [parent makeKeyAndOrderFront:nil];
+    pump();
+    BOOL covered = is_in_front_of(parent, other);
+    [parent beginSheet:sheet completionHandler:nil];
+    give_focus(sheet);
+    pump();
+    [other orderFront:nil];
+    pump();
+    BOOL raised = is_in_front_of(other, parent) && !other.isKeyWindow;
+    [parent endSheet:sheet];
+    pump();
+    BOOL staysRaised = is_in_front_of(other, parent);
+#ifdef _WIN32
+    BOOL keysAreBack = parent.isKeyWindow;
+#else
+    BOOL keysAreBack = !other.isKeyWindow;
+#endif
+
+    /* nothing was opened meanwhile: the window of the sheet is in front, with the keys */
+    [parent makeKeyAndOrderFront:nil];
+    give_focus(parent);
+    [parent beginSheet:sheet completionHandler:nil];
+    give_focus(sheet);
+    pump();
+    [parent endSheet:sheet];
+    pump();
+    BOOL parentInFront = is_in_front_of(parent, other);
+    for (NSWindow *w in @[ sheet, other, parent ]) [w close];
+    pump();
+    ASSERT_TRUE(openedInFront);
+    ASSERT_TRUE(staysInFront);
+    ASSERT_TRUE(keepsKeys);
+    ASSERT_TRUE(covered);
+    ASSERT_TRUE(raised);
+    ASSERT_TRUE(staysRaised);
+    ASSERT_TRUE(keysAreBack);
+    ASSERT_TRUE(parentInFront);
+}
+
 /* --- Who gets an action without a target (all measured on macOS) --- */
 
 @interface NSObject (CRChainTest)
@@ -3382,6 +3476,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_can_become_main_window);
 #if defined(_WIN32) || CR_GTK == 3
     RUN_TEST(test_main_window_stays_while_a_panel_or_a_sheet_is_key);
+    RUN_TEST(test_end_of_a_sheet_leaves_the_windows_in_their_order);
     RUN_TEST(test_actions_reach_the_main_window_behind_a_panel);
     RUN_TEST(test_application_is_active_while_a_window_has_the_focus);
     RUN_TEST(test_application_is_inactive_when_its_key_window_is_gone);
