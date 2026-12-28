@@ -49,7 +49,9 @@ void _cr_win32_show_focus_mark(_CRWin32View *v) {
     /* (the system shows the mark only once the keyboard is used in a window) */
     if (v->hwnd) SendMessageW(v->hwnd, WM_UPDATEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
     _CRWin32Window *w = _cr_win32_view_window(v);
-    if (w) w->focusMoved = YES;
+    if (!w || w->focusMoved) return;
+    w->focusMoved = YES;
+    _cr_win32_window_invalidate(w);
 }
 
 /* A dotted frame, as the lists of the system have it (DrawFocusRect, which only paints on the screen). The state of the

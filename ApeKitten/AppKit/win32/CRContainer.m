@@ -176,7 +176,7 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
         int left = 0, top = 0;
         if (parent) _cr_win32_view_origin(parent, &left, &top);
         _cr_win32_view_sync_native(self, _cr_win32_window_scale(w), left, top, !parent || _cr_win32_view_shows(parent));
-        _cr_win32_window_invalidate(w);
+        _cr_win32_view_moved(content);
     }
     if (view) _CRScrollViewScrolled((__bridge NSView *)view);
 }
@@ -329,6 +329,7 @@ void _crb_scroll_view_set_border(CRViewPeer peer, int width) {
     if (!s) return;
     s->border = width;
     _cr_win32_schedule_layout(s);
+    _cr_win32_view_repaint(s);
 }
 
 BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport) {
@@ -363,6 +364,7 @@ void _crb_scroll_view_set_scroller_inset(CRViewPeer peer, int top) {
     if (!s || s->barInset == top) return;
     s->barInset = top;
     _cr_win32_schedule_layout(s);
+    _cr_win32_view_repaint(s); /* (the strip beside the header) */
 }
 
 #endif /* _WIN32 */

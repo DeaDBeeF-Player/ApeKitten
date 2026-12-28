@@ -47,8 +47,28 @@ typedef struct {
 
 #define CR_MEASURED_COUNT 6
 
+/* Places in the picture of a window, in pixels (CRPaint.m) */
+#define CR_PLACES_COUNT 12
+typedef struct {
+    int count;
+    RECT rects[CR_PLACES_COUNT];
+} _CRWin32Places;
+
+/* Where a peer is in the back buffer of its window (CRPaint.m), in points of the window */
+typedef struct {
+    unsigned window; /* the serial number of that window, 0: it is in none */
+    int x, y, width, height;
+    NSRect outer; /* with the shadow of its layer, if that shows outside */
+    NSRect shown; /* what the peers around it let show of that */
+    double opacity;
+    BOOL clips;
+    BOOL below; /* what is in it knows its place too; NO: none of it shows */
+} _CRWin32Painted;
+
 @interface _CRWin32View : NSObject {
 @public
+    _CRWin32Painted painted;
+    BOOL needsPaint; /* it looks different: found out by the layout which goes on */
     _CRWin32Measured measured[CR_MEASURED_COUNT]; /* a ring: the oldest one makes room */
     unsigned measuredCount;                       /* how many were put into it */
     unsigned measuredGeneration;                  /* they count for this one (_cr_win32_sizes_changed) */
@@ -138,6 +158,16 @@ typedef struct {
     _CRWin32View *focus; /* the peer with the keyboard focus, nil: none */
     BOOL focusMoved;     /* the keyboard has moved the focus in it: views which paint themselves show the focus from then on */
     CGImageRef back;     /* what was painted last, in pixels */
+    /* what of it is not right any more (CRPaint.m) */
+    unsigned serial;             /* the number of the window, never 0, by which its peers know that they are in `back` */
+    BOOL allDirty;               /* all of it */
+    double backScale;            /* the scale it was painted with, 0: not yet */
+    int backLine;                /* where the line below the toolbar was painted, -1: there is none */
+    _CRWin32Places dirty;        /* to be painted again */
+    _CRWin32Places late;         /* the same, but it can wait until something else is painted */
+    _CRWin32Places paintedPlaces; /* what is being painted now */
+    _CRWin32Places behindControls; /* what has changed since the native controls were given what is behind them */
+    uint64_t paintedPixels; /* how many pixels have been painted into it so far: the tests and the benchmark ask */
     BOOL active, destroying;
     BOOL titleDark;      /* the look its title bar was given */
     BOOL outlivesOwner; /* its owner is that of _crb_window_set_owner */
@@ -216,13 +246,36 @@ void _cr_win32_view_park_native(_CRWin32View *v);
    *below = NULL */
 void _cr_win32_view_stack_native(_CRWin32View *v, HWND window, HWND *below);
 
+/* --- CRPaint.m --- */
+
+#define CR_WM_RENDER (WM_APP + 17) /* to a layered popup: it is painted again */
+
+/* All of the window is painted again soon (InvalidateRect, but for a layered popup too): what its peers know does not
+   tell what is different, as with another theme */
+void _cr_win32_window_invalidate(_CRWin32Window *w);
+/* A place of the back buffer (pixels) is not right any more, and is painted again soon */
+void _cr_win32_window_add_dirty(_CRWin32Window *w, RECT r);
+/* The peers have other places than those they were painted at: adds the old and the new places. A layout ends with it, and
+   a paint begins with it. */
+void _cr_win32_window_follow(_CRWin32Window *w);
+/* The peer looks different: it is painted again soon, with what is in it */
+void _cr_win32_view_repaint(_CRWin32View *v);
+/* The same for a part of it, in its own points */
+void _cr_win32_view_repaint_part(_CRWin32View *v, NSRect part);
+/* The peer (or what is in it) got another place, outside of a layout */
+void _cr_win32_view_moved(_CRWin32View *v);
+/* The peer is about to be taken out of the tree */
+void _cr_win32_view_leaves(_CRWin32View *v);
+void _cr_win32_places_add(_CRWin32Places *places, RECT r);
+BOOL _cr_win32_places_touch(const _CRWin32Places *places, const RECT *r);
+
 /* --- CRNative.m --- */
 
 /* What the native controls send to their parent (WM_COMMAND, WM_DRAWITEM, the colours...); NO: not from one. Also
    WM_ERASEBKGND and WM_PRINTCLIENT: YES while a control is painted for a picture. */
 BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
 /* The window was painted: the native controls over what has changed are painted again */
-void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v);
+void _cr_win32_native_refresh(_CRWin32Window *w);
 /* Paints the native controls of the peer and of what is in it into the context, whose origin is at the top left of the
    peer, y pointing down, without what is behind them */
 void _cr_win32_native_paint_picture(_CRWin32View *v, CGContextRef context);
@@ -258,11 +311,11 @@ HICON _cr_win32_icon_of_program(int cx, int cy);
 void _cr_win32_window_layout_if_needed(_CRWin32Window *w);
 /* Lays out and paints the whole window into its back buffer, which is returned (not retained); NULL without a size */
 CGImageRef _cr_win32_window_render(NSWindow *window);
+/* The same, but only what has changed is painted, as WM_PAINT does it. For tests: the two pictures have to be equal. */
+CGImageRef _cr_win32_window_render_changes(NSWindow *window);
 /* The keyboard focus of the window: the first responder follows, unless it is the one which moves the focus */
 void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v);
 void _cr_win32_window_set_cursor(_CRWin32Window *w, NSString *name);
-/* The window is painted again soon (InvalidateRect, but for a layered popup too) */
-void _cr_win32_window_invalidate(_CRWin32Window *w);
 /* The peer of a popup window (_crb_popup_window_create), not shown; popup is for the ivar of that name. NULL: no window.
    Without a popup it is one which can be the active window; a layered one is not to be seen until it is given a picture. */
 CRWindowPeer _cr_win32_popup_peer_create(void *window, NSSize size, BOOL layered, id popup);

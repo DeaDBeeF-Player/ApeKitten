@@ -1499,10 +1499,11 @@ static void CALLBACK _cr_spinner_tick(HWND hwnd, UINT message, UINT_PTR timer, D
         _CRWin32Window *w = _cr_win32_view_window(s);
         if (!w || !w->hwnd || !IsWindowVisible(w->hwnd) || IsIconic(w->hwnd) || !_cr_win32_view_shows(s)) {
             [s stopTimer];
+            _cr_win32_view_repaint(s); /* (the paint comes when it is to be seen again) */
             return;
         }
         s->phase = (s->phase + 1) % 24;
-        _cr_win32_window_invalidate(w);
+        _cr_win32_view_repaint(s);
         return;
     }
     KillTimer(NULL, timer);

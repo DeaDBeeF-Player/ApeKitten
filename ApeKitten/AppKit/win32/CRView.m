@@ -385,6 +385,7 @@ void _crb_view_remove_from_parent(CRViewPeer peer) {
     if (!p) return;
     _crb_view_drop_focus(peer);
     _cr_win32_schedule_layout(p);
+    _cr_win32_view_leaves(v);
     _cr_win32_view_park_native(v);
     v->parent = nil;
     [p->children removeObject:v];
@@ -463,25 +464,28 @@ void _crb_view_set_opacity(CRViewPeer peer, CGFloat opacity) {
     _crb_view_invalidate(peer);
 }
 
-void _crb_view_invalidate(CRViewPeer peer) {
-    _CRWin32View *v = _cr_win32_view(peer);
+/* What the window does not paint: the native controls */
+static void _cr_invalidate_native(_CRWin32View *v) {
     _CRWin32Window *w = _cr_win32_view_window(v);
-    if (w) _cr_win32_window_invalidate(w);
     /* the view clips now, or no longer: the native controls in it are cut off by the layout of the window */
     if (w && !w->inLayout && v->children.count > 0 && _cr_win32_view_clips_children(v) != v->clipsNative) {
         _cr_win32_window_schedule_layout(w);
     }
-    if (v->hwnd) InvalidateRect(v->hwnd, NULL, TRUE); /* a native control is not painted with its window */
+    if (v->hwnd) InvalidateRect(v->hwnd, NULL, TRUE);
+}
+
+void _crb_view_invalidate(CRViewPeer peer) {
+    _cr_win32_view_repaint(_cr_win32_view(peer));
+    _cr_invalidate_native(_cr_win32_view(peer));
 }
 
 void _crb_view_invalidate_rect(CRViewPeer peer, double x, double y, double width, double height) {
-    /* the window is painted whole (the paint of the window clips to the part which Windows asks for) */
-    (void)x; (void)y; (void)width; (void)height;
-    _crb_view_invalidate(peer);
+    _cr_win32_view_repaint_part(_cr_win32_view(peer), NSMakeRect(x, y, width, height));
+    _cr_invalidate_native(_cr_win32_view(peer));
 }
 
 BOOL _crb_view_paint_keeps_hidden_parts(void) {
-    /* nothing is kept: a scroll paints what shows again */
+    /* only what shows is in the back buffer */
     return NO;
 }
 
@@ -587,6 +591,7 @@ void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {
     if (v->paneHidden == !visible) return;
     v->paneHidden = !visible;
     _cr_win32_schedule_layout(v);
+    _cr_win32_view_moved(v);
 }
 
 /* (-_crb_view_place only keeps the place: the views in a pane would have their old sizes until the next layout of the
@@ -663,7 +668,9 @@ void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
     v->height = height;
     /* (a layout of the window ends with that) */
     _CRWin32Window *w = _cr_win32_view_window(v);
-    if (w && !w->inLayout) _crb_view_invalidate(peer);
+    if (!w || w->inLayout) return;
+    _cr_win32_view_moved(v);
+    _cr_invalidate_native(v);
 }
 
 void _crb_view_queue_layout(CRViewPeer peer) {

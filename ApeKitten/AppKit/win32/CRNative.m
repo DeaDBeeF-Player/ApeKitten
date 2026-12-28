@@ -308,7 +308,7 @@ void _cr_win32_control_changed(_CRWin32View *peer) {
     _CRWin32Window *w = _cr_win32_view_window(peer);
     if (!w || !w->hwnd) return;
     _cr_win32_window_schedule_layout(w);
-    _cr_win32_window_invalidate(w);
+    _cr_win32_view_repaint(peer);
 }
 
 /* The pixels of the window's back buffer under the native control of a peer, as a brush and as a hash of them */
@@ -328,7 +328,7 @@ static void _cr_refresh_background(_CRWin32Window *w, _CRWin32Control *peer) {
     for (int y = r.top < 0 ? 0 : r.top; y < r.top + height && y < backHeight; y++) {
         const uint32_t *row = (const uint32_t *)(const void *)(pixels + (size_t)y * stride);
         for (int x = r.left < 0 ? 0 : r.left; x < r.left + width && x < backWidth; x++) {
-            hash = (hash ^ row[x]) * 1099511628211ull;
+            hash = (hash ^ (row[x] & 0xFFFFFF)) * 1099511628211ull; /* (the alpha of the back buffer means nothing) */
         }
     }
     if (peer->background && hash == peer->backgroundHash) return;
@@ -355,11 +355,29 @@ static void _cr_refresh_background(_CRWin32Window *w, _CRWin32Control *peer) {
     RedrawWindow(peer->hwnd, NULL, NULL, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE);
 }
 
-void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v) {
-    if (v->hwnd && w->back && [v isKindOfClass:[_CRWin32Control class]] && IsWindowVisible(v->hwnd)) {
-        _cr_refresh_background(w, (_CRWin32Control *)v);
+static void _cr_refresh_backgrounds(_CRWin32Window *w, _CRWin32View *v) {
+    if (v->hwnd && [v isKindOfClass:[_CRWin32Control class]]) {
+        _CRWin32Control *peer = (_CRWin32Control *)v;
+        RECT r;
+        GetWindowRect(peer->hwnd, &r);
+        MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+        if (!peer->background || !EqualRect(&r, &peer->backgroundRect) ||
+            _cr_win32_places_touch(&w->behindControls, &r)) {
+            peer->backgroundStale = YES;
+        }
+        if (peer->backgroundStale && IsWindowVisible(peer->hwnd)) {
+            peer->backgroundStale = NO;
+            peer->backgroundRect = r;
+            _cr_refresh_background(w, peer);
+        }
     }
-    for (_CRWin32View *child in v->children) _cr_win32_native_refresh(w, child);
+    for (_CRWin32View *child in v->children) _cr_refresh_backgrounds(w, child);
+}
+
+void _cr_win32_native_refresh(_CRWin32Window *w) {
+    if (!w->back) return;
+    _cr_refresh_backgrounds(w, w->root);
+    w->behindControls.count = 0;
 }
 
 void _cr_win32_native_theme_changed(_CRWin32View *v) {

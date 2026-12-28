@@ -189,7 +189,7 @@ ApeKitten/
                           and the system, with the C interface _cr_win32.h: CRGraphics.cpp (images and graphics
                           contexts), CRTextGDIPlus.cpp (text), CRThemeSystem.cpp (colours, dark mode, font); over it
                           CRCoreGraphics.m, CRImage.m, CRText.m, CRTheme.m. CRApp.m (event loop), CRWindow.m,
-                          CRView.m (windowless views), CRInput.m, CREvents.m, CRAlert.m (task dialog), with the
+                          CRPaint.m (what of a window is painted again), CRView.m (windowless views), CRInput.m, CREvents.m, CRAlert.m (task dialog), with the
                           internal header _cr_win32_ui.h; the controls: CRNative.m (native child windows: hosting,
                           clipping, their background, fonts, messages), CRFocus.m (which of them Tab stops at, groups,
                           clicks which leave the focus), CRControl.m (buttons, popup, slider,
@@ -209,7 +209,8 @@ ApeKitten/
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink, modern-menu
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt; for
                           Windows test_main_win32.m, test_win32_drawing.m, test_win32_window.m (windows, views, input,
-                          alerts), test_win32_controls.m, test_win32_containers.m (menus, toolbar, tables,
+                          alerts), test_win32_repaint.m (what of a window is painted again, with
+                          win32/paint_compare.h; bench/paint_bench.m measures it), test_win32_controls.m, test_win32_containers.m (menus, toolbar, tables,
                           scrolling, panels), test_win32_dnd.m (pasteboard, drag and drop, with
                           win32/clipboard_mock.c), test_win32_samples.m (runs the built samples),
                           test_win32_session.m (the end of the user's session), test_win32_status.m (status items),

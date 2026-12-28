@@ -165,6 +165,17 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - Layout runs from a posted message, and before anything which needs it (painting, hit testing).
 - While a window is laid out or gets a size, each view is measured once for the same question (`_cr_measure_peer`). What
   changes the size a view asks for has to say so (`_cr_win32_schedule_layout`, `_cr_win32_control_changed`).
+- Only what has changed is painted into the back buffer again, and only that is copied to the screen (`CRPaint.m`). The
+  window has a list of the places which are not right any more, in whole pixels. Everything which shows in such a place is
+  painted there, from the back to the front, so views on top of each other, opacity and shadows come out as in a paint of
+  the whole window. Every view knows where it was painted: whatever has another place or size, or shows more or less of
+  itself, is found after a layout and before a paint. What changes the look of a view without that has to say so
+  (`setNeedsDisplay:`, `_cr_win32_view_repaint`). `drawRect:` gets the part which is painted, and is called once for each
+  place. The whole window is painted again (`_cr_win32_window_invalidate`) when it is shown, becomes active or inactive or
+  gets another size or scale, when the theme changes, and always in a layered popup window.
+- The tests compare a window which was painted in parts with the same one painted whole, pixel by pixel
+  (`tests/win32/paint_compare.h`): a test of something which changes a view can do the same. `make -f Makefile.windows
+  bench-paint` measures the time and the number of the pixels.
 - A window is painted after its layout. Until then `WM_ERASEBKGND` shows the last picture where something was uncovered,
   and the background of the window where that has grown.
 - Input goes through the same dispatch as on Linux. A primary click gives the focus to a view which accepts it, and

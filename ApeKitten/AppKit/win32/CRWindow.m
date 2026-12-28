@@ -20,7 +20,6 @@
 #include <shellscalingapi.h>
 
 #define CR_WM_LAYOUT (WM_APP + 16)
-#define CR_WM_RENDER (WM_APP + 17)
 #define CR_WINDOW_CLASS L"ApeKittenWindow"
 #define CR_POPOVER_CLASS L"ApeKittenPopover"
 #define CR_POPUP_CLASS L"ApeKittenPopup"
@@ -29,6 +28,16 @@
 #define CR_DWM_DARK_MODE 20
 
 @implementation _CRWin32Window
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        static unsigned last;
+        if (!++last) last = 1;
+        serial = last;
+    }
+    return self;
+}
+
 - (void)dealloc {
     if (back) CGImageRelease(back);
 }
@@ -115,12 +124,6 @@ static int _cr_menu_bar_width(HWND hwnd) {
 
 static BOOL _cr_window_paint_back(_CRWin32Window *w);
 
-void _cr_win32_window_invalidate(_CRWin32Window *w) {
-    if (!w->hwnd) return;
-    if (!w->layered) InvalidateRect(w->hwnd, NULL, FALSE);
-    else if (!w->renderPosted) w->renderPosted = PostMessageW(w->hwnd, CR_WM_RENDER, 0, 0) != 0;
-}
-
 /* The height of the menu bar which is a view */
 static int _cr_menu_view_height(_CRWin32Window *w) {
     int height = 0;
@@ -175,9 +178,10 @@ static void _cr_window_layout(_CRWin32Window *w) {
     _cr_win32_view_sync_native(w->root, _cr_win32_window_scale(w), 0, 0, YES);
     HWND below = NULL;
     _cr_win32_view_stack_native(w->root, w->hwnd, &below);
-    _cr_win32_window_invalidate(w);
+    if (w->layered) _cr_win32_window_invalidate(w);
+    else _cr_win32_window_follow(w); /* (what has another place now is painted again, no more) */
     if (!now) return;
-    if (w->backReady) _cr_win32_native_refresh(w, w->root);
+    if (w->backReady) _cr_win32_native_refresh(w);
     RedrawWindow(w->hwnd, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
     w->backReady = NO;
 }
@@ -197,7 +201,36 @@ void _cr_win32_window_layout_if_needed(_CRWin32Window *w) {
     _cr_window_layout(w);
 }
 
-/* Paints the views into the back buffer; the child windows are not touched */
+/* Paints what a rectangle of the back buffer shows. All that is there is painted, from the back to the front, and nothing
+   outside: the clip is on whole pixels, so its edge leaves no trace. */
+static void _cr_window_paint_place(_CRWin32Window *w, CGContextRef context, const RECT *place) {
+    double scale = _cr_win32_window_scale(w);
+    int width = (int)CGImageGetWidth(w->back), height = (int)CGImageGetHeight(w->back);
+    CGContextSaveGState(context);
+    if (place->right - place->left < width || place->bottom - place->top < height) {
+        CGContextClipToRect(context, CGRectMake(place->left, place->top, place->right - place->left,
+                                                place->bottom - place->top));
+    }
+    CGContextScaleCTM(context, scale, scale);
+    if (!w->layered) {
+        CRThemeRGB background = _crb_theme()->windowBackground;
+        CGContextSetRGBFillColor(context, background.r, background.g, background.b, 1.0);
+        CGContextFillRect(context, CGRectMake(0, 0, width / scale, height / scale));
+    }
+    _cr_win32_view_paint(w->root, context, NSMakeRect(place->left / scale, place->top / scale,
+                                                      (place->right - place->left) / scale,
+                                                      (place->bottom - place->top) / scale));
+    if (w->backLine >= 0) {
+        CRThemeRGB fg = _crb_theme()->windowForeground;
+        CGContextSetRGBFillColor(context, fg.r, fg.g, fg.b, 0.15);
+        CGContextFillRect(context, CGRectMake(0, w->backLine, width / scale, 1));
+    }
+    if (w->layered) _cr_win32_native_paint_picture(w->root, context); /* (the system does not show its child windows) */
+    CGContextRestoreGState(context);
+}
+
+/* Paints what of the back buffer is not right any more (CRPaint.m); the child windows are not touched. NO: there is no
+   back buffer. */
 static BOOL _cr_window_paint_back(_CRWin32Window *w) {
     RECT client;
     GetClientRect(w->hwnd, &client);
@@ -209,28 +242,47 @@ static BOOL _cr_window_paint_back(_CRWin32Window *w) {
         CGImageRef back = w->layered ? _cr_image_create((size_t)client.right, (size_t)client.bottom)
                                      : _cr_image_create_opaque((size_t)client.right, (size_t)client.bottom);
         w->back = back;
+        w->allDirty = YES;
     } else if (w->layered) {
         size_t stride;
         unsigned char *pixels = _cr_image_pixels(w->back, &stride);
         if (pixels) memset(pixels, 0, stride * (size_t)client.bottom);
+        w->allDirty = YES;
+    }
+    double scale = _cr_win32_window_scale(w);
+    int line = w->toolbar && w->toolbar->visible ? w->toolbar->y + w->toolbar->height - 1 : -1;
+    if (scale != w->backScale || line != w->backLine) w->allDirty = YES;
+    _cr_win32_window_follow(w);
+    if (w->allDirty) {
+        w->paintedPlaces.count = 1;
+        w->paintedPlaces.rects[0] = client;
+    } else {
+        w->paintedPlaces = w->dirty;
+        for (int i = 0; i < w->late.count; i++) _cr_win32_places_add(&w->paintedPlaces, w->late.rects[i]);
+        if (!w->paintedPlaces.count) return YES;
     }
     CGContextRef context = w->back ? _crb_image_context(w->back) : NULL;
-    if (!context) return NO;
-    w->painting = YES;
-    double scale = _cr_win32_window_scale(w);
-    CGContextScaleCTM(context, scale, scale);
+    if (!context) {
+        w->allDirty = YES;
+        return NO;
+    }
+    w->backScale = scale;
+    w->backLine = line;
+    w->allDirty = NO;
+    w->dirty.count = w->late.count = 0; /* (from here on they get what the painting itself changes) */
     if (!w->layered) {
-        CRThemeRGB background = _crb_theme()->windowBackground;
-        CGContextSetRGBFillColor(context, background.r, background.g, background.b, 1.0);
-        CGContextFillRect(context, CGRectMake(0, 0, client.right / scale, client.bottom / scale));
+        /* What is painted here has to reach the screen, and WM_PAINT copies only what the system was asked for: that
+           knows nothing yet of the late places, and of a window which is painted whole for a small change. (Before the
+           painting, and before BeginPaint, which takes it all: this asks for no other paint after that.) */
+        for (int i = 0; i < w->paintedPlaces.count; i++) InvalidateRect(w->hwnd, &w->paintedPlaces.rects[i], FALSE);
     }
-    _cr_win32_view_paint(w->root, context, NSMakeRect(0, 0, w->root->width, w->root->height));
-    if (w->toolbar && w->toolbar->visible) {
-        CRThemeRGB fg = _crb_theme()->windowForeground;
-        CGContextSetRGBFillColor(context, fg.r, fg.g, fg.b, 0.15);
-        CGContextFillRect(context, CGRectMake(0, w->toolbar->y + w->toolbar->height - 1, client.right / scale, 1));
+    w->painting = YES;
+    for (int i = 0; i < w->paintedPlaces.count; i++) {
+        const RECT *place = &w->paintedPlaces.rects[i];
+        _cr_window_paint_place(w, context, place);
+        w->paintedPixels += (uint64_t)(place->right - place->left) * (uint64_t)(place->bottom - place->top);
+        _cr_win32_places_add(&w->behindControls, *place);
     }
-    if (w->layered) _cr_win32_native_paint_picture(w->root, context); /* (the system does not show its child windows) */
     CGContextRelease(context);
     w->painting = NO;
     return YES;
@@ -240,7 +292,7 @@ BOOL _cr_win32_popup_paint(_CRWin32Window *w) {
     if (!w->hwnd) return NO;
     _cr_win32_window_layout_if_needed(w);
     if (!_cr_window_paint_back(w)) return NO;
-    if (!w->layered) _cr_win32_native_refresh(w, w->root);
+    if (!w->layered) _cr_win32_native_refresh(w);
     return YES;
 }
 
@@ -249,7 +301,7 @@ static CGImageRef _cr_window_paint(_CRWin32Window *w) {
     if (w->backReady) return w->back;
     _cr_win32_window_layout_if_needed(w);
     if (!_cr_window_paint_back(w)) return NULL;
-    _cr_win32_native_refresh(w, w->root);
+    _cr_win32_native_refresh(w);
     return w->back;
 }
 
@@ -281,27 +333,39 @@ static void _cr_window_copy_back(_CRWin32Window *w, HDC dc) {
     DeleteDC(memory);
 }
 
-CGImageRef _cr_win32_window_render(NSWindow *window) {
+CGImageRef _cr_win32_window_render_changes(NSWindow *window) {
     _CRWin32Window *w = _cr_win32_window_peer(window);
     CGImageRef image = w ? _cr_window_paint(w) : NULL;
     _cr_image_fix_alpha(image);
     return image;
 }
 
+CGImageRef _cr_win32_window_render(NSWindow *window) {
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    if (w) w->allDirty = YES;
+    return _cr_win32_window_render_changes(window);
+}
+
+/* WM_PAINT: paints what has changed, and copies to the screen what the system asks for (that, and what was uncovered) */
 static void _cr_window_blit(_CRWin32Window *w) {
     CGImageRef image = _cr_window_paint(w);
     PAINTSTRUCT paint;
     HDC dc = BeginPaint(w->hwnd, &paint);
-    if (image) {
+    RECT all = { 0, 0, image ? (LONG)CGImageGetWidth(image) : 0, image ? (LONG)CGImageGetHeight(image) : 0 }, part;
+    if (IntersectRect(&part, &all, &paint.rcPaint)) {
         size_t stride;
         _cr_image_pixels(image, &stride); /* what was drawn has arrived in the bitmap */
         HDC memory = CreateCompatibleDC(dc);
         HGDIOBJ old = SelectObject(memory, (HBITMAP)_cr_image_hbitmap(image));
-        BitBlt(dc, 0, 0, (int)CGImageGetWidth(image), (int)CGImageGetHeight(image), memory, 0, 0, SRCCOPY);
+        BitBlt(dc, part.left, part.top, part.right - part.left, part.bottom - part.top, memory, part.left, part.top,
+               SRCCOPY);
         SelectObject(memory, old);
         DeleteDC(memory);
     }
     EndPaint(w->hwnd, &paint);
+    /* what has changed while the window was painted: the system takes that for painted */
+    if (image && w->allDirty) InvalidateRect(w->hwnd, NULL, FALSE);
+    for (int i = 0; image && i < w->dirty.count; i++) InvalidateRect(w->hwnd, &w->dirty.rects[i], FALSE);
 }
 
 /* --- Focus and cursor --- */
@@ -389,7 +453,7 @@ void _cr_win32_windows_theme_changed(void) {
         if (w->titleDark != was) _cr_window_redraw_title(w);
         _cr_win32_give_dark_look(w->tipControl, &w->tipDark);
         if (w->root) _cr_win32_native_theme_changed(w->root);
-        InvalidateRect(w->hwnd, NULL, FALSE);
+        _cr_win32_window_invalidate(w);
     }
     _cr_win32_about_theme_changed();
     _cr_win32_find_theme_changed();
@@ -516,7 +580,10 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             for (_CRWin32View *item in w->toolbar ? w->toolbar->children : nil) {
                 if ([item isKindOfClass:[_CRWin32Control class]]) _cr_win32_native_redraw((_CRWin32Control *)item);
             }
-            InvalidateRect(hwnd, NULL, FALSE);
+            _cr_win32_window_invalidate(w); /* (and so may anything in the views) */
+            break;
+        case WM_SHOWWINDOW:
+            if (wparam && !w->popup) _cr_win32_window_invalidate(w);
             break;
         case WM_SIZE:
             if (wparam != SIZE_MINIMIZED && w->root) {
@@ -585,7 +652,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
                          SWP_NOZORDER | SWP_NOACTIVATE);
             [window _backingScaleMayHaveChanged];
             _cr_win32_window_schedule_layout(w);
-            InvalidateRect(hwnd, NULL, FALSE);
+            _cr_win32_window_invalidate(w);
             return 0;
         }
         case WM_ERASEBKGND:

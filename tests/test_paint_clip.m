@@ -965,7 +965,7 @@ static void test_paint_autoreleased_objects_go_with_the_paint(void) {
     /* the window's own paint, from its procedure */
     _CRWin32Window *w = _cr_win32_view_window(_cr_win32_view([view _peer]));
     ASSERT_TRUE(w && w->hwnd);
-    InvalidateRect(w->hwnd, NULL, FALSE);
+    [view setNeedsDisplay:YES]; /* (InvalidateRect alone has the picture copied to the screen again, not painted) */
     UpdateWindow(w->hwnd);
 #else
     [view setNeedsDisplay:YES];

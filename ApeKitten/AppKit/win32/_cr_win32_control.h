@@ -47,6 +47,8 @@ typedef enum {
     double fontScale;
     HBRUSH background; /* what is behind the native control, NULL: not made yet */
     uint64_t backgroundHash;
+    RECT backgroundRect;  /* where the control was in its window when that was made */
+    BOOL backgroundStale; /* what is behind it has changed while the control was not to be seen */
 }
 /* --- What the messages of the native control call --- */
 - (void)command:(unsigned)code;                 /* WM_COMMAND */

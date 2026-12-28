@@ -1,0 +1,147 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * What a paint of a window costs on Windows: the time and the painted area for a scroll step of 20 points in a window
+ * with a large table (values from the data source, and cell views), and for a label which blinks beside it.
+ * Usage: paint-bench [steps]
+ */
+
+#import "../../ApeKitten/AppKit/win32/_cr_win32_ui.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#define BENCH_WIDTH 1000
+#define BENCH_HEIGHT 800
+#define BENCH_COLUMNS 5
+
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+
+@interface PaintSource : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@end
+
+@implementation PaintSource
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return 20000;
+}
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    (void)tableView;
+    return [NSString stringWithFormat:@"%@ of row %ld", column.identifier, (long)row];
+}
+@end
+
+@interface PaintViewSource : PaintSource
+@end
+
+@implementation PaintViewSource
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSTableCellView *cell = [tableView makeViewWithIdentifier:@"cell" owner:self];
+    if (!cell) {
+        cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 180, 24)];
+        cell.identifier = @"cell";
+        NSTextField *field = [NSTextField labelWithString:@""];
+        field.frame = NSMakeRect(0, 2, 180, 20);
+        field.autoresizingMask = NSViewWidthSizable;
+        [cell addSubview:field];
+        cell.textField = field;
+    }
+    cell.textField.stringValue = [NSString stringWithFormat:@"%@ of row %ld", column.identifier, (long)row];
+    return cell;
+}
+@end
+
+static double now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
+}
+
+static void pump(void) {
+    @autoreleasepool {
+        _CRPlatformPumpMainLoop(1);
+    }
+}
+
+/* Runs the change `steps` times. The change, the layout and the paint of the window (WM_PAINT, sent by UpdateWindow) are
+   timed, the paint also alone; other messages are handled between the steps. */
+static void measure(const char *name, NSWindow *window, int steps, void (^change)(int step)) {
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    double all = 0, paint = 0;
+    uint64_t pixels = 0;
+    for (int i = 0; i < steps + 5; i++) {
+        uint64_t before = w->paintedPixels;
+        double start = now(), changed, done;
+        @autoreleasepool {
+            change(i);
+            _cr_win32_window_layout_if_needed(w);
+            changed = now();
+            UpdateWindow(w->hwnd);
+            GdiFlush();
+            done = now();
+        }
+        if (i >= 5) { /* (the first ones fill caches) */
+            all += done - start;
+            paint += done - changed;
+            pixels += w->paintedPixels - before;
+        }
+        pump();
+    }
+    RECT client;
+    GetClientRect(w->hwnd, &client);
+    printf("%-36s %8.2f ms a step, %8.2f ms of it the paint, %8.0f of %ld pixels painted\n", name, all / steps,
+           paint / steps, (double)pixels / steps, (long)client.right * client.bottom);
+    fflush(stdout);
+}
+
+static void run(const char *title, PaintSource *source, int steps) {
+    @autoreleasepool {
+        printf("== %s ==\n", title);
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(50, 50, BENCH_WIDTH, BENCH_HEIGHT)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.releasedWhenClosed = NO;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 40, BENCH_WIDTH, BENCH_HEIGHT - 40)];
+        scroll.hasVerticalScroller = YES;
+        NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, BENCH_WIDTH, BENCH_HEIGHT - 40)];
+        for (int i = 0; i < BENCH_COLUMNS; i++) {
+            NSTableColumn *column =
+                [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"Column %d", i + 1]];
+            column.title = column.identifier;
+            column.width = 180;
+            [table addTableColumn:column];
+        }
+        scroll.documentView = table;
+        [window.contentView addSubview:scroll];
+        NSTextField *label = [NSTextField labelWithString:@"Playing"];
+        label.frame = NSMakeRect(10, 10, 120, 20);
+        [window.contentView addSubview:label];
+        table.dataSource = source;
+        table.delegate = source;
+        [window makeKeyAndOrderFront:nil];
+        for (int i = 0; i < 20; i++) pump();
+
+        measure("scroll by 20 points", window, steps, ^(int step) {
+            [table scrollPoint:NSMakePoint(0, 100 + step * 20)];
+        });
+        measure("a label blinks", window, steps, ^(int step) { label.hidden = step & 1; });
+        measure("a label gets another text", window, steps, ^(int step) {
+            label.stringValue = step & 1 ? @"Playing" : @"Paused";
+        });
+        [window close];
+    }
+}
+
+int main(int argc, const char **argv) {
+    @autoreleasepool {
+        int steps = argc > 1 ? atoi(argv[1]) : 100;
+        [NSApplication sharedApplication];
+        run("values from the data source", [PaintSource new], steps);
+        run("cell views from the delegate", [PaintViewSource new], steps);
+    }
+    return 0;
+}

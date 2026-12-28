@@ -1436,14 +1436,16 @@ static NSRect _CRRectIntersection(NSRect a, NSRect b) {
    context (what the toolkit exposed). A view like a table with 100,000 rows draws only the rows in it. Where the clip
    is the whole view (the toolkit records all of it), the paint is limited to what shows of the view in its scroll
    view; where the toolkit keeps what is drawn around what shows (to scroll with it), the clip is painted whole, also
-   the parts of it which do not show yet: they show after the next scroll without another paint. */
+   the parts of it which do not show yet: they show after the next scroll without another paint.
+   In whole points: the clip can be on pixels between them (a scale of 125 %), and a program may count in integers. */
 static NSRect _CRViewDirtyRect(NSView *view, CGContextRef c, int width, int height) {
     NSRect dirty = NSMakeRect(0.0, 0.0, (CGFloat)width, (CGFloat)height);
     dirty = _CRRectIntersection(dirty, NSRectFromCGRect(CGContextGetClipBoundingBox(c)));
     if (!_crb_view_paint_keeps_hidden_parts() && view.enclosingScrollView) {
         dirty = _CRRectIntersection(dirty, [view _crShownRect]);
     }
-    return dirty;
+    CGFloat left = floor(NSMinX(dirty)), top = floor(NSMinY(dirty));
+    return NSMakeRect(left, top, ceil(NSMaxX(dirty)) - left, ceil(NSMaxY(dirty)) - top);
 }
 
 void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int height) {
