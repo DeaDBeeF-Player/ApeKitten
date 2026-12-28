@@ -17,6 +17,7 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
+#import <QuartzCore/QuartzCore.h>
 #include <math.h>
 
 /* --- Lists of places --- */
@@ -267,6 +268,215 @@ void _cr_win32_view_leaves(_CRWin32View *v) {
     if (!w) return;
     if (w->layered) _cr_win32_window_invalidate(w);
     else _cr_forget(w, v);
+}
+
+/* --- Scrolling ---
+   The content of a scroll view moves over what is behind it, and below what is over it. So the pixels of what shows can be
+   moved with it only while what is behind has one colour, and what is over it is painted again in both places: where it is,
+   and where its pixels were moved to. */
+
+/* The whole pixels of what shows of the viewport in the picture; NO: there are none */
+static BOOL _cr_viewport_pixels(_CRWin32Window *w, _CRWin32View *viewport, RECT *r) {
+    if (viewport->painted.window != w->serial) return NO;
+    double scale = _cr_win32_window_scale(w);
+    NSRect shown = viewport->painted.shown;
+    RECT all = { 0, 0, (LONG)CGImageGetWidth(w->back), (LONG)CGImageGetHeight(w->back) };
+    RECT inner = { (LONG)ceil(NSMinX(shown) * scale), (LONG)ceil(NSMinY(shown) * scale),
+                   (LONG)floor(NSMaxX(shown) * scale), (LONG)floor(NSMaxY(shown) * scale) };
+    return IntersectRect(r, &inner, &all) != 0;
+}
+
+@implementation _CRWin32Viewport
+
+/* What is behind the content has just been painted, in one of the places of this paint: is it still one colour? Only a look
+   at all of it can find that it is one again. */
+- (void)paintInContext:(CGContextRef)context {
+    _CRWin32Window *w = _cr_win32_view_window(self);
+    if (!w || w->layered || !w->paintContext || w->paintContext != context) return;
+    RECT all, part;
+    if (!_cr_viewport_pixels(w, self, &all)) {
+        flat = NO;
+        return;
+    }
+    if (!IntersectRect(&part, &all, &w->paintedPlace)) return;
+    BOOL whole = EqualRect(&part, &all);
+    if (!whole && !flat) return;
+    size_t stride;
+    const unsigned char *pixels = _cr_image_pixels(w->back, &stride);
+    flat = NO;
+    if (!pixels) return;
+    uint32_t colour = behind;
+    if (whole) colour = ((const uint32_t *)(const void *)(pixels + (size_t)part.top * stride))[part.left] & 0xFFFFFF;
+    for (LONG line = part.top; line < part.bottom; line++) {
+        const uint32_t *row = (const uint32_t *)(const void *)(pixels + (size_t)line * stride);
+        for (LONG i = part.left; i < part.right; i++) {
+            if ((row[i] & 0xFFFFFF) != colour) return;
+        }
+    }
+    behind = colour;
+    flat = YES;
+}
+
+@end
+
+/* The part of `place` in the area is not right after the pixels of the area were moved either: where it was moved to */
+static void _cr_add_moved(_CRWin32Places *places, const RECT *place, const RECT *area, int dx, int dy) {
+    RECT r;
+    if (!IntersectRect(&r, place, area)) return;
+    OffsetRect(&r, dx, dy);
+    if (IntersectRect(&r, &r, area)) _cr_win32_places_add(places, r);
+}
+
+/* A peer over the area, and what is in it, was moved with the pixels, but it stays where it is */
+static void _cr_repaint_over(_CRWin32Window *w, _CRWin32View *v, const RECT *area, int dx, int dy) {
+    if (v->painted.window != w->serial) return; /* (not in the picture: it is painted when it comes into it) */
+    BOOL paints = YES;
+    CGRect shadow;
+    if ([v isMemberOfClass:[_CRWin32View class]]) {
+        NSView *view = v->hostsSubviews ? (__bridge NSView *)v->view : nil;
+        paints = view && (_CRViewNeedsDraw(view, v->hasDraw, v->width, v->height) ||
+                          _CRViewHasShadow(view, v->width, v->height, &shadow));
+    }
+    if (paints && !NSIsEmptyRect(v->painted.shown)) {
+        RECT place = _cr_pixels_touched(w, v->painted.shown), here;
+        if (IntersectRect(&here, &place, area)) {
+            _cr_win32_places_add(&w->dirty, here);
+            _cr_add_moved(&w->dirty, &place, area, dx, dy);
+        }
+    }
+    if (!v->painted.below) return;
+    for (_CRWin32View *child in v->children) _cr_repaint_over(w, child, area, dx, dy);
+}
+
+/* What a peer knows of its place moves with its pixels */
+static void _cr_move_known(_CRWin32Window *w, _CRWin32View *v, int dx, int dy, NSRect clip) {
+    _CRWin32Painted *p = &v->painted;
+    if (p->window != w->serial) return;
+    p->x += dx;
+    p->y += dy;
+    p->outer = NSOffsetRect(p->outer, dx, dy);
+    p->shown = _cr_common(p->outer, clip);
+    if (!p->below) return;
+    if (p->clips) {
+        if (NSIsEmptyRect(p->shown)) {
+            p->below = NO; /* (it is out of sight, with all that is in it) */
+            return;
+        }
+        clip = _cr_common(clip, NSMakeRect(p->x, p->y, p->width, p->height));
+    }
+    for (_CRWin32View *child in v->children) _cr_move_known(w, child, dx, dy, clip);
+}
+
+/* Whether a peer around the content lets the pixels of the area be moved: it is where it was painted, is not faded, and
+   neither its border nor its round corners reach into the area (in pixels) */
+static BOOL _cr_lets_move(_CRWin32Window *w, _CRWin32View *v, int x, int y, const RECT *area) {
+    const _CRWin32Painted *p = &v->painted;
+    if (!_cr_peer_shows(v) || v->needsPaint || p->window != w->serial || !p->below || p->x != x || p->y != y ||
+        p->width != v->width || p->height != v->height || p->opacity != 1 || v->opacity != 1 ||
+        p->clips != _cr_win32_view_clips_children(v)) {
+        return NO;
+    }
+    NSView *view = v->hostsSubviews ? (__bridge NSView *)v->view : nil;
+    if (!view || !view.layer) return YES;
+    double scale = _cr_win32_window_scale(w);
+    double left = area->left / scale - x, top = area->top / scale - y;
+    double right = v->width - (area->right / scale - x), bottom = v->height - (area->bottom / scale - y);
+    double border = _CRViewHasBorder(view, v->width, v->height) ? view.layer.borderWidth : 0;
+    if (border > 0 && (left < border || top < border || right < border || bottom < border)) return NO;
+    CGFloat radius = 0;
+    if (border > 0) radius = view.layer.cornerRadius;
+    else if (!_CRViewLayerClipsSubviews(view, v->width, v->height, &radius)) radius = 0;
+    return radius <= 0 || ((left >= radius || top >= radius) && (right >= radius || top >= radius) &&
+                           (left >= radius || bottom >= radius) && (right >= radius || bottom >= radius));
+}
+
+/* The distance in whole pixels; NO: it is not one */
+static BOOL _cr_whole_pixels(double points, double scale, int *pixels) {
+    double exact = points * scale;
+    *pixels = (int)floor(exact + 0.5);
+    return fabs(exact - *pixels) < 1e-6;
+}
+
+static BOOL _cr_move_pixels(_CRWin32Window *w, _CRWin32Viewport *viewport, _CRWin32View *content) {
+    if (w->layered || w->painting || w->inLayout || w->allDirty || !w->back || !viewport->flat) return NO;
+    double scale = _cr_win32_window_scale(w);
+    RECT client, area;
+    GetClientRect(w->hwnd, &client);
+    if (scale != w->backScale || CGImageGetWidth(w->back) != (size_t)client.right ||
+        CGImageGetHeight(w->back) != (size_t)client.bottom || !_cr_viewport_pixels(w, viewport, &area)) {
+        return NO;
+    }
+    if (content->painted.window != w->serial || !content->painted.below || !_cr_peer_shows(content)) return NO;
+    int x, y;
+    _cr_win32_view_origin(viewport, &x, &y);
+    int moveX = x + content->x - content->painted.x, moveY = y + content->y - content->painted.y, dx, dy;
+    if (!_cr_whole_pixels(moveX, scale, &dx) || !_cr_whole_pixels(moveY, scale, &dy)) return NO;
+    int width = area.right - area.left, height = area.bottom - area.top;
+    if ((!dx && !dy) || abs(dx) >= width || abs(dy) >= height) return NO;
+    if (w->backLine >= 0 && w->backLine * scale < area.bottom && (w->backLine + 1) * scale > area.top) return NO;
+    for (_CRWin32View *v = viewport; v; v = v->parent) {
+        if (!_cr_lets_move(w, v, x, y, &area)) return NO;
+        if (v->parent) {
+            x -= v->x;
+            y -= v->y;
+        }
+    }
+
+    /* what was not right before is not right where it was moved to; and where it is it stays dirty, since what is behind
+       the content may have changed there */
+    _CRWin32Places before = w->dirty;
+    for (int i = 0; i < before.count; i++) _cr_add_moved(&w->dirty, &before.rects[i], &area, dx, dy);
+    before = w->late;
+    for (int i = 0; i < before.count; i++) _cr_add_moved(&w->late, &before.rects[i], &area, dx, dy);
+    /* what is over the content */
+    for (_CRWin32View *v = viewport; v->parent; v = v->parent) {
+        BOOL over = NO;
+        for (_CRWin32View *other in v->parent->children) {
+            if (over) _cr_repaint_over(w, other, &area, dx, dy);
+            else over = other == v;
+        }
+    }
+
+    size_t stride;
+    unsigned char *pixels = _cr_image_pixels(w->back, &stride);
+    size_t bytes = (size_t)(width - abs(dx)) * 4;
+    LONG from = area.left + (dx < 0 ? -dx : 0), to = area.left + (dx > 0 ? dx : 0);
+    for (int i = 0; i < height - abs(dy); i++) {
+        /* (the rows in the order in which none is overwritten before it is moved) */
+        LONG row = dy > 0 ? area.bottom - 1 - i : area.top + i;
+        memmove(pixels + (size_t)row * stride + (size_t)to * 4, pixels + (size_t)(row - dy) * stride + (size_t)from * 4,
+                bytes);
+    }
+
+    /* what came into sight */
+    RECT strip = area;
+    if (dy > 0) strip.bottom = area.top + dy;
+    else strip.top = area.bottom + dy;
+    if (dy) _cr_win32_places_add(&w->dirty, strip);
+    strip = area;
+    if (dx > 0) strip.right = area.left + dx;
+    else strip.left = area.right + dx;
+    if (dx) _cr_win32_places_add(&w->dirty, strip);
+    /* the pixels which the edges of the viewport cut */
+    RECT outer = _cr_pixels_touched(w, viewport->painted.shown), all = { 0, 0, client.right, client.bottom };
+    IntersectRect(&outer, &outer, &all);
+    RECT edges[] = { { outer.left, outer.top, outer.right, area.top },
+                     { outer.left, area.bottom, outer.right, outer.bottom },
+                     { outer.left, outer.top, area.left, outer.bottom },
+                     { area.right, outer.top, outer.right, outer.bottom } };
+    for (int i = 0; i < 4; i++) _cr_win32_places_add(&w->dirty, edges[i]);
+
+    _cr_move_known(w, content, moveX, moveY, viewport->painted.shown);
+    _cr_win32_places_add(&w->behindControls, outer);
+    InvalidateRect(w->hwnd, &outer, FALSE);
+    return YES;
+}
+
+void _cr_win32_viewport_scrolled(_CRWin32Viewport *viewport, _CRWin32View *content) {
+    _CRWin32Window *w = _cr_win32_view_window(viewport);
+    if (!w || !w->hwnd) return;
+    _cr_move_pixels(w, viewport, content);
+    _cr_win32_view_moved(content); /* (what did not move along, or everything) */
 }
 
 #endif /* _WIN32 */

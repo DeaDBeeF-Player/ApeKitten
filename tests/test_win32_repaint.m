@@ -4,8 +4,9 @@
  */
 
 /*
- * What of a window is painted again on Windows: only what has changed. Every test of a picture compares it with one
- * which was painted whole in the same state (win32/paint_compare.h), at the scales 100, 125, 150 and 200 %.
+ * What of a window is painted again on Windows: only what has changed, and of a scrolled view only what came into sight,
+ * the rest is moved. Every test of a picture compares it with one which was painted whole in the same state
+ * (win32/paint_compare.h), at the scales 100, 125, 150 and 200 %.
  * Suite "win32_repaint".
  */
 #ifdef _WIN32
@@ -731,7 +732,72 @@ static long area(double scale, double width, double height) {
     return (long)((width * scale + more) * (height * scale + more));
 }
 
-/* A scroll paints what shows of the document, and nothing around it */
+FOR_EACH_SCALE(test_repaint_scroll_paints_what_comes_into_sight) {
+    Scene s;
+    make_scene(&s, scale, nil, [NSColor whiteColor]);
+    _cr_win32_window_render(s.window);
+    NSSize shown = s.scroll.contentSize;
+    /* (the edges of what shows may be between pixels, and are painted again then) */
+    long edges = scale == (int)scale ? 0 : (long)(2 * scale * (shown.width + shown.height) + 8);
+    for (int i = 0; i < 3; i++) {
+        s.document->draws = 0;
+        scroll_by(&s, 0, 20);
+        long pixels = cr_test_paint_changes(s.window);
+        ASSERT_TRUE(pixels > 0);
+        if (pixels > area(scale, shown.width, 20) + edges) {
+            fprintf(stderr, "    scale %g: %ld pixels are painted, a strip of 20 points has %ld\n", scale, pixels,
+                    area(scale, shown.width, 20));
+        }
+        ASSERT_TRUE(pixels <= area(scale, shown.width, 20) + edges);
+        ASSERT_TRUE(s.document->draws >= 1);
+    }
+    /* sideways, and three steps before a paint */
+    scroll_by(&s, 20, 0);
+    ASSERT_TRUE(cr_test_paint_changes(s.window) <= area(scale, 20, shown.height) + edges);
+    for (int i = 0; i < 3; i++) scroll_by(&s, 0, -8);
+    ASSERT_TRUE(cr_test_paint_changes(s.window) <= area(scale, shown.width, 24) + edges);
+    end_scene(&s);
+}
+
+/* The company in which the pixels can still be moved: the strip, and what lies over the document */
+static void test_repaint_scroll_paints_little_below_other_views(void) {
+    Scene s;
+    make_scene(&s, 1, nil, nil);
+    CRPaintedView *over = painted(50, 70, 80, 40, yellow());
+    [s.content addSubview:over];
+    [s.content addSubview:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)]];
+    _cr_win32_window_render(s.window);
+    scroll_by(&s, 0, 20);
+    NSSize shown = s.scroll.contentSize;
+    long pixels = cr_test_paint_changes(s.window);
+    if (pixels > (long)shown.width * 20 + 80 * 80) fprintf(stderr, "    %ld pixels are painted\n", pixels);
+    ASSERT_TRUE(pixels <= (long)shown.width * 20 + 80 * 80);
+    end_scene(&s);
+}
+
+static void test_repaint_table_scroll_paints_what_comes_into_sight(void) {
+    for (int views = 0; views < 2; views++) {
+        CRRepaintRows *rows = [CRRepaintRows new];
+        rows->views = views;
+        NSScrollView *scroll;
+        NSTableView *table;
+        NSWindow *window = table_window(1, rows, &scroll, &table);
+        _cr_win32_window_render(window);
+        for (int i = 0; i < 4; i++) {
+            [table scrollPoint:NSMakePoint(0, scroll.documentVisibleRect.origin.y + 20)];
+            long pixels = cr_test_paint_changes(window);
+            /* the strip, and the header, where it is and where it was moved to */
+            long most = (long)scroll.contentSize.width * (20 + 2 * (long)table.headerView.frame.size.height + 24);
+            if (pixels > most) fprintf(stderr, "    %ld pixels are painted, more than %ld\n", pixels, most);
+            ASSERT_TRUE(pixels > 0 && pixels <= most);
+            pump();
+            _cr_win32_window_render(window);
+        }
+        [window close];
+    }
+}
+
+/* A jump paints what shows of the document, and nothing around it */
 FOR_EACH_SCALE(test_repaint_scroll_paints_no_more_than_what_shows) {
     Scene s;
     make_scene(&s, scale, nil, [NSColor whiteColor]);
@@ -967,6 +1033,9 @@ static void test_repaint_background_of_native_controls(void) {
 }
 
 void run_win32_repaint_tests(void) {
+    RUN_TEST(test_repaint_scroll_paints_what_comes_into_sight);
+    RUN_TEST(test_repaint_scroll_paints_little_below_other_views);
+    RUN_TEST(test_repaint_table_scroll_paints_what_comes_into_sight);
     RUN_TEST(test_repaint_scroll_paints_no_more_than_what_shows);
     RUN_TEST(test_repaint_small_change_paints_its_area);
     RUN_TEST(test_repaint_draw_rect_gets_the_changed_part);

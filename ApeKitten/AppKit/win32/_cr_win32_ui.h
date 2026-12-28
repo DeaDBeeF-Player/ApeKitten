@@ -141,6 +141,14 @@ typedef struct {
 - (BOOL)onSourceListHeading;
 @end
 
+/* What a scroll view shows of its content, which is the only peer in it */
+@interface _CRWin32Viewport : _CRWin32View {
+@public
+    BOOL flat;       /* all that is painted behind the content has one colour, so the pixels can move with it (CRPaint.m) */
+    uint32_t behind; /* that colour */
+}
+@end
+
 @interface _CRWin32Window : NSObject {
 @public
     HWND hwnd;
@@ -166,6 +174,8 @@ typedef struct {
     _CRWin32Places dirty;        /* to be painted again */
     _CRWin32Places late;         /* the same, but it can wait until something else is painted */
     _CRWin32Places paintedPlaces; /* what is being painted now */
+    RECT paintedPlace;            /* the one of them which is */
+    CGContextRef paintContext;    /* the context with which that is done, NULL: nothing is painted now */
     _CRWin32Places behindControls; /* what has changed since the native controls were given what is behind them */
     uint64_t paintedPixels; /* how many pixels have been painted into it so far: the tests and the benchmark ask */
     BOOL active, destroying;
@@ -266,6 +276,8 @@ void _cr_win32_view_repaint_part(_CRWin32View *v, NSRect part);
 void _cr_win32_view_moved(_CRWin32View *v);
 /* The peer is about to be taken out of the tree */
 void _cr_win32_view_leaves(_CRWin32View *v);
+/* The content of a scroll view got another place in what shows of it: moves the pixels where it can */
+void _cr_win32_viewport_scrolled(_CRWin32Viewport *viewport, _CRWin32View *content);
 void _cr_win32_places_add(_CRWin32Places *places, RECT r);
 BOOL _cr_win32_places_touch(const _CRWin32Places *places, const RECT *r);
 

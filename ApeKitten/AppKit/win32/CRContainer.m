@@ -29,7 +29,8 @@
 
 @interface _CRWin32Scroll : _CRWin32View {
 @public
-    _CRWin32View *viewport, *content;
+    _CRWin32Viewport *viewport;
+    _CRWin32View *content;
     _CRWin32Scrollbar *vbar, *hbar;
     BOOL allowH, allowV; /* the scrollbars */
     BOOL sideways; /* the content can be wider than what shows, with a scrollbar or without */
@@ -176,7 +177,7 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
         int left = 0, top = 0;
         if (parent) _cr_win32_view_origin(parent, &left, &top);
         _cr_win32_view_sync_native(self, _cr_win32_window_scale(w), left, top, !parent || _cr_win32_view_shows(parent));
-        _cr_win32_view_moved(content);
+        if (content) _cr_win32_viewport_scrolled(viewport, content);
     }
     if (view) _CRScrollViewScrolled((__bridge NSView *)view);
 }
@@ -272,11 +273,15 @@ static _CRWin32Scrollbar *_cr_new_bar(_CRWin32Scroll *owner, BOOL vertical) {
 CRViewPeer _crb_scroll_view_create(void) {
     _CRWin32Scroll *s = [[_CRWin32Scroll alloc] init];
     s->expands = YES;
-    s->viewport = [[_CRWin32View alloc] init];
+    s->viewport = [[_CRWin32Viewport alloc] init];
     _cr_adopt_part(s, s->viewport);
     s->vbar = _cr_new_bar(s, YES);
     s->hbar = _cr_new_bar(s, NO);
     return (CRViewPeer)CFBridgingRetain(s);
+}
+
+BOOL _crb_scroll_view_moves_picture(void) {
+    return YES;
 }
 
 void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {

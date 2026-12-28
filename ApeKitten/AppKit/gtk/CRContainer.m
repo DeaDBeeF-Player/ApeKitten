@@ -22,6 +22,10 @@ CRViewPeer _crb_scroll_view_create(void) {
     return sw;
 }
 
+BOOL _crb_scroll_view_moves_picture(void) {
+    return _crb_view_paint_keeps_hidden_parts();
+}
+
 /* Another part of the content shows: it was scrolled, or what shows got another size. GTK 4 keeps what the content drew
    and only moves it, or shows more of it, but a view drew only the part which showed
    (_crb_view_paint_keeps_hidden_parts): it paints again what shows now. */

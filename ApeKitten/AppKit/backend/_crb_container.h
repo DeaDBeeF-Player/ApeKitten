@@ -46,6 +46,9 @@ extern BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport);
 extern BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset);
 /* Scrolls the content; an offset beyond it is limited to it */
 extern void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset);
+/* YES: a scroll moves what the content has drawn and has only what comes into sight painted. NO: the content is painted
+   again (which may be the scrolled peer without the views in it). */
+extern BOOL _crb_scroll_view_moves_picture(void);
 /* The content which is set will have this size with the next layout, and so much of it will show; it is scrolled to an
    offset which counts on that */
 extern void _crb_scroll_view_expect_content_size(CRViewPeer peer, NSSize size, NSSize shown, NSPoint offset);

@@ -562,7 +562,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     if (w > 1 && h > 1) [_holder _placeHeaderClipWidth:w];
     _crb_view_queue_place([_holder _peer]);
     /* (the backend has the scrolled peer painted again, which is the holder) */
-    if (!_crb_view_paint_keeps_hidden_parts()) [_holder->_table setNeedsDisplay:YES];
+    if (!_crb_scroll_view_moves_picture()) [_holder->_table setNeedsDisplay:YES];
 }
 
 - (NSRect)documentVisibleRect {

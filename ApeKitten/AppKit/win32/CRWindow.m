@@ -277,12 +277,15 @@ static BOOL _cr_window_paint_back(_CRWin32Window *w) {
         for (int i = 0; i < w->paintedPlaces.count; i++) InvalidateRect(w->hwnd, &w->paintedPlaces.rects[i], FALSE);
     }
     w->painting = YES;
+    w->paintContext = context;
     for (int i = 0; i < w->paintedPlaces.count; i++) {
         const RECT *place = &w->paintedPlaces.rects[i];
+        w->paintedPlace = *place;
         _cr_window_paint_place(w, context, place);
         w->paintedPixels += (uint64_t)(place->right - place->left) * (uint64_t)(place->bottom - place->top);
         _cr_win32_places_add(&w->behindControls, *place);
     }
+    w->paintContext = NULL;
     CGContextRelease(context);
     w->painting = NO;
     return YES;

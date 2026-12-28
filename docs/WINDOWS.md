@@ -278,6 +278,14 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   view too, in a clip view of its own at the top of the scroll view.
 - Cells with an editable text field are edited in place, and a source list has its look: both are in the shared code, as
   the rest of a table is.
+- A scroll moves the pixels of the content inside of the back buffer and paints only what came into sight
+  (`_cr_win32_viewport_scrolled` in `CRPaint.m`). What lies over the content, or did not move along with it (the header of
+  a table, a pinned view), is painted again where it is and where its pixels were moved to. So is what was dirty before.
+  The visible part of the content is painted as a whole instead when the pixels cannot be moved: what is behind the content
+  is not of one colour (that is looked at in the picture when it is painted), a view around it is faded, or its border or
+  round corners reach into the content, the step is not a whole number of pixels (a step of 1 point at 125 %), or the jump is
+  larger than what shows. A document which draws something at a fixed place of what shows has to say
+  `setNeedsDisplay:` after a scroll, as with the other toolkits.
 - A scroll view moves its content under a viewport and has the system's scroll bars, which take room of their own.
   They, and those of text views, get the look `Explorer` from `SetWindowTheme`, in the dark theme `DarkMode_Explorer`
   (`_cr_win32_give_scroller_look`); with a high contrast scheme they keep the usual one.
