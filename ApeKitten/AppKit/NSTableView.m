@@ -1015,14 +1015,12 @@ static NSMutableIndexSet *mapped_rows(NSIndexSet *rows, NSInteger (^map)(NSInteg
         }
         return;
     }
-    NSInteger count = [self _modelRowCount];
-    NSMutableIndexSet *valid = [NSMutableIndexSet indexSet];
-    for (NSUInteger i = indexes ? indexes.firstIndex : (NSUInteger)NSNotFound; i != (NSUInteger)NSNotFound;
-         i = [indexes indexGreaterThanIndex:i]) {
-        if ((NSInteger)i < count) [valid addIndex:i];
-    }
-    if (!self.allowsMultipleSelection && valid.count > 1) valid = [NSMutableIndexSet indexSetWithIndex:valid.lastIndex];
-    [self _applySelectionRows:valid extend:extend && self.allowsMultipleSelection];
+    /* As AppKit: with a row which the table does not know the whole call does nothing. A program which selects a new item
+       before it reloads the table would otherwise hear of an empty selection. */
+    if (indexes.count > 0 && indexes.lastIndex >= (NSUInteger)[self _modelRowCount]) return;
+    NSIndexSet *rows = indexes ?: [NSIndexSet indexSet];
+    if (!self.allowsMultipleSelection && rows.count > 1) rows = [NSIndexSet indexSetWithIndex:rows.lastIndex];
+    [self _applySelectionRows:rows extend:extend && self.allowsMultipleSelection];
 }
 
 - (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend {
@@ -1037,7 +1035,7 @@ static NSMutableIndexSet *mapped_rows(NSIndexSet *rows, NSInteger (^map)(NSInteg
 - (void)deselectAll:(id)sender {
     (void)sender;
     [self _flushReload];
-    if ([self _modelNumberOfSelected] == 0) return;
+    if (!self.allowsEmptySelection || [self _modelNumberOfSelected] == 0) return;
     [self _applySelectionRows:[NSIndexSet indexSet] extend:NO];
 }
 

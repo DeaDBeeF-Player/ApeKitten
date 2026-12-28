@@ -967,6 +967,92 @@ static void test_rows_which_are_not_there_are_refused(void) {
 }
 #endif
 
+/* --- Selecting rows which the table does not know --- */
+
+@interface SelectionOwner : LayoutOwner {
+@public
+    int changes; /* how often the table told that its selection changed */
+}
+@end
+@implementation SelectionOwner
+- (void)tableViewSelectionDidChange:(NSNotification *)notification { changes++; }
+@end
+
+/* A program adds an item to its data and selects it before it tells the table: the table keeps its selection and tells
+   nothing, so the program does not take it for a choice of the user. It is the same when only one of several rows is
+   unknown. After the reload the new row can be selected. */
+static void test_selecting_a_row_which_is_not_there_keeps_the_selection(void) {
+    for (int multiple = 0; multiple < 2; multiple++) {
+        SelectionOwner *owner = [[SelectionOwner alloc] init];
+        owner->rows = 3;
+        NSTableView *table = table_of(owner, @[ @100 ]);
+        table.allowsMultipleSelection = multiple;
+        NSWindow *window = show_table(table, 300, YES);
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+        owner->changes = 0;
+
+        owner->rows = 4;
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:NO];
+        ASSERT_EQ(table.selectedRow, 1);
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:YES];
+        ASSERT_EQ(table.selectedRow, 1);
+        NSMutableIndexSet *known_and_unknown = [NSMutableIndexSet indexSetWithIndex:0];
+        [known_and_unknown addIndex:3];
+        [table selectRowIndexes:known_and_unknown byExtendingSelection:NO];
+        ASSERT_EQ(table.selectedRow, 1);
+        ASSERT_EQ((int)table.numberOfSelectedRows, 1);
+        ASSERT_EQ(owner->changes, 0);
+
+        [table reloadData];
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:NO];
+        ASSERT_EQ(table.selectedRow, 3);
+        ASSERT_EQ(owner->changes, 1);
+
+        /* an empty set is no unknown row: it takes the selection away */
+        [table selectRowIndexes:[NSIndexSet indexSet] byExtendingSelection:NO];
+        ASSERT_EQ(table.selectedRow, -1);
+        ASSERT_EQ(owner->changes, 2);
+        [window close];
+    }
+}
+
+static void test_selecting_a_row_which_is_not_there_keeps_the_selection_of_an_outline(void) {
+    TreeSource *source = [[TreeSource alloc] init];
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSZeroRect];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"0"];
+    [outline addTableColumn:column];
+    outline.outlineTableColumn = column;
+    outline.dataSource = source;
+    NSWindow *window = show_table(outline, 300, YES);
+    [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    ASSERT_EQ(outline.selectedRow, 0);
+    /* (the child has no row while its parent is collapsed) */
+    [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    ASSERT_EQ(outline.selectedRow, 0);
+    [outline expandItem:@"parent"];
+    [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    ASSERT_EQ(outline.selectedRow, 1);
+    [window close];
+}
+
+static void test_deselect_all_keeps_the_selection_when_it_may_not_be_empty(void) {
+    SelectionOwner *owner = [[SelectionOwner alloc] init];
+    owner->rows = 3;
+    NSTableView *table = table_of(owner, @[ @100 ]);
+    NSWindow *window = show_table(table, 300, YES);
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    owner->changes = 0;
+    table.allowsEmptySelection = NO;
+    [table deselectAll:nil];
+    ASSERT_EQ(table.selectedRow, 1);
+    ASSERT_EQ(owner->changes, 0);
+    table.allowsEmptySelection = YES;
+    [table deselectAll:nil];
+    ASSERT_EQ(table.selectedRow, -1);
+    ASSERT_EQ(owner->changes, 1);
+    [window close];
+}
+
 /* --- The header and the coordinates of the rows ---
    The header is not in the table: the coordinates of the table begin at its first row, the header lies over the top of
    what shows, and the table can be scrolled until its top is just below it. */
@@ -1455,6 +1541,9 @@ void run_table_layout_tests(void) {
     RUN_TEST(test_rows_change_before_they_are_read);
     RUN_TEST(test_rows_which_are_not_there_are_refused);
 #endif
+    RUN_TEST(test_selecting_a_row_which_is_not_there_keeps_the_selection);
+    RUN_TEST(test_selecting_a_row_which_is_not_there_keeps_the_selection_of_an_outline);
+    RUN_TEST(test_deselect_all_keeps_the_selection_when_it_may_not_be_empty);
     RUN_TEST(test_views_added_later_hear_the_row_style);
     RUN_TEST(test_cell_view_places_nothing);
     RUN_TEST(test_cell_view_autoresizing_masks);
