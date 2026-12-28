@@ -1334,6 +1334,65 @@ static void test_animation_clock_of_a_windows_frame(void) {
     ASSERT_TRUE(NSEqualRects(window.last, to));
 }
 
+#ifndef _WIN32
+/* The pointer comes to a button of the toolbar or leaves it, and the button has another style: GTK lays out the box
+   around the toolbar and the content view, in the same pass as a step of the slide. A pane which is shown or hidden in
+   that pass, or a scroller which comes or goes, asks for another one, and none of the later steps may be lost by it. */
+static void check_slide_with_a_layout_around(CGFloat document) {
+    SlidingScene *scene = new_scene();
+    NSView *around = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 200)], *split = scene.controller.view;
+    scene.window.contentView = around;
+    split.translatesAutoresizingMaskIntoConstraints = NO;
+    [around addSubview:split];
+    [NSLayoutConstraint activateConstraints:@[
+        [split.leadingAnchor constraintEqualToAnchor:around.leadingAnchor],
+        [split.trailingAnchor constraintEqualToAnchor:around.trailingAnchor],
+        [split.topAnchor constraintEqualToAnchor:around.topAnchor],
+        [split.bottomAnchor constraintEqualToAnchor:around.bottomAnchor],
+    ]];
+    [scene.window setContentSize:NSMakeSize(600, 200)];
+    if (document > 0) {
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:scene.body.bounds];
+        scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        scroll.hasHorizontalScroller = YES;
+        scroll.autohidesScrollers = YES;
+        scroll.documentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, document, 100)];
+        [scene.body addSubview:scroll];
+    }
+    [scene waitForLayout];
+    GtkWidget *box = gtk_widget_get_parent((GtkWidget *)[around _peer]);
+    ASSERT_TRUE(box != NULL && split.frame.size.width == 600 && scene.body.frame.origin.x > 180);
+    CGFloat places[2][5];
+    double start = 10;
+    int lost = 0;
+    for (int disturbed = -1; disturbed < 5; disturbed++) { /* (first a slide which nothing disturbs) */
+        for (int back = 0; back < 2; back++, start += 10) {
+            [scene.controller toggleSidebar:nil];
+            for (int step = 0; step < 5; step++) {
+                if (step == disturbed) gtk_widget_queue_allocate(box);
+                _CRAnimationStep(start + step * 0.0625);
+                [scene settle];
+                CGFloat x = scene.body.frame.origin.x;
+                if (disturbed < 0) places[back][step] = x;
+                if (x == places[back][step]) continue;
+                lost++;
+                fprintf(stderr, "    %s, laid out in step %d: the body is at %g in step %d, not at %g\n", back ? "in" : "out",
+                        disturbed, x, step, places[back][step]);
+            }
+        }
+    }
+    [scene.window close];
+    for (int step = 1; step < 5; step++) {
+        ASSERT_TRUE(places[0][step] < places[0][step - 1] && places[1][step] > places[1][step - 1]);
+    }
+    ASSERT_TRUE(places[0][4] == 0 && places[1][0] == 0 && places[1][4] == places[0][0]);
+    ASSERT_EQ(lost, 0);
+}
+
+static void test_slide_goes_on_when_the_window_is_laid_out(void) { check_slide_with_a_layout_around(0); }
+static void test_slide_goes_on_when_a_scroller_comes_and_goes(void) { check_slide_with_a_layout_around(450); }
+#endif
+
 void run_animation_tests(void) {
     _CRAnimationSetTestClock(YES);
     _CRAnimationsSetWanted(1);
@@ -1375,6 +1434,10 @@ void run_animation_tests(void) {
     RUN_TEST(test_sidebar_at_once);
     RUN_TEST(test_sidebar_disturbed_on_the_way);
     RUN_TEST(test_sidebar_saved_on_the_way);
+#ifndef _WIN32
+    RUN_TEST(test_slide_goes_on_when_the_window_is_laid_out);
+    RUN_TEST(test_slide_goes_on_when_a_scroller_comes_and_goes);
+#endif
     RUN_TEST(test_animation_clock_of_a_shown_window);
     RUN_TEST(test_animation_clock_of_a_hidden_window);
     RUN_TEST(test_animation_clock_of_a_view_without_a_window);

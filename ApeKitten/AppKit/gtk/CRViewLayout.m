@@ -141,9 +141,72 @@ void _cr_layout_queued(GtkWidget *widget) {
     }
 }
 
+/* GTK 3 also asks by itself inside of a layout: when a widget is shown or hidden, when a scroller comes or goes. Nothing is
+   marked then, and a sidebar stopped on its way when the pointer came to a button of the toolbar or left it: the box
+   around the toolbar and the content view, which was laid out for the button, dropped its note, and the content view kept
+   the one it got from a pane. So a view which asks from outside of a layout is looked at after the next one: if it was not
+   placed in it, all the widgets around it are told. GTK then goes on with the layout before it draws. */
+#if CR_GTK == 3
+static GQuark _cr_layout_awaited(void) {
+    static GQuark quark;
+    if (!quark) quark = g_quark_from_static_string("cr-awaits-layout");
+    return quark;
+}
+
+static void _cr_layout_free_weak(gpointer ref) {
+    g_weak_ref_clear(ref);
+    g_free(ref);
+}
+
+static void _cr_layout_free_views(gpointer views, GClosure *closure) {
+    (void)closure;
+    g_ptr_array_unref(views);
+}
+
+static void _cr_layout_done_cb(GdkFrameClock *clock, gpointer data) {
+    GPtrArray *views = g_ptr_array_ref(data);
+    g_object_set_qdata(G_OBJECT(clock), _cr_layout_awaited(), NULL);
+    g_signal_handlers_disconnect_by_func(clock, _cr_layout_done_cb, data);
+    for (guint i = 0; i < views->len; i++) {
+        GtkWidget *view = g_weak_ref_get(g_ptr_array_index(views, i));
+        if (!view) continue;
+        if (g_object_get_qdata(G_OBJECT(view), _cr_layout_awaited())) {
+            g_object_set_qdata(G_OBJECT(view), _cr_layout_awaited(), NULL);
+            for (GtkWidget *w = gtk_widget_get_mapped(view) ? view : NULL; w; w = gtk_widget_get_parent(w)) {
+                gtk_widget_queue_resize_no_redraw(w);
+            }
+        }
+        g_object_unref(view);
+    }
+    g_ptr_array_unref(views);
+}
+#endif
+
+void _cr_layout_await(GtkWidget *view) {
+#if CR_GTK == 3
+    if (g_layoutDepth > 0 || !_cr_view_widget_is_view(view) || !gtk_widget_get_mapped(view)) return;
+    GdkFrameClock *clock = gtk_widget_get_frame_clock(view);
+    if (!clock || g_object_get_qdata(G_OBJECT(view), _cr_layout_awaited())) return;
+    g_object_set_qdata(G_OBJECT(view), _cr_layout_awaited(), GINT_TO_POINTER(1));
+    GPtrArray *views = g_object_get_qdata(G_OBJECT(clock), _cr_layout_awaited());
+    if (!views) {
+        views = g_ptr_array_new_with_free_func(_cr_layout_free_weak);
+        g_object_set_qdata(G_OBJECT(clock), _cr_layout_awaited(), views);
+        g_signal_connect_data(clock, "layout", G_CALLBACK(_cr_layout_done_cb), views, _cr_layout_free_views, G_CONNECT_AFTER);
+    }
+    GWeakRef *ref = g_new0(GWeakRef, 1);
+    g_weak_ref_init(ref, view);
+    g_ptr_array_add(views, ref);
+    gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_LAYOUT); /* (GTK does not when it has lost the request) */
+#else
+    (void)view;
+#endif
+}
+
 void _crb_view_queue_layout(CRViewPeer peer) {
     gtk_widget_queue_resize((GtkWidget *)peer);
     _cr_layout_queued((GtkWidget *)peer);
+    _cr_layout_await((GtkWidget *)peer);
 }
 
 /* (GTK asks for a layout of the widgets around by itself when a widget comes or goes, and leaves out those which keep their
@@ -186,6 +249,9 @@ void _cr_al_measure_impl(GtkWidget *widget, GtkOrientation orientation, int for_
 
 void _cr_al_allocate_impl(GtkWidget *widget, int width, int height) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+#if CR_GTK == 3
+    g_object_set_qdata(G_OBJECT(widget), _cr_layout_awaited(), NULL);
+#endif
     if (self->objc_container && width > 0 && height > 0) {
         NSView *view = (__bridge NSView *)self->objc_container;
         _cr_layout_begin();

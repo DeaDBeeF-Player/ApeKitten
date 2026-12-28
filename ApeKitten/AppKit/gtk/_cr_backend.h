@@ -116,6 +116,8 @@ extern void _cr_layout_begin(void);
 extern void _cr_layout_end(void);
 /* After gtk_widget_queue_resize or gtk_widget_queue_allocate for a view, which GTK may ignore (gtk/CRViewLayout.m) */
 extern void _cr_layout_queued(GtkWidget *widget);
+/* After that for a request which always places the view again: asks once more if the next layout has not (GTK 3) */
+extern void _cr_layout_await(GtkWidget *view);
 /* Whether the widget paints anything of its own (a drawRect: or a layer) at this size */
 extern gboolean _cr_view_paint_needed(GtkWidget *widget, int width, int height);
 /* Paints the layer tree and drawRect: (under the sublayers) into cr, which has its origin at the top left of the widget */
