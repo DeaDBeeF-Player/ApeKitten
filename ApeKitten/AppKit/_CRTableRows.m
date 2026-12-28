@@ -796,8 +796,8 @@ static NSString *_cr_cell_value_string(id val) {
     if ([self _modelNumberOfSelected] == 0) [self setNeedsDisplay:YES];
 }
 
-- (void)_drawFocusMark {
-    if (![self _showsFocusMark]) return;
+- (NSRect)_focusMarkRect {
+    if (![self _showsFocusMark]) return NSZeroRect;
     NSRect mark = [self _visibleRect];
     CGFloat header = [self _headerCover];
     mark.origin.y += header;
@@ -810,7 +810,33 @@ static NSString *_cr_cell_value_string(id val) {
             mark = [self _isSourceList] ? NSInsetRect(first, CR_TABLE_SIDEBAR_INSET, 0) : first;
         }
     }
-    if (!NSIsEmptyRect(mark)) _crb_view_draw_focus_mark(_peer, [NSGraphicsContext currentContext].CGContext, mark);
+    return NSIsEmptyRect(mark) ? NSZeroRect : mark;
+}
+
+- (void)_drawFocusMark {
+    _drawnFocusMark = [self _focusMarkRect];
+    if (NSIsEmptyRect(_drawnFocusMark)) return;
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    _focusMarkReach = _crb_view_draw_focus_mark(_peer, c, _drawnFocusMark);
+    if (_focusMarkReach == 0) _drawnFocusMark = NSZeroRect;
+}
+
+- (void)_displayEdgesOf:(NSRect)mark {
+    CGFloat width = mark.size.width, height = mark.size.height, reach = _focusMarkReach;
+    [self setNeedsDisplayInRect:NSMakeRect(NSMinX(mark), NSMinY(mark), width, reach)];
+    [self setNeedsDisplayInRect:NSMakeRect(NSMinX(mark), NSMaxY(mark) - reach, width, reach)];
+    [self setNeedsDisplayInRect:NSMakeRect(NSMinX(mark), NSMinY(mark), reach, height)];
+    [self setNeedsDisplayInRect:NSMakeRect(NSMaxX(mark) - reach, NSMinY(mark), reach, height)];
+}
+
+/* The table was scrolled: a mark around all that shows stays there, and what was drawn has moved with the rows. (Without
+   one there is none now either: the table is painted whole when that changes.) */
+- (void)_focusMarkScrolled {
+    if (NSIsEmptyRect(_drawnFocusMark)) return;
+    NSRect mark = [self _focusMarkRect];
+    if (NSEqualRects(mark, _drawnFocusMark)) return;
+    [self _displayEdgesOf:_drawnFocusMark];
+    [self _displayEdgesOf:mark];
 }
 
 /* --- Scrolling and size --- */
@@ -818,7 +844,7 @@ static NSString *_cr_cell_value_string(id val) {
 - (void)_scrolled:(NSNotification *)notification {
     (void)notification;
     [self _updateRows];
-    if ([self _showsFocusMark]) [self setNeedsDisplay:YES]; /* (it may be around what shows) */
+    [self _focusMarkScrolled];
 }
 
 - (void)_scrollViewResized:(NSNotification *)notification {

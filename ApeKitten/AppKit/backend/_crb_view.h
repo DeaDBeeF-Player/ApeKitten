@@ -95,8 +95,8 @@ extern void _crb_view_update_tab_stop(CRViewPeer peer, void *view);
 extern void _crb_view_drop_focus(CRViewPeer peer);
 /* Paints the toolkit's mark of the keyboard focus for a row of a list (or for the whole list) inside of `rect`, while the
    view paints itself. Nothing is painted when the toolkit shows no focus in the window now: none of its keys was used.
-   GTK 4 paints none yet. */
-extern void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect);
+   GTK 4 paints none yet. Returns how many points from the edges of `rect` the mark reaches inside, 0: nothing was painted. */
+extern int _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect);
 
 /* --- Points --- */
 

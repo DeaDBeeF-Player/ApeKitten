@@ -118,8 +118,9 @@ gboolean _cr_view_widget_is_view(GtkWidget *widget) {
 }
 
 /* (not painted on GTK 4 yet) */
-void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
+int _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
     (void)peer; (void)c; (void)rect;
+    return 0;
 }
 
 void _cr_widget_paint_picture(GtkWidget *widget, cairo_t *cr) {

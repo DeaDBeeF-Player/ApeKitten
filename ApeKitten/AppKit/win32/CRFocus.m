@@ -57,10 +57,10 @@ void _cr_win32_show_focus_mark(_CRWin32View *v) {
 /* A dotted frame, as the lists of the system have it (DrawFocusRect, which only paints on the screen). The state of the
    window (WM_QUERYUISTATE) does not tell whether to paint it: a new window which is no dialog shows the focus from the
    start. */
-void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
+int _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
     _CRWin32View *v = _cr_win32_view(peer);
     _CRWin32Window *w = v ? _cr_win32_view_window(v) : nil;
-    if (!c || !w || !w->focusMoved) return;
+    if (!c || !w || !w->focusMoved) return 0;
     CRThemeRGB text = _crb_theme()->viewForeground;
     int x = (int)rect.origin.x, y = (int)rect.origin.y, right = (int)NSMaxX(rect) - 1, bottom = (int)NSMaxY(rect) - 1;
     CGContextSaveGState(c);
@@ -75,6 +75,7 @@ void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
         if (!((right + i) & 1)) CGContextFillRect(c, CGRectMake(right, i, 1, 1));
     }
     CGContextRestoreGState(c);
+    return 1;
 }
 
 BOOL _cr_win32_group_key(_CRWin32Control *peer, BOOL forward, BOOL wraps, BOOL chooses) {

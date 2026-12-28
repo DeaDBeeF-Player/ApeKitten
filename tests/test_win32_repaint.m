@@ -797,6 +797,41 @@ static void test_repaint_table_scroll_paints_what_comes_into_sight(void) {
     }
 }
 
+/* The mark of the focus is around all that shows of a table without a selection, and stays there when the rows scroll: its
+   edges are painted, not the whole table */
+FOR_EACH_SCALE(test_repaint_table_with_the_focus_scrolls) {
+    CRRepaintRows *rows = [CRRepaintRows new];
+    NSScrollView *scroll;
+    NSTableView *table;
+    NSWindow *window = table_window(scale, rows, &scroll, &table);
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:table];
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    pump();
+    for (int marked = 0; marked < 2; marked++) {
+        w->focusMoved = marked;
+        [table scrollPoint:NSMakePoint(0, 100)];
+        pump();
+        _cr_win32_window_render(window);
+        for (int i = 0; i < 4; i++) {
+            /* (also what is painted a little later) */
+            uint64_t before = w->paintedPixels;
+            [table scrollPoint:NSMakePoint(0, scroll.documentVisibleRect.origin.y + 20)];
+            _cr_win32_window_render_changes(window);
+            pump();
+            _cr_win32_window_render_changes(window);
+            long pixels = (long)(w->paintedPixels - before);
+            NSSize shown = scroll.contentSize;
+            double most = shown.width * (20 + 2 * table.headerView.frame.size.height + 24) + 8 * (shown.width + shown.height);
+            most *= scale * scale;
+            if (pixels > most) fprintf(stderr, "    %ld pixels are painted, more than %g\n", pixels, most);
+            ASSERT_TRUE(pixels > 0 && pixels <= most);
+            ASSERT_PAINTS_THE_SAME(window, marked ? "a scrolled table with a mark" : "a scrolled table with the focus");
+        }
+    }
+    [window close];
+}
+
 /* A jump paints what shows of the document, and nothing around it */
 FOR_EACH_SCALE(test_repaint_scroll_paints_no_more_than_what_shows) {
     Scene s;
@@ -1036,6 +1071,7 @@ void run_win32_repaint_tests(void) {
     RUN_TEST(test_repaint_scroll_paints_what_comes_into_sight);
     RUN_TEST(test_repaint_scroll_paints_little_below_other_views);
     RUN_TEST(test_repaint_table_scroll_paints_what_comes_into_sight);
+    RUN_TEST(test_repaint_table_with_the_focus_scrolls);
     RUN_TEST(test_repaint_scroll_paints_no_more_than_what_shows);
     RUN_TEST(test_repaint_small_change_paints_its_area);
     RUN_TEST(test_repaint_draw_rect_gets_the_changed_part);

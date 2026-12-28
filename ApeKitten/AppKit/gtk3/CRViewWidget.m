@@ -292,9 +292,9 @@ gboolean _cr_view_widget_is_view(GtkWidget *widget) {
 }
 
 /* As GtkTreeView marks the row of its cursor, with the outline which the theme gives such a list */
-void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
+int _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
     static GtkWidget *list = NULL; /* (never shown: it has the style) */
-    if (!c || !gtk_widget_has_visible_focus((GtkWidget *)peer)) return;
+    if (!c || !gtk_widget_has_visible_focus((GtkWidget *)peer)) return 0;
     if (!list) {
         list = gtk_tree_view_new();
         g_object_ref_sink(list);
@@ -305,7 +305,10 @@ void _crb_view_draw_focus_mark(CRViewPeer peer, CGContextRef c, CGRect rect) {
     cairo_save((cairo_t *)c);
     gtk_render_focus(style, (cairo_t *)c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     cairo_restore((cairo_t *)c);
+    int offset = 0, width = 0;
+    gtk_style_context_get(style, GTK_STATE_FLAG_FOCUSED, "outline-offset", &offset, "outline-width", &width, NULL);
     gtk_style_context_restore(style);
+    return width + (offset < 0 ? -offset : 0) + 1; /* (its corners can be round) */
 }
 
 void _cr_widget_paint_picture(GtkWidget *widget, cairo_t *cr) {
