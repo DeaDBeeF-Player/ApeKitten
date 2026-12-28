@@ -50,6 +50,9 @@ extern void _crb_window_set_icon(CRWindowPeer _Nonnull peer, CGImageRef _Nullabl
    them inside its window. */
 extern void _crb_window_set_size(CRWindowPeer _Nonnull peer, int width, int height);
 extern void _crb_window_set_min_size(CRWindowPeer _Nonnull peer, int width, int height);
+/* YES: from now on the window gets another place and size for each picture (_crb_window_move_to, then _crb_window_set_size),
+   and is to be painted before the next ones; NO: before the last of them, or when they have ended in another way */
+extern void _crb_window_set_animated(CRWindowPeer _Nonnull peer, BOOL animated);
 /* The largest size the user can give the window, 0: no limit in this direction. The room which the content needs wins
    over it. Not every toolkit can do it: then the user can make the window larger. */
 extern void _crb_window_set_max_size(CRWindowPeer _Nonnull peer, int width, int height);

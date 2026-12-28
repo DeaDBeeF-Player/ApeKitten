@@ -6,14 +6,46 @@
 /* Constraints, anchors and layout guides. The solver which evaluates them is in NSViewLayout.m. */
 
 #import "_CRViewLayout.h"
+#import "_CRAnimation.h"
+#import <QuartzCore/QuartzCore.h>
 
 @implementation NSLayoutConstraint
+
+@synthesize animations = _animations;
+
+- (instancetype)animator { return _CRAnimatorOf(self); }
+
+- (id)animationForKey:(NSAnimatablePropertyKey)key {
+    return self.animations[key] ?: [[self class] defaultAnimationForKey:key];
+}
+
+/* (as in AppKit without a curve, so at an even pace) */
++ (id)defaultAnimationForKey:(NSAnimatablePropertyKey)key {
+    return [key isEqualToString:@"constant"] ? [CABasicAnimation animation] : nil;
+}
+
+- (BOOL)_crTellsOfNewValueForKey:(NSString *)key { return [key isEqualToString:@"constant"]; }
+
+- (BOOL)_crShowsAnimationOfKey:(NSString *)key {
+    (void)key;
+    return _active && [self _crWindow].visible;
+}
+
+- (NSWindow *)_crWindow {
+    NSView *view = _firstView ?: _secondView;
+    return view.window;
+}
 
 - (BOOL)isActive {
     return _active;
 }
 
 - (void)setConstant:(CGFloat)constant {
+    [self _storeConstant:constant];
+    _CRAnimationValueWasSet(self, @"constant");
+}
+
+- (void)_storeConstant:(CGFloat)constant {
     if (constant == _constant) return;
     _constant = constant;
     if (!_active) return;

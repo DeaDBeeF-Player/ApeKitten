@@ -42,10 +42,12 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @class NSTrackingArea;
 @class NSCursor;
 
-@interface NSLayoutConstraint : NSObject
+@interface NSLayoutConstraint : NSObject <NSAnimatablePropertyContainer>
 @property (nonatomic, assign, getter=isActive) BOOL active;
 @property (nonatomic, assign) NSLayoutPriority priority;
+/* As in AppKit it goes step by step when it is set through the animator, and the layout follows it */
 @property (nonatomic, assign) CGFloat constant;
+- (instancetype)animator;
 + (void)activateConstraints:(NSArray<NSLayoutConstraint *> *)constraints;
 + (void)deactivateConstraints:(NSArray<NSLayoutConstraint *> *)constraints;
 @end

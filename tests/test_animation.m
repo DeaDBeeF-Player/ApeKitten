@@ -145,9 +145,9 @@ static void test_animator_of_what_has_no_steps(void) {
     group(1, ^{
         view.animator.count = 7;
         view.animator.label = @"text";
-        view.animator.frame = NSMakeRect(1, 2, 3, 4);
     }, ^{ done++; });
     ASSERT_EQ(done, 1);
+    view.frame = NSMakeRect(1, 2, 3, 4);
     ASSERT_EQ(view.count, 7);
     ASSERT_STR_EQ([view.label UTF8String], "text");
     ASSERT_TRUE(NSEqualRects(view.frame, NSMakeRect(1, 2, 3, 4)));
@@ -159,11 +159,18 @@ static void test_animator_of_what_has_no_steps(void) {
     ASSERT_TRUE([view.animator isKindOfClass:[AnimatedView class]] && [view.animator respondsToSelector:@selector(amount)]);
 }
 
-/* A view without animations is its own animator */
-static void test_animator_of_a_plain_view(void) {
+/* As in AppKit a view has animations for the parts of its frame, not for the frame, and a window for its frame */
+static void test_animations_by_default(void) {
     NSView *view = [[NSView alloc] initWithFrame:NSZeroRect];
-    ASSERT_TRUE(view.animator == view);
-    ASSERT_TRUE([view animationForKey:@"frame"] == nil);
+    ASSERT_TRUE([view animationForKey:@"frame"] == nil && [view animationForKey:@"hidden"] == nil);
+    ASSERT_TRUE([[view animationForKey:@"frameOrigin"] isKindOfClass:[CABasicAnimation class]]);
+    ASSERT_TRUE([[view animationForKey:@"frameSize"] isKindOfClass:[CABasicAnimation class]]);
+    ASSERT_TRUE([[NSWindow defaultAnimationForKey:@"frame"] isKindOfClass:[CABasicAnimation class]]);
+    ASSERT_TRUE([[NSLayoutConstraint defaultAnimationForKey:@"constant"] isKindOfClass:[CABasicAnimation class]]);
+    ASSERT_TRUE([[NSLayoutConstraint defaultAnimationForKey:@"constant"] timingFunction] == nil);
+    NSView *child = [[NSView alloc] initWithFrame:NSZeroRect];
+    [view.animator addSubview:child];
+    ASSERT_TRUE(child.superview == view);
 }
 
 static void test_animations_of_an_object(void) {
@@ -401,16 +408,8 @@ static void test_animation_of_a_windows_opacity(void) {
     window.alphaValue = window.alphaValue;
     ASSERT_EQ(done, 1);
     ASSERT_TRUE(!_CRAnimationIsRunning(window, @"alphaValue"));
-    /* the frame is set at once, and nothing is waited for */
-    NSRect frame = window.frame;
-    frame.size.width += 40;
-    group(1, ^{ [window.animator setFrame:frame display:YES]; }, ^{ done++; });
-    ASSERT_EQ(done, 2);
-    ASSERT_TRUE(window.frame.size.width == frame.size.width);
     [window close];
 }
-
-/* --- The clock of the backend --- */
 
 static BOOL wait_until(BOOL (^condition)(void)) {
     for (int i = 0; i < 400 && !condition(); i++) {
@@ -422,6 +421,476 @@ static BOOL wait_until(BOOL (^condition)(void)) {
     }
     return condition();
 }
+
+/* --- The frame of a window --- */
+
+/* Notes the frames it is given, and what the delegate is asked and told */
+@interface AnimatedWindow : NSWindow <NSWindowDelegate>
+@property (nonatomic, strong) NSMutableArray<NSValue *> *given;
+@property (nonatomic, assign) int resized, asked;
+@property (nonatomic, copy) void (^onGiven)(void);
+@end
+
+@implementation AnimatedWindow
+- (void)setFrame:(NSRect)frame display:(BOOL)display {
+    [_given addObject:[NSValue valueWithRect:frame]];
+    [super setFrame:frame display:display];
+    if (_onGiven) _onGiven();
+}
+- (void)windowDidResize:(NSNotification *)notification {
+    (void)notification;
+    _resized++;
+}
+- (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)size {
+    (void)sender;
+    _asked++;
+    return size;
+}
+- (NSRect)last { return _given.count ? _given.lastObject.rectValue : NSZeroRect; }
+@end
+
+static BOOL near_rect(NSRect a, NSRect b, double off) {
+    return fabs(a.origin.x - b.origin.x) <= off && fabs(a.origin.y - b.origin.y) <= off &&
+           fabs(a.size.width - b.size.width) <= off && fabs(a.size.height - b.size.height) <= off;
+}
+
+static AnimatedWindow *new_window(NSWindowStyleMask style, BOOL shown) {
+    AnimatedWindow *window = [[AnimatedWindow alloc] initWithContentRect:NSMakeRect(150, 250, 300, 200) styleMask:style
+                                                                 backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.delegate = window;
+    if (shown) {
+        [window makeKeyAndOrderFront:nil];
+        (void)wait_until(^{ return (BOOL)(near_rect(window.frame, NSMakeRect(150, 250, 300, 200), 40) &&
+                                          window.contentView.frame.size.height == 200); });
+    }
+    window.given = [NSMutableArray array];
+    window.resized = window.asked = 0;
+    return window;
+}
+
+/* The frame in the middle of the way */
+static NSRect half(NSRect a, NSRect b) {
+    return NSMakeRect((a.origin.x + b.origin.x) / 2, (a.origin.y + b.origin.y) / 2, (a.size.width + b.size.width) / 2,
+                      (a.size.height + b.size.height) / 2);
+}
+
+/* A preferences window which becomes higher, then lower; its top stays where it is in each step */
+static void test_window_frame_with_animate(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    double time = 0;
+    for (int i = 0; i < 2; i++) {
+        NSRect from = window.frame, to = from;
+        to.size.height += i ? -160 : 200;
+        to.origin.y -= i ? -160 : 200;
+        [window.given removeAllObjects];
+        window.resized = 0;
+        double duration = [window animationResizeTime:to];
+        ASSERT_DOUBLE_EQ(duration, i ? 0.2307 : 0.2652, 0.002);
+        [window setFrame:to display:YES animate:YES];
+        ASSERT_EQ(window.given.count, 0);
+        ASSERT_TRUE(_CRAnimationIsRunning(window, @"frame"));
+        _CRAnimationStep(time);
+        _CRAnimationStep(time + duration / 4);
+        double quarter = fabs(window.last.size.height - from.size.height) / fabs(to.size.height - from.size.height);
+        ASSERT_DOUBLE_EQ(quarter, 0.1464, 0.01); /* a cosine */
+        _CRAnimationStep(time + duration / 2);
+        ASSERT_TRUE(near_rect(window.last, half(from, to), 1));
+        /* the window itself is on its way too */
+        NSRect middle = window.last;
+        ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, middle, 1); }));
+        for (NSValue *value in window.given) ASSERT_DOUBLE_EQ(NSMaxY(value.rectValue), NSMaxY(from), 1e-9);
+        _CRAnimationStep(time + duration);
+        ASSERT_TRUE(!_CRAnimationIsRunning(window, @"frame"));
+        ASSERT_TRUE(NSEqualRects(window.last, to));
+        ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, to, 0); }));
+        ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, to.size.height, 0);
+        ASSERT_TRUE(window.resized >= 2 && window.resized <= (int)window.given.count);
+        NSUInteger count = window.given.count;
+        _CRAnimationStep(time + 5);
+        ASSERT_EQ(window.given.count, count);
+        time += 10;
+    }
+    ASSERT_EQ(window.asked, 0);
+    [window close];
+}
+
+/* Nothing to do, and nothing to be seen: at once */
+static void test_window_frame_with_animate_at_once(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    [window setFrame:window.frame display:YES animate:YES];
+    ASSERT_TRUE(!_CRAnimationIsRunning(window, @"frame"));
+    NSRect to = window.frame;
+    to.size.width += 50;
+    _CRAnimationsSetWanted(0);
+    [window setFrame:to display:YES animate:YES];
+    _CRAnimationsSetWanted(1);
+    ASSERT_TRUE(!_CRAnimationIsRunning(window, @"frame") && NSEqualRects(window.last, to));
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, to, 0); }));
+    [window orderOut:nil];
+    to.size.width += 50;
+    [window setFrame:to display:YES animate:YES];
+    ASSERT_TRUE(!_CRAnimationIsRunning(window, @"frame") && NSEqualRects(window.last, to));
+    AnimatedWindow *never = new_window(NSWindowStyleMaskTitled, NO);
+    [never setFrame:NSMakeRect(10, 20, 330, 220) display:YES animate:YES];
+    ASSERT_TRUE(!_CRAnimationIsRunning(never, @"frame"));
+    ASSERT_TRUE(NSEqualRects(never.frame, NSMakeRect(10, 20, 330, 220)));
+}
+
+static void test_window_frame_through_the_animator(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled | NSWindowStyleMaskResizable, YES);
+    __block int done = 0;
+    NSRect from = window.frame, to = NSMakeRect(from.origin.x + 60, from.origin.y - 40, 420, 320);
+    group(1, ^{ [window.animator setFrame:to display:YES]; }, ^{ done++; });
+    ASSERT_TRUE(window.given.count == 0 && NSEqualRects(window.animator.frame, to));
+    _CRAnimationStep(0);
+    _CRAnimationStep(0.25);
+    ASSERT_TRUE(near_rect(window.last, half(from, half(from, to)), 1));
+    _CRAnimationStep(0.5);
+    ASSERT_TRUE(near_rect(window.last, half(from, to), 1));
+    ASSERT_TRUE(window.last.size.width == floor(window.last.size.width) &&
+                window.last.origin.y == floor(window.last.origin.y));
+    ASSERT_TRUE(NSEqualRects(window.animator.frame, to));
+    ASSERT_EQ(done, 0);
+    /* pictures are left out: the end is the same */
+    _CRAnimationStep(9);
+    ASSERT_TRUE(NSEqualRects(window.last, to));
+    ASSERT_EQ(done, 1);
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, to, 0); }));
+    _CRAnimationStep(10);
+    ASSERT_EQ(done, 1);
+    ASSERT_EQ(window.asked, 0);
+    /* the curve of the frame, and the duration of a context which has none of its own */
+    [window.animator setFrame:from display:YES];
+    _CRAnimationStep(20);
+    _CRAnimationStep(20.125);
+    ASSERT_DOUBLE_EQ((420 - window.last.size.width) / 120, 0.8024, 0.01);
+    _CRAnimationStep(20.25);
+    ASSERT_TRUE(NSEqualRects(window.last, from));
+    [window close];
+}
+
+static void test_window_frame_animation_off(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    __block int done = 0;
+    NSRect to = window.frame;
+    to.size.height += 60;
+    _CRAnimationsSetWanted(0);
+    group(1, ^{
+        [window.animator setFrame:to display:YES];
+        window.animator.alphaValue = 0.5;
+    }, ^{ done++; });
+    _CRAnimationsSetWanted(1);
+    ASSERT_TRUE(window.given.count == 1 && NSEqualRects(window.last, to) && window.alphaValue == 0.5);
+    ASSERT_EQ(done, 0); /* later, as in AppKit */
+    _CRAnimationStep(0);
+    ASSERT_EQ(done, 1);
+    _CRAnimationStep(1);
+    ASSERT_TRUE(done == 1 && window.given.count == 1);
+    /* the same for a window which is not shown */
+    [window orderOut:nil];
+    to.size.height += 60;
+    group(1, ^{ [window.animator setFrame:to display:YES]; }, ^{ done++; });
+    ASSERT_TRUE(NSEqualRects(window.last, to) && done == 1);
+    _CRAnimationStep(2);
+    ASSERT_EQ(done, 2);
+}
+
+/* Another frame on the way: from where it is */
+static void test_window_frame_replaced_on_the_way(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    __block int first = 0, second = 0;
+    NSRect from = window.frame, to = from, back = from;
+    to.size.width += 200;
+    back.size.width += 20;
+    group(1, ^{ [window.animator setFrame:to display:YES]; }, ^{ first++; });
+    _CRAnimationStep(0);
+    _CRAnimationStep(0.5);
+    group(1, ^{ [window.animator setFrame:back display:YES]; }, ^{ second++; });
+    ASSERT_TRUE(first == 1 && second == 0);
+    _CRAnimationStep(1);
+    _CRAnimationStep(1.5);
+    ASSERT_DOUBLE_EQ(window.last.size.width, from.size.width + 60, 1);
+    _CRAnimationStep(2);
+    ASSERT_TRUE(NSEqualRects(window.last, back) && first == 1 && second == 1);
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, back, 0); }));
+    [window close];
+}
+
+/* The program does something else with the window on the way */
+static void test_window_frame_set_on_the_way(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    __block int done = 0;
+    NSRect from = window.frame, to = from;
+    to.size.height += 100;
+    to.origin.y -= 100;
+    void (^begin)(double) = ^(double time) {
+        group(1, ^{ [window.animator setFrame:to display:YES]; }, ^{ done++; });
+        _CRAnimationStep(time);
+        _CRAnimationStep(time + 0.5);
+    };
+    begin(0);
+    NSRect other = NSMakeRect(from.origin.x + 10, from.origin.y + 10, 310, 210);
+    [window setFrame:other display:YES];
+    ASSERT_TRUE(!_CRAnimationIsRunning(window, @"frame") && NSEqualRects(window.animator.frame, window.frame));
+    _CRAnimationStep(0.7);
+    ASSERT_EQ(done, 1);
+    ASSERT_TRUE(NSEqualRects(window.last, other));
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, other, 0); }));
+    /* a move: the size is the one it was to get */
+    begin(10);
+    [window setFrameOrigin:NSMakePoint(200, 180)];
+    _CRAnimationStep(10.7);
+    ASSERT_EQ(done, 2);
+    NSRect moved = NSMakeRect(200, 180, to.size.width, to.size.height);
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, moved, 0); }));
+    /* a size: the place */
+    begin(20);
+    [window setContentSize:NSMakeSize(280, 260)];
+    _CRAnimationStep(20.7);
+    ASSERT_EQ(done, 3);
+    NSRect sized = NSMakeRect(to.origin.x, NSMaxY(to) - 260, 280, 260);
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, sized, 0); }));
+    [window close];
+}
+
+/* Another frame from inside of a step */
+static void test_window_frame_animated_from_a_step(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    NSRect to = window.frame, last = to;
+    to.size.width += 300;
+    last.size.width += 60;
+    __weak AnimatedWindow *weak = window;
+    window.onGiven = ^{
+        if (weak.given.count == 2) [weak setFrame:last display:YES animate:YES];
+    };
+    [window setFrame:to display:YES animate:YES];
+    for (int i = 0; i < 60; i++) _CRAnimationStep(i / 60.0);
+    ASSERT_TRUE(NSEqualRects(window.last, last));
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, last, 0); }));
+    window.onGiven = nil;
+    [window close];
+}
+
+static void test_window_closed_and_released_on_the_way(void) {
+    __weak AnimatedWindow *weak = nil;
+    __block int done = 0;
+    @autoreleasepool {
+        AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+        weak = window;
+        NSRect to = window.frame;
+        to.size.height += 100;
+        group(1, ^{ [window.animator setFrame:to display:YES]; }, ^{ done++; });
+        _CRAnimationStep(0);
+        _CRAnimationStep(0.5);
+        [window close];
+        ASSERT_TRUE(!window.visible && NSEqualRects(window.last, to));
+        ASSERT_EQ(done, 0);
+        window = nil;
+    }
+    @autoreleasepool {
+        _CRAnimationStep(0.6);
+        ASSERT_EQ(done, 1);
+        _CRAnimationStep(2);
+        ASSERT_EQ(done, 1);
+    }
+    ASSERT_TRUE(wait_until(^{ return (BOOL)(weak == nil); }));
+}
+
+/* The page of a preferences window needs more room than the window has: the window grows over it, step by step */
+static void test_window_grows_to_a_larger_content(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    NSRect from = window.frame;
+    NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 420)];
+    NSView *block = [[NSView alloc] initWithFrame:NSZeroRect];
+    block.translatesAutoresizingMaskIntoConstraints = NO;
+    [page addSubview:block];
+    [NSLayoutConstraint activateConstraints:@[
+        [block.topAnchor constraintEqualToAnchor:page.topAnchor constant:10],
+        [block.bottomAnchor constraintEqualToAnchor:page.bottomAnchor constant:-10],
+        [block.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:10],
+        [block.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-10],
+        [block.heightAnchor constraintEqualToConstant:400],
+        [block.widthAnchor constraintGreaterThanOrEqualToConstant:200],
+    ]];
+    NSRect to = [window frameRectForContentRect:page.frame];
+    to.origin.x = from.origin.x;
+    to.origin.y = NSMaxY(from) - to.size.height;
+    window.contentView = page;
+    [window setFrame:to display:YES animate:YES];
+    double duration = [window animationResizeTime:to];
+    if (duration < 0.2) duration = 0.28; /* (the window has not the old frame any more) */
+    ASSERT_TRUE(_CRAnimationIsRunning(window, @"frame"));
+    _CRAnimationStep(0);
+    _CRAnimationStep(duration / 2);
+    NSRect middle = window.last;
+    ASSERT_TRUE(middle.size.height > 260 && middle.size.height < 360);
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, middle, 1); }));
+    /* what is in the page has its size, and its place from the top */
+    ASSERT_TRUE(wait_until(^{ return (BOOL)(block.frame.size.height == 400); }));
+    _CRAnimationStep(1);
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, to, 0); }));
+    ASSERT_TRUE(wait_until(^{ return (BOOL)(page.frame.size.height == 420); }));
+    ASSERT_TRUE(NSEqualRects(block.frame, NSMakeRect(10, 10, 280, 400)));
+    /* and it is as large as the page needs from then on */
+    NSRect small = to;
+    small.size.height = 300;
+    [window setFrame:small display:YES];
+    ASSERT_TRUE(wait_until(^{ return (BOOL)(window.contentView.frame.size.height == 420); }));
+    [window close];
+}
+
+static void test_sheet_frame_animated(void) {
+    AnimatedWindow *parent = new_window(NSWindowStyleMaskTitled, YES);
+    AnimatedWindow *sheet = new_window(NSWindowStyleMaskTitled, NO);
+    [parent beginSheet:sheet completionHandler:nil];
+    ASSERT_TRUE(wait_until(^{ return (BOOL)(sheet.visible && sheet.contentView.frame.size.height == 200); }));
+    [sheet.given removeAllObjects];
+    NSRect to = sheet.frame;
+    to.size.height = 260;
+    [sheet setFrame:to display:YES animate:YES];
+    ASSERT_TRUE(_CRAnimationIsRunning(sheet, @"frame"));
+    _CRAnimationStep(0);
+    _CRAnimationStep(0.05);
+    ASSERT_TRUE(sheet.last.size.height > 200 && sheet.last.size.height < 260);
+    /* it is ended on the way */
+    [parent endSheet:sheet];
+    _CRAnimationStep(0.06);
+    _CRAnimationStep(1);
+    ASSERT_TRUE(!_CRAnimationIsRunning(sheet, @"frame") && NSEqualSizes(sheet.last.size, to.size));
+    [parent close];
+}
+
+/* --- The frame of a view, and the constant of a constraint --- */
+
+@interface FrameNotes : NSObject
+@property (nonatomic, assign) int count;
+@end
+@implementation FrameNotes
+- (void)note:(NSNotification *)note {
+    (void)note;
+    _count++;
+}
+@end
+
+static void test_view_frame_through_the_animator(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 30, 40)];
+    [window.contentView addSubview:view];
+    view.postsFrameChangedNotifications = YES;
+    __block int done = 0;
+    FrameNotes *notes = [[FrameNotes alloc] init];
+    [[NSNotificationCenter defaultCenter] addObserver:notes selector:@selector(note:)
+                                                 name:NSViewFrameDidChangeNotification object:view];
+    NSRect from = view.frame, to = NSMakeRect(110, 40, 80, 60);
+    group(1, ^{ view.animator.frame = to; }, ^{ done++; });
+    ASSERT_TRUE(NSEqualRects(view.frame, from) && NSEqualRects(view.animator.frame, to));
+    _CRAnimationStep(0);
+    _CRAnimationStep(0.5);
+    ASSERT_TRUE(NSEqualRects(view.frame, half(from, to)));
+    ASSERT_TRUE(notes.count >= 1 && notes.count <= 2 && done == 0);
+    _CRAnimationStep(3);
+    ASSERT_TRUE(NSEqualRects(view.frame, to) && done == 1);
+    ASSERT_TRUE(notes.count >= 2 && notes.count <= 4);
+    double waited = CACurrentMediaTime() + 0.1; /* (the layout) */
+    (void)wait_until(^{ return (BOOL)(CACurrentMediaTime() > waited); });
+    ASSERT_TRUE(NSEqualRects(view.frame, to));
+    /* the origin gets another target, the size keeps its own */
+    group(1, ^{ view.animator.frame = from; }, ^{ done++; });
+    _CRAnimationStep(10);
+    _CRAnimationStep(10.5);
+    group(1, ^{ [view.animator setFrameOrigin:NSMakePoint(5, 6)]; }, ^{ done++; });
+    _CRAnimationStep(11);
+    ASSERT_TRUE(NSEqualSizes(view.frame.size, from.size) && done == 2);
+    _CRAnimationStep(12);
+    ASSERT_TRUE(NSEqualRects(view.frame, NSMakeRect(5, 6, 30, 40)) && done == 3);
+    group(1, ^{ [view.animator setFrameSize:NSMakeSize(50, 60)]; }, ^{ done++; });
+    _CRAnimationStep(20);
+    _CRAnimationStep(20.5);
+    ASSERT_TRUE(NSEqualRects(view.frame, NSMakeRect(5, 6, 40, 50)));
+    /* set without the animator, also to what it is */
+    view.frame = view.frame;
+    ASSERT_EQ(done, 4);
+    _CRAnimationStep(21);
+    ASSERT_TRUE(NSEqualRects(view.frame, NSMakeRect(5, 6, 40, 50)));
+    [[NSNotificationCenter defaultCenter] removeObserver:notes];
+    [window close];
+}
+
+static void test_view_frame_at_once_and_removed(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    __block int done = 0;
+    NSRect to = NSMakeRect(100, 40, 80, 60);
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 30, 40)];
+    /* in no window; hidden; not wanted */
+    for (int i = 0; i < 3; i++) {
+        view.frame = NSMakeRect(10, 20, 30, 40);
+        if (i > 0) [window.contentView addSubview:view];
+        view.hidden = i == 1;
+        if (i == 2) _CRAnimationsSetWanted(0);
+        group(1, ^{ view.animator.frame = to; }, ^{ done++; });
+        _CRAnimationsSetWanted(1);
+        ASSERT_TRUE(NSEqualRects(view.frame, to) && done == i);
+        _CRAnimationStep(i);
+        ASSERT_EQ(done, i + 1);
+    }
+    /* taken out and let go on the way */
+    __weak NSView *weak = nil;
+    @autoreleasepool {
+        NSView *gone = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 30, 40)];
+        weak = gone;
+        [window.contentView addSubview:gone];
+        group(1, ^{ gone.animator.frame = to; }, ^{ done++; });
+        _CRAnimationStep(10);
+        _CRAnimationStep(10.5);
+        [gone removeFromSuperview];
+        _CRAnimationStep(10.6);
+        ASSERT_TRUE(NSEqualRects(gone.frame, to) && done == 4);
+    }
+    ASSERT_TRUE(weak == nil);
+    [window close];
+}
+
+static void test_constant_of_a_constraint(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    NSView *content = window.contentView, *box = [[NSView alloc] initWithFrame:NSZeroRect];
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:box];
+    NSLayoutConstraint *width = [box.widthAnchor constraintEqualToConstant:20];
+    __block int done = 0;
+    /* not a part of a layout yet */
+    group(1, ^{ width.animator.constant = 30; }, ^{ done++; });
+    ASSERT_TRUE(width.constant == 30 && done == 0);
+    _CRAnimationStep(0);
+    ASSERT_EQ(done, 1);
+    [NSLayoutConstraint activateConstraints:@[
+        width, [box.heightAnchor constraintEqualToConstant:20],
+        [box.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [box.topAnchor constraintEqualToAnchor:content.topAnchor],
+    ]];
+    [content layoutSubtreeIfNeeded];
+    ASSERT_TRUE(box.frame.size.width == 30);
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 1;
+        width.animator.constant = 130;
+    } completionHandler:^{ done++; }];
+    ASSERT_TRUE(width.constant == 30 && width.animator.constant == 130);
+    _CRAnimationStep(1);
+    _CRAnimationStep(1.25); /* at an even pace */
+    ASSERT_TRUE(width.constant == 55);
+    ASSERT_TRUE(wait_until(^{ return (BOOL)(box.frame.size.width == 55); }));
+    _CRAnimationStep(2);
+    ASSERT_TRUE(width.constant == 130 && done == 2);
+    ASSERT_TRUE(wait_until(^{ return (BOOL)(box.frame.size.width == 130); }));
+    width.animator.constant = 0;
+    _CRAnimationStep(3);
+    width.constant = 60;
+    _CRAnimationStep(3.1);
+    ASSERT_TRUE(width.constant == 60 && !_CRAnimationIsRunning(width, @"constant"));
+    [window close];
+}
+
+/* --- The clock of the backend --- */
 
 static void run_with_the_real_clock(NSWindow *window, AnimatedView *view) {
     __block BOOL done = NO;
@@ -470,14 +939,36 @@ static void test_animation_clock_of_a_view_without_a_window(void) {
     ASSERT_TRUE(view.amount == 100);
 }
 
+/* A window which gets its frame from the real clock, and is closed while another one is on its way */
+static void test_animation_clock_of_a_windows_frame(void) {
+    AnimatedWindow *window = new_window(NSWindowStyleMaskTitled, YES);
+    NSRect to = window.frame;
+    to.size.height += 200;
+    to.origin.y -= 200;
+    _CRAnimationSetTestClock(NO);
+    double start = CACurrentMediaTime();
+    [window setFrame:to display:YES animate:YES];
+    ASSERT_TRUE(CACurrentMediaTime() - start < 0.2 && window.given.count == 0);
+    ASSERT_TRUE(wait_until(^{ return (BOOL)!_CRAnimationIsRunning(window, @"frame"); }));
+    ASSERT_TRUE(CACurrentMediaTime() - start >= 0.24);
+    ASSERT_TRUE(window.given.count >= 3 && NSEqualRects(window.last, to));
+    ASSERT_TRUE(wait_until(^{ return near_rect(window.frame, to, 0); }));
+    to.size.height -= 200;
+    [window setFrame:to display:YES animate:YES];
+    [window close];
+    _CRAnimationSetTestClock(YES);
+    ASSERT_TRUE(NSEqualRects(window.last, to));
+}
+
 void run_animation_tests(void) {
     _CRAnimationSetTestClock(YES);
+    _CRAnimationsSetWanted(1);
     RUN_TEST(test_timing_function_control_points);
     RUN_TEST(test_timing_function_names);
     RUN_TEST(test_animation_of_a_number);
     RUN_TEST(test_animation_of_other_types);
     RUN_TEST(test_animator_of_what_has_no_steps);
-    RUN_TEST(test_animator_of_a_plain_view);
+    RUN_TEST(test_animations_by_default);
     RUN_TEST(test_animations_of_an_object);
     RUN_TEST(test_animation_new_value_starts_from_the_present_one);
     RUN_TEST(test_animation_ended_by_setting_the_value);
@@ -489,8 +980,23 @@ void run_animation_tests(void) {
     RUN_TEST(test_animation_from_a_completion);
     RUN_TEST(test_animator_on_another_thread);
     RUN_TEST(test_animation_of_a_windows_opacity);
+    RUN_TEST(test_window_frame_with_animate);
+    RUN_TEST(test_window_frame_with_animate_at_once);
+    RUN_TEST(test_window_frame_through_the_animator);
+    RUN_TEST(test_window_frame_animation_off);
+    RUN_TEST(test_window_frame_replaced_on_the_way);
+    RUN_TEST(test_window_frame_set_on_the_way);
+    RUN_TEST(test_window_frame_animated_from_a_step);
+    RUN_TEST(test_window_closed_and_released_on_the_way);
+    RUN_TEST(test_window_grows_to_a_larger_content);
+    RUN_TEST(test_sheet_frame_animated);
+    RUN_TEST(test_view_frame_through_the_animator);
+    RUN_TEST(test_view_frame_at_once_and_removed);
+    RUN_TEST(test_constant_of_a_constraint);
     RUN_TEST(test_animation_clock_of_a_shown_window);
     RUN_TEST(test_animation_clock_of_a_hidden_window);
     RUN_TEST(test_animation_clock_of_a_view_without_a_window);
+    RUN_TEST(test_animation_clock_of_a_windows_frame);
+    _CRAnimationsSetWanted(0);
     _CRAnimationSetTestClock(NO);
 }

@@ -152,12 +152,21 @@ static BOOL _cr_same_kind(id a, id b) {
     return count == 1 || strcmp([a objCType], [b objCType]) == 0;
 }
 
-/* The value between two of the same kind */
-static id _cr_between(id from, id to, double part) {
+/* The value between two of the same kind. whole: in whole points, and an edge of a rectangle which is the same in both stays
+   where it is. */
+static id _cr_between(id from, id to, double part, BOOL whole) {
     double a[4], b[4];
     int count = _cr_components(from, a);
     _cr_components(to, b);
     for (int i = 0; i < count; i++) a[i] += (b[i] - a[i]) * part;
+    if (whole && count == 4) {
+        double right = floor(a[0] + a[2] + 0.5), top = floor(a[1] + a[3] + 0.5);
+        for (int i = 0; i < 2; i++) a[i] = floor(a[i] + 0.5);
+        a[2] = right - a[0];
+        a[3] = top - a[1];
+    } else if (whole) {
+        for (int i = 0; i < count; i++) a[i] = floor(a[i] + 0.5);
+    }
     if (count == 1) return @(a[0]);
     if (count == 4) return [NSValue valueWithRect:NSMakeRect(a[0], a[1], a[2], a[3])];
     if (strcmp([to objCType], @encode(NSPoint)) == 0) return [NSValue valueWithPoint:NSMakePoint(a[0], a[1])];
@@ -187,10 +196,28 @@ static BOOL _cr_same_value(id a, id b) {
 @property (nonatomic, strong) CAMediaTimingFunction *timing;
 @property (nonatomic, strong) _CRAnimationGroup *group;
 @property (nonatomic, assign) BOOL setting; /* the setter is called by the animation */
+@property (nonatomic, assign) BOOL ended;   /* only the completion is still to come */
 @property (nonatomic, assign) void *frames; /* NULL with the clock of a test */
 @end
 
 @implementation _CRRunningAnimation
+@end
+
+@implementation NSObject (CRAnimatedValues)
+- (id)_crAnimatedValueForKey:(NSString *)key { return [self valueForKey:key]; }
+- (void)_crSetAnimatedValue:(id)value forKey:(NSString *)key { [self setValue:value forKey:key]; }
+- (BOOL)_crTellsOfNewValueForKey:(NSString *)key {
+    (void)key;
+    return NO;
+}
+- (BOOL)_crShowsAnimationOfKey:(NSString *)key {
+    (void)key;
+    return YES;
+}
+- (void)_crAnimationOfKey:(NSString *)key goesTo:(id)to {
+    (void)key;
+    (void)to;
+}
 @end
 
 #define CR_USUAL_FRAME (1.0 / 60.0)
@@ -206,38 +233,61 @@ static _CRRunningAnimation *_cr_running(id object, NSString *key) {
     return nil;
 }
 
+/* The property is no longer on its way (unless another animation has it already) */
+static void _cr_end(_CRRunningAnimation *animation) {
+    if (animation.ended) return;
+    animation.ended = YES;
+    for (_CRRunningAnimation *other in g_running) {
+        if (!other.ended && other.object == animation.object && [other.key isEqualToString:animation.key]) return;
+    }
+    [animation.object _crAnimationOfKey:animation.key goesTo:nil];
+}
+
 /* The property keeps the value it has; the group hears of it, which may call its completion */
 static void _cr_finish(_CRRunningAnimation *animation) {
     if (!animation || ![g_running containsObject:animation]) return;
     [g_running removeObject:animation];
     if (animation.frames) _crb_frames_stop(animation.frames);
     animation.frames = NULL;
+    _cr_end(animation);
     [animation.group leave];
 }
 
 static void _cr_set(_CRRunningAnimation *animation, id value) {
+    BOOL setting = animation.setting;
     animation.setting = YES;
-    [animation.object setValue:value forKey:animation.key];
-    animation.setting = NO;
-    animation.last = [animation.object valueForKey:animation.key];
+    [animation.object _crSetAnimatedValue:value forKey:animation.key];
+    animation.setting = setting;
+    animation.last = [animation.object _crTellsOfNewValueForKey:animation.key]
+                         ? value : [animation.object _crAnimatedValueForKey:animation.key];
+}
+
+/* Nobody else has set the property since the last step */
+static BOOL _cr_has_last_value(_CRRunningAnimation *animation) {
+    return [animation.object _crTellsOfNewValueForKey:animation.key] ||
+           _cr_same_value([animation.object _crAnimatedValueForKey:animation.key], animation.last);
 }
 
 static void _cr_frame(_CRRunningAnimation *animation, double time) {
-    if (!_cr_same_value([animation.object valueForKey:animation.key], animation.last)) {
-        _cr_finish(animation); /* somebody else has set it */
-        return;
-    }
-    if (!(animation.duration > 0)) {
-        _cr_finish(animation); /* it was set at the beginning */
+    if (animation.ended || !_cr_has_last_value(animation)) {
+        _cr_finish(animation);
         return;
     }
     /* The time runs from the beginning, but whatever was drawn meanwhile, the first step is no larger than a usual one */
     if (animation.start < 0) animation.start = fmin(fmax(animation.begun, time - CR_USUAL_FRAME), time);
     double part = (time - animation.start) / animation.duration;
     if (part < 0) part = 0; /* (the two clocks of a backend) */
-    _cr_set(animation, part >= 1 ? animation.to : _cr_between(animation.from, animation.to, [animation.timing _valueAtTime:part]));
-    /* (the setter may have ended it, or begun another one) */
-    if (part >= 1) _cr_finish(animation);
+    if (part >= 1 || ![animation.object _crShowsAnimationOfKey:animation.key]) {
+        _cr_end(animation);
+        _cr_set(animation, animation.to);
+        _cr_finish(animation); /* (the setter may have begun another one) */
+        return;
+    }
+    id value = _cr_between(animation.from, animation.to, [animation.timing _valueAtTime:part],
+                           [animation.object _crTellsOfNewValueForKey:animation.key]);
+    /* (a slow start, or the clock is faster than a point) */
+    if (_cr_same_value(value, animation.last) && [animation.object _crTellsOfNewValueForKey:animation.key]) return;
+    _cr_set(animation, value);
 }
 
 void _CRAnimationFrame(void *data, double time) {
@@ -268,7 +318,17 @@ void _CRAnimationStep(double time) {
 }
 
 BOOL _CRAnimationIsRunning(id object, NSString *key) {
-    return _CRIsMainThread() && _cr_running(object, key) != nil;
+    if (!_CRIsMainThread()) return NO;
+    _CRRunningAnimation *animation = _cr_running(object, key);
+    return animation && !animation.ended;
+}
+
+void _CRAnimationEnd(id object, NSString *key, BOOL atTarget) {
+    if (!_CRIsMainThread() || g_running.count == 0) return;
+    _CRRunningAnimation *animation = _cr_running(object, key);
+    if (!animation || animation.ended) return;
+    _cr_end(animation);
+    if (atTarget) _cr_set(animation, animation.to);
 }
 
 void _CRAnimationStop(id object, NSString *key) {
@@ -283,6 +343,7 @@ void _CRAnimationValueWasSet(id object, NSString *key) {
 
 static NSWindow *_cr_window_of(id object) {
     if ([object isKindOfClass:[NSWindow class]]) return object;
+    if ([object isKindOfClass:[NSLayoutConstraint class]]) return [object _crWindow];
     return [object isKindOfClass:[NSView class]] ? [(NSView *)object window] : nil;
 }
 
@@ -293,30 +354,30 @@ static CABasicAnimation *_cr_animation_for(id object, NSString *key) {
     return [animation isKindOfClass:[CABasicAnimation class]] ? animation : nil;
 }
 
-static void _cr_animate(NSObject *object, NSString *key, id value) {
-    CABasicAnimation *description = _cr_animation_for(object, key);
-    NSAnimationContext *context = [NSAnimationContext currentContext];
-    double duration = description.duration > 0 ? description.duration : context.duration;
-    id from = description.fromValue ?: [object valueForKey:key];
+/* fromValue: nil: from the value which the property has */
+static void _cr_begin(NSObject *object, NSString *key, id fromValue, id value, double duration,
+                      CAMediaTimingFunction *timing, _CRAnimationGroup *group) {
     _CRRunningAnimation *before = _cr_running(object, key);
-    if (!description || !_cr_same_kind(from, value)) {
-        [object setValue:value forKey:key];
+    /* (the window of GTK has a new size only later, but it goes on from the last one it was given) */
+    BOOL goesOn = before && !before.ended && [object _crTellsOfNewValueForKey:key];
+    id from = fromValue ?: goesOn ? before.last : [object _crAnimatedValueForKey:key];
+    if (!_cr_same_kind(from, value)) {
+        [object _crSetAnimatedValue:value forKey:key];
         _cr_finish(before);
         return;
     }
+    BOOL moves = duration > 0 && _CRAnimationsAreWanted() && [object _crShowsAnimationOfKey:key];
     _CRRunningAnimation *animation = [[_CRRunningAnimation alloc] init];
     animation.object = object;
     animation.key = key;
     animation.from = from;
     animation.to = value;
     animation.duration = duration;
+    animation.ended = !moves;
     animation.begun = g_testClock ? INFINITY : CACurrentMediaTime();
     animation.start = -1;
-    /* (as in AppKit: the duration of the animation goes before that of the context, but the curve of the context before
-       that of the animation) */
-    animation.timing = context.timingFunction ?: description.timingFunction
-                           ?: [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-    animation.group = context.group;
+    animation.timing = timing ?: [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+    animation.group = group;
     [animation.group enter];
     if (!g_running) g_running = [[NSMutableArray alloc] init];
     [g_running addObject:animation];
@@ -326,9 +387,33 @@ static void _cr_animate(NSObject *object, NSString *key, id value) {
     /* (the one before is found first: it has to be gone before the setter is called) */
     _cr_finish(before);
     if (![g_running containsObject:animation]) return; /* by a completion */
-    if (!(duration > 0)) _cr_set(animation, value); /* (only the completion comes later) */
-    else if (description.fromValue) _cr_set(animation, from);
-    else animation.last = [object valueForKey:key];
+    animation.last = from;
+    if (!moves) {
+        _cr_set(animation, value); /* (only the completion comes later) */
+        return;
+    }
+    [object _crAnimationOfKey:key goesTo:value];
+    if (fromValue) _cr_set(animation, from);
+}
+
+void _CRAnimate(NSObject *object, NSString *key, id value, double duration, CAMediaTimingFunction *timing) {
+    _cr_begin(object, key, nil, value, duration, timing, nil);
+}
+
+/* What is set through an animator */
+static void _cr_animate(NSObject *object, NSString *key, id value) {
+    CABasicAnimation *description = _cr_animation_for(object, key);
+    if (!description) {
+        [object _crSetAnimatedValue:value forKey:key];
+        if (_CRIsMainThread()) _cr_finish(_cr_running(object, key));
+        return;
+    }
+    /* (as in AppKit: the duration of the animation goes before that of the context, but the curve of the context before
+       that of the animation) */
+    NSAnimationContext *context = [NSAnimationContext currentContext];
+    _cr_begin(object, key, description.fromValue, value,
+              description.duration > 0 ? description.duration : context.duration,
+              context.timingFunction ?: description.timingFunction, context.group);
 }
 
 /* --- The animator --- */
@@ -407,12 +492,44 @@ static _CRCatcher *_cr_catcher(NSObject *object, SEL selector, NSString *key, id
     return catcher;
 }
 
+/* A view has animations for the two parts of its frame, as in AppKit, unless the program has one for the frame itself */
+static void _cr_animate_view_frame(NSView *view, NSRect frame) {
+    if (_cr_animation_for(view, @"frame")) {
+        _cr_animate(view, @"frame", [NSValue valueWithRect:frame]);
+    } else if (_cr_animation_for(view, @"frameOrigin") || _cr_animation_for(view, @"frameSize")) {
+        _cr_animate(view, @"frameOrigin", [NSValue valueWithPoint:frame.origin]);
+        _cr_animate(view, @"frameSize", [NSValue valueWithSize:frame.size]);
+    } else {
+        view.frame = frame;
+    }
+}
+
+/* For the setters of frames which are not those of a single property */
+@interface _CRFrameCatcher : _CRCatcher
+@end
+@implementation _CRFrameCatcher
+- (void)setFrame:(NSRect)frame {
+    _cr_animate_view_frame((NSView *)self.object, frame);
+}
+- (void)setFrame:(NSRect)frame display:(BOOL)display {
+    if (_cr_animation_for(self.object, @"frame")) _cr_animate(self.object, @"frame", [NSValue valueWithRect:frame]);
+    else [(NSWindow *)self.object setFrame:frame display:display];
+}
+@end
+
 /* Where a property is on its way to, nil: it is not */
 static id _cr_target(NSObject *object, NSString *key) {
     if (!_CRIsMainThread() || g_running.count == 0) return nil;
     _CRRunningAnimation *animation = _cr_running(object, key);
     /* (not when somebody else has set it since the last picture) */
-    return animation && _cr_same_value([object valueForKey:key], animation.last) ? animation.to : nil;
+    if (animation && !animation.ended && _cr_has_last_value(animation)) return animation.to;
+    if (![object isKindOfClass:[NSView class]] || ![key isEqualToString:@"frame"]) return nil;
+    NSValue *origin = _cr_target(object, @"frameOrigin"), *size = _cr_target(object, @"frameSize");
+    if (!origin && !size) return nil;
+    NSRect frame = [(NSView *)object frame];
+    if (origin) frame.origin = origin.pointValue;
+    if (size) frame.size = size.sizeValue;
+    return [NSValue valueWithRect:frame];
 }
 
 /* What NSObject has itself is not forwarded: here is what of that makes a difference */
@@ -424,6 +541,12 @@ static id _cr_target(NSObject *object, NSString *key) {
 @implementation _CRAnimator
 
 - (id)forwardingTargetForSelector:(SEL)selector {
+    if (([_animatedObject isKindOfClass:[NSView class]] && sel_isEqual(selector, @selector(setFrame:))) ||
+        ([_animatedObject isKindOfClass:[NSWindow class]] && sel_isEqual(selector, @selector(setFrame:display:)))) {
+        self.catcher = [[_CRFrameCatcher alloc] init];
+        _catcher.object = _animatedObject;
+        return _catcher;
+    }
     NSString *key = _cr_key_of_setter(selector);
     if (key && _cr_animation_for(_animatedObject, key)) {
         self.catcher = _cr_catcher(_animatedObject, selector, key, nil);
@@ -452,24 +575,21 @@ static id _cr_target(NSObject *object, NSString *key) {
     return [_animatedObject performSelector:aSelector withObject:object];
 }
 #pragma clang diagnostic pop
-- (id)valueForKey:(NSString *)key { return _cr_target(_animatedObject, key) ?: [_animatedObject valueForKey:key]; }
+- (id)valueForKey:(NSString *)key {
+    return _cr_target(_animatedObject, key) ?: [_animatedObject _crAnimatedValueForKey:key];
+}
 - (id)valueForKeyPath:(NSString *)keyPath { return [_animatedObject valueForKeyPath:keyPath]; }
-- (void)setValue:(id)value forKey:(NSString *)key { _cr_animate(_animatedObject, key, value); }
+- (void)setValue:(id)value forKey:(NSString *)key {
+    if ([_animatedObject isKindOfClass:[NSView class]] && [key isEqualToString:@"frame"]) {
+        _cr_animate_view_frame((NSView *)_animatedObject, [value rectValue]);
+    } else {
+        _cr_animate(_animatedObject, key, value);
+    }
+}
 
 @end
 
-/* A subclass or the program has a say in what is animated */
-static BOOL _cr_can_animate(NSResponder<NSAnimatablePropertyContainer> *object) {
-    if ([object isKindOfClass:[NSWindow class]] || object.animations.count > 0) return YES;
-    SEL ask = @selector(animationForKey:), byDefault = @selector(defaultAnimationForKey:);
-    Class cls = [object class];
-    return class_getMethodImplementation(cls, ask) != class_getMethodImplementation([NSView class], ask) ||
-           class_getMethodImplementation(object_getClass(cls), byDefault) !=
-               class_getMethodImplementation(object_getClass([NSView class]), byDefault);
-}
-
-id _CRAnimatorOf(NSResponder<NSAnimatablePropertyContainer> *object) {
-    if (!_cr_can_animate(object)) return object;
+id _CRAnimatorOf(NSObject<NSAnimatablePropertyContainer> *object) {
     _CRAnimator *animator = [[_CRAnimator alloc] init];
     animator.animatedObject = object;
     return animator;

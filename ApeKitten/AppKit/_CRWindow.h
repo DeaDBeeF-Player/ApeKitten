@@ -128,6 +128,10 @@ extern void _CRWindowResizedBySystem(NSWindow *window, int width, int height);
 /* A shown window may have another size, also a maximized or full screen one, and its views have their places in it: the
    delegate and the observers are told when it has */
 extern void _CRWindowFrameSizeChanged(NSWindow *window);
+/* While the frame of a window is animated, the window can be smaller than its content needs (a preferences window grows to
+   the size of its new page): YES for the content view, which then asks for no room, and is laid out no smaller than
+   `least`, so that the window uncovers it from the top left. */
+extern BOOL _CRWindowCutsContent(NSView *view, NSSize *least);
 /* The keyboard focus moved to a widget (NULL: none): the first responder follows. Not to be called while
    _CRWindowIsChangingFirstResponder, when the shared code moves the focus itself. */
 extern void _CRWindowFocusChanged(NSWindow *window, CRViewPeer focus);

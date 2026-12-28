@@ -145,6 +145,9 @@ typedef struct {
     BOOL modalBlocked, sheetBlocked; /* why it is disabled */
     BOOL layoutPosted, inLayout, layoutAgain;
     BOOL painting, backReady; /* the back buffer: is being painted; shows the layout which goes to the screen now */
+    BOOL animated;     /* it gets another frame for each picture (_crb_window_set_animated) */
+    BOOL movesToPlace; /* ... and this place together with its next size */
+    POINT place;
     int minWidth, minHeight;
     int maxWidth, maxHeight; /* 0: none */
     /* input */

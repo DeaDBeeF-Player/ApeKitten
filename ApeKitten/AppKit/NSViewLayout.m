@@ -11,6 +11,7 @@
 
 #import "_CRViewLayout.h"
 #import "_CRView.h"
+#import "_CRWindow.h"
 #define CR_CASSOWARY_IMPLEMENTATION
 #import "CRCassowary.h"
 #import "backend/_crb_view.h"
@@ -1092,6 +1093,7 @@ static BOOL _cr_is_held_table(NSView *view) {
 void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural) {
     *minimum = 0;
     *natural = 0;
+    if (_CRWindowCutsContent(view, &(NSSize){ 0 })) return;
     BOOL fits = NO, scrolls = NO; /* of a document view: has its own size on this axis; can be scrolled along it */
     BOOL document = _crb_view_is_scrolled_content(peer);
     if ((document || _cr_is_held_table(view)) && [view->_superview isKindOfClass:[NSScrollView class]]) {
@@ -1152,6 +1154,11 @@ void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forS
 
 void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height) {
     [view _noteAllocatedWidth:width height:height];
+    NSSize least;
+    if (_CRWindowCutsContent(view, &least)) {
+        width = MAX(width, (int)least.width);
+        height = MAX(height, (int)least.height);
+    }
     if (_crb_view_has_custom_layout(peer)) {
         [view _layoutSubviewsWidth:width height:height];
     } else if (_cr_peer_is_al_root(peer)) {

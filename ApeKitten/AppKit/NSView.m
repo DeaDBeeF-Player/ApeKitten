@@ -916,8 +916,10 @@ NSArray<NSView *> *_CRTrackingViews(void) {
     return self.animations[key] ?: [[self class] defaultAnimationForKey:key];
 }
 + (id)defaultAnimationForKey:(NSAnimatablePropertyKey)key {
-    (void)key;
-    return nil;
+    if (![key isEqualToString:@"frameOrigin"] && ![key isEqualToString:@"frameSize"]) return nil;
+    CABasicAnimation *animation = [CABasicAnimation animation];
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault];
+    return animation;
 }
 - (BOOL)isFlipped { return NO; }
 
@@ -1029,6 +1031,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     _inSetFrame = within;
     _framePostsHeld--;
     [self _postFrameChangeFrom:old];
+    if (!_frameFromLayout) _CRAnimationValueWasSet(self, @"frame");
 }
 
 /* The design frame (the basis of the autoresizing mask, relative to the superview's design size) of a frame which the
@@ -1073,7 +1076,10 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
         [self _postFrameChangeFrom:old];
         return;
     }
-    if (_inSetFrame && NSEqualSizes(newSize, _frame.size)) return;
+    if (_inSetFrame && NSEqualSizes(newSize, _frame.size)) {
+        _CRAnimationValueWasSet(self, @"frameSize");
+        return;
+    }
     NSSize oldSize = _designFrame.size;
     NSRect design = [self _designFrameForFrame:NSMakeRect(_frame.origin.x, _frame.origin.y, newSize.width, newSize.height)];
     _frame.size = newSize;
@@ -1085,6 +1091,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
         [(NSScrollView *)_superview _documentGotFrame];
     }
     [self _postFrameChangeFrom:old];
+    _CRAnimationValueWasSet(self, @"frameSize");
 }
 - (void)setFrameOrigin:(NSPoint)newOrigin {
     NSRect old = _frame;
@@ -1093,14 +1100,41 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
         [self _postFrameChangeFrom:old];
         return;
     }
-    if (_inSetFrame && NSEqualPoints(newOrigin, _frame.origin)) return;
+    if (_inSetFrame && NSEqualPoints(newOrigin, _frame.origin)) {
+        _CRAnimationValueWasSet(self, @"frameOrigin");
+        return;
+    }
     NSRect design = [self _designFrameForFrame:NSMakeRect(newOrigin.x, newOrigin.y, _frame.size.width, _frame.size.height)];
     _frame.origin = newOrigin;
     _designFrame.origin = design.origin;
     _originAheadOfPeer = YES;
     [self _placeAgain];
     [self _postFrameChangeFrom:old];
+    _CRAnimationValueWasSet(self, @"frameOrigin");
 }
+
+/* --- What an animation asks of the view (_CRAnimation.h) --- */
+
+static BOOL _cr_is_frame_key(NSString *key) {
+    return [key isEqualToString:@"frameOrigin"] || [key isEqualToString:@"frameSize"] || [key isEqualToString:@"frame"];
+}
+
+- (id)_crAnimatedValueForKey:(NSString *)key {
+    if ([key isEqualToString:@"frameOrigin"]) return [NSValue valueWithPoint:self.frame.origin];
+    if ([key isEqualToString:@"frameSize"]) return [NSValue valueWithSize:self.frame.size];
+    return [super _crAnimatedValueForKey:key];
+}
+
+- (void)_crSetAnimatedValue:(id)value forKey:(NSString *)key {
+    if ([key isEqualToString:@"frameOrigin"]) [self setFrameOrigin:[value pointValue]];
+    else if ([key isEqualToString:@"frameSize"]) [self setFrameSize:[value sizeValue]];
+    else [super _crSetAnimatedValue:value forKey:key];
+}
+
+/* (the layout may round a frame, or give the view another one) */
+- (BOOL)_crTellsOfNewValueForKey:(NSString *)key { return _cr_is_frame_key(key); }
+
+- (BOOL)_crShowsAnimationOfKey:(NSString *)key { return !_cr_is_frame_key(key) || _CRViewIsShown(self); }
 
 - (void)setAutoresizingMask:(NSUInteger)mask {
     if (_autoresizingMask == mask) return;

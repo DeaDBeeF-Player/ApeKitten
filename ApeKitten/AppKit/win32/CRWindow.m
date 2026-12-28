@@ -170,7 +170,7 @@ static void _cr_window_layout(_CRWin32Window *w) {
        when no input is: the child windows would move at once and leave their old pictures behind until the pointer
        rests. So the window is painted here, the back buffer first: the time between the move of the children and the
        pixels around them is then only that of a copy. */
-    BOOL now = w->pressActive && !w->painting && !w->layered && IsWindowVisible(w->hwnd);
+    BOOL now = (w->pressActive || w->animated) && !w->painting && !w->layered && IsWindowVisible(w->hwnd);
     if (now) w->backReady = _cr_window_paint_back(w);
     _cr_win32_view_sync_native(w->root, _cr_win32_window_scale(w), 0, 0, YES);
     HWND below = NULL;
@@ -897,10 +897,18 @@ void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
     SIZE outer = _cr_outer_size(w, _cr_pixels(w, width), _cr_pixels(w, height));
     RECT before, after;
     GetClientRect(w->hwnd, &before);
-    SetWindowPos(w->hwnd, NULL, 0, 0, outer.cx, outer.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(w->hwnd, NULL, w->place.x, w->place.y, outer.cx, outer.cy,
+                 (w->movesToPlace ? 0 : SWP_NOMOVE) | SWP_NOZORDER | SWP_NOACTIVATE);
+    w->movesToPlace = NO;
     _cr_win32_keep_sizes(kept);
     GetClientRect(w->hwnd, &after);
     if (EqualRect(&before, &after)) _cr_win32_window_schedule_layout(w); /* (else WM_SIZE has laid out) */
+}
+
+void _crb_window_set_animated(CRWindowPeer peer, BOOL animated) {
+    _CRWin32Window *w = _cr_peer(peer);
+    w->animated = animated;
+    w->movesToPlace = NO;
 }
 
 void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
@@ -1225,8 +1233,14 @@ void _crb_window_move_to(CRWindowPeer peer, NSPoint topLeft, int width, int heig
     _CRWin32Window *w = _cr_peer(peer);
     if (!w->hwnd || w->fullScreen || IsZoomed(w->hwnd) || IsIconic(w->hwnd)) return;
     double scale = _cr_win32_window_scale(w);
-    SetWindowPos(w->hwnd, NULL, (int)(topLeft.x * scale), (int)(_cr_primary_height() - topLeft.y * scale), 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    int x = (int)(topLeft.x * scale), y = (int)(_cr_primary_height() - topLeft.y * scale);
+    if (w->animated) {
+        /* (in two steps the edges which stay where they are would tremble) */
+        w->place = (POINT){ x, y };
+        w->movesToPlace = YES;
+        return;
+    }
+    SetWindowPos(w->hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void _crb_window_center_over(CRWindowPeer peer, CRWindowPeer other, int width, int height) {

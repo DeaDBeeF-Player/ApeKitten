@@ -202,7 +202,14 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
    -setFrameTopLeftPoint: or a saved frame); for one which has none the origin replaces that of -initWithContentRect:.
    Where the platform does not let a program place its windows (Wayland), nothing moves. */
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag;
+/* With animateFlag a window which is on the screen gets the frame step by step, in -animationResizeTime: seconds.
+   APEKITTEN STUB: it returns at once and the steps follow from the event loop; -frame has the frame of the moment. What the
+   program does with the window meanwhile (another frame, a move, hiding it) comes after the last step. AppKit returns
+   when the window has the frame, and handles no events until then. */
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag;
+/* How long the way to this frame takes; as in AppKit (measured) up to 0.35 seconds, the same for a change of the place and
+   of the size. A subclass can have it otherwise. */
+- (NSTimeInterval)animationResizeTime:(NSRect)newFrame;
 - (void)setFrameOrigin:(NSPoint)point;
 - (void)setFrameTopLeftPoint:(NSPoint)point;
 - (void)setContentSize:(NSSize)size;

@@ -111,19 +111,43 @@ on the screen while another program is the active one.
   `completionHandler`; the `animator` of a view or a window with a `CABasicAnimation` for the property (`animations`,
   `animationForKey:`, `+defaultAnimationForKey:`), for properties which are a `CGFloat`, a `float`, a point, a size or a
   rectangle.
-- By default only `alphaValue` of a window is animated (AppKit: also the frames of windows and views, and more). It shows
-  where the window's peer has an opacity: a popup of a menu. Another window only keeps the number.
+- By default `alphaValue` and `frame` of a window, `frame`, `frameOrigin` and `frameSize` of a view and the `constant` of a
+  constraint are animated (AppKit: also `bounds`, `hidden` and more). The opacity shows where the window's peer has one: a
+  popup of a menu. Another window only keeps the number.
   Everything else which is set through an animator is set at once.
+- A property which is set without the animator while it is on its way stays as it was set, and its animation ends. In AppKit
+  the animation of a window's frame goes on and overwrites it.
+- When animations are off (`gtk-enable-animations`, on Windows "Show animations"), the properties are set at once; the
+  completion comes later all the same.
 - A group in which nothing is animated calls its completion at its end, inside of `endGrouping` or `runAnimationGroup:`.
   AppKit calls it later, from the run loop. (With a duration of 0 the completion of an animated property comes later here
   too.)
-- The `animator` of a view for which no class and no program has an animation is the view itself; in AppKit it is always
-  another object.
-- `allowsImplicitAnimation` is only kept. Outside of a group `currentContext` is one object for the whole program, which
+- `allowsImplicitAnimation` is only kept: what `layoutSubtreeIfNeeded` changes in such a group is not animated. Outside of
+  a group `currentContext` is one object for the whole program, which
   keeps what is set to it (AppKit has one for each turn of the run loop).
 - `ApeKitten/QuartzCore/CAAnimation.h`: animations describe what an animator does. `-[CALayer addAnimation:forKey:]` does not
   exist, nor do `CAKeyframeAnimation`, `CASpringAnimation`, `CAAnimationGroup`, `CATransition`, the delegate and the
   properties of `CAMediaTiming` but `duration`; `toValue` is only kept.
+
+### `ApeKitten/AppKit/NSWindow.h`, `NSView.h`: animated frames
+
+Measured with macOS 27: `-animationResizeTime:` is about `0.2414 * log(1 + change / 100)` seconds, at most 0.35, for the
+largest change of the four numbers of the frame (100: 0.167, 300: 0.335). `setFrame:display:animate:` calls
+`setFrame:display:` with whole points about 60 times a second, along half a cosine wave. The numbers and the curve are the
+same here.
+
+- `setFrame:display:animate:` returns at once, and the steps come from the main loop. AppKit returns after the last step
+  and runs neither timers nor the main queue until then; a toolkit does not resize a window without its main loop. So
+  `frame` is still the old one right after the call, and `animator.frame` is the one it goes to.
+- Whatever else changes the window on the way (another frame, `setContentSize:`, `center`, `zoom:`, full screen,
+  `miniaturize:`, `orderOut:`, `close`) ends the animation first, at its end or with the new frame. AppKit goes on.
+- A window which is not on the screen gets its frame at once. In AppKit its `animator` animates it all the same.
+- `windowWillStartLiveResize:` and `windowDidEndLiveResize:` are not sent (AppKit sends one of each).
+- On Wayland the window's place is not the program's: only the size is animated, and the top left corner stays.
+- A page which does not fit into the window while that grows or shrinks is cut at the bottom and on the right, and is not
+  laid out smaller than it can be.
+- The frame of a view goes step by step, with a notification and a layout for each step. In AppKit `frame` has its last
+  value at once, and only the picture moves. A view which is taken out of its parent has its last frame then.
 
 ### `gtk4/CRPopup.m`: popup windows
 

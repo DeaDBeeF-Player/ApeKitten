@@ -1182,6 +1182,12 @@ void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
 #endif
 }
 
+/* (a change of the size is drawn with the next picture as it is) */
+void _crb_window_set_animated(CRWindowPeer peer, BOOL animated) {
+    (void)peer;
+    (void)animated;
+}
+
 void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
     _CRGtkWindow *s = _cr_peer(peer);
 #if CR_GTK == 3

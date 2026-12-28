@@ -140,7 +140,20 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     BOOL _willResizeWaits;       /* the delegate will be asked about the size which the system gave the window */
     BOOL _changingShown;         /* this code shows or hides the window and settles that itself */
     NSWindowOcclusionState _occlusion; /* what the observers were told of last */
+    /* The frame is on its way step by step, see -_crAnimationOfKey:goesTo: */
+    BOOL _frameIsAnimated;
+    BOOL _setsStep;             /* -setFrame:display: is called with one of the steps */
+    NSRect _animatedTo;         /* where it goes, or went last */
+    NSPoint _animatedOffset;    /* -_placementOffset when it began */
+    NSSize _contentLeast;       /* the least size of the content, which the window may be smaller than on the way */
+    CFTimeInterval _animatedAt; /* when it ended: a toolkit may tell of the last steps after that */
+    NSRect _frameBeforeContent; /* a new content has just made the window larger: the frame before, else empty */
 }
+- (void)_endFrameAnimationAtTarget:(BOOL)atTarget;
+- (void)_noteSizeAfterAnimation:(NSSize)size;
+- (void)_noteLeastContent;
+- (void)_noteFrameBeforeContent:(NSRect)frame;
+- (BOOL)_wasJustAnimated;
 - (BOOL)_hasSheet:(NSWindow *)sheetWindow;
 - (void)_presentSheet;
 - (void)_detachSheet:(NSWindow *)sheetWindow;
@@ -436,10 +449,29 @@ void _CRWindowOnScreenChanged(NSWindow *win, BOOL onScreen) {
     });
 }
 
+/* The windows whose frames are on their way: none, nearly always */
+static int g_animatedFrames;
+
+/* The size is that of a step of an animation, which GTK tells of later: neither the user nor the system chose it */
+static BOOL _cr_is_animated_size(NSWindow *win, int width, int height) {
+    if (win->_frameIsAnimated) return YES;
+    return [win _wasJustAnimated] && (fabs(width - win->_animatedTo.size.width) >= 1.0 ||
+                                      fabs(height - win->_animatedTo.size.height) >= 1.0);
+}
+
+BOOL _CRWindowCutsContent(NSView *view, NSSize *least) {
+    if (g_animatedFrames == 0) return NO;
+    NSWindow *win = view.window;
+    if (!win || !win->_frameIsAnimated || win->_contentView != view) return NO;
+    *least = win->_contentLeast;
+    return YES;
+}
+
 /* The size becomes the one the window keeps: what is applied again when the window is shown or gets another menu bar,
    toolbar or content. A window which cannot be resized keeps the size the program gave it. */
 void _CRWindowResized(NSWindow *win, int width, int height) {
-    if (win->_deallocating || win->_changingChrome || !win->_peer || !(win.styleMask & NSWindowStyleMaskResizable)) {
+    if (win->_deallocating || win->_changingChrome || !win->_peer || !(win.styleMask & NSWindowStyleMaskResizable) ||
+        _cr_is_animated_size(win, width, height)) {
         return;
     }
     CGFloat contentHeight = height - [win _chromeHeight];
@@ -467,6 +499,7 @@ void _CRWindowResizedBySystem(NSWindow *win, int width, int height) {
     BOOL asked = fabs(width - win->_wantedContentSize.width) < 1.0 && fabs(height - wantedHeight) < 1.0;
     _CRWindowResized(win, width, height);
     if (asked || win->_deallocating || win->_changingChrome || win->_willResizeWaits ||
+        _cr_is_animated_size(win, width, height) ||
         !(win.styleMask & NSWindowStyleMaskResizable) ||
         ![win.delegate respondsToSelector:@selector(windowWillResize:toSize:)]) {
         return;
@@ -679,6 +712,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
    GTK4 automatically enforces the content view's Cassowary minimum size as a floor. */
 - (void)_applyWantedContentSize {
     if (!_peer || _wantedContentSize.width <= 0.0 || _wantedContentSize.height <= 0.0) return;
+    [self _noteSizeAfterAnimation:NSMakeSize(_wantedContentSize.width, _wantedContentSize.height + [self _chromeHeight])];
     if (_maxWasSet || _minIsContent) [self _applySizeLimits]; /* (the chrome may have changed) */
     _crb_window_set_size(_peer, (int)_wantedContentSize.width,
                          (int)(_wantedContentSize.height + [self _chromeHeight]));
@@ -899,9 +933,12 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         BOOL wasChanging = _changingFirstResponder;
         _changingFirstResponder = YES;
         _changingChrome = YES;
+        NSRect before = self.frame;
         _crb_window_set_content(_peer, _contentView ? [_contentView _peer] : NULL);
         _changingChrome = NO;
+        [self _noteLeastContent];
         [self _applyWantedContentSize];
+        [self _noteFrameBeforeContent:before];
         _changingFirstResponder = wasChanging;
         if (keepResponder) {
             NSView *view = [keepResponder isKindOfClass:[NSView class]] ? (NSView *)keepResponder : nil;
@@ -966,6 +1003,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
    that is: what lies between it and the top left of the frame, measured on the window as it is now (before a change of
    its size). Zero where the platform does not tell. */
 - (NSPoint)_placementOffset {
+    /* (the place and the size which GTK tells while they change do not fit together) */
+    if (_frameIsAnimated || [self _wasJustAnimated]) return _animatedOffset;
     int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
     NSPoint topLeft, now;
     if (!_peer || !_crb_window_top_left(_peer, w, h, &topLeft) ||
@@ -979,18 +1018,148 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 - (void)_moveFrameToOrigin:(NSPoint)origin height:(CGFloat)height {
     if (!_peer || _sheetParent) return;
     NSPoint offset = [self _placementOffset];
+    _animatedTo.origin = origin;
     _crb_window_move_to(_peer, NSMakePoint(origin.x + offset.x, origin.y + height + offset.y),
                         (int)_wantedContentSize.width, (int)height);
     _positionChosen = YES;
 }
 
+/* The height which the window has, or gets from the last step of an animation */
+- (CGFloat)_heightForMove {
+    [self _endFrameAnimationAtTarget:YES];
+    return [self _wasJustAnimated] ? _animatedTo.size.height : self.frame.size.height;
+}
+
 - (void)setFrameOrigin:(NSPoint)point {
-    [self _moveFrameToOrigin:point height:self.frame.size.height];
+    [self _moveFrameToOrigin:point height:[self _heightForMove]];
 }
 
 - (void)setFrameTopLeftPoint:(NSPoint)point {
-    CGFloat height = self.frame.size.height;
+    CGFloat height = [self _heightForMove];
     [self _moveFrameToOrigin:NSMakePoint(point.x, point.y - height) height:height];
+}
+
+/* --- The frame is animated (_CRAnimation.h) --- */
+
+- (id)_crAnimatedValueForKey:(NSString *)key {
+    if (![key isEqualToString:@"frame"]) return [super _crAnimatedValueForKey:key];
+    return [NSValue valueWithRect:NSIsEmptyRect(_frameBeforeContent) ? self.frame : _frameBeforeContent];
+}
+
+- (void)_crSetAnimatedValue:(id)value forKey:(NSString *)key {
+    if (![key isEqualToString:@"frame"]) {
+        [super _crSetAnimatedValue:value forKey:key];
+        return;
+    }
+    BOOL before = _setsStep;
+    _setsStep = YES;
+    [self setFrame:[value rectValue] display:YES];
+    _setsStep = before;
+}
+
+- (BOOL)_crTellsOfNewValueForKey:(NSString *)key { return [key isEqualToString:@"frame"]; }
+
+/* (where the frame cannot be seen, or the system decides about it) */
+- (BOOL)_crShowsAnimationOfKey:(NSString *)key {
+    if (![key isEqualToString:@"frame"]) return [super _crShowsAnimationOfKey:key];
+    return _peer && _placementDone && !_offScreen && [self isVisible] && !_crb_window_is_zoomed(_peer) &&
+           !_crb_window_is_fullscreen(_peer);
+}
+
+- (void)_crAnimationOfKey:(NSString *)key goesTo:(id)to {
+    if (![key isEqualToString:@"frame"]) return;
+    if (to && !_frameIsAnimated) {
+        _animatedOffset = [self _placementOffset];
+        g_animatedFrames++;
+        _frameIsAnimated = YES;
+        if (_peer) _crb_window_set_animated(_peer, YES);
+    } else if (!to && _frameIsAnimated) {
+        g_animatedFrames--;
+        _frameIsAnimated = NO;
+        _animatedAt = CACurrentMediaTime();
+        if (_peer) _crb_window_set_animated(_peer, NO);
+    }
+    if (to) {
+        _animatedTo = [to rectValue];
+        [self _noteLeastContent];
+    }
+    /* (the content asks for room again, or no longer) */
+    if (_peer && [_contentView _peer]) _crb_view_queue_layout([_contentView _peer]);
+    if (to && !NSIsEmptyRect(_frameBeforeContent)) {
+        [self _crSetAnimatedValue:[NSValue valueWithRect:_frameBeforeContent] forKey:key];
+        _frameBeforeContent = NSZeroRect;
+    }
+}
+
+/* Windows makes the window larger at once when a new content needs more room, AppKit only with the next layout. An
+   animation which begins right after that (a preferences window shows another page) starts from the frame before it. */
+- (void)_noteFrameBeforeContent:(NSRect)frame {
+    if (NSEqualSizes(frame.size, self.frame.size) || ![self _crShowsAnimationOfKey:@"frame"]) return;
+    if (NSIsEmptyRect(_frameBeforeContent)) _frameBeforeContent = frame;
+    __weak NSWindow *weak = self;
+    _crb_app_perform_when_idle(^{
+        NSWindow *strong = weak;
+        if (strong) strong->_frameBeforeContent = NSZeroRect;
+    });
+}
+
+/* What the content needs in the width which the window goes to */
+- (void)_noteLeastContent {
+    _contentLeast = NSZeroSize;
+    CRViewPeer content = [_contentView _peer];
+    if (!content || !_frameIsAnimated) return;
+    _frameIsAnimated = NO; /* (else it asks for nothing) */
+    int width = 0, height = 0;
+    _CRViewLayoutMeasure(_contentView, content, NO, -1, &width, &(int){ 0 });
+    _CRViewLayoutMeasure(_contentView, content, YES, MAX(width, (int)_animatedTo.size.width), &height, &(int){ 0 });
+    _frameIsAnimated = YES;
+    _contentLeast = NSMakeSize(width, height);
+}
+
+- (BOOL)_wasJustAnimated {
+    return _animatedAt > 0.0 && CACurrentMediaTime() - _animatedAt < 0.3;
+}
+
+/* The window gets another size right after an animation; its top left stays */
+- (void)_noteSizeAfterAnimation:(NSSize)size {
+    if (_frameIsAnimated) return;
+    _animatedTo.origin.y = NSMaxY(_animatedTo) - size.height;
+    _animatedTo.size = size;
+}
+
+/* The program does something else with the window: an animation of its frame comes to its end first, or stays where it is
+   when the window is to get another frame */
+- (void)_endFrameAnimationAtTarget:(BOOL)atTarget {
+    if (_frameIsAnimated && !_setsStep) _CRAnimationEnd(self, @"frame", atTarget);
+}
+
+- (NSTimeInterval)animationResizeTime:(NSRect)newFrame {
+    NSRect frame = self.frame;
+    CGFloat change = MAX(fabs(newFrame.size.width - frame.size.width), fabs(newFrame.size.height - frame.size.height));
+    NSPoint topLeft;
+    if (_peer && _crb_window_top_left(_peer, (int)frame.size.width, (int)frame.size.height, &topLeft)) {
+        change = MAX(change, MAX(fabs(newFrame.origin.x - frame.origin.x), fabs(newFrame.origin.y - frame.origin.y)));
+    }
+    return MIN(0.2414 * log(1.0 + change / 100.0), 0.35);
+}
+
+/* (as in AppKit: a cosine) */
+- (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag {
+    NSTimeInterval duration = 0.0;
+    if (animateFlag && _CRAnimationsAreWanted() && [self _crShowsAnimationOfKey:@"frame"]) {
+        duration = [self animationResizeTime:frameRect];
+        if (!NSIsEmptyRect(_frameBeforeContent)) {
+            CGFloat change = MAX(fabs(frameRect.size.width - _frameBeforeContent.size.width),
+                                 fabs(frameRect.size.height - _frameBeforeContent.size.height));
+            duration = MAX(duration, MIN(0.2414 * log(1.0 + change / 100.0), 0.35));
+        }
+    }
+    if (duration <= 0.0 || frameRect.size.width <= 0.0 || frameRect.size.height <= 0.0) {
+        [self setFrame:frameRect display:displayFlag];
+        return;
+    }
+    _CRAnimate(self, @"frame", [NSValue valueWithRect:frameRect], duration,
+               [CAMediaTimingFunction functionWithControlPoints:0.3642f :0.0f :0.6358f :1.0f]);
 }
 
 /* The scale factor of this window: the one the test asked for, else the one the toolkit gives the window (that of its
@@ -1179,7 +1348,7 @@ static void _cr_view_backing_changed(NSView *view) {
 }
 
 + (id)defaultAnimationForKey:(NSAnimatablePropertyKey)key {
-    if (![key isEqualToString:@"alphaValue"]) return nil;
+    if (![key isEqualToString:@"alphaValue"] && ![key isEqualToString:@"frame"]) return nil;
     CABasicAnimation *animation = [CABasicAnimation animation];
     animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault];
     return animation;
@@ -1296,11 +1465,6 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 }
 - (NSResponder *)firstResponder { return _firstResponderView ?: self; }
 
-- (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag {
-    (void)animateFlag;
-    [self setFrame:frameRect display:displayFlag];
-}
-
 - (void)sendEvent:(NSEvent *)event {
     (void)event;
     _sendEventForwardedToSuper = YES;
@@ -1380,6 +1544,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         return;
     }
     if (_peer) {
+        [self _endFrameAnimationAtTarget:YES];
         [self _saveAutosavedFrame];
         _CRAppearanceChange *change = [self _willSetViewsShown:NO];
         [self _setOrderedIn:NO];
@@ -1392,7 +1557,9 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag {
     (void)flag;
     if (!_peer || frameRect.size.width <= 0 || frameRect.size.height <= 0) return;
+    [self _endFrameAnimationAtTarget:NO];
     if (_placementDone) frameRect = [self _frameLimitedToScreen:frameRect]; /* (else when it is first shown) */
+    if (!_frameIsAnimated) _animatedTo = frameRect;
     /* the move is worked out on the window as it is now (see _placementOffset), before the new size; a window which
        has no place yet is put there when it is first shown (see the header) */
     BOOL move = [self _hasPlace] && !_sheetParent;
@@ -1413,6 +1580,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 - (void)_setFrameSize:(NSSize)size {
     if (!_peer || size.width <= 0 || size.height <= 0) return;
     _wantedContentSize = NSMakeSize(size.width, size.height - [self _chromeHeight]);
+    [self _noteSizeAfterAnimation:size];
     if (_maxWasSet) [self _applySizeLimits];
     _crb_window_set_size(_peer, (int)size.width, (int)size.height);
     _CRWindowFrameSizeChanged(self);
@@ -1420,8 +1588,9 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 
 - (void)setContentSize:(NSSize)size {
     if (_peer && size.width > 0 && size.height > 0) {
+        [self _endFrameAnimationAtTarget:YES];
         if (_placementDone) {
-            NSRect frame = self.frame;
+            NSRect frame = [self _wasJustAnimated] ? _animatedTo : self.frame;
             CGFloat height = size.height + [self _chromeHeight];
             NSRect wanted = NSMakeRect(frame.origin.x, NSMaxY(frame) - height, size.width, height);
             NSRect limited = [self _frameLimitedToScreen:wanted];
@@ -1539,6 +1708,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 /* As in AppKit: horizontally in the middle of the screen, vertically above it. A sheet stays where its parent has it. */
 - (void)center {
     if (!_peer || _sheetParent) return;
+    [self _endFrameAnimationAtTarget:YES];
     _positionChosen = YES;
     _crb_window_center(_peer, (int)_wantedContentSize.width,
                        (int)(_wantedContentSize.height + [self _chromeHeight]));
@@ -1562,6 +1732,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     NSPoint topLeft = NSMakePoint([saved[0] doubleValue], [saved[1] doubleValue]);
     double width = [saved[2] doubleValue], height = [saved[3] doubleValue];
     if (width <= 0.0 || height <= 0.0) return NO;
+    [self _endFrameAnimationAtTarget:YES];
     if (_styleMask & NSWindowStyleMaskResizable) {
         [self _setFrameSize:_maxWasSet ? [self _sizeInLimits:NSMakeSize(width, height)] : NSMakeSize(width, height)];
     }
@@ -1581,7 +1752,12 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
                               (int)(_wantedContentSize.height + [self _chromeHeight]), &topLeft)) {
         return;
     }
+    [self _endFrameAnimationAtTarget:YES];
     NSRect size = self.frame;
+    if ([self _wasJustAnimated]) {
+        size = _animatedTo;
+        topLeft = NSMakePoint(size.origin.x + _animatedOffset.x, NSMaxY(size) + _animatedOffset.y);
+    }
     [[NSUserDefaults standardUserDefaults]
         setObject:@[ @(topLeft.x), @(topLeft.y), @(size.size.width), @(size.size.height) ]
            forKey:key];
@@ -1857,6 +2033,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self];
     if (_peer) {
+        [self _endFrameAnimationAtTarget:YES];
         [self _saveAutosavedFrame];
         _CRAppearanceChange *change = [self _willSetViewsShown:NO];
         [self _setOrderedIn:NO];
@@ -1900,6 +2077,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
 /* The Window and View menu actions. Whether they happen is up to the window manager. */
 - (void)miniaturize:(id)sender {
     (void)sender;
+    [self _endFrameAnimationAtTarget:YES];
     if (_peer) _crb_window_minimize(_peer);
 }
 
@@ -1924,6 +2102,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
 - (void)zoom:(id)sender {
     (void)sender;
     if (!_peer) return;
+    [self _endFrameAnimationAtTarget:YES];
     NSRect area;
     if (![self _zoomIsLimited:&area]) {
         _crb_window_toggle_zoom(_peer);
@@ -1958,6 +2137,7 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
 
 - (void)toggleFullScreen:(id)sender {
     (void)sender;
+    [self _endFrameAnimationAtTarget:YES];
     if (_peer) _crb_window_toggle_fullscreen(_peer);
 }
 
