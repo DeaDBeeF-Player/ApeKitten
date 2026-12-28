@@ -1147,6 +1147,36 @@ static void test_repaint_background_of_native_controls(void) {
     [window close];
 }
 
+/* A native control in the header of a table stays where it is when the rows are scrolled, without waiting for a layout */
+FOR_EACH_SCALE(test_repaint_native_control_in_a_table_header) {
+    CRRepaintRows *rows = [CRRepaintRows new];
+    NSScrollView *scroll;
+    NSTableView *table;
+    NSWindow *window = table_window(scale, rows, &scroll, &table);
+    NSButton *button = [NSButton checkboxWithTitle:@"All" target:nil action:NULL];
+    button.frame = NSMakeRect(60, 2, 50, 18);
+    [table.headerView addSubview:button];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = _cr_win32_view([button _peer])->hwnd;
+    ASSERT_TRUE(hwnd != NULL && IsWindowVisible(hwnd));
+    RECT before, after;
+    GetWindowRect(hwnd, &before);
+    for (int i = 1; i <= 4; i++) {
+        [table scrollPoint:NSMakePoint(0, scroll.documentVisibleRect.origin.y + (i & 1 ? 2 : 20))];
+        for (int pumped = 0; pumped < 2; pumped++) {
+            GetWindowRect(hwnd, &after);
+            if (!EqualRect(&before, &after)) {
+                fprintf(stderr, "    step %d, pumped %d: at %ld,%ld, not %ld,%ld\n", i, pumped, after.left, after.top,
+                        before.left, before.top);
+            }
+            ASSERT_TRUE(EqualRect(&before, &after) && IsWindowVisible(hwnd));
+            pump();
+        }
+    }
+    [window close];
+}
+
 void run_win32_repaint_tests(void) {
     RUN_TEST(test_repaint_scroll_paints_what_comes_into_sight);
     RUN_TEST(test_repaint_scroll_paints_little_below_other_views);
@@ -1160,6 +1190,7 @@ void run_win32_repaint_tests(void) {
     RUN_TEST(test_repaint_all_that_is_painted_reaches_the_screen);
     RUN_TEST(test_repaint_sliding_sidebar);
     RUN_TEST(test_repaint_background_of_native_controls);
+    RUN_TEST(test_repaint_native_control_in_a_table_header);
     RUN_TEST(test_repaint_changed_views);
     RUN_TEST(test_repaint_split_view);
     RUN_TEST(test_repaint_after_a_change_of_the_theme);

@@ -91,6 +91,11 @@ void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
     }
 }
 
+void _crb_view_was_placed(CRViewPeer peer) {
+    CRViewPeer parent = _crb_view_parent(peer);
+    if (parent) _crb_view_queue_place(parent);
+}
+
 /* --- Layout requests which GTK would lose ---
    GTK notes a queued resize or allocation in the widget and in every widget around it, and stops at the first one which
    has the note already: the rest of the way was told before. A request which comes from inside of a layout breaks that:

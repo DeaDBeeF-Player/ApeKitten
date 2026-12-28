@@ -371,6 +371,76 @@ static void test_table_header_of_an_outline_view_has_lines(void) {
     [win close];
 }
 
+/* --- the header of a scrolled table --- */
+
+/* The header is at the top of the scroll view, moved sideways with the columns, and as wide as the table */
+static BOOL header_is_in_place(NSScrollView *scroll, CGFloat sideways) {
+    NSTableView *tv = scroll.documentView;
+    NSRect header = [tv.headerView convertRect:tv.headerView.bounds toView:scroll];
+    CGFloat top = scroll.isFlipped ? NSMinY(header) : scroll.bounds.size.height - NSMaxY(header);
+    CGFloat inTable = [tv.headerView convertPoint:NSZeroPoint toView:tv].x;
+    BOOL right = fabs(top) < 0.5 && fabs(NSMinX(header) + sideways) < 0.5 && fabs(inTable) < 0.5 &&
+                 fabs(scroll.documentVisibleRect.origin.x - sideways) < 0.5 && header.size.height > 10.0 &&
+                 fabs(header.size.width - tv.frame.size.width) < 1.5;
+    if (!right) {
+        fprintf(stderr, "    header %.1f from the top, x %.1f (%.1f in the table), %.1f x %.1f; table %.1f wide, scrolled to %.1f, not %.1f\n",
+                top, NSMinX(header), inTable, header.size.width, header.size.height, tv.frame.size.width,
+                scroll.documentVisibleRect.origin.x, sideways);
+    }
+    return right;
+}
+
+static void test_table_header_stays_in_place_when_scrolled(void) {
+    HeaderFixture f = make_fixture(YES, 400, 3, (CGFloat[]){ 200, 200, 200 });
+    NSScrollView *scroll = f.table.enclosingScrollView;
+    for (NSTableColumn *column in f.columns) {
+        column.resizingMask = NSTableColumnUserResizingMask;
+        column.width = 200; /* (they were made to fit into the window) */
+    }
+    scroll.hasHorizontalScroller = YES;
+    scroll.hasVerticalScroller = YES;
+    f.ds.rows = 100;
+    [f.table reloadData];
+    pump_idle(200); /* (a flush, here and below: the header is where it was meant to be before the step too) */
+    ASSERT_TRUE(header_is_in_place(scroll, 0));
+    for (int step = 1; step <= 3; step++) {
+        [f.table scrollPoint:NSMakePoint(0, 50 + 2 * step)];
+        pump_idle(100);
+        ASSERT_TRUE(header_is_in_place(scroll, 0));
+    }
+    /* sideways, alone and together with a step down */
+    [f.table scrollPoint:NSMakePoint(60, 56)];
+    pump_idle(100);
+    ASSERT_TRUE(header_is_in_place(scroll, 60));
+    [f.table scrollPoint:NSMakePoint(120, 300)];
+    pump_idle(100);
+    ASSERT_TRUE(header_is_in_place(scroll, 120));
+
+    /* a column gets another width */
+    CGFloat width = f.table.frame.size.width;
+    f.columns[0].width = 260;
+    pump_idle(200);
+    ASSERT_DOUBLE_EQ(f.table.frame.size.width, width + 60.0, 1.5);
+    ASSERT_TRUE(header_is_in_place(scroll, 120));
+    [f.table scrollPoint:NSMakePoint(122, 302)];
+    pump_idle(100);
+    ASSERT_TRUE(header_is_in_place(scroll, 122));
+
+    /* the window gets another size */
+    [f.window setContentSize:NSMakeSize(500, 300)];
+    WAIT_FOR(scroll.frame.size.width > 499);
+    pump_idle(200);
+    ASSERT_TRUE(header_is_in_place(scroll, 122));
+    [f.table scrollPoint:NSMakePoint(122, 304)];
+    pump_idle(100);
+    ASSERT_TRUE(header_is_in_place(scroll, 122));
+    [f.window setContentSize:NSMakeSize(900, 300)]; /* (nothing is left to scroll sideways) */
+    WAIT_FOR(scroll.frame.size.width > 899);
+    pump_idle(200);
+    ASSERT_TRUE(header_is_in_place(scroll, 0));
+    [f.window close];
+}
+
 /* --- the header and the mouse --- */
 
 static NSPoint header_point(NSTableView *tv, CGFloat x) {
@@ -791,6 +861,7 @@ void run_table_header_tests(void) {
     RUN_TEST(test_table_header_has_lines_between_columns_in_dark);
     RUN_TEST(test_table_header_of_one_column_has_no_line);
     RUN_TEST(test_table_header_of_an_outline_view_has_lines);
+    RUN_TEST(test_table_header_stays_in_place_when_scrolled);
     RUN_TEST(test_header_click_reaches_the_delegate_and_a_drag_resizes);
     RUN_TEST(test_rows_follow_a_column_while_it_is_dragged);
     RUN_TEST(test_resize_cursor_is_over_the_lines_of_the_header);

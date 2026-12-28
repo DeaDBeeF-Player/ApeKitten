@@ -690,6 +690,15 @@ void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
     _cr_invalidate_native(v);
 }
 
+void _crb_view_was_placed(CRViewPeer peer) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    _CRWin32Window *w = _cr_win32_view_window(v);
+    if (!w || !w->hwnd || w->inLayout || !v->parent) return; /* (a layout of the window ends with that) */
+    int left, top;
+    _cr_win32_view_origin(v->parent, &left, &top);
+    _cr_win32_view_sync_native(v, _cr_win32_window_scale(w), left, top, _cr_win32_view_shows(v->parent));
+}
+
 void _crb_view_queue_layout(CRViewPeer peer) {
     _cr_win32_schedule_layout(_cr_win32_view(peer));
 }

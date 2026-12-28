@@ -1606,7 +1606,6 @@ static void test_scroll_step_solves_no_layout(void) {
     [f.window close];
 }
 
-#ifndef _WIN32 /* (there the header of a table asks for a layout of the window in every step, to be placed again) */
 /* A table lays out its own rows, once; only a step which brings other rows may ask for more */
 static void test_scroll_step_of_a_table_lays_out_only_its_rows(void) {
     CRListWindow f = make_list_window(YES);
@@ -1620,7 +1619,6 @@ static void test_scroll_step_of_a_table_lays_out_only_its_rows(void) {
     ASSERT_TRUE(more <= 2); /* (a row may come at the top or at the bottom) */
     [f.window close];
 }
-#endif
 
 /* What really changes a size is laid out after a scroll as before it */
 static void test_layout_follows_after_scroll_steps(void) {
@@ -1815,9 +1813,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_pinned_title_and_end_in_a_list_like_view);
 #ifndef __APPLE__
     RUN_TEST(test_scroll_step_solves_no_layout);
-#ifndef _WIN32
     RUN_TEST(test_scroll_step_of_a_table_lays_out_only_its_rows);
-#endif
     RUN_TEST(test_layout_follows_after_scroll_steps);
 #endif
 #if !defined(_WIN32) && !defined(__APPLE__)

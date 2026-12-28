@@ -44,6 +44,9 @@ extern void _crb_view_set_size_request(CRViewPeer peer, int width, int height);
 /* Gives the widget its place in its parent view's widget. Nothing happens for a hidden one. Also outside of a layout: what
    it covered and covers now is painted again. */
 extern void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height);
+/* The widget was given its place outside of a layout, for good: a backend whose places hold only until the next layout asks
+   for that of the widget around it, one whose places hold brings what goes with them (native controls) there now */
+extern void _crb_view_was_placed(CRViewPeer peer);
 /* The size the widget asks for is to be measured again, and the widget placed again */
 extern void _crb_view_queue_layout(CRViewPeer peer);
 
