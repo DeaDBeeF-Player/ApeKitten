@@ -149,6 +149,21 @@ same here.
 - The frame of a view goes step by step, with a notification and a layout for each step. In AppKit `frame` has its last
   value at once, and only the picture moves. A view which is taken out of its parent has its last frame then.
 
+### `ApeKitten/AppKit/NSSplitViewController.m`: the item of a split view slides
+
+Measured with macOS 27: `collapsed` of the item has the animation `CABasicAnimation`, 0.25 seconds, slow at both ends, which
+`toggleSidebar:` and the item's `animator` use. `collapsed` has the new value at once, `isSubviewCollapsed:` only at the end
+of the way out. The pane keeps its width and moves over the edge, what is in it is not laid out anew. The same here.
+
+- The other panes get their room step by step, each step with a layout and `splitViewDidResizeSubviews:`. In whole points.
+- A pane between two others is hidden and shown at once.
+- What the split view saves (`autosaveName`) is the state at the end, as soon as the pane begins to move. AppKit saves it
+  at the end. The format is the library's own: the sizes, and which items are collapsed.
+- Another toggle on the way turns it back from where it is, in the whole time. A press on a divider, or a divider which
+  the program places, ends the way first. A window which is not on the screen, or a divider which is being dragged: at once.
+- The toolbar does not follow: `NSTrackingSeparatorToolbarItem` does nothing here.
+- `toggleSidebar:` takes the first item which can collapse. AppKit takes only one with the behavior of a sidebar.
+
 ### `gtk4/CRPopup.m`: popup windows
 
 The windows for menus made of views (`_CRPopupWindow.h`, internal) exist with GTK 3 and on Windows. With GTK 4

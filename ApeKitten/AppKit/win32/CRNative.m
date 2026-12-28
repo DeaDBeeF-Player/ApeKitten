@@ -742,8 +742,9 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
     if (GetParent(hwnd) != w->hwnd) SetParent(hwnd, w->hwnd);
     _cr_win32_native_apply_font(self, scale);
     _cr_win32_native_update_look(self);
-    RECT frame = { (LONG)(px * scale + 0.5), (LONG)(py * scale + 0.5), (LONG)((px + width) * scale + 0.5),
-                   (LONG)((py + height) * scale + 0.5) };
+    /* (floor: a control which is partly outside of the window has negative numbers) */
+    RECT frame = { (LONG)floor(px * scale + 0.5), (LONG)floor(py * scale + 0.5), (LONG)floor((px + width) * scale + 0.5),
+                   (LONG)floor((py + height) * scale + 0.5) };
     RECT part;
     BOOL inside = _cr_visible_part(self, px, py, &part);
     RECT r = [self nativeRectForFrame:frame scale:scale];

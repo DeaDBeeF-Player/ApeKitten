@@ -29,6 +29,12 @@
     BOOL isItem;             /* the pane of an item of an NSSplitViewController */
     void (^collapseHandler)(void); /* set when dragging the pane's divider far enough collapses it */
     void (^expandHandler)(void);   /* the reverse, while the same drag goes on */
+    BOOL slides;                   /* on its way out or in: it has its whole size, and the others some of its room */
+    BOOL slideCollapses;           /* where it goes */
+    CGFloat hiddenPart;            /* how much of it and its divider is outside, 0 to 1 */
+    CGFloat slideOffset;           /* the same in points, from the last layout */
+    CGFloat otherSize;             /* for the layout: another size to be kept for a moment */
+    void (^slideHandler)(void);    /* ends the slide */
 }
 @end
 
@@ -104,6 +110,8 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
 - (void)setAutosaveName:(NSString *)autosaveName {
     _autosaveName = [autosaveName copy];
     _restoredAutosave = NO;
+    /* (else with the first layout. The least size of the window does without a collapsed pane.) */
+    if ([self _savedSizes]) [self _restoreAutosave];
     [self _relayout];
 }
 
@@ -262,9 +270,11 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     [self setHoldingPriority:holding forSubviewAtIndex:(NSInteger)[_panes indexOfObject:p]];
     p->minSize = minThickness > 0.0 ? minThickness : 0.0;
     p->maxSize = maxThickness > 0.0 ? maxThickness : 0.0;
+    BOOL changes = p->collapsed != collapsed;
     _CRAppearanceChange *change = [self _willSetPane:p collapsed:collapsed];
     p->collapsed = collapsed;
     [self _relayout];
+    if (changes) [self _saveAutosave];
     _CRViewShownDidChangeLater(change);
 }
 
@@ -294,30 +304,126 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     _CRViewShownDidChangeLater(change);
 }
 
+#pragma mark A pane slides
+
+- (BOOL)_canSlideSubview:(NSView *)view {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (!p || view.isHidden || _dragDivider >= 0 || !_peer || !self.window.visible || !_CRViewIsShown(self)) return NO;
+    int W = 0, H = 0;
+    _crb_view_size(_peer, &W, &H);
+    if (W <= 1 || H <= 1) return NO; /* not laid out yet */
+    BOOL before = NO, after = NO, passed = NO;
+    for (_CRSplitPane *other in _panes) {
+        if (other == p) passed = YES;
+        else if (_cr_pane_collapsed(other)) continue;
+        else if (passed) after = YES;
+        else before = YES;
+    }
+    return !before || !after;
+}
+
+- (CGFloat)_hiddenPartOfSubview:(NSView *)view {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (!p) return 0.0;
+    return p->slides ? p->hiddenPart : p->collapsed ? 1.0 : 0.0;
+}
+
+- (void)_slideSubview:(NSView *)view hiddenPart:(CGFloat)part collapses:(BOOL)collapses {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (!p) return;
+    BOOL turns = !p->slides || p->slideCollapses != collapses;
+    _CRAppearanceChange *change = [self _willSetPane:p collapsed:NO];
+    if (!p->slides) p->slideOffset = -1.0;
+    p->collapsed = NO;
+    p->slides = YES;
+    p->slideCollapses = collapses;
+    p->hiddenPart = part;
+    _crb_view_set_clips(_peer);
+    if (turns) [self _saveAutosave];
+    /* (the layout has painted what it moves) */
+    CRViewPeer pane = [view _peer];
+    if (p->slideOffset < 0.0) _crb_view_queue_place(_peer);
+    else if ([self _slideOffsetOfPane:p size:p->size] != p->slideOffset) _crb_split_view_slide_pane(_peer, pane);
+    _CRViewShownDidChangeLater(change);
+}
+
+- (void)_endSlideOfSubview:(NSView *)view {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (!p) return;
+    p->slides = NO;
+    p->hiddenPart = 0.0;
+}
+
+- (void)_setSubview:(NSView *)view slideHandler:(void (^)(void))handler {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (p) p->slideHandler = [handler copy];
+}
+
+- (BOOL)_hasSlidingPane {
+    for (_CRSplitPane *p in _panes) {
+        if (p->slides) return YES;
+    }
+    return NO;
+}
+
+/* The panes are where they go to, and laid out there */
+- (void)_endSlides {
+    if (![self _hasSlidingPane]) return;
+    for (_CRSplitPane *p in [_panes copy]) {
+        void (^end)(void) = p->slideHandler;
+        if (p->slides && end) end();
+    }
+    [self _relayoutNow];
+}
+
+/* Whole points: what is in the pane has the same places in it with each step */
+- (CGFloat)_slideOffsetOfPane:(_CRSplitPane *)p size:(CGFloat)size {
+    return floor((size + ([self _visiblePanes].count > 1 ? self.dividerThickness : 0.0)) * p->hiddenPart + 0.5);
+}
+
 #pragma mark Autosave
 
 - (NSString *)_autosaveKey {
     return _autosaveName.length > 0 ? [@"NSSplitView Subview Frames " stringByAppendingString:_autosaveName] : nil;
 }
 
-- (void)_restoreAutosave {
-    _restoredAutosave = YES;
+/* What is saved is the size of each pane: a number, or for a collapsed item a string, the number and this. (The number is
+   what versions read from the string which did not save the collapsed ones.) */
+#define CR_COLLAPSED_SUFFIX @" collapsed"
+
+/* The saved sizes, if they are those of the panes there are now */
+- (NSArray *)_savedSizes {
     NSString *key = [self _autosaveKey];
-    if (!key) return;
-    NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:key];
-    if (saved.count != _panes.count) return;
-    for (NSUInteger i = 0; i < _panes.count; i++) {
-        double s = [saved[i] doubleValue];
-        if (s >= 0.0) _panes[i]->size = (CGFloat)s;
-    }
+    NSArray *saved = key ? [[NSUserDefaults standardUserDefaults] arrayForKey:key] : nil;
+    return saved.count == _panes.count ? saved : nil;
 }
 
+- (void)_restoreAutosave {
+    NSArray *saved = [self _savedSizes];
+    NSArray<_CRSplitPane *> *panes = [_panes copy];
+    for (NSUInteger i = 0; i < saved.count; i++) {
+        double s = [saved[i] doubleValue];
+        if (s >= 0.0) panes[i]->size = (CGFloat)s;
+    }
+    /* (as AppKit: an item which cannot collapse stays) */
+    for (NSUInteger i = 0; i < saved.count; i++) {
+        void (^collapse)(void) = panes[i]->collapseHandler;
+        if (collapse && [saved[i] isKindOfClass:[NSString class]] && [saved[i] hasSuffix:CR_COLLAPSED_SUFFIX]) collapse();
+    }
+    _restoredAutosave = YES;
+}
+
+/* The state in which the panes will be: not one on the way of a slide */
 - (void)_saveAutosave {
     NSString *key = [self _autosaveKey];
-    if (!key) return;
+    if (!key || !_restoredAutosave) return;
+    BOOL slides = [self _hasSlidingPane];
     NSMutableArray *sizes = [NSMutableArray array];
     for (_CRSplitPane *p in _panes) {
-        [sizes addObject:@(p->size < 0.0 ? 0.0 : (double)p->size)];
+        CGFloat size = slides && p->size == p->laidOutSize ? p->chosenSize : p->size;
+        NSNumber *number = @(size < 0.0 ? -1.0 : (double)size); /* (not known yet: nor when it is read) */
+        BOOL collapsed = p->isItem && (p->slides ? p->slideCollapses : p->collapsed);
+        [sizes addObject:collapsed ? [number.stringValue stringByAppendingString:CR_COLLAPSED_SUFFIX] : number];
     }
     [[NSUserDefaults standardUserDefaults] setObject:sizes forKey:key];
 }
@@ -444,6 +550,56 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     }
 }
 
+/* What the panes which show have for themselves, without the dividers */
+- (CGFloat)_roomForPanesWithin:(CGFloat)total {
+    NSUInteger visible = [self _visiblePanes].count;
+    CGFloat available = total - (visible > 1 ? (CGFloat)(visible - 1) * self.dividerThickness : 0.0);
+    return available > 0.0 ? available : 0.0;
+}
+
+/* The panes which show fill the split view, from the sizes they have */
+- (void)_fitPanesWithin:(CGFloat)total {
+    CGFloat available = [self _roomForPanesWithin:total];
+    [self _raiseToMinimumsWithin:available];
+    CGFloat sum = 0.0;
+    for (_CRSplitPane *p in _panes) {
+        if (!_cr_pane_collapsed(p)) sum += p->size;
+    }
+    if (fabs((double)(available - sum)) > 0.5) {
+        [self _distribute:available - sum amongPanes:NSMakeRange(0, _panes.count)];
+    }
+}
+
+/* The same while panes slide: those have the sizes they have when they show, and the others are between what they have then
+   and what they have when those are gone. So none is ever smaller than in one of the two. */
+- (void)_fitSlidingPanesWithin:(CGFloat)total {
+    for (_CRSplitPane *p in _panes) p->otherSize = p->size;
+    [self _fitPanesWithin:total];
+    NSMutableArray<_CRSplitPane *> *sliding = [NSMutableArray array];
+    CGFloat offsets = 0.0, whole = 0.0;
+    for (_CRSplitPane *p in _panes) {
+        if (p->slides) {
+            CGFloat part = p->hiddenPart;
+            p->slideOffset = [self _slideOffsetOfPane:p size:p->size];
+            p->hiddenPart = 1.0;
+            whole += [self _slideOffsetOfPane:p size:p->size];
+            p->hiddenPart = part;
+            offsets += p->slideOffset;
+            [sliding addObject:p];
+        }
+        CGFloat start = p->otherSize;
+        p->otherSize = p->size;
+        p->size = start;
+    }
+    for (_CRSplitPane *p in sliding) p->collapsed = YES;
+    [self _fitPanesWithin:total];
+    for (_CRSplitPane *p in sliding) p->collapsed = NO;
+    CGFloat part = whole > 0.0 ? offsets / whole : 0.0;
+    for (_CRSplitPane *p in _panes) {
+        p->size = p->slides ? p->otherSize : p->otherSize + (p->size - p->otherSize) * part;
+    }
+}
+
 - (void)_notifyDidResizeWithDividerIndex:(NSInteger)index {
     id del = _delegate;
     if (![del respondsToSelector:@selector(splitViewDidResizeSubviews:)]) return;
@@ -468,12 +624,8 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     CGFloat cross = _vertical ? (CGFloat)H : (CGFloat)W;
     CGFloat t = self.dividerThickness;
 
-    NSUInteger visible = 0;
-    for (_CRSplitPane *p in _panes) {
-        if (!_cr_pane_collapsed(p)) visible++;
-    }
-    CGFloat available = total - (visible > 1 ? (CGFloat)(visible - 1) * t : 0.0);
-    if (available < 0.0) available = 0.0;
+    NSUInteger visible = [self _visiblePanes].count;
+    CGFloat available = [self _roomForPanesWithin:total];
 
     /* Panes without a size yet share what the others leave */
     CGFloat decided = 0.0;
@@ -490,14 +642,8 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     }
 
     [self _startFromChosenSizes];
-    [self _raiseToMinimumsWithin:available];
-    CGFloat sum = 0.0;
-    for (_CRSplitPane *p in _panes) {
-        if (!_cr_pane_collapsed(p)) sum += p->size;
-    }
-    if (fabs((double)(available - sum)) > 0.5) {
-        [self _distribute:available - sum amongPanes:NSMakeRange(0, n)];
-    }
+    if ([self _hasSlidingPane]) [self _fitSlidingPanesWithin:total];
+    else [self _fitPanesWithin:total];
     for (_CRSplitPane *p in _panes) p->laidOutSize = p->size;
 
     CGFloat pos = 0.0;
@@ -518,11 +664,16 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
             [_dividerStarts addObject:@((double)pos)];
             pos += t;
         }
-        first = NO;
+        /* The first one slides over the left edge, the last one over the right edge. (One which has come between two others
+           on the way goes behind the next one.) */
+        CGFloat offset = p->slides ? p->slideOffset : 0.0;
+        if (first) pos -= offset;
         CGFloat end = pos + p->size;
-        int a = (int)(pos + 0.5);
+        int a = (int)floor(pos + 0.5);
         /* The last pane ends exactly at the edge, so rounding never leaves a gap */
-        int b = (shown == visible) ? (int)(total + 0.5) : (int)(end + 0.5);
+        int b = (int)floor((shown == visible ? total + (first ? -offset : offset) : end) + 0.5);
+        if (!first && shown < visible) end -= offset;
+        first = NO;
         if (_vertical) {
             [p->view _allocateInParentX:a y:0 width:b - a height:(int)(cross + 0.5)];
         } else {
@@ -628,6 +779,7 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
    had; if not, nothing moves. A hidden pane after the divider which is not the last one stays hidden: the divider is
    then that of the next pane which shows. */
 - (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)dividerIndex {
+    [self _endSlides];
     if (dividerIndex < 0 || (NSUInteger)dividerIndex + 1 >= _panes.count) return;
     NSUInteger i = (NSUInteger)dividerIndex;
     for (_CRSplitPane *p in _panes) {
@@ -819,6 +971,8 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
+    /* (a divider which moves under the pointer is gone from there then, or where it goes to) */
+    [self _endSlides];
     NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger d = [self _dividerAtPoint:local];
     if (d < 0) {

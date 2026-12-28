@@ -5,8 +5,10 @@
 
 /* NSSplitViewItem and NSSplitViewController, which configure the panes of an NSSplitView; no toolkit header or type */
 
+#import "_CRAnimation.h"
 #import "_CRContainers.h"
 #import "../Foundation/_CRLocalization.h"
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -17,10 +19,19 @@
 - (void)_applyItem:(NSSplitViewItem *)item;
 @end
 
+@interface NSSplitViewItem ()
+- (BOOL)_slides;
+- (void)_endSlide;
+@end
+
 @implementation NSSplitViewItem {
     __weak NSSplitViewController *_controller; /* set when the item is added to a controller */
     NSSplitViewItemBehavior _itemBehavior;
+    BOOL _slides;     /* the pane is on its way to what _collapsed says */
+    BOOL _slideBegins; /* setCollapsed: is called for a slide */
 }
+
+@synthesize animations = _animations;
 
 - (instancetype)init {
     self = [super init];
@@ -54,8 +65,72 @@
 - (void)setCollapsed:(BOOL)collapsed {
     if (_collapsed == collapsed) return;
     _collapsed = collapsed;
+    if (_slideBegins) return;
+    _slides = NO;
     [_controller _applyItem:self];
+    _CRAnimationValueWasSet(self, @"collapsed");
 }
+
+- (BOOL)_slides { return _slides; }
+
+#pragma mark Animation
+
+- (instancetype)animator { return _CRAnimatorOf(self); }
+
+- (id)animationForKey:(NSAnimatablePropertyKey)key {
+    return self.animations[key] ?: [[self class] defaultAnimationForKey:key];
+}
+
+/* As AppKit (measured with macOS 27) */
++ (id)defaultAnimationForKey:(NSAnimatablePropertyKey)key {
+    if (![key isEqualToString:@"collapsed"]) return nil;
+    CABasicAnimation *animation = [CABasicAnimation animation];
+    animation.duration = 0.25;
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    return animation;
+}
+
+- (NSWindow *)_crWindow { return _controller.splitView.window; }
+
+- (id)_crAnimatedValueForKey:(NSString *)key {
+    if (![key isEqualToString:@"collapsed"]) return [super _crAnimatedValueForKey:key];
+    NSSplitView *splitView = _controller.splitView;
+    return @(splitView && _viewController.isViewLoaded ? [splitView _hiddenPartOfSubview:_viewController.view]
+                                                       : (CGFloat)_collapsed);
+}
+
+- (void)_crSetAnimatedValue:(id)value forKey:(NSString *)key {
+    if (![key isEqualToString:@"collapsed"]) {
+        [super _crSetAnimatedValue:value forKey:key];
+    } else if (_slides) {
+        [_controller.splitView _slideSubview:_viewController.view hiddenPart:[value doubleValue] collapses:_collapsed];
+    } else {
+        self.collapsed = [value boolValue];
+    }
+}
+
+- (BOOL)_crShowsAnimationOfKey:(NSString *)key {
+    if (![key isEqualToString:@"collapsed"]) return [super _crShowsAnimationOfKey:key];
+    return _viewController.isViewLoaded && [_controller.splitView _canSlideSubview:_viewController.view];
+}
+
+- (void)_crAnimationOfKey:(NSString *)key goesTo:(id)to {
+    if (![key isEqualToString:@"collapsed"]) return;
+    if (to) {
+        CGFloat part = [[self _crAnimatedValueForKey:key] doubleValue];
+        _slides = YES;
+        _slideBegins = YES;
+        self.collapsed = [to boolValue];
+        _slideBegins = NO;
+        [_controller.splitView _slideSubview:_viewController.view hiddenPart:part collapses:_collapsed];
+    } else if (_slides) {
+        _slides = NO;
+        [_controller _applyItem:self];
+    }
+}
+
+/* (what waits for the animation hears of it later) */
+- (void)_endSlide { _CRAnimationEnd(self, @"collapsed", YES); }
 
 - (void)setHoldingPriority:(NSLayoutPriority)holdingPriority {
     _holdingPriority = holdingPriority;
@@ -110,10 +185,12 @@
 
 - (void)removeSplitViewItem:(NSSplitViewItem *)splitViewItem {
     if (!splitViewItem || ![_items containsObject:splitViewItem]) return;
+    [splitViewItem _endSlide];
     NSViewController *controller = splitViewItem.viewController;
     if (controller.isViewLoaded && controller.view.superview == _splitView) {
         [_splitView _setSubview:controller.view collapseHandler:nil];
         [_splitView _setSubview:controller.view expandHandler:nil];
+        [_splitView _setSubview:controller.view slideHandler:nil];
         [controller.view removeFromSuperview];
     }
     if (controller.parentViewController == self) [controller removeFromParentViewController];
@@ -149,12 +226,15 @@
 - (void)_applyItem:(NSSplitViewItem *)item {
     NSView *view = item.viewController.view;
     if (!view || view.superview != _splitView) return;
+    BOOL slides = [item _slides];
+    if (!slides) [_splitView _endSlideOfSubview:view];
     [_splitView _configureSubview:view
                   holdingPriority:item.holdingPriority
                      minThickness:item.minimumThickness
                      maxThickness:item.maximumThickness
-                        collapsed:item.collapsed];
+                        collapsed:item.collapsed && !slides];
     __weak NSSplitViewItem *weakItem = item;
+    [_splitView _setSubview:view slideHandler:^{ [weakItem _endSlide]; }];
     [_splitView _setSubview:view collapseHandler:item.canCollapse ? ^{ weakItem.collapsed = YES; } : nil];
     /* (also for one which only the program collapses: placing its divider shows it) */
     [_splitView _setSubview:view expandHandler:^{ weakItem.collapsed = NO; }];
@@ -164,7 +244,7 @@
     (void)sender;
     for (NSSplitViewItem *item in _items) {
         if (item.canCollapse) {
-            item.collapsed = !item.collapsed;
+            item.animator.collapsed = !item.collapsed;
             return;
         }
     }

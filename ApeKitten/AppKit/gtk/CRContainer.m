@@ -206,6 +206,12 @@ void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {
     gtk_widget_set_visible((GtkWidget *)pane, visible ? TRUE : FALSE);
 }
 
+/* (GTK lays out what is in a widget only when that has another size, or asks for it) */
+void _crb_split_view_slide_pane(CRViewPeer peer, CRViewPeer pane) {
+    (void)pane;
+    _crb_view_queue_place(peer);
+}
+
 /* (GTK lays out what is in a widget when it is placed) */
 void _crb_split_view_layout_panes(CRViewPeer peer) { (void)peer; }
 

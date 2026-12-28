@@ -135,7 +135,9 @@ static void _cr_window_layout(_CRWin32Window *w) {
     if (!w->hwnd || w->inLayout) return;
     w->inLayout = YES;
     BOOL kept = _cr_win32_keep_sizes(YES);
-    if (!kept) _cr_win32_sizes_changed();
+    /* (a step of a sliding pane changes no size which was not said to have changed) */
+    BOOL slides = w->slidingPane != nil;
+    if (!kept && !slides) _cr_win32_sizes_changed();
     int pass = 0;
     do {
         w->layoutAgain = NO;
@@ -169,11 +171,12 @@ static void _cr_window_layout(_CRWin32Window *w) {
     } while (w->layoutAgain && ++pass < 4);
     _cr_win32_keep_sizes(kept);
     w->inLayout = NO;
+    w->slidingPane = nil;
     /* While the pointer drags (the divider of a split view), the next motion is always waiting, and WM_PAINT comes only
        when no input is: the child windows would move at once and leave their old pictures behind until the pointer
        rests. So the window is painted here, the back buffer first: the time between the move of the children and the
        pixels around them is then only that of a copy. */
-    BOOL now = (w->pressActive || w->animated) && !w->painting && !w->layered && IsWindowVisible(w->hwnd);
+    BOOL now = (w->pressActive || w->animated || slides) && !w->painting && !w->layered && IsWindowVisible(w->hwnd);
     if (now) w->backReady = _cr_window_paint_back(w);
     _cr_win32_view_sync_native(w->root, _cr_win32_window_scale(w), 0, 0, YES);
     HWND below = NULL;

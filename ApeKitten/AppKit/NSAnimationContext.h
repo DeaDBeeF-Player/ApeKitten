@@ -13,12 +13,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef NSString *NSAnimatablePropertyKey;
 
-/* What NSView, NSWindow and NSLayoutConstraint have. A property set through the animator goes there step by step, if there is an animation
-   for its name (a CABasicAnimation) and it is a CGFloat, a float, a point, a size or a rectangle; everything else which
+/* What NSView, NSWindow, NSLayoutConstraint and NSSplitViewItem have. A property set through the animator goes there step
+   by step, if there is an animation for its name (a CABasicAnimation) and it is a CGFloat, a float, a point, a size or a rectangle; everything else which
    is sent to the animator goes to the object itself, at once. While it is on the way the property has the value of the
    moment, and that of the animator is the one it goes to. Setting it without the animator ends the animation.
    APEKITTEN STUB: animations of their own have only frame and alphaValue of a window, frame, frameOrigin and frameSize of a
-   view and the constant of a constraint: for others see -animations and +defaultAnimationForKey:. */
+   view, the constant of a constraint and collapsed of the item of a split view: for others see -animations and
+   +defaultAnimationForKey:. */
 @protocol NSAnimatablePropertyContainer
 - (instancetype)animator;
 /* By the names of the properties; they go before the ones of +defaultAnimationForKey: */

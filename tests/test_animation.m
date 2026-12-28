@@ -922,6 +922,348 @@ static void test_constant_of_a_constraint(void) {
     [window close];
 }
 
+/* --- The items of a split view --- */
+
+/* Keeps the least width it was given */
+@interface SlidingView : NSView
+@property (nonatomic, assign) CGFloat narrowest;
+@end
+
+@implementation SlidingView
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    if (size.width > 0 && (_narrowest == 0 || size.width < _narrowest)) _narrowest = size.width;
+}
+@end
+
+@interface SlidingController : NSViewController
+@property (nonatomic, assign) int appeared, disappeared;
+@end
+
+@implementation SlidingController
+- (void)viewDidAppear { _appeared++; }
+- (void)viewDidDisappear { _disappeared++; }
+@end
+
+/* A sidebar of 229 points, which holds something that needs 180, and a body, in a window with 600: the divider has one, so
+   there are 230 to go, half of them in the middle of the time */
+@interface SlidingScene : NSObject
+@property (nonatomic, strong) NSWindow *window;
+@property (nonatomic, strong) NSSplitViewController *controller;
+@property (nonatomic, strong) NSSplitViewItem *item, *bodyItem;
+@property (nonatomic, strong) SlidingView *side, *body;
+@property (nonatomic, assign) int resizes;
+@end
+
+@implementation SlidingScene
+
+- (void)splitViewDidResizeSubviews:(NSNotification *)notification {
+    (void)notification;
+    _resizes++;
+}
+
+/* onTheRight: the item is the last one */
+- (instancetype)initOnTheRight:(BOOL)onTheRight autosaveName:(NSString *)name shown:(BOOL)shown {
+    self = [super init];
+    _controller = [[NSSplitViewController alloc] init];
+    SlidingController *side = [[SlidingController alloc] init], *body = [[SlidingController alloc] init];
+    side.view = _side = [[SlidingView alloc] initWithFrame:NSMakeRect(0, 0, 229, 200)];
+    body.view = _body = [[SlidingView alloc] initWithFrame:NSMakeRect(0, 0, 370, 200)];
+    NSView *content = [[NSView alloc] initWithFrame:NSZeroRect];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [_side addSubview:content];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.leadingAnchor constraintEqualToAnchor:_side.leadingAnchor],
+        [content.trailingAnchor constraintEqualToAnchor:_side.trailingAnchor],
+        [content.topAnchor constraintEqualToAnchor:_side.topAnchor],
+        [content.heightAnchor constraintEqualToConstant:20],
+        [content.widthAnchor constraintGreaterThanOrEqualToConstant:180],
+    ]];
+    _item = [NSSplitViewItem sidebarWithViewController:side];
+    _bodyItem = [NSSplitViewItem splitViewItemWithViewController:body];
+    _controller.splitViewItems = onTheRight ? @[ _bodyItem, _item ] : @[ _item, _bodyItem ];
+    _controller.splitView.autosaveName = name;
+    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 600, 200)
+                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                            backing:NSBackingStoreBuffered defer:NO];
+    _window.releasedWhenClosed = NO;
+    _window.contentView = _controller.view;
+    if (shown) [_window makeKeyAndOrderFront:nil];
+    [self waitForLayout];
+    _controller.splitView.delegate = self;
+    _side.narrowest = _body.narrowest = 0;
+    return self;
+}
+
+- (void)waitForLayout {
+    (void)wait_until(^{ return (BOOL)(self.body.frame.size.width > 0 && self.controller.splitView.frame.size.width == 600); });
+    [self settle];
+}
+
+/* What was queued is laid out */
+- (void)settle {
+#ifdef _WIN32
+    cr_test_pump_until_quiet(50);
+#else
+    cr_test_pump_steps_until_quiet(60, 2000);
+#endif
+}
+
+- (BOOL)side:(CGFloat)x body:(CGFloat)bodyX width:(CGFloat)width {
+    [self settle];
+    NSRect side = _side.frame, body = _body.frame;
+    if (side.origin.x == x && side.size.width == 229 && body.origin.x == bodyX && body.size.width == width) return YES;
+    fprintf(stderr, "    the sidebar is at %g, %g wide, the body at %g, %g wide\n", side.origin.x, side.size.width,
+            body.origin.x, body.size.width);
+    return NO;
+}
+
+- (BOOL)paneIsCollapsed { return [_controller.splitView isSubviewCollapsed:_side]; }
+
+@end
+
+static SlidingScene *new_scene(void) { return [[SlidingScene alloc] initOnTheRight:NO autosaveName:nil shown:YES]; }
+
+/* As AppKit (measured with macOS 27): the property has its new value at once, the sidebar keeps its width and moves out
+   to the left in 0.25 seconds, slowly at first and at the end, and it is hidden only then */
+static void test_sidebar_slides_out_and_in(void) {
+    SlidingScene *scene = new_scene();
+    SlidingController *side = (SlidingController *)scene.item.viewController;
+    ASSERT_TRUE([scene side:0 body:230 width:370]);
+    [scene.controller toggleSidebar:nil];
+    ASSERT_TRUE(scene.item.collapsed && ![scene paneIsCollapsed]);
+    ASSERT_TRUE([scene side:0 body:230 width:370]);
+    _CRAnimationStep(10);
+    _CRAnimationStep(10.0625);
+    ASSERT_TRUE([scene side:-30 body:200 width:400]);
+    _CRAnimationStep(10.125);
+    ASSERT_TRUE([scene side:-115 body:115 width:485]);
+    ASSERT_TRUE(![scene paneIsCollapsed] && side.disappeared == 0 && scene.resizes == 2);
+    _CRAnimationStep(10.25);
+    ASSERT_TRUE([scene paneIsCollapsed] && scene.item.collapsed && side.disappeared == 1);
+    [scene settle];
+    ASSERT_TRUE(scene.body.frame.origin.x == 0 && scene.body.frame.size.width == 600);
+
+    int appeared = side.appeared;
+    [scene.controller toggleSidebar:nil];
+    ASSERT_TRUE(!scene.item.collapsed && ![scene paneIsCollapsed]);
+    _CRAnimationStep(20);
+    ASSERT_TRUE([scene side:-230 body:0 width:600]);
+    _CRAnimationStep(20.125);
+    ASSERT_TRUE([scene side:-115 body:115 width:485]);
+    _CRAnimationStep(20.3);
+    ASSERT_TRUE([scene side:0 body:230 width:370]);
+    ASSERT_TRUE(side.appeared == appeared + 1 && side.disappeared == 1);
+    ASSERT_TRUE(!_CRAnimationIsRunning(scene.item, @"collapsed"));
+    /* neither was ever given a width between */
+    ASSERT_TRUE(scene.side.narrowest == 0 || scene.side.narrowest == 229);
+    ASSERT_TRUE(scene.body.narrowest == 0 || scene.body.narrowest == 370);
+    [scene.window close];
+}
+
+/* The same on the other side of the window */
+static void test_last_item_slides_to_the_right(void) {
+    SlidingScene *scene = [[SlidingScene alloc] initOnTheRight:YES autosaveName:nil shown:YES];
+    ASSERT_TRUE([scene side:371 body:0 width:370]);
+    [scene.controller toggleSidebar:nil];
+    _CRAnimationStep(1);
+    _CRAnimationStep(1.125);
+    ASSERT_TRUE([scene side:486 body:0 width:485]);
+    _CRAnimationStep(1.25);
+    [scene settle];
+    ASSERT_TRUE([scene paneIsCollapsed] && scene.body.frame.size.width == 600);
+    [scene.controller toggleSidebar:nil];
+    _CRAnimationStep(2);
+    _CRAnimationStep(2.125);
+    ASSERT_TRUE([scene side:486 body:0 width:485]);
+    _CRAnimationStep(2.25);
+    ASSERT_TRUE([scene side:371 body:0 width:370]);
+    [scene.window close];
+}
+
+static void test_sidebar_turns_back_on_the_way(void) {
+    SlidingScene *scene = new_scene();
+    [scene.controller toggleSidebar:nil];
+    _CRAnimationStep(1);
+    _CRAnimationStep(1.125);
+    [scene.controller toggleSidebar:nil];
+    ASSERT_TRUE(!scene.item.collapsed);
+    ASSERT_TRUE([scene side:-115 body:115 width:485]);
+    _CRAnimationStep(1.2);
+    ASSERT_TRUE([scene side:-115 body:115 width:485]);
+    _CRAnimationStep(1.2625); /* slowly at first again */
+    ASSERT_TRUE([scene side:-100 body:130 width:470]);
+    [scene.controller toggleSidebar:nil]; /* and out again */
+    ASSERT_TRUE(scene.item.collapsed);
+    _CRAnimationStep(1.4);
+    _CRAnimationStep(1.7);
+    [scene settle];
+    ASSERT_TRUE([scene paneIsCollapsed] && scene.body.frame.size.width == 600);
+    [scene.controller toggleSidebar:nil];
+    _CRAnimationStep(2);
+    _CRAnimationStep(2.3);
+    ASSERT_TRUE([scene side:0 body:230 width:370]);
+    [scene.window close];
+}
+
+/* What is set without the animator is so at once, also on the way */
+static void test_item_collapsed_through_the_animator(void) {
+    SlidingScene *scene = new_scene();
+    __block int done = 0;
+    CABasicAnimation *own = [NSSplitViewItem defaultAnimationForKey:@"collapsed"];
+    ASSERT_DOUBLE_EQ(own.duration, 0.25, 1e-9);
+    scene.item.collapsed = YES;
+    ASSERT_TRUE([scene paneIsCollapsed]);
+    scene.item.collapsed = NO;
+    ASSERT_TRUE([scene side:0 body:230 width:370]);
+
+    own = [CABasicAnimation animation];
+    own.duration = 1;
+    scene.item.animations = @{ @"collapsed" : own };
+    group(9, ^{ scene.item.animator.collapsed = YES; }, ^{ done++; });
+    ASSERT_TRUE(scene.item.collapsed && scene.item.animator.collapsed && done == 0);
+    _CRAnimationStep(1);
+    _CRAnimationStep(1.5);
+    ASSERT_TRUE([scene side:-115 body:115 width:485]);
+    scene.item.holdingPriority = 270; /* (another setting of the item does not end it) */
+    ASSERT_TRUE([scene side:-115 body:115 width:485]);
+    _CRAnimationStep(2);
+    ASSERT_TRUE(done == 1 && [scene paneIsCollapsed]);
+
+    group(1, ^{ scene.item.animator.collapsed = NO; }, ^{ done++; });
+    _CRAnimationStep(3);
+    _CRAnimationStep(3.5);
+    scene.item.collapsed = YES;
+    ASSERT_TRUE([scene paneIsCollapsed] && done == 2);
+    _CRAnimationStep(3.6);
+    ASSERT_TRUE([scene paneIsCollapsed] && !_CRAnimationIsRunning(scene.item, @"collapsed"));
+    group(1, ^{ [scene.item.animator setValue:@NO forKey:@"collapsed"]; }, ^{ done++; });
+    ASSERT_TRUE(!scene.item.collapsed);
+    _CRAnimationStep(4);
+    _CRAnimationStep(5);
+    ASSERT_TRUE(done == 3);
+    ASSERT_TRUE([scene side:0 body:230 width:370]);
+    [scene.window close];
+}
+
+/* The system's animations are off, or there is nothing to see: at once */
+static void test_sidebar_at_once(void) {
+    for (int way = 0; way < 3; way++) {
+        SlidingScene *scene = [[SlidingScene alloc] initOnTheRight:NO autosaveName:nil shown:way != 1];
+        __block int done = 0;
+        if (way == 0) _CRAnimationsSetWanted(0);
+        if (way == 2) { /* closed on the way */
+            [scene.controller toggleSidebar:nil];
+            _CRAnimationStep(1);
+            _CRAnimationStep(1.1);
+            [scene.window orderOut:nil];
+            _CRAnimationStep(1.12);
+        } else {
+            [scene.controller toggleSidebar:nil];
+        }
+        ASSERT_TRUE(scene.item.collapsed && [scene paneIsCollapsed]);
+        group(1, ^{ scene.item.animator.collapsed = NO; }, ^{ done++; });
+        _CRAnimationsSetWanted(1);
+        ASSERT_TRUE(!scene.item.collapsed && ![scene paneIsCollapsed] && done == 0);
+        ASSERT_TRUE(!_CRAnimationIsRunning(scene.item, @"collapsed"));
+        _CRAnimationStep(2);
+        ASSERT_EQ(done, 1);
+        [scene.window close];
+    }
+}
+
+/* What else can happen on the way */
+static void test_sidebar_disturbed_on_the_way(void) {
+    for (int way = 0; way < 4; way++) {
+        for (int out = 0; out < 2; out++) {
+            SlidingScene *scene = new_scene();
+            NSSplitView *split = scene.controller.splitView;
+            if (!out) scene.item.collapsed = YES;
+            [scene.controller toggleSidebar:nil];
+            _CRAnimationStep(1);
+            _CRAnimationStep(1.125);
+            ASSERT_TRUE([scene side:-115 body:115 width:485]);
+            CGFloat total = 600, width = 229;
+            if (way == 0) { /* the window is resized */
+                [scene.window setContentSize:NSMakeSize(500, 200)];
+                ASSERT_TRUE(wait_until(^{ return (BOOL)(split.frame.size.width == 500); }));
+                ASSERT_TRUE([scene side:-115 body:115 width:385]);
+                total = 500;
+                _CRAnimationStep(1.25);
+            } else if (way == 1) { /* the divider is pressed: it is where it will be, and not below the pointer */
+                NSEvent *event = [[NSEvent alloc] init];
+                event.type = NSEventTypeLeftMouseDown;
+                event.window = scene.window;
+                event.clickCount = 1;
+                event.locationInWindow = [split convertPoint:NSMakePoint(114.5, 20) toView:nil];
+                [split mouseDown:event];
+                event.type = NSEventTypeLeftMouseDragged;
+                event.locationInWindow = [split convertPoint:NSMakePoint(200, 20) toView:nil];
+                [split mouseDragged:event];
+                event.type = NSEventTypeLeftMouseUp;
+                [split mouseUp:event];
+                ASSERT_TRUE([scene paneIsCollapsed] == out);
+            } else if (way == 2) { /* the program places the divider, which shows the sidebar too */
+                [split setPosition:250 ofDividerAtIndex:0];
+                [scene settle];
+                ASSERT_TRUE(!scene.item.collapsed && ![scene paneIsCollapsed]);
+                ASSERT_TRUE(scene.side.frame.size.width == 250 && scene.body.frame.origin.x == 251);
+                [scene.window close];
+                continue;
+            } else { /* the item is taken out */
+                NSSplitViewItem *item = scene.item;
+                [scene.controller removeSplitViewItem:item];
+                _CRAnimationStep(1.2);
+                [scene settle];
+                ASSERT_TRUE(item.collapsed == out && !_CRAnimationIsRunning(item, @"collapsed"));
+                ASSERT_TRUE(scene.body.frame.origin.x == 0 && scene.body.frame.size.width == 600);
+                [scene.window close];
+                continue;
+            }
+            [scene settle];
+            ASSERT_TRUE(scene.item.collapsed == out && [scene paneIsCollapsed] == out);
+            ASSERT_TRUE(scene.body.frame.size.width == (out ? total : total - width - 1));
+            [scene.window close];
+        }
+    }
+}
+
+/* What is saved is the state it goes to, and the width it has when it shows */
+static void test_sidebar_saved_on_the_way(void) {
+    NSString *name = @"SlidingSidebarTest", *key = [@"NSSplitView Subview Frames " stringByAppendingString:name];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults removeObjectForKey:key];
+    SlidingScene *scene = [[SlidingScene alloc] initOnTheRight:NO autosaveName:name shown:YES];
+    [scene.controller.splitView setPosition:250 ofDividerAtIndex:0];
+    [scene settle];
+    [scene.controller toggleSidebar:nil];
+    NSArray *collapsed = [[defaults arrayForKey:key] copy];
+    ASSERT_TRUE(collapsed != nil);
+    _CRAnimationStep(1);
+    _CRAnimationStep(1.125);
+    [scene settle];
+    ASSERT_TRUE([[defaults arrayForKey:key] isEqual:collapsed]);
+
+    /* the program has quit here: what this one does later is not saved */
+    [scene.window close];
+    _CRAnimationStep(1.2);
+    [defaults setObject:collapsed forKey:key];
+    SlidingScene *next = [[SlidingScene alloc] initOnTheRight:NO autosaveName:name shown:YES];
+    ASSERT_TRUE(next.item.collapsed && [next paneIsCollapsed] && next.body.frame.size.width == 600);
+    [next.controller toggleSidebar:nil];
+    NSArray *expanded = [[defaults arrayForKey:key] copy];
+    _CRAnimationStep(2);
+    _CRAnimationStep(2.125);
+    [next settle];
+    ASSERT_TRUE([[defaults arrayForKey:key] isEqual:expanded] && ![expanded isEqual:collapsed]);
+    [next.window close];
+
+    next = [[SlidingScene alloc] initOnTheRight:NO autosaveName:name shown:YES];
+    ASSERT_TRUE(!next.item.collapsed && next.side.frame.size.width == 250 && next.body.frame.size.width == 349);
+    [next.window close];
+    [defaults removeObjectForKey:key];
+}
+
 /* --- The clock of the backend --- */
 
 static void run_with_the_real_clock(NSWindow *window, AnimatedView *view) {
@@ -1026,6 +1368,13 @@ void run_animation_tests(void) {
     RUN_TEST(test_view_frame_through_the_animator);
     RUN_TEST(test_view_frame_at_once_and_removed);
     RUN_TEST(test_constant_of_a_constraint);
+    RUN_TEST(test_sidebar_slides_out_and_in);
+    RUN_TEST(test_last_item_slides_to_the_right);
+    RUN_TEST(test_sidebar_turns_back_on_the_way);
+    RUN_TEST(test_item_collapsed_through_the_animator);
+    RUN_TEST(test_sidebar_at_once);
+    RUN_TEST(test_sidebar_disturbed_on_the_way);
+    RUN_TEST(test_sidebar_saved_on_the_way);
     RUN_TEST(test_animation_clock_of_a_shown_window);
     RUN_TEST(test_animation_clock_of_a_hidden_window);
     RUN_TEST(test_animation_clock_of_a_view_without_a_window);

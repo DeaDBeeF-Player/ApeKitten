@@ -31,6 +31,19 @@
 - (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed;
 - (void)_setSubview:(NSView *)view collapseHandler:(void (^)(void))handler;
 - (void)_setSubview:(NSView *)view expandHandler:(void (^)(void))handler;
+
+/* The pane of an item on its way out of the split view or into it. It keeps its size and moves over the edge, and what it
+   leaves goes to the other panes. */
+/* NO: it would not be seen, or the pane is between two others */
+- (BOOL)_canSlideSubview:(NSView *)view;
+/* How much of the pane is outside, 0 to 1: 1 also for a collapsed one */
+- (CGFloat)_hiddenPartOfSubview:(NSView *)view;
+/* It counts as collapsed only after the end. collapses: where it goes; that is what is saved, at once. */
+- (void)_slideSubview:(NSView *)view hiddenPart:(CGFloat)part collapses:(BOOL)collapses;
+/* It is no longer on its way; what it is now -_configureSubview:... says */
+- (void)_endSlideOfSubview:(NSView *)view;
+/* Called when something else is to change the panes: it has to end the slide, where that goes */
+- (void)_setSubview:(NSView *)view slideHandler:(void (^)(void))handler;
 /* Whether the point (in the split view's own coordinates) is on a divider or on the grab margin around it */
 - (BOOL)_dividerGrabsPoint:(NSPoint)point;
 @end

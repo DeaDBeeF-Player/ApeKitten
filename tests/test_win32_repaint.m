@@ -11,6 +11,7 @@
  */
 #ifdef _WIN32
 
+#import "../ApeKitten/AppKit/_CRAnimation.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import <QuartzCore/QuartzCore.h>
 #import "win32/paint_compare.h"
@@ -1013,6 +1014,85 @@ static void test_repaint_all_that_is_painted_reaches_the_screen(void) {
     [window close];
 }
 
+/* The part of a native control which shows, in pixels of the window; empty for a hidden one */
+static RECT shown_part(NSWindow *window, NSView *view) {
+    HWND hwnd = _cr_win32_view([view _peer])->hwnd;
+    RECT r = { 0, 0, 0, 0 }, region;
+    if (!IsWindowVisible(hwnd)) return r;
+    GetWindowRect(hwnd, &r);
+    MapWindowPoints(NULL, _cr_win32_window_hwnd(window), (POINT *)&r, 2);
+    if (GetWindowRgnBox(hwnd, &region) != ERROR) {
+        OffsetRect(&region, r.left, r.top);
+        IntersectRect(&r, &r, &region);
+    }
+    return r;
+}
+
+/* The sidebar of a split view, which does not begin at the edge of the window, slides out and in: the picture is right with
+   each step, on the screen too, and the native controls in it are cut at the edge of the split view and move with it */
+static void test_repaint_sliding_sidebar(void) {
+    _CRAnimationSetTestClock(YES);
+    _CRAnimationsSetWanted(1);
+    for (int i = 0; i < SCALE_COUNT * 2; i++) {
+        double scale = g_scales[i / 2];
+        BOOL natives = i & 1;
+        CRPaintedView *content = painted(0, 0, WIDTH, HEIGHT, cyan());
+        NSWindow *window = scaled_window(scale, content);
+        NSSplitViewController *controller = [[NSSplitViewController alloc] init];
+        NSViewController *side = [[NSViewController alloc] init], *body = [[NSViewController alloc] init];
+        side.view = painted(0, 0, 151, 180, yellow());
+        body.view = painted(0, 0, 100, 180, [NSColor whiteColor]);
+        [controller addSplitViewItem:[NSSplitViewItem sidebarWithViewController:side]];
+        [controller addSplitViewItem:[NSSplitViewItem splitViewItemWithViewController:body]];
+        NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSMakeRect(9, 10, 131, 24)];
+        NSPopUpButton *popUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(9, 50, 131, 24) pullsDown:NO];
+        [popUp addItemWithTitle:@"Albums"];
+        NSButton *button = [NSButton buttonWithTitle:@"Configure" target:nil action:NULL];
+        button.frame = NSMakeRect(9, 90, 131, 24);
+        NSArray<NSView *> *controls = natives ? @[ search, popUp, button ] : @[];
+        for (NSView *control in controls) [side.view addSubview:control];
+        controller.view.frame = NSMakeRect(21, 9, 252, 180);
+        [content addSubview:controller.view];
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        ASSERT_TRUE(window.visible && side.view.frame.size.width == 151);
+        RECT before[3];
+        for (NSUInteger c = 0; c < controls.count; c++) {
+            before[c] = shown_part(window, controls[c]);
+            ASSERT_TRUE(!IsRectEmpty(&before[c]));
+        }
+        LONG edge = (LONG)floor(21 * scale + 0.5);
+        for (int step = 0; step < 14; step++) { /* out in seven steps, and in again */
+            if (step % 7 == 0) [controller toggleSidebar:nil];
+            _CRAnimationStep(step / 7 * 10 + (step % 7) * 0.25 / 6);
+            _cr_win32_window_layout_if_needed(_cr_win32_window_peer(window));
+            char what[80];
+            snprintf(what, sizeof(what), "scale %g, step %d", scale, step);
+            pump();
+            if (!natives) ASSERT_TRUE(cr_test_screen_shows_the_picture(window, what));
+            ASSERT_PAINTS_THE_SAME(window, what);
+            for (NSUInteger c = 0; c < controls.count; c++) {
+                RECT part = shown_part(window, controls[c]);
+                double x = 21 + side.view.frame.origin.x + 9;
+                LONG right = (LONG)floor((x + 131) * scale + 0.5);
+                BOOL hidden = step == 6 || right <= edge;
+                BOOL as_it_should = hidden ? IsRectEmpty(&part)
+                                           : part.left == MAX(edge, (LONG)floor(x * scale + 0.5)) && part.right == right &&
+                                                 part.top == before[c].top && part.bottom == before[c].bottom;
+                if (!as_it_should) {
+                    fprintf(stderr, "    %s, control %d: from %ld to %ld, the sidebar is at %g\n", what, (int)c,
+                            (long)part.left, (long)part.right, side.view.frame.origin.x);
+                }
+                ASSERT_TRUE(as_it_should);
+            }
+        }
+        ASSERT_TRUE(side.view.frame.origin.x == 0 && side.view.frame.size.width == 151);
+        [window close];
+    }
+    _CRAnimationsSetWanted(0);
+    _CRAnimationSetTestClock(NO);
+}
+
 /* What is behind a native control: painted with what the window has there, also when only that has changed, and when the
    control or what is behind it was scrolled */
 static void test_repaint_background_of_native_controls(void) {
@@ -1078,6 +1158,7 @@ void run_win32_repaint_tests(void) {
     RUN_TEST(test_repaint_shown_window);
     RUN_TEST(test_repaint_reaches_the_screen);
     RUN_TEST(test_repaint_all_that_is_painted_reaches_the_screen);
+    RUN_TEST(test_repaint_sliding_sidebar);
     RUN_TEST(test_repaint_background_of_native_controls);
     RUN_TEST(test_repaint_changed_views);
     RUN_TEST(test_repaint_split_view);

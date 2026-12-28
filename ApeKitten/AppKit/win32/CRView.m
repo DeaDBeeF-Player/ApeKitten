@@ -224,8 +224,19 @@ void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible)
     CGContextRestoreGState(context);
 }
 
+static unsigned g_sizesGeneration = 1;
+
+BOOL _cr_win32_view_is_laid_out(_CRWin32View *v) {
+    return v->laidOutGeneration == g_sizesGeneration && v->laidOutWidth == v->width && v->laidOutHeight == v->height;
+}
+
 void _cr_win32_view_layout(_CRWin32View *v) {
     if (!v->visible || v->paneHidden) return;
+    _CRWin32Window *w = v->clips ? _cr_win32_view_window(v) : nil;
+    if (w && w->slidingPane == v && _cr_win32_view_is_laid_out(v)) return;
+    v->laidOutGeneration = g_sizesGeneration;
+    v->laidOutWidth = v->width;
+    v->laidOutHeight = v->height;
     if (v->view && v->hostsSubviews && v->width > 0 && v->height > 0) {
         NSView *owner = (__bridge NSView *)v->view;
         _CRViewLayoutAllocate(owner, (__bridge CRViewPeer)v, v->width, v->height);
@@ -270,8 +281,7 @@ void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32Vi
    with constraints measures all that is in it, and measuring a text is slow. As GTK does it, a size is good until a
    layout is asked for. */
 
-static unsigned g_sizesGeneration = 1;
-static BOOL g_sizesKept;
+static BOOL g_sizesKept; /* (g_sizesGeneration: which ones, see above) */
 
 void _cr_win32_sizes_changed(void) {
     g_sizesGeneration++;
@@ -592,6 +602,13 @@ void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {
     v->paneHidden = !visible;
     _cr_win32_schedule_layout(v);
     _cr_win32_view_moved(v);
+}
+
+void _crb_split_view_slide_pane(CRViewPeer peer, CRViewPeer pane) {
+    _CRWin32Window *w = _cr_win32_view_window(_cr_win32_view(peer));
+    if (!w) return;
+    w->slidingPane = _cr_win32_view(pane);
+    _cr_win32_window_schedule_layout(w);
 }
 
 /* (-_crb_view_place only keeps the place: the views in a pane would have their old sizes until the next layout of the

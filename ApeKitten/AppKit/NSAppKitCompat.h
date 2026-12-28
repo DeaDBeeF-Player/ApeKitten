@@ -616,8 +616,10 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
     NSSplitViewItemBehaviorContentList = 2
 } NS_SWIFT_NAME(NSSplitViewItem.Behavior);
 
-@interface NSSplitViewItem : NSObject
+@interface NSSplitViewItem : NSObject <NSAnimatablePropertyContainer>
 @property (nonatomic, strong) NSViewController *viewController;
+/* Set through the animator, the pane slides out of the split view or into it (one between two others is hidden or shown at
+   once). The property has its new value at once all the same. */
 @property (nonatomic, assign, getter=isCollapsed) BOOL collapsed;
 @property (nonatomic, assign) BOOL canCollapse;
 @property (nonatomic, readonly) NSSplitViewItemBehavior behavior;

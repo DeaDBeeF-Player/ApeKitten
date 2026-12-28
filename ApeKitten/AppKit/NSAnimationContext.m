@@ -343,7 +343,8 @@ void _CRAnimationValueWasSet(id object, NSString *key) {
 
 static NSWindow *_cr_window_of(id object) {
     if ([object isKindOfClass:[NSWindow class]]) return object;
-    if ([object isKindOfClass:[NSLayoutConstraint class]]) return [object _crWindow];
+    if ([object isKindOfClass:[NSLayoutConstraint class]]) return [(NSLayoutConstraint *)object _crWindow];
+    if ([object isKindOfClass:[NSSplitViewItem class]]) return [(NSSplitViewItem *)object _crWindow];
     return [object isKindOfClass:[NSView class]] ? [(NSView *)object window] : nil;
 }
 
@@ -517,6 +518,15 @@ static void _cr_animate_view_frame(NSView *view, NSRect frame) {
 }
 @end
 
+/* For the item of a split view: a BOOL has no steps, but its pane has */
+@interface _CRItemCatcher : _CRCatcher
+@end
+@implementation _CRItemCatcher
+- (void)setCollapsed:(BOOL)collapsed {
+    _cr_animate(self.object, @"collapsed", @(collapsed));
+}
+@end
+
 /* Where a property is on its way to, nil: it is not */
 static id _cr_target(NSObject *object, NSString *key) {
     if (!_CRIsMainThread() || g_running.count == 0) return nil;
@@ -544,6 +554,11 @@ static id _cr_target(NSObject *object, NSString *key) {
     if (([_animatedObject isKindOfClass:[NSView class]] && sel_isEqual(selector, @selector(setFrame:))) ||
         ([_animatedObject isKindOfClass:[NSWindow class]] && sel_isEqual(selector, @selector(setFrame:display:)))) {
         self.catcher = [[_CRFrameCatcher alloc] init];
+        _catcher.object = _animatedObject;
+        return _catcher;
+    }
+    if ([_animatedObject isKindOfClass:[NSSplitViewItem class]] && sel_isEqual(selector, @selector(setCollapsed:))) {
+        self.catcher = [[_CRItemCatcher alloc] init];
         _catcher.object = _animatedObject;
         return _catcher;
     }

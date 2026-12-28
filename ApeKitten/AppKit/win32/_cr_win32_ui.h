@@ -72,6 +72,8 @@ typedef struct {
     _CRWin32Measured measured[CR_MEASURED_COUNT]; /* a ring: the oldest one makes room */
     unsigned measuredCount;                       /* how many were put into it */
     unsigned measuredGeneration;                  /* they count for this one (_cr_win32_sizes_changed) */
+    unsigned laidOutGeneration;                   /* it was laid out for this one, */
+    int laidOutWidth, laidOutHeight;              /* and in this size */
     void *view; /* the NSView, unretained; NULL for the root of a window and for a view which has gone */
     __unsafe_unretained _CRWin32View *parent;
     NSMutableArray<_CRWin32View *> *children; /* in the order they are painted: the last one is on top */
@@ -184,6 +186,7 @@ typedef struct {
     HICON iconBig, iconSmall;        /* the window's own icons (WM_SETICON), NULL: the system's */
     BOOL modalBlocked, sheetBlocked; /* why it is disabled */
     BOOL layoutPosted, inLayout, layoutAgain;
+    __unsafe_unretained _CRWin32View *slidingPane; /* only compared: the next layout is for it (_crb_split_view_slide_pane) */
     BOOL painting, backReady; /* the back buffer: is being painted; shows the layout which goes to the screen now */
     BOOL animated;     /* it gets another frame for each picture (_crb_window_set_animated) */
     BOOL movesToPlace; /* ... and this place together with its next size */
@@ -238,6 +241,8 @@ BOOL _cr_win32_view_clips_children(_CRWin32View *v);
 void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible);
 /* Has the views place their subviews, from v down */
 void _cr_win32_view_layout(_CRWin32View *v);
+/* Nothing in v has asked for a layout since the last one, and v has the same size */
+BOOL _cr_win32_view_is_laid_out(_CRWin32View *v);
 /* Whether the native controls in v can show: v is visible and not faded to nothing, and so is all that it is in */
 BOOL _cr_win32_view_shows(_CRWin32View *v);
 /* Puts the child windows where their peers are */

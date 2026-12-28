@@ -12,7 +12,7 @@
 
 #import <AppKit/AppKit.h>
 
-/* What -animator of a view, a window or a constraint returns */
+/* What -animator of a view, a window, a constraint or the item of a split view returns */
 extern id _Nonnull _CRAnimatorOf(NSObject<NSAnimatablePropertyContainer> *_Nonnull object);
 
 /* What an animation asks of the object. NSObject has the answers for a property of its own: by key-value coding; it is
@@ -32,6 +32,12 @@ extern id _Nonnull _CRAnimatorOf(NSObject<NSAnimatablePropertyContainer> *_Nonnu
 
 @interface NSLayoutConstraint (CRAnimation)
 /* The window whose layout it is a part of, nil: none */
+- (nullable NSWindow *)_crWindow;
+@end
+
+/* The value of its animation of "collapsed" is how much of the pane is outside of the split view, 0 to 1 */
+@interface NSSplitViewItem (CRAnimation)
+/* The one its pane is in, nil: none */
 - (nullable NSWindow *)_crWindow;
 @end
 
