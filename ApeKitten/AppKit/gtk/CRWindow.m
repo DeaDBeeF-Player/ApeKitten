@@ -1188,6 +1188,11 @@ void _crb_window_set_animated(CRWindowPeer peer, BOOL animated) {
     (void)animated;
 }
 
+void _crb_window_set_opacity(CRWindowPeer peer, CGFloat opacity) {
+    GtkWidget *window = _cr_window_peer_widget(peer);
+    if (window) gtk_widget_set_opacity(window, opacity);
+}
+
 void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
     _CRGtkWindow *s = _cr_peer(peer);
 #if CR_GTK == 3

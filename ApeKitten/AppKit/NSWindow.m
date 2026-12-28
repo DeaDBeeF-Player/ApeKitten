@@ -1356,7 +1356,12 @@ static void _cr_view_backing_changed(NSView *view) {
 
 - (void)setAlphaValue:(CGFloat)alphaValue {
     _alphaValue = alphaValue;
+    if (_peer) [self _showOpacity:MAX(0.0, MIN(1.0, alphaValue)) ofPeer:_peer];
     _CRAnimationValueWasSet(self, @"alphaValue");
+}
+
+- (void)_showOpacity:(CGFloat)opacity ofPeer:(CRWindowPeer)peer {
+    _crb_window_set_opacity(peer, opacity);
 }
 
 /* The one the window made, else (until it has made one) the delegate's, asked every time; a delegate which has none

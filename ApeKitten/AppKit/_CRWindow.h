@@ -147,6 +147,8 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 /* The size of the window with the chrome; it stays where it is */
 - (void)_setFrameSize:(NSSize)size;
 - (CRWindowPeer)_windowPeer; /* NULL once the toolkit's window is gone */
+/* Has the toolkit show alphaValue (0 to 1); a popup window does it in its own way */
+- (void)_showOpacity:(CGFloat)opacity ofPeer:(CRWindowPeer)peer;
 - (BOOL)_isBlockedByModal;   /* another window has a modal session */
 /* The window this one is a part of (that of a popover's positioning view), or nil: it takes input when that one does,
    and that one stays the main window */

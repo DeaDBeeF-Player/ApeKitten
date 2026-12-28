@@ -12,7 +12,10 @@
 #import "../ApeKitten/AppKit/_CRAnimation.h"
 #import "../ApeKitten/QuartzCore/_CRTimingFunction.h"
 #ifdef _WIN32
+#import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #import "win32/quiet_pump.h"
+#else
+#import "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 #include <math.h>
 #include <pthread.h>
@@ -420,6 +423,35 @@ static BOOL wait_until(BOOL (^condition)(void)) {
 #endif
     }
     return condition();
+}
+
+/* What the system or the toolkit has been told, -1: nothing */
+static double shown_opacity(NSWindow *window) {
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    BYTE alpha = 0;
+    DWORD flags = 0;
+    if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED)) return -1;
+    if (!GetLayeredWindowAttributes(hwnd, NULL, &alpha, &flags) || !(flags & LWA_ALPHA)) return -1;
+    return alpha / 255.0;
+#else
+    return gtk_widget_get_opacity(_cr_window_peer_widget([window _windowPeer]));
+#endif
+}
+
+/* A program hides a window under another one with it, which shows a picture of the window as it grows */
+static void test_opacity_of_a_window_shows(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.alphaValue = 0;
+    [window orderFront:nil];
+    ASSERT_DOUBLE_EQ(shown_opacity(window), 0, 0.001);
+    window.alphaValue = 0.5;
+    ASSERT_DOUBLE_EQ(shown_opacity(window), 0.5, 0.005);
+    window.alphaValue = 1;
+    ASSERT_DOUBLE_EQ(shown_opacity(window), 1, 0.001);
+    [window close];
 }
 
 /* --- The frame of a window --- */
@@ -980,6 +1012,7 @@ void run_animation_tests(void) {
     RUN_TEST(test_animation_from_a_completion);
     RUN_TEST(test_animator_on_another_thread);
     RUN_TEST(test_animation_of_a_windows_opacity);
+    RUN_TEST(test_opacity_of_a_window_shows);
     RUN_TEST(test_window_frame_with_animate);
     RUN_TEST(test_window_frame_with_animate_at_once);
     RUN_TEST(test_window_frame_through_the_animator);

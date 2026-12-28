@@ -112,8 +112,8 @@ on the screen while another program is the active one.
   `animationForKey:`, `+defaultAnimationForKey:`), for properties which are a `CGFloat`, a `float`, a point, a size or a
   rectangle.
 - By default `alphaValue` and `frame` of a window, `frame`, `frameOrigin` and `frameSize` of a view and the `constant` of a
-  constraint are animated (AppKit: also `bounds`, `hidden` and more). The opacity shows where the window's peer has one: a
-  popup of a menu. Another window only keeps the number.
+  constraint are animated (AppKit: also `bounds`, `hidden` and more). The opacity shows where the desktop blends windows:
+  not on X11 without a compositing manager.
   Everything else which is set through an animator is set at once.
 - A property which is set without the animator while it is on its way stays as it was set, and its animation ends. In AppKit
   the animation of a window's frame goes on and overwrites it.

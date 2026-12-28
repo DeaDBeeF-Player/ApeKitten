@@ -911,6 +911,19 @@ void _crb_window_set_animated(CRWindowPeer peer, BOOL animated) {
     w->movesToPlace = NO;
 }
 
+/* A window which once was not opaque stays a layered one (the system keeps its picture; it is painted as before) */
+void _crb_window_set_opacity(CRWindowPeer peer, CGFloat opacity) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd) return;
+    BYTE alpha = (BYTE)(opacity * 255 + 0.5);
+    LONG_PTR style = GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE);
+    if (!(style & WS_EX_LAYERED)) {
+        if (alpha == 255) return;
+        SetWindowLongPtrW(w->hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED);
+    }
+    SetLayeredWindowAttributes(w->hwnd, 0, alpha, LWA_ALPHA);
+}
+
 void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
     _CRWin32Window *w = _cr_peer(peer);
     w->minWidth = width;

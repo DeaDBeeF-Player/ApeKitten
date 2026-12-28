@@ -149,10 +149,11 @@ static BOOL g_newPopupTransparent; /* for -_crCreatePeerOfSize:, which the initi
 }
 
 - (void)setAlphaValue:(CGFloat)alphaValue {
-    alphaValue = MAX(0.0, MIN(1.0, alphaValue));
-    [super setAlphaValue:alphaValue];
-    CRWindowPeer peer = [self _windowPeer];
-    if (peer) _crb_popup_set_opacity(peer, alphaValue);
+    [super setAlphaValue:MAX(0.0, MIN(1.0, alphaValue))];
+}
+
+- (void)_showOpacity:(CGFloat)opacity ofPeer:(CRWindowPeer)peer {
+    _crb_popup_set_opacity(peer, opacity);
 }
 
 - (void)setShownPart:(NSRect)part {
