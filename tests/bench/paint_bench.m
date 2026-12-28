@@ -5,10 +5,12 @@
 
 /*
  * What a paint of a window costs on Windows: the time and the painted area for a scroll step of 20 points in a window
- * with a large table (values from the data source, and cell views), and for a label which blinks beside it.
+ * with a large table (values from the data source, and cell views), and for a label which blinks beside it. Then, with all
+ * that follows from the main loop, for a table which gets another width.
  * Usage: paint-bench [steps]
  */
 
+#import "../../ApeKitten/AppKit/_CRViewLayout.h"
 #import "../../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,8 +74,10 @@ static void measure(const char *name, NSWindow *window, int steps, void (^change
     _CRWin32Window *w = _cr_win32_window_peer(window);
     double all = 0, paint = 0;
     uint64_t pixels = 0;
+    unsigned long solves = 0;
     for (int i = 0; i < steps + 5; i++) {
         uint64_t before = w->paintedPixels;
+        unsigned long solved = _CRViewLayoutSolveCount();
         double start = now(), changed, done;
         @autoreleasepool {
             change(i);
@@ -87,13 +91,52 @@ static void measure(const char *name, NSWindow *window, int steps, void (^change
             all += done - start;
             paint += done - changed;
             pixels += w->paintedPixels - before;
+            solves += _CRViewLayoutSolveCount() - solved;
         }
         pump();
     }
     RECT client;
     GetClientRect(w->hwnd, &client);
-    printf("%-36s %8.2f ms a step, %8.2f ms of it the paint, %8.0f of %ld pixels painted\n", name, all / steps,
-           paint / steps, (double)pixels / steps, (long)client.right * client.bottom);
+    printf("%-36s %8.2f ms a step, %8.2f ms of it the paint, %8.0f of %ld pixels painted, %.1f solved\n", name,
+           all / steps, paint / steps, (double)pixels / steps, (long)client.right * client.bottom,
+           (double)solves / steps);
+    fflush(stdout);
+}
+
+/* The time for which this thread has worked */
+static double busy(void) {
+    FILETIME created, ended, kernel, user;
+    GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user);
+    ULARGE_INTEGER k = { .LowPart = kernel.dwLowDateTime, .HighPart = kernel.dwHighDateTime };
+    ULARGE_INTEGER u = { .LowPart = user.dwLowDateTime, .HighPart = user.dwHighDateTime };
+    return (double)(k.QuadPart + u.QuadPart) / 1e4;
+}
+
+/* The same with what the main loop does afterwards, until nothing is left to do: the time without the waiting */
+static void measure_all(const char *name, NSWindow *window, int steps, void (^change)(int step)) {
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    double time = 0, area = 0;
+    unsigned long solves = 0;
+    for (int i = 0; i < steps + 5; i++) {
+        uint64_t before = w->paintedPixels;
+        unsigned long solved = _CRViewLayoutSolveCount();
+        double start = busy();
+        @autoreleasepool {
+            change(i);
+            _cr_win32_window_layout_if_needed(w);
+            UpdateWindow(w->hwnd);
+            GdiFlush();
+            _CRPlatformPumpMainLoop(40); /* (what waits for the main loop to be idle comes with a timer) */
+        }
+        if (i < 5) continue;
+        RECT client;
+        GetClientRect(w->hwnd, &client);
+        time += busy() - start;
+        area += (double)(w->paintedPixels - before) / ((double)client.right * client.bottom);
+        solves += _CRViewLayoutSolveCount() - solved;
+    }
+    printf("%-36s %8.2f ms a step, %8.2f times the window painted, %.1f solved\n", name, time / steps, area / steps,
+           (double)solves / steps);
     fflush(stdout);
 }
 
@@ -131,6 +174,15 @@ static void run(const char *title, PaintSource *source, int steps) {
         measure("a label blinks", window, steps, ^(int step) { label.hidden = step & 1; });
         measure("a label gets another text", window, steps, ^(int step) {
             label.stringValue = step & 1 ? @"Playing" : @"Paused";
+        });
+        int widths = MIN(steps, 40);
+        measure_all("the scroll view gets another width", window, widths, ^(int step) {
+            scroll.frame = NSMakeRect(step * 4, 40, BENCH_WIDTH - step * 4, BENCH_HEIGHT - 40);
+        });
+        scroll.frame = NSMakeRect(0, 40, BENCH_WIDTH, BENCH_HEIGHT - 40);
+        scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        measure_all("the window gets another width", window, widths, ^(int step) {
+            [window setContentSize:NSMakeSize(BENCH_WIDTH - step * 4, BENCH_HEIGHT)];
         });
         [window close];
     }

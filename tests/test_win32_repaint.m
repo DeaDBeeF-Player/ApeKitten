@@ -536,6 +536,39 @@ FOR_EACH_SCALE(test_repaint_scrolled_table) {
     if (!g_current_test_failed) check_table(scale, YES);
 }
 
+/* A table which gets another width: the columns follow in the same layout, so nothing is left to paint afterwards */
+static void check_table_width(double scale, BOOL views) {
+    CRRepaintRows *rows = [CRRepaintRows new];
+    rows->views = views;
+    NSScrollView *scroll;
+    NSTableView *table;
+    NSWindow *window = table_window(scale, rows, &scroll, &table);
+    scroll.frame = NSMakeRect(5, 5, 270, 190); /* (a narrower one than the columns: they fill the table from now on) */
+    pump();
+    _cr_win32_window_render(window);
+    static const int widths[] = { 262, 250, 255, 281, 210, 280 };
+    char text[100];
+    for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+        scroll.frame = NSMakeRect(285 - widths[i], 5, widths[i], 190);
+        snprintf(text, sizeof(text), "a table%s, %d wide", views ? " of views" : "", widths[i]);
+        ASSERT_TRUE(cr_test_paint_changes(window) > 0);
+        CGFloat width = table.tableColumns[1].width;
+        ASSERT_DOUBLE_EQ(NSMaxX([table frameOfCellAtColumn:1 row:0]), scroll.contentSize.width - 16, 0.01);
+        pump();
+        long more = cr_test_paint_changes(window);
+        if (more) fprintf(stderr, "    %s: %ld pixels are painted a second time\n", text, more);
+        ASSERT_EQ(more, 0);
+        ASSERT_DOUBLE_EQ(table.tableColumns[1].width, width, 0);
+        ASSERT_PAINTS_THE_SAME(window, text);
+    }
+    [window close];
+}
+
+FOR_EACH_SCALE(test_repaint_table_gets_another_width) {
+    check_table_width(scale, NO);
+    if (!g_current_test_failed) check_table_width(scale, YES);
+}
+
 /* --- Changes of the views --- */
 
 FOR_EACH_SCALE(test_repaint_changed_views) {
@@ -1460,6 +1493,7 @@ void run_win32_repaint_tests(void) {
     RUN_TEST(test_repaint_scrolled_in_a_frame_and_cut_off);
     RUN_TEST(test_repaint_scrolled_inside_of_a_scrolled_document);
     RUN_TEST(test_repaint_scrolled_table);
+    RUN_TEST(test_repaint_table_gets_another_width);
     RUN_TEST(test_repaint_random_changes);
 }
 

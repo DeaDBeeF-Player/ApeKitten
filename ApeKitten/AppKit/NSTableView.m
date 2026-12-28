@@ -539,10 +539,15 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     [self _distributeWidth:_visibleWidth - [self _columnsWidth]];
 }
 
-/* Applied from the main loop: the report comes from inside the layout */
+/* As in AppKit the columns follow at once, inside of the layout which changes the width: the table is laid out and painted
+   once for it. Only the first width waits for the main loop, when the program has made all the columns. */
 - (void)_peerVisibleWidthChanged:(CGFloat)width {
     if (width <= 1) return;
     _pendingVisibleWidth = width;
+    if (_visibleWidth > 0) {
+        [self _fitColumns];
+        return;
+    }
     if (_fitScheduled || width == _visibleWidth) return;
     _fitScheduled = YES;
     __weak NSTableView *weakSelf = self;

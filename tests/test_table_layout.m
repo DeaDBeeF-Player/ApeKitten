@@ -281,6 +281,53 @@ static void test_columns_follow_the_width(void) {
     [window close];
 }
 
+/* Counts its pictures, and those in which the last column or a cell of it does not end where the table shows it */
+@interface DrawnTable : NSTableView {
+@public
+    int pictures, wrong;
+}
+@end
+@implementation DrawnTable
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+    pictures++;
+    CGFloat end = self.enclosingScrollView.contentSize.width - 16;
+    NSRect last = [self frameOfCellAtColumn:1 row:0];
+    NSView *cell = [self viewAtColumn:1 row:0 makeIfNecessary:NO];
+    NSRect shown = [cell convertRect:cell.bounds toView:self];
+    if (fabs(NSMaxX(last) - end) > 1 || fabs(NSMaxX(shown) - end) > 1) wrong++;
+}
+@end
+
+/* A new width is laid out once: there is no picture with the columns of the old one, and no second picture */
+static void test_columns_follow_the_width_in_the_same_picture(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 30;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        return [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 100, 17)];
+    };
+    DrawnTable *table = [[DrawnTable alloc] initWithFrame:NSZeroRect];
+    for (NSString *name in @[ @"0", @"1" ]) {
+        [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:name]];
+    }
+    table.dataSource = owner;
+    table.delegate = owner;
+    NSWindow *window = show_table(table, 400, NO);
+    ASSERT_TRUE(table->pictures > 0);
+    for (int i = 0; i < 6; i++) {
+        CGFloat width = i < 3 ? 420 + i * 20 : 440 - i * 15;
+        table->pictures = table->wrong = 0;
+        resized(table, window, width);
+        ASSERT_DOUBLE_EQ(NSMaxX([table frameOfCellAtColumn:1 row:0]), table.enclosingScrollView.contentSize.width - 16, 1);
+        if (table->wrong || table->pictures != 1) {
+            fprintf(stderr, "    width %g: %d pictures, %d wrong\n", width, table->pictures, table->wrong);
+        }
+        ASSERT_EQ(table->wrong, 0);
+        ASSERT_EQ(table->pictures, 1);
+    }
+    [window close];
+}
+
 /* The cells, and what constraints place in them, follow every step of a divider, the last one too */
 static void check_cells_follow_a_divider(BOOL header) {
     LayoutOwner *owner = [[LayoutOwner alloc] init];
@@ -1550,6 +1597,7 @@ void run_table_layout_tests(void) {
     RUN_TEST(test_cell_view_constraints);
     RUN_TEST(test_custom_row_heights);
     RUN_TEST(test_columns_follow_the_width);
+    RUN_TEST(test_columns_follow_the_width_in_the_same_picture);
     RUN_TEST(test_cells_follow_a_divider);
     RUN_TEST(test_cells_under_a_header_follow_a_divider);
     RUN_TEST(test_columns_with_room_to_spare);

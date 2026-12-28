@@ -141,8 +141,11 @@ static NSString *_cr_cell_value_string(id val) {
         if (resized) [self setFrame:NSMakeRect(frame.origin.x, frame.origin.y, size.width, size.height)];
         else [self setFrameSize:size];
     }
-    /* (it comes here in every step of a scroll too, which changes no size: the window is not laid out for that) */
+    /* (it comes here in every step of a scroll too, which changes no size: the window is not laid out for that. Nor for the
+       size which the layout that goes on gives the table.) */
     NSSize intrinsic = [self intrinsicContentSize], now = self.frame.size;
+    BOOL given = resized && NSEqualSizes(intrinsic, _syncedIntrinsicSize);
+    if (given) _syncedSize = now;
     if (!NSEqualSizes(intrinsic, _syncedIntrinsicSize) || !NSEqualSizes(now, _syncedSize)) {
         _syncedIntrinsicSize = intrinsic;
         _syncedSize = now;
