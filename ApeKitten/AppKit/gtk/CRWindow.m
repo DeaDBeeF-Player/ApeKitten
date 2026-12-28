@@ -12,6 +12,7 @@
  */
 
 #import "_cr_internal_gtk.h"
+#import "../_CRMenuBarVisibility.h"
 #import "../_CRToolbar.h"
 #if CR_GTK == 4
 #include <dlfcn.h>
@@ -28,7 +29,8 @@ extern void _CRApplyThemeClass(GtkWidget *window);
     GtkWidget *menuBarWidget;
     GtkWidget *toolbarWidget;
     GtkWidget *contentWidget;
-    BOOL focusSettling;   /* GTK 4: the window has just been mapped, GTK's focus changes do not reach the first responder */
+    BOOL menuHidden;      /* the menu bar takes no room */
+    BOOL focusSettling;  /* GTK 4: the window has just been mapped, GTK's focus changes do not reach the first responder */
     BOOL focusShowing;    /* GTK 3: the window is being shown, which gives the focus to its first control */
     BOOL menuFocusActive; /* the GTK focus is in (or was just in) a menu popover: the first responder is kept */
     BOOL ownsSheetGroup;  /* this window made the GTK window group which keeps its sheet's modality to itself */
@@ -118,9 +120,24 @@ static BOOL _cr_event_is_input(GdkEventType type) {
 }
 
 #if CR_GTK == 3
+/* The pointer is used, or the window manager does something with the window: with Alt and a button it takes the pointer, of
+   which the window hears only that it has left, and then that the window is at another place */
+static BOOL _cr_event_uses_pointer(GdkEvent *event) {
+    switch (event->type) {
+        case GDK_BUTTON_PRESS: case GDK_SCROLL: case GDK_CONFIGURE: case GDK_TOUCH_BEGIN: return YES;
+        case GDK_ENTER_NOTIFY: return event->crossing.mode != GDK_CROSSING_NORMAL;
+        case GDK_LEAVE_NOTIFY:
+            return event->crossing.mode != GDK_CROSSING_NORMAL ||
+                   (event->crossing.detail != GDK_NOTIFY_INFERIOR && event->crossing.window &&
+                    gdk_window_get_effective_toplevel(event->crossing.window) == event->crossing.window);
+        default: return NO;
+    }
+}
+
 /* In the place of GTK's own handler of the display's events, which it calls */
 static void _cr_modal_event_handler(GdkEvent *event, gpointer data) {
     (void)data;
+    if (_cr_event_uses_pointer(event)) _CRMenuBarForgetAlt();
     if (_cr_popup_take_event(event)) return;
     if (_cr_event_is_input(event->type)) {
         GtkWidget *widget = gtk_get_event_widget(event);
@@ -1408,7 +1425,10 @@ void _crb_window_set_menu(CRWindowPeer peer, NSMenu *menu) {
     _cr_remove_menu(s);
     if (menu) {
         s->menuBarWidget = _CRMenuCreateMenuBarWidget(menu, s->window);
-        if (s->menuBarWidget) _cr_gtk_box_prepend(s->rootBox, s->menuBarWidget);
+        if (s->menuBarWidget) {
+            _cr_gtk_set_visible(s->menuBarWidget, !s->menuHidden);
+            _cr_gtk_box_prepend(s->rootBox, s->menuBarWidget);
+        }
     }
 }
 
@@ -1420,6 +1440,7 @@ void _crb_window_set_menu_view(CRWindowPeer peer, CRViewPeer view) {
     if (!view) return;
     gtk_widget_set_hexpand(s->menuBarWidget, TRUE);
     gtk_widget_set_vexpand(s->menuBarWidget, FALSE);
+    _cr_gtk_set_visible(s->menuBarWidget, !s->menuHidden);
     _cr_gtk_box_prepend(s->rootBox, s->menuBarWidget);
 }
 
@@ -1437,6 +1458,7 @@ void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar,
     if (menu) {
         s->menuBarWidget = _CRMenuCreateMenuBarWidget(menu, s->window);
         if (s->menuBarWidget) {
+            _cr_gtk_set_visible(s->menuBarWidget, !s->menuHidden);
             _cr_gtk_box_append(s->rootBox, s->menuBarWidget);
         }
     }
@@ -1471,6 +1493,84 @@ void _crb_window_set_content(CRWindowPeer peer, CRViewPeer content) {
         gtk_widget_set_vexpand(s->contentWidget, TRUE);
         _cr_gtk_box_append(s->rootBox, s->contentWidget);
     }
+}
+
+void _crb_window_set_menu_visible(CRWindowPeer peer, BOOL visible) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    if (s->menuHidden == !visible) return;
+    s->menuHidden = !visible;
+    if (!s->menuBarWidget) return;
+    _cr_gtk_set_visible(s->menuBarWidget, visible);
+#if CR_GTK == 3
+    /* (a menu may be opened at the bar before the next picture) */
+    if (visible && gtk_widget_get_mapped(s->window)) gtk_container_check_resize(GTK_CONTAINER(s->window));
+#endif
+}
+
+#if CR_GTK == 3
+static void _cr_menu_left_cb(GtkMenuShell *bar, gpointer user_data) {
+    (void)bar;
+    (void)user_data;
+    _CRMenuBarWasLeft();
+}
+#else
+/* APEKITTEN STUB: with GTK 4 the first menu of the bar opens at once, and the bar counts as left when that is closed
+   (docs/STUBS.md) */
+static GtkPopover *_cr_first_menu(GtkWidget *bar) {
+    GtkWidget *item = bar ? gtk_widget_get_first_child(bar) : NULL;
+    for (GtkWidget *w = item ? gtk_widget_get_first_child(item) : NULL; w; w = gtk_widget_get_next_sibling(w)) {
+        if (GTK_IS_POPOVER(w)) return GTK_POPOVER(w);
+    }
+    return NULL;
+}
+
+static BOOL _cr_has_open_menu(GtkWidget *bar) {
+    for (GtkWidget *item = bar ? gtk_widget_get_first_child(bar) : NULL; item; item = gtk_widget_get_next_sibling(item)) {
+        for (GtkWidget *w = gtk_widget_get_first_child(item); w; w = gtk_widget_get_next_sibling(w)) {
+            if (GTK_IS_POPOVER(w) && gtk_widget_get_visible(w)) return YES;
+        }
+    }
+    return NO;
+}
+
+static void _cr_menu_left_cb(GtkPopover *menu, gpointer user_data) {
+    (void)menu;
+    (void)user_data;
+    _CRMenuBarWasLeft();
+}
+#endif
+
+/* As GTK's own F10 (which finds no bar while it is hidden) */
+BOOL _crb_window_enter_menu(CRWindowPeer peer) {
+    GtkWidget *bar = _cr_peer(peer)->menuBarWidget;
+    if (!bar) return NO;
+#if CR_GTK == 3
+    if (!GTK_IS_MENU_SHELL(bar)) return NO;
+    g_signal_handlers_disconnect_by_func(bar, G_CALLBACK(_cr_menu_left_cb), NULL);
+    g_signal_connect(bar, "deactivate", G_CALLBACK(_cr_menu_left_cb), NULL);
+    gtk_menu_shell_select_first(GTK_MENU_SHELL(bar), FALSE);
+    return gtk_menu_shell_get_selected_item(GTK_MENU_SHELL(bar)) != NULL;
+#else
+    if (!_cr_first_menu(bar)) return NO;
+    for (GtkWidget *item = gtk_widget_get_first_child(bar); item; item = gtk_widget_get_next_sibling(item)) {
+        for (GtkWidget *w = gtk_widget_get_first_child(item); w; w = gtk_widget_get_next_sibling(w)) {
+            if (!GTK_IS_POPOVER(w)) continue;
+            g_signal_handlers_disconnect_by_func(w, G_CALLBACK(_cr_menu_left_cb), NULL);
+            g_signal_connect(w, "closed", G_CALLBACK(_cr_menu_left_cb), NULL);
+        }
+    }
+    gtk_popover_popup(_cr_first_menu(bar));
+    return YES;
+#endif
+}
+
+BOOL _crb_window_is_in_menu(CRWindowPeer peer) {
+    GtkWidget *bar = _cr_peer(peer)->menuBarWidget;
+#if CR_GTK == 3
+    return bar && GTK_IS_MENU_SHELL(bar) && gtk_menu_shell_get_selected_item(GTK_MENU_SHELL(bar)) != NULL;
+#else
+    return _cr_has_open_menu(bar);
+#endif
 }
 
 void _crb_window_set_toolbar_visible(CRWindowPeer peer, BOOL visible) {

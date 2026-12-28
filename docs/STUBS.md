@@ -190,6 +190,15 @@ views are modern ones. The toolkit's own dialogs (file panels, the About panel) 
 waits for a sheet or a modal session, if the program opens a menu over it. The lists of pop-up buttons don't show submenus,
 as before.
 
+### `ApeKitten/AppKit/NSMenu.h`, `_CRMenuBarVisibility.m`: `menuBarVisible`
+
+AppKit hides the menu bar of the screen. Here it is that of the window which has the main menu: the views get its room, and the
+frame of the window stays. Alt pressed and released alone, or F10, shows it until the user has left it; so does Control+Shift+/,
+the search in the Help menu. `menuBarVisible` is NO all the time. A window which has just the least height for its content gets
+higher when the bar is shown.
+With GTK 4 the first menu of the bar opens at once then, and the bar hides when its menus are closed. (The bar can't be entered
+without a menu there from outside of GTK.)
+
 ### `ApeKitten/AppKit/NSMenu.h`, `ApeKitten/AppKit/NSMenu.m`: `NSMenuItem.view`, `highlighted`, `cancelTracking`
 
 Only the menus which ApeKitten draws itself show the view of an item. The menus of the toolkits and of Windows (always with

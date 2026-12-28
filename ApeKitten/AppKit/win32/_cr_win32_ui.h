@@ -174,6 +174,8 @@ typedef enum {
     _CRWin32View *toolbar; /* above the content, nil: none */
     _CRWin32View *menuView; /* a menu bar which is a view, above the toolbar; nil: none */
     id menuBar;            /* what the native menu bar was built from (CRMenu.m), nil: none */
+    BOOL menuHidden;       /* either one takes no room */
+    BOOL entersMenu;       /* the keyboard goes into the native menu bar, or is in it, which is shown for a moment */
     /* a popup window (CRPopup.m) */
     id popup;           /* what that file knows of it, nil: another window */
     BOOL layered;       /* it is shown by UpdateLayeredWindow: with an alpha for each pixel, and without WM_PAINT */

@@ -87,6 +87,8 @@ extern void _CRModernMenuCancel(NSMenu *menu);
 /* Tells a screen reader what is chosen */
 @property (nonatomic, readonly, strong) _CRModernMenuReader *reader;
 
+/* The keyboard goes to the bar, as with F10; NO: not now */
+- (BOOL)enterBar;
 /* Closes everything: the window lost the activation */
 - (void)endSession;
 /* The same for good, before the controller is let go of */

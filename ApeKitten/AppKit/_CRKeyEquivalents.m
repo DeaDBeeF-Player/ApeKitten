@@ -9,8 +9,8 @@
  */
 
 #import "_CREvents.h"
+#import "_CRMenuBarVisibility.h"
 #import "_CRMenus.h"
-#import "_CRModernMenuController.h"
 #import "_CRModernMenuSearch.h"
 #import "_CRWindow.h"
 #import "../Foundation/_CRLocalization.h"
@@ -448,11 +448,12 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
                                    NSEventModifierFlags flags) {
     /* local event monitors see the key first (a shortcut field that records the next key pressed) */
     BOOL modifierOnly = key >= CRKeyShift && key <= CRKeyShiftLock;
+    if (!modifierOnly) _CRMenuBarForgetAlt();
     if (!modifierOnly && _CRRunLocalKeyMonitors(event)) {
         return YES;
     }
     /* F10, and Alt with the letter of a menu (after the key equivalents, which the menu bar asks for itself) */
-    if (!modifierOnly && _CRModernMenuWindowKeyEvent(window, event)) return YES;
+    if (!modifierOnly && _CRMenuBarKeyEvent(window, event)) return YES;
     if (flags & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand)) {
         /* Key equivalents of the main menu (matched literally). The editing keys stay with a text field or
            text view that has the focus: they do their own cut, copy, paste, select all and undo. */
@@ -480,7 +481,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
         if (editing && editingKey) return NO;
         /* Control+Shift+/ is the search in the modern menus, also when an item has it. A window without the menu bar can't
            open it: the item is performed there. */
-        if (_cr_key_opens_search(typed, key, keycode, flags) && _CRModernMenuWindowOpenSearch(window)) return YES;
+        if (_cr_key_opens_search(typed, key, keycode, flags) && _CRMenuBarOpenSearch(window)) return YES;
         return _cr_perform_menu_key(typed, key, keycode, flags);
     }
     /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program

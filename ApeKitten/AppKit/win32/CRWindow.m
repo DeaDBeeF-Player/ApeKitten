@@ -15,11 +15,13 @@
 #import "_cr_win32_drag.h"
 #import "../backend/_crb_image.h"
 #import "../backend/_crb_theme.h"
+#import "../_CRMenuBarVisibility.h"
 #import "../_CRToolbar.h"
 #include <dwmapi.h>
 #include <shellscalingapi.h>
 
 #define CR_WM_LAYOUT (WM_APP + 16)
+#define CR_WM_ENTER_MENU (WM_APP + 47) /* the keyboard goes into the native menu bar */
 #define CR_WINDOW_CLASS L"ApeKittenWindow"
 #define CR_POPOVER_CLASS L"ApeKittenPopover"
 #define CR_POPUP_CLASS L"ApeKittenPopup"
@@ -133,7 +135,7 @@ static BOOL _cr_window_fit(_CRWin32Window *w);
 /* The height of the menu bar which is a view */
 static int _cr_menu_view_height(_CRWin32Window *w) {
     int height = 0;
-    if (w->menuView) _crb_view_measure((__bridge CRViewPeer)w->menuView, YES, -1, NULL, &height);
+    if (w->menuView && !w->menuHidden) _crb_view_measure((__bridge CRViewPeer)w->menuView, YES, -1, NULL, &height);
     return height;
 }
 
@@ -166,7 +168,7 @@ static void _cr_window_layout_whole(_CRWin32Window *w) {
         w->root->height = height;
         int chrome = (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
         int menu = _cr_menu_view_height(w);
-        if (w->menuView) _crb_view_place((__bridge CRViewPeer)w->menuView, 0, 0, width, menu);
+        if (w->menuView && !w->menuHidden) _crb_view_place((__bridge CRViewPeer)w->menuView, 0, 0, width, menu);
         if (w->toolbar) _crb_view_place((__bridge CRViewPeer)w->toolbar, 0, menu, width, chrome - menu);
         if (w->content) {
             _crb_view_place((__bridge CRViewPeer)w->content, 0, chrome, width,
@@ -839,6 +841,19 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             /* Alt or F10 alone, Alt with a letter: the menu bar is a view, which has had the keys. (The system would go
                into the window's own menu, which is for Alt+Space.) */
             if ((wparam & 0xFFF0) == SC_KEYMENU && w->menuView && lparam != ' ') return 0;
+            /* the same for a native bar which is hidden, or shown for a moment */
+            if ((wparam & 0xFFF0) == SC_KEYMENU && w->menuBar && !_CRMenuBarVisible() && lparam != ' ') return 0;
+            break;
+        case CR_WM_ENTER_MENU:
+            if (w->menuBar && !w->menuHidden) DefWindowProcW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 0); /* (until it is left) */
+            w->entersMenu = NO;
+            _CRMenuBarWasLeft();
+            return 0;
+        case WM_NCLBUTTONDOWN:
+        case WM_NCRBUTTONDOWN:
+        case WM_NCMBUTTONDOWN:
+        case WM_MOVE:
+            _CRMenuBarForgetAlt();
             break;
         case WM_DPICHANGED: {
             const RECT *r = (const RECT *)lparam;
@@ -1319,7 +1334,7 @@ void _crb_window_set_menu(CRWindowPeer peer, NSMenu *menu) {
     GetClientRect(w->hwnd, &before);
     id old = w->menuBar; /* destroyed once the window has let go of it */
     w->menuBar = bar;
-    SetMenu(w->hwnd, _cr_win32_menu_handle(bar));
+    SetMenu(w->hwnd, w->menuHidden ? NULL : _cr_win32_menu_handle(bar));
     (void)old;
     RECT after = { 0, 0, 0, 0 };
     GetClientRect(w->hwnd, &after);
@@ -1343,9 +1358,38 @@ void _crb_window_set_menu_view(CRWindowPeer peer, CRViewPeer viewPeer) {
         view->parent = w->root;
         [w->root->children addObject:view];
     }
+    if (view) _crb_view_set_visible(viewPeer, !w->menuHidden);
     _cr_win32_sizes_changed();
     _cr_win32_window_schedule_layout(w);
 }
+
+/* The window keeps its size: with the native bar the client area gets another one */
+void _crb_window_set_menu_visible(CRWindowPeer peer, BOOL visible) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (w->menuHidden == !visible) return;
+    w->menuHidden = !visible;
+    if (!w->hwnd) return;
+    if (w->menuBar) {
+        SetMenu(w->hwnd, visible ? _cr_win32_menu_handle(w->menuBar) : NULL);
+        /* the client area moves with what was painted in it, and the bar was painted over a part of that */
+        RedrawWindow(w->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    }
+    if (!w->menuView) return;
+    _crb_view_set_visible((__bridge CRViewPeer)w->menuView, visible);
+    _cr_win32_sizes_changed();
+    _cr_win32_window_schedule_layout(w);
+    if (visible) _cr_win32_window_layout_if_needed(w); /* (a menu may be opened at the bar before the next picture) */
+}
+
+/* From the message loop: Windows itself sends SC_KEYMENU right after the release of Alt, which the window must not do then */
+BOOL _crb_window_enter_menu(CRWindowPeer peer) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd || !w->menuBar || w->entersMenu) return NO;
+    w->entersMenu = PostMessageW(w->hwnd, CR_WM_ENTER_MENU, 0, 0) != 0;
+    return w->entersMenu;
+}
+
+BOOL _crb_window_is_in_menu(CRWindowPeer peer) { return _cr_peer(peer)->entersMenu; }
 
 void _crb_window_set_toolbar_visible(CRWindowPeer peer, BOOL visible) {
     _CRWin32Window *w = _cr_peer(peer);

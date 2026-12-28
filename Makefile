@@ -220,6 +220,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CREventDispatch.o \
 	$(BUILD_DIR)/_CRKeyEquivalents.o \
 	$(BUILD_DIR)/_CRMenuAccessKeys.o \
+	$(BUILD_DIR)/_CRMenuBarVisibility.o \
 	$(BUILD_DIR)/_CRMenuAlternates.o \
 	$(BUILD_DIR)/_CRModernMenuTracker.o \
 	$(BUILD_DIR)/_CRModernMenuLayout.o \
@@ -372,6 +373,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_modern_reader.o \
 	$(BUILD_DIR)/test_modern_context.o \
 	$(BUILD_DIR)/test_menu_key.o \
+	$(BUILD_DIR)/test_menu_bar_visible.o \
 	$(BUILD_DIR)/test_modern_item_views.o \
 	$(BUILD_DIR)/test_hidpi.o \
 	$(BUILD_DIR)/test_metal.o \
@@ -885,6 +887,9 @@ $(BUILD_DIR)/_CREventDispatch.o: ApeKitten/AppKit/_CREventDispatch.m | $(BUILD_D
 $(BUILD_DIR)/_CRKeyEquivalents.o: ApeKitten/AppKit/_CRKeyEquivalents.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRMenuBarVisibility.o: ApeKitten/AppKit/_CRMenuBarVisibility.m ApeKitten/AppKit/_CRMenuBarVisibility.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/backend/_crb_window.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/_CRMenuAccessKeys.o: ApeKitten/AppKit/_CRMenuAccessKeys.m ApeKitten/AppKit/_CRMenuAccessKeys.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -1164,6 +1169,9 @@ $(BUILD_DIR)/test_modern_animation.o: tests/test_modern_animation.m tests/test_h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_context.o: tests/test_modern_context.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_menu_bar_visible.o: tests/test_menu_bar_visible.m tests/test_harness.h tests/menu_events.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_menu_key.o: tests/test_menu_key.m tests/test_harness.h tests/menu_events.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

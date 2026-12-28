@@ -9,6 +9,7 @@
  */
 
 #import <objc/runtime.h>
+#import "_CRMenuBarVisibility.h"
 #import "_CRMenus.h"
 #import "_CRMenuAlternates.h"
 #import "_CREvents.h"
@@ -561,6 +562,9 @@ static BOOL _cr_run_modern_context_menu(NSMenu *menu, NSView *view, NSRect rect,
         if (!_cr_run_modern_context_menu(menu, view, rect, opening)) _crb_menu_popup(menu, view, at, NULL);
     });
 }
+
++ (BOOL)menuBarVisible { return _CRMenuBarVisible(); }
++ (void)setMenuBarVisible:(BOOL)visible { _CRMenuBarSetVisible(visible); }
 
 /* APEKITTEN STUB: not for the menus of the backends */
 - (void)cancelTracking { _CRModernMenuCancel(self); }

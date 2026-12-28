@@ -6,6 +6,7 @@
 #import "_CRModernMenuController.h"
 #import "_CRAnimation.h"
 #import "_CREvents.h"
+#import "_CRMenuBarVisibility.h"
 #import "_CRMenus.h"
 #import "_CRModernMenu.h"
 #import "_CRModernMenuContrast.h"
@@ -134,6 +135,11 @@ static __weak _CRModernMenuController *g_open; /* which has the session */
 
 - (_CRModernMenuBarView *)bar { return _bar; }
 - (NSArray<_CRModernMenuView *> *)menuViews { return [_views copy]; }
+
+- (BOOL)enterBar {
+    CR_MC_KEEP_SELF;
+    return [_tracker enterBarAtTime:_cr_mc_now()];
+}
 
 - (void)endSession {
     CR_MC_KEEP_SELF;
@@ -482,6 +488,7 @@ static BOOL _cr_mc_same_rows(NSArray<_CRModernMenuRow *> *a, NSArray<_CRModernMe
     [_reader menusChanged];
     if (passPressOn) [session endAndPassEventOn];
     else [session end];
+    if (_bar) _CRMenuBarWasLeft();
 }
 
 /* --- The menus --- */

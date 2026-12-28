@@ -102,6 +102,10 @@ extern void _CRWindowToolbarsChanged(void);
 extern void _CRToolbarsNeedValidation(void);
 /* The main menu changed */
 extern void _CRMenuBarsNeedRebuild(void);
+/* The menu bar is to be shown or hidden (_CRMenuBarShows): the windows do it, and keep their frames */
+extern void _CRMenuBarVisibilityChanged(void);
+/* The window which has the menu bar, or nil */
+extern NSWindow *_CRMenuBarWindow(void);
 
 /* --- What the backend tells a window (its peer is given to _crb_window_create) --- */
 

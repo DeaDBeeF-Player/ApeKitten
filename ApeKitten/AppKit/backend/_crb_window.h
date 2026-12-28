@@ -103,6 +103,14 @@ extern void _crb_window_set_menu(CRWindowPeer _Nonnull peer, NSMenu *_Nullable m
    the height it asks for, which is part of the chrome's. _crb_window_set_chrome and _crb_window_set_menu take it away
    too. Only called where there are popup windows (_crb_popup.h). */
 extern void _crb_window_set_menu_view(CRWindowPeer _Nonnull peer, CRViewPeer _Nullable view);
+/* NO: the menu bar, either kind, now or later, takes no room; the window keeps its size, and the content gets the room. YES:
+   the bar has its place in the window when this returns. A new window shows it. */
+extern void _crb_window_set_menu_visible(CRWindowPeer _Nonnull peer, BOOL visible);
+/* The keyboard goes to the toolkit's own menu bar, as with F10; _CRMenuBarWasLeft is called when the user has left it. NO: it
+   can't be, or there is none */
+extern BOOL _crb_window_enter_menu(CRWindowPeer _Nonnull peer);
+/* The user is in the toolkit's own menu bar now, or is about to be after _crb_window_enter_menu */
+extern BOOL _crb_window_is_in_menu(CRWindowPeer _Nonnull peer);
 extern void _crb_window_set_toolbar_visible(CRWindowPeer _Nonnull peer, BOOL visible);
 /* The height the chrome takes above the content */
 extern CGFloat _crb_window_chrome_height(CRWindowPeer _Nonnull peer);

@@ -1049,6 +1049,13 @@ typedef struct {
     return YES;
 }
 
+- (BOOL)enterBarAtTime:(NSTimeInterval)time {
+    return [self _handle:^BOOL {
+        self->_now = time;
+        return self->_active || [self _enterBar];
+    }];
+}
+
 - (BOOL)keyPressed:(CRKey)key flags:(NSEventModifierFlags)flags isRepeat:(BOOL)isRepeat time:(NSTimeInterval)time {
     _CRKeyLetters none = { 0, { 0 } };
     return [self keyPressed:key otherLetters:none flags:flags isRepeat:isRepeat time:time];

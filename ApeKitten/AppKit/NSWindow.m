@@ -9,6 +9,7 @@
 #import "_CRWindow.h"
 #import "_CRAnimation.h"
 #import "_CRControls.h"
+#import "_CRMenuBarVisibility.h"
 #import "_CRModernMenu.h"
 #import "_CRModernMenuController.h"
 #import "backend/_crb_app.h"
@@ -161,6 +162,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (void)_setFirstResponderInternal:(NSResponder *)responder;
 - (void)_rebuildChrome;
 - (void)_rebuildMenuBar;
+- (void)_applyMenuBarVisibility;
 - (void)_applyToolbarVisibility;
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
@@ -269,6 +271,15 @@ void _CRMenuBarsNeedRebuild(void) {
     }
 }
 
+/* (also a window which was closed or hidden with the bar in it) */
+void _CRMenuBarVisibilityChanged(void) {
+    for (int i = 0; i < g_windowCount; i++) {
+        if (!g_windows[i]->_deallocating) [g_windows[i] _applyMenuBarVisibility];
+    }
+}
+
+NSWindow *_CRMenuBarWindow(void) { return g_menuWindow; }
+
 /* --- What the backend tells --- */
 
 /* The window goes away as the key one, and nothing will tell that it is not any more: the program may be inactive now */
@@ -341,6 +352,7 @@ void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
     win->_keyNotified = active;
     if (!active) {
         [win->_modernMenu endSession]; /* (also without one: the release of Alt will not be seen) */
+        _CRMenuBarLostKeys();
         _CRToolbarsNeedValidation(); /* the responder chain changed */
         _cr_window_tell(win, NSWindowDidResignKeyNotification, @selector(windowDidResignKey:));
         _CRApplicationLostKeyWindow();
@@ -661,6 +673,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 /* Replaces only the menu bar, after the main menu changed */
 - (void)_rebuildMenuBar {
     if (!_peer) return;
+    _crb_window_set_menu_visible(_peer, _CRMenuBarShows());
     NSMenu *menu = [self _menuBarMenu], *modern = [self _modernBarMenu];
     if (!modern) {
         BOOL had = _modernMenu != nil;
@@ -674,6 +687,25 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         [self _showModernMenuBar:modern];
         [self _applyWantedContentSize];
     }
+}
+
+/* The frame stays, the content gets the room of the bar or gives it back. Also in a maximized window, whose content is to have
+   the other height too when it is restored. */
+- (void)_applyMenuBarVisibility {
+    if (!_peer) return;
+    int width, before = 0, after = 0;
+    _crb_window_size(_peer, &width, &before);
+    CGFloat chrome = [self _chromeHeight];
+    BOOL wasChanging = _changingChrome;
+    _changingChrome = YES;
+    _crb_window_set_menu_visible(_peer, _CRMenuBarShows());
+    _changingChrome = wasChanging;
+    _crb_window_size(_peer, &width, &after); /* (the system's bar on Windows is not in it) */
+    CGFloat more = chrome - [self _chromeHeight] + after - before;
+    if (more == 0.0) return;
+    if (_wantedContentSize.height + more > 0.0) _wantedContentSize.height += more;
+    if (_maxWasSet || _minIsContent) [self _applySizeLimits];
+    if (_placementDone) _CRWindowFrameSizeChanged(self);
 }
 
 /* The menu for a bar which ApeKitten draws, nil if there is none, or the toolkit shows it */
@@ -742,6 +774,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     NSArray<NSView *> *toolbarViews = [self _keepToolbarViews];
     NSMenu *modern = [self _modernBarMenu];
     if (!modern) [self _showModernMenuBar:nil];
+    _crb_window_set_menu_visible(_peer, _CRMenuBarShows());
     _crb_window_set_chrome(_peer, modern ? nil : [self _menuBarMenu], _toolbar, _toolbarItems,
                            _contentView ? [_contentView _peer] : NULL);
     if (modern) [self _showModernMenuBar:modern];

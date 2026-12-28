@@ -125,6 +125,12 @@ typedef NS_ENUM(NSInteger, NSMenuItemImageVisibility) {
 
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view;
 
+/* NO: the menu bar takes no room, and the views of its window get that; the frame of the window stays as it is. The key
+   equivalents of the main menu go on working. Pressing and releasing Alt alone, or F10, shows the bar until the user leaves
+   it; this doesn't change the property. It may be set before there is a menu or a window. (AppKit hides the menu bar of the
+   screen, and shows it at no key.) */
+@property (class, nonatomic) BOOL menuBarVisible;
+
 /* Closes the menu, which is open, with all others which are open with it. No item is performed. (The menus have no
    animation when they close: both do the same.)
    APEKITTEN STUB: only for the menus of CRModernMenu.h, does nothing with those of the system and of the toolkits

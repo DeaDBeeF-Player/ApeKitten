@@ -11,6 +11,7 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
+#import "../_CRMenuBarVisibility.h"
 #include <windowsx.h>
 #include <commctrl.h>
 
@@ -408,6 +409,7 @@ static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
         BOOL typed = PeekMessageW(&msg, w->hwnd, WM_CHAR, WM_CHAR, PM_REMOVE) != 0;
         key = _cr_win32_typed_key(wparam, lparam, typed ? (uint32_t)msg.wParam : 0, &flags);
     }
+    _CRMenuBarForgetAlt();
     if (!key) return NO;
     CRViewPeer focus = (__bridge CRViewPeer)w->focus;
     _CRKeyRepeats = (HIWORD(lparam) & KF_REPEAT) != 0;
@@ -458,9 +460,10 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
     unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);
     if (_CRKeyModifierFlag(key)) {
         /* (Alt alone goes into the menu bar, also from a text field) */
-        if (w->menuView) _CRWindowFlagsChanged(window, key, keycode, flags, YES);
+        if (w->menuView || w->menuHidden) _CRWindowFlagsChanged(window, key, keycode, flags, YES);
         return NO;
     }
+    _CRMenuBarForgetAlt();
     if (!key) return NO;
     CRViewPeer focus = (__bridge CRViewPeer)w->focus;
     _CRKeyRepeats = (HIWORD(lparam) & KF_REPEAT) != 0;
@@ -480,7 +483,7 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
 }
 
 void _cr_win32_control_key_up(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
-    CRKey key = w->menuView && w->nsWindow ? _cr_win32_named_key(wparam, lparam) : CRKeyNone;
+    CRKey key = (w->menuView || w->menuHidden) && w->nsWindow ? _cr_win32_named_key(wparam, lparam) : CRKeyNone;
     if (!_CRKeyModifierFlag(key)) return;
     NSWindow *window = (__bridge NSWindow *)w->nsWindow;
     _CRWindowFlagsChanged(window, key, (unsigned)(HIWORD(lparam) & 0x1ff), _cr_win32_modifiers(), NO);
