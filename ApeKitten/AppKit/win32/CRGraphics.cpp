@@ -443,11 +443,33 @@ void blend_edges(CGContext *c) {
     c->behind = NULL;
 }
 
+/* How far off the bounds of a clip are, in pixels: with PixelOffsetModeHalf the GDI+ of Windows says that all of a bitmap
+   begins at 0.5, 0.5, the one of Wine that it begins at 0, 0. */
+float clip_bounds_offset() {
+    static float offset = -1;
+    if (offset < 0) {
+        Gdiplus::Bitmap bitmap(1, 1, PixelFormat32bppRGB);
+        Gdiplus::Graphics g(&bitmap);
+        Gdiplus::RectF all;
+        setup_graphics(&g);
+        if (g.GetVisibleClipBounds(&all) != Gdiplus::Ok) return 0;
+        offset = all.X > 0 ? all.X : 0;
+    }
+    return offset;
+}
+
+/* The box around what of the clip is within the target, in device space; 0: there is none */
+int visible_clip(CGContext *c, Gdiplus::RectF *bounds) {
+    set_identity(c->g);
+    if (c->g->GetVisibleClipBounds(bounds) != Gdiplus::Ok || !(bounds->Width > 0) || !(bounds->Height > 0)) return 0;
+    bounds->Offset(-clip_bounds_offset(), -clip_bounds_offset());
+    return 1;
+}
+
 /* The pixel bounds of the clip */
 int clip_bounds(CGContext *c, int *x0, int *y0, int *x1, int *y1) {
     Gdiplus::RectF bounds;
-    set_identity(c->g);
-    if (c->g->IsClipEmpty() || c->g->GetVisibleClipBounds(&bounds) != Gdiplus::Ok) return 0;
+    if (c->g->IsClipEmpty() || !visible_clip(c, &bounds)) return 0;
     double left = floor(bounds.X), top = floor(bounds.Y);
     double right = ceil(bounds.X + bounds.Width), bottom = ceil(bounds.Y + bounds.Height);
     *x0 = left > 0 ? (int)left : 0;
@@ -1393,9 +1415,8 @@ void _cr_gfx_clip_rect(struct CGContext *c, double x, double y, double w, double
 int _cr_gfx_clip_bounds(struct CGContext *c, double out[4]) {
     if (!c) return 0;
     /* the clip is kept in device space; the visible bounds are the clip within the target */
-    set_identity(c->g);
     Gdiplus::RectF dev;
-    if (c->g->GetVisibleClipBounds(&dev) != Gdiplus::Ok || !(dev.Width > 0) || !(dev.Height > 0)) return 0;
+    if (!visible_clip(c, &dev)) return 0;
     Mat back;
     /* without a way back to user space the box is in the space which the drawing started with, as in CoreGraphics */
     if (!invert(c->cur.ctm, &back) && !invert(c->cur.base, &back)) return 0;
