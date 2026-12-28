@@ -68,6 +68,42 @@ static void test_dispatch_semaphore_and_global_queue(void) {
     ASSERT_EQ(ran, 42);
 }
 
+static int g_poolObjectsGone;
+static void *volatile g_poolObject; /* (the compiler releases an object which nothing uses, without the pool) */
+
+@interface CRPoolObject : NSObject
+@end
+@implementation CRPoolObject
+- (void)dealloc { __atomic_add_fetch(&g_poolObjectsGone, 1, __ATOMIC_SEQ_CST); }
+@end
+
+/* As with AppKit, a block on a queue needs no pool of its own: what it autoreleases goes when the thread has done its work,
+   not when the thread ends (or never) */
+static void test_dispatch_queues_release_what_blocks_autorelease(void) {
+    dispatch_queue_t queues[] = {
+        dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
+        dispatch_queue_create("com.apekitten.test.pool.serial", DISPATCH_QUEUE_SERIAL),
+        dispatch_queue_create("com.apekitten.test.pool.concurrent", DISPATCH_QUEUE_CONCURRENT)
+    };
+    for (int q = 0; q < 3; q++) {
+        g_poolObjectsGone = 0;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        for (int i = 0; i < 20; i++) {
+            dispatch_async(queues[q], ^{
+                __autoreleasing id object = [[CRPoolObject alloc] init];
+                g_poolObject = (__bridge void *)object;
+                dispatch_semaphore_signal(done);
+            });
+        }
+        for (int i = 0; i < 20; i++) dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        dispatch_semaphore_t never = dispatch_semaphore_create(0);
+        for (int i = 0; i < 100 && __atomic_load_n(&g_poolObjectsGone, __ATOMIC_SEQ_CST) < 20; i++) {
+            dispatch_semaphore_wait(never, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC));
+        }
+        ASSERT_EQ(__atomic_load_n(&g_poolObjectsGone, __ATOMIC_SEQ_CST), 20);
+    }
+}
+
 static void test_dispatch_main_queue_and_after_on_glib(void) {
     cr_test_start_main_loop();
 
@@ -382,6 +418,7 @@ static void test_condition_signal_and_broadcast(void) {
 void run_dispatch_tests(void) {
     RUN_TEST(test_dispatch_once_and_serial_sync);
     RUN_TEST(test_dispatch_semaphore_and_global_queue);
+    RUN_TEST(test_dispatch_queues_release_what_blocks_autorelease);
     RUN_TEST(test_dispatch_main_queue_and_after_on_glib);
     RUN_TEST(test_dispatch_block_cancel);
     RUN_TEST(test_timer_one_shot_fires_once);

@@ -21,6 +21,16 @@ extern void _dispatch_main_queue_callback_4CF(void *msg);
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *token);
 
+/* The threads of libdispatch have no pool, and it asks for one through these: what a block on a queue autoreleases goes
+   when the thread has done its work, as with AppKit, not when the thread ends */
+extern void *(*_dispatch_begin_NSAutoReleasePool)(void);
+extern void (*_dispatch_end_NSAutoReleasePool)(void *);
+
+__attribute__((constructor)) static void _cr_dispatch_give_pools(void) {
+    _dispatch_begin_NSAutoReleasePool = objc_autoreleasePoolPush;
+    _dispatch_end_NSAutoReleasePool = objc_autoreleasePoolPop;
+}
+
 static int g_bridgeInstalled = 0;
 
 static gboolean _cr_dispatch_main_queue_fd_cb(gint fd, GIOCondition condition, gpointer data) {

@@ -22,6 +22,17 @@ extern void _dispatch_main_queue_callback_4CF(void *msg);
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *token);
 
+/* The threads of libdispatch have no pool, and it asks for one through these: what a block on a queue autoreleases goes
+   when the thread has done its work, as with AppKit (at the end of such a thread nothing can be released any more,
+   objc_runtime.c) */
+extern __declspec(dllimport) void *(*_dispatch_begin_NSAutoReleasePool)(void);
+extern __declspec(dllimport) void (*_dispatch_end_NSAutoReleasePool)(void *);
+
+__attribute__((constructor)) static void _cr_dispatch_give_pools(void) {
+    _dispatch_begin_NSAutoReleasePool = objc_autoreleasePoolPush;
+    _dispatch_end_NSAutoReleasePool = objc_autoreleasePoolPop;
+}
+
 #define CR_WM_MAIN_QUEUE (WM_APP + 1)
 
 static HWND g_window;
