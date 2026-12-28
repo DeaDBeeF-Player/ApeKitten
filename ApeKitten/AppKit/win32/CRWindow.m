@@ -137,13 +137,8 @@ static int _cr_menu_view_height(_CRWin32Window *w) {
     return height;
 }
 
-static void _cr_window_layout(_CRWin32Window *w) {
-    if (!w->hwnd || w->inLayout) return;
-    w->inLayout = YES;
-    BOOL kept = _cr_win32_keep_sizes(YES);
-    /* (a step of a sliding pane changes no size which was not said to have changed) */
-    BOOL slides = w->slidingPane != nil;
-    if (!kept && !slides) _cr_win32_sizes_changed();
+/* All of the window, from its size on */
+static void _cr_window_layout_whole(_CRWin32Window *w) {
     int pass = 0;
     do {
         w->layoutAgain = NO;
@@ -179,6 +174,35 @@ static void _cr_window_layout(_CRWin32Window *w) {
         }
         _cr_win32_view_layout(w->root);
     } while (w->layoutAgain && ++pass < 4);
+    w->layoutAgain = NO;
+}
+
+/* What asked for a layout which changes nothing around it, as far as it was not laid out since */
+static void _cr_window_layout_parts(_CRWin32Window *w) {
+    NSArray<_CRWin32View *> *parts = w->layoutParts;
+    w->layoutParts = nil;
+    for (_CRWin32View *v in parts) {
+        if (!v->layoutAsked || _cr_win32_view_window(v) != w || !_crb_view_is_visible((__bridge CRViewPeer)v)) continue;
+        _cr_win32_view_layout(v);
+    }
+}
+
+static void _cr_window_layout(_CRWin32Window *w, BOOL whole) {
+    if (!w->hwnd || w->inLayout) return;
+    w->inLayout = YES;
+    BOOL kept = _cr_win32_keep_sizes(YES);
+    /* (a step of a sliding pane changes no size which was not said to have changed) */
+    BOOL slides = w->slidingPane != nil;
+    if (!kept && !slides) _cr_win32_sizes_changed();
+    w->layoutWhole = NO;
+    w->layoutAgain = NO;
+    for (int pass = 0; pass < 4 && (whole || w->layoutParts); pass++) {
+        if (whole) _cr_window_layout_whole(w);
+        else _cr_window_layout_parts(w);
+        whole = w->layoutAgain;
+    }
+    w->layoutAgain = NO;
+    w->layoutParts = nil;
     _cr_win32_keep_sizes(kept);
     w->inLayout = NO;
     w->slidingPane = nil;
@@ -285,7 +309,7 @@ static void _cr_window_resize(_CRWin32Window *w, int width, int height) {
         w->ahead = YES;
         w->aheadSize = (SIZE){ width, height };
         w->layoutPosted = NO;
-        _cr_window_layout(w);
+        _cr_window_layout(w, YES);
         width = w->aheadSize.cx; /* (the content may need more) */
         height = w->aheadSize.cy;
         w->backReady = _cr_window_paint_back(w);
@@ -344,16 +368,25 @@ void _cr_win32_window_schedule_layout(_CRWin32Window *w) {
     if (!w->hwnd) return;
     if (w->inLayout) {
         w->layoutAgain = YES;
-    } else if (!w->layoutPosted) {
-        w->layoutPosted = PostMessageW(w->hwnd, CR_WM_LAYOUT, 0, 0) != 0;
+        return;
     }
+    w->layoutWhole = YES;
+    if (!w->layoutPosted) w->layoutPosted = PostMessageW(w->hwnd, CR_WM_LAYOUT, 0, 0) != 0;
+}
+
+void _cr_win32_window_schedule_part(_CRWin32Window *w, _CRWin32View *v) {
+    if (!w->hwnd) return;
+    if (!w->layoutParts) w->layoutParts = [NSMutableArray array];
+    if (![w->layoutParts containsObject:v]) [w->layoutParts addObject:v];
+    if (w->inLayout || w->layoutPosted) return; /* (the layout which goes on comes to it at its end) */
+    w->layoutPosted = PostMessageW(w->hwnd, CR_WM_LAYOUT, 0, 0) != 0;
 }
 
 void _cr_win32_window_layout_if_needed(_CRWin32Window *w) {
     if (!w->layoutPosted) return;
     w->layoutPosted = NO;
     if (_cr_window_fit(w)) return;
-    _cr_window_layout(w);
+    _cr_window_layout(w, w->layoutWhole);
 }
 
 /* Paints what a rectangle of the back buffer shows. All that is there is painted, from the back to the front, and nothing
@@ -603,6 +636,7 @@ static void _cr_window_redraw_title(_CRWin32Window *w) {
 /* Once the theme is loaded again. Not from the message which says that the system's settings have changed: the theme is
    still the one before then (_cr_win32_theme_changed_soon). */
 void _cr_win32_windows_theme_changed(void) {
+    _cr_win32_layouts_changed();
     for (NSWindow *window in _CRAllWindows()) {
         _CRWin32Window *w = _cr_win32_window_peer(window);
         if (!w || !w->hwnd) continue;
@@ -751,7 +785,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
                 } else if (!_cr_window_show_ahead(w)) {
                     w->fitsLater = NO;
                     w->layoutPosted = NO;
-                    _cr_window_layout(w);
+                    _cr_window_layout(w, YES);
                 }
                 if (window && w->hwnd && IsWindowVisible(hwnd) && !IsZoomed(hwnd) && !IsIconic(hwnd) &&
                     !w->fullScreen) {

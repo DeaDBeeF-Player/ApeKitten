@@ -233,6 +233,12 @@ void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible)
 }
 
 static unsigned g_sizesGeneration = 1;
+static unsigned g_layoutTheme = 1;
+
+void _cr_win32_layouts_changed(void) {
+    g_layoutTheme++;
+    g_sizesGeneration++;
+}
 
 BOOL _cr_win32_view_is_laid_out(_CRWin32View *v) {
     return v->laidOutGeneration == g_sizesGeneration && v->laidOutWidth == v->width && v->laidOutHeight == v->height;
@@ -240,8 +246,16 @@ BOOL _cr_win32_view_is_laid_out(_CRWin32View *v) {
 
 void _cr_win32_view_layout(_CRWin32View *v) {
     if (!v->visible || v->paneHidden) return;
-    _CRWin32Window *w = v->clips ? _cr_win32_view_window(v) : nil;
+    _CRWin32Window *w = v->clips || v->layoutInside ? _cr_win32_view_window(v) : nil;
     if (w && w->slidingPane == v && _cr_win32_view_is_laid_out(v)) return;
+    if (v->layoutInside) {
+        double scale = w ? _cr_win32_window_scale(w) : 0;
+        if (!v->layoutAsked && v->laidOutTheme == g_layoutTheme && v->laidOutScale == scale &&
+            v->laidOutWidth == v->width && v->laidOutHeight == v->height) return;
+        v->laidOutTheme = g_layoutTheme;
+        v->laidOutScale = scale;
+    }
+    v->layoutAsked = NO; /* (what asks while it is laid out counts for the next time) */
     v->laidOutGeneration = g_sizesGeneration;
     v->laidOutWidth = v->width;
     v->laidOutHeight = v->height;
@@ -354,10 +368,38 @@ static void _cr_measure_peer(_CRWin32View *v, BOOL vertical, int forSize, int *m
         (_CRWin32Measured){ vertical, forSize, shownWidth, shownHeight, *minimum, *natural };
 }
 
-void _cr_win32_schedule_layout(_CRWin32View *v) {
+/* v asks for a layout. part: what is laid out for it, nil: the window */
+static void _cr_ask_for_layout(_CRWin32View *v, _CRWin32View *part) {
     _cr_win32_sizes_changed();
+    for (_CRWin32View *a = v; a; a = a->parent) a->layoutAsked = YES;
     _CRWin32Window *w = _cr_win32_view_window(v);
-    if (w) _cr_win32_window_schedule_layout(w);
+    if (!w) return;
+    if (part) _cr_win32_window_schedule_part(w, part);
+    else _cr_win32_window_schedule_layout(w);
+}
+
+void _cr_win32_schedule_layout(_CRWin32View *v) {
+    _CRWin32View *part = v;
+    while (part && !part->layoutInside) part = part->parent;
+    _cr_ask_for_layout(v, part);
+}
+
+/* A child comes into p or leaves it. One which is laid out by itself changes nothing around p. */
+static void _cr_schedule_layout_for_child(_CRWin32View *p, _CRWin32View *child) {
+    if (!child->layoutInside) {
+        _cr_win32_schedule_layout(p);
+        return;
+    }
+    child->layoutAsked = YES;
+    _cr_ask_for_layout(p, p);
+}
+
+void _crb_view_set_layout_inside(CRViewPeer peer, BOOL inside) {
+    _cr_win32_view(peer)->layoutInside = inside;
+}
+
+BOOL _crb_view_has_layout_inside(CRViewPeer peer) {
+    return peer && _cr_win32_view(peer)->layoutInside;
 }
 
 /* --- Life --- */
@@ -390,7 +432,7 @@ void _crb_view_add_child(CRViewPeer parent, CRViewPeer child) {
     if (!p->hostsSubviews || c->parent) return;
     c->parent = p;
     [p->children addObject:c];
-    _cr_win32_schedule_layout(p);
+    _cr_schedule_layout_for_child(p, c);
 }
 
 void _crb_view_restack(CRViewPeer peer, CRViewPeer sibling, BOOL above) {
@@ -432,7 +474,7 @@ void _crb_view_remove_from_parent(CRViewPeer peer) {
     _CRWin32View *p = v->parent;
     if (!p) return;
     _crb_view_drop_focus(peer);
-    _cr_win32_schedule_layout(p);
+    _cr_schedule_layout_for_child(p, v);
     _cr_win32_view_leaves(v);
     _cr_win32_view_leave_native(v);
     v->parent = nil;

@@ -81,6 +81,11 @@ typedef enum {
     unsigned measuredGeneration;                  /* they count for this one (_cr_win32_sizes_changed) */
     unsigned laidOutGeneration;                   /* it was laid out for this one, */
     int laidOutWidth, laidOutHeight;              /* and in this size */
+    /* _crb_view_set_layout_inside: a layout of the window leaves it out when nothing in it has asked for one */
+    BOOL layoutInside;
+    BOOL layoutAsked;        /* it, or something in it, has asked for a layout since its last one */
+    unsigned laidOutTheme;   /* its last one was with this theme, 0: there was none */
+    double laidOutScale;     /* and with this scale of the window */
     void *view; /* the NSView, unretained; NULL for the root of a window and for a view which has gone */
     __unsafe_unretained _CRWin32View *parent;
     NSMutableArray<_CRWin32View *> *children; /* in the order they are painted: the last one is on top */
@@ -195,6 +200,8 @@ typedef enum {
     HICON iconBig, iconSmall;        /* the window's own icons (WM_SETICON), NULL: the system's */
     BOOL modalBlocked, sheetBlocked; /* why it is disabled */
     BOOL layoutPosted, inLayout, layoutAgain;
+    BOOL layoutWhole; /* the posted layout is one of the whole window, else only of these peers: */
+    NSMutableArray<_CRWin32View *> *layoutParts; /* nil: none */
     __unsafe_unretained _CRWin32View *slidingPane; /* only compared: the next layout is for it (_crb_split_view_slide_pane) */
     BOOL painting, backReady; /* the back buffer: is being painted; shows the layout which goes to the screen now */
     BOOL animated;     /* it gets another frame for each picture (_crb_window_set_animated) */
@@ -272,6 +279,8 @@ void _cr_win32_schedule_layout(_CRWin32View *v);
 /* What a peer asks for may be another size from now on: all are measured again (every request for a layout of a view says
    so) */
 void _cr_win32_sizes_changed(void);
+/* The theme changed: no peer counts as laid out any more */
+void _cr_win32_layouts_changed(void);
 /* While it is on, a peer which was measured since the last _cr_win32_sizes_changed is not measured again. For the layout
    of a window; a program which asks for a size gets it measured. Returns what it was. */
 BOOL _cr_win32_keep_sizes(BOOL keep);
@@ -348,6 +357,8 @@ HWND _cr_win32_window_hwnd(NSWindow *window);
 _CRWin32Window *_cr_win32_window_peer(NSWindow *window);
 double _cr_win32_window_scale(_CRWin32Window *w);
 void _cr_win32_window_schedule_layout(_CRWin32Window *w);
+/* A layout of what is in v only: neither the size nor the place of v changes by it */
+void _cr_win32_window_schedule_part(_CRWin32Window *w, _CRWin32View *v);
 /* The window is on the screen with a picture, so a change of its native controls waits for the next one */
 BOOL _cr_win32_window_keeps_picture(_CRWin32Window *w);
 /* An icon of the pixels of the image, scaled to cx x cy (to be destroyed); NULL if that fails */

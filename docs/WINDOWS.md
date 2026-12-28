@@ -165,6 +165,10 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - Layout runs from a posted message, and before anything which needs it (painting, hit testing).
 - While a window is laid out or gets a size, each view is measured once for the same question (`_cr_measure_peer`). What
   changes the size a view asks for has to say so (`_cr_win32_schedule_layout`, `_cr_win32_control_changed`).
+- The row views of a table in a scroll view are laid out by themselves (`_crb_view_set_layout_inside`): the table goes by
+  its row model, not by these views. What asks for a layout inside of a row gets one of that row, a row which comes or
+  goes one of the table, and neither lays out the window. A layout of the window leaves out the rows in which nothing has
+  asked for one, as long as their size, the scale and the theme (`_cr_win32_layouts_changed`) stay the same.
 - Only what has changed is painted into the back buffer again, and only that is copied to the screen (`CRPaint.m`). The
   window has a list of the places which are not right any more, in whole pixels. Everything which shows in such a place is
   painted there, from the back to the front, so views on top of each other, opacity and shadows come out as in a paint of

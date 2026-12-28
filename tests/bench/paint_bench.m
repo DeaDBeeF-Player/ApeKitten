@@ -6,10 +6,12 @@
 /*
  * What a paint of a window costs on Windows: the time and the painted area for a scroll step of 20 points in a window
  * with a large table (values from the data source, and cell views), and for a label which blinks beside it. Then, with all
- * that follows from the main loop, for a table which gets another width.
+ * that follows from the main loop, for a table which gets another width, and for a step of a sidebar which slides out of
+ * the window or into it, beside such a table.
  * Usage: paint-bench [steps]
  */
 
+#import "../../ApeKitten/AppKit/_CRAnimation.h"
 #import "../../ApeKitten/AppKit/_CRViewLayout.h"
 #import "../../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #include <stdio.h>
@@ -140,6 +142,87 @@ static void measure_all(const char *name, NSWindow *window, int steps, void (^ch
     fflush(stdout);
 }
 
+static NSScrollView *scrolled_table(PaintSource *source, NSRect frame) {
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:frame];
+    scroll.hasVerticalScroller = YES;
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
+    for (int i = 0; i < BENCH_COLUMNS; i++) {
+        NSTableColumn *column =
+            [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"Column %d", i + 1]];
+        column.title = column.identifier;
+        column.width = 180;
+        [table addTableColumn:column];
+    }
+    scroll.documentView = table;
+    table.dataSource = source;
+    table.delegate = source;
+    return scroll;
+}
+
+#define SLIDE_STEPS 15 /* 0.25 s with 60 pictures a second */
+
+/* A sidebar slides out and in again, `slides` times in all. The first step of each, which starts it, is not counted. */
+static void run_sidebar(PaintSource *source, int slides) {
+    @autoreleasepool {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(50, 50, BENCH_WIDTH, BENCH_HEIGHT)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.releasedWhenClosed = NO;
+        NSViewController *side = [[NSViewController alloc] init], *body = [[NSViewController alloc] init];
+        side.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, BENCH_HEIGHT)];
+        for (int i = 0; i < 20; i++) {
+            NSTextField *label = [NSTextField labelWithString:[NSString stringWithFormat:@"Album %d", i]];
+            label.frame = NSMakeRect(10, 10 + i * 30, 180, 20);
+            [side.view addSubview:label];
+        }
+        body.view = scrolled_table(source, NSMakeRect(0, 0, BENCH_WIDTH - 200, BENCH_HEIGHT));
+        NSSplitViewController *controller = [[NSSplitViewController alloc] init];
+        [controller addSplitViewItem:[NSSplitViewItem sidebarWithViewController:side]];
+        [controller addSplitViewItem:[NSSplitViewItem splitViewItemWithViewController:body]];
+        controller.view.frame = NSMakeRect(0, 0, BENCH_WIDTH, BENCH_HEIGHT);
+        [window.contentView addSubview:controller.view];
+        [window makeKeyAndOrderFront:nil];
+        for (int i = 0; i < 20; i++) pump();
+
+        _CRAnimationSetTestClock(YES);
+        _CRAnimationsSetWanted(1);
+        _CRWin32Window *w = _cr_win32_window_peer(window);
+        double picture = 0, all = 0, area = 0;
+        unsigned long solves = 0;
+        for (int slide = 0; slide < slides; slide++) {
+            for (int step = 0; step <= SLIDE_STEPS; step++) {
+                uint64_t before = w->paintedPixels;
+                unsigned long solved = _CRViewLayoutSolveCount();
+                double start = now(), started = busy(), shown;
+                @autoreleasepool {
+                    if (step == 0) [controller toggleSidebar:nil];
+                    _CRAnimationStep(slide * 10 + step * 0.25 / SLIDE_STEPS);
+                    _cr_win32_window_layout_if_needed(w);
+                    UpdateWindow(w->hwnd);
+                    GdiFlush();
+                    shown = now();
+                    _CRPlatformPumpMainLoop(40);
+                }
+                if (step == 0) continue;
+                RECT client;
+                GetClientRect(w->hwnd, &client);
+                picture += shown - start;
+                all += busy() - started;
+                area += (double)(w->paintedPixels - before) / ((double)client.right * client.bottom);
+                solves += _CRViewLayoutSolveCount() - solved;
+            }
+        }
+        _CRAnimationsSetWanted(0);
+        _CRAnimationSetTestClock(NO);
+        int count = slides * SLIDE_STEPS;
+        printf("%-36s %8.2f ms until the picture, %.2f ms with what follows, %.2f times the window painted, %.1f solved\n",
+               "a step of the sliding sidebar", picture / count, all / count, area / count, (double)solves / count);
+        fflush(stdout);
+        [window close];
+    }
+}
+
 static void run(const char *title, PaintSource *source, int steps) {
     @autoreleasepool {
         printf("== %s ==\n", title);
@@ -148,23 +231,12 @@ static void run(const char *title, PaintSource *source, int steps) {
                                                          backing:NSBackingStoreBuffered
                                                            defer:NO];
         window.releasedWhenClosed = NO;
-        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 40, BENCH_WIDTH, BENCH_HEIGHT - 40)];
-        scroll.hasVerticalScroller = YES;
-        NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, BENCH_WIDTH, BENCH_HEIGHT - 40)];
-        for (int i = 0; i < BENCH_COLUMNS; i++) {
-            NSTableColumn *column =
-                [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"Column %d", i + 1]];
-            column.title = column.identifier;
-            column.width = 180;
-            [table addTableColumn:column];
-        }
-        scroll.documentView = table;
+        NSScrollView *scroll = scrolled_table(source, NSMakeRect(0, 40, BENCH_WIDTH, BENCH_HEIGHT - 40));
+        NSTableView *table = scroll.documentView;
         [window.contentView addSubview:scroll];
         NSTextField *label = [NSTextField labelWithString:@"Playing"];
         label.frame = NSMakeRect(10, 10, 120, 20);
         [window.contentView addSubview:label];
-        table.dataSource = source;
-        table.delegate = source;
         [window makeKeyAndOrderFront:nil];
         for (int i = 0; i < 20; i++) pump();
 
@@ -185,6 +257,7 @@ static void run(const char *title, PaintSource *source, int steps) {
             [window setContentSize:NSMakeSize(BENCH_WIDTH - step * 4, BENCH_HEIGHT)];
         });
         [window close];
+        run_sidebar(source, 6);
     }
 }
 

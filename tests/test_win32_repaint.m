@@ -12,6 +12,7 @@
 #ifdef _WIN32
 
 #import "../ApeKitten/AppKit/_CRAnimation.h"
+#import "../ApeKitten/AppKit/_CRViewLayout.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import <QuartzCore/QuartzCore.h>
 #import "win32/paint_compare.h"
@@ -567,6 +568,125 @@ static void check_table_width(double scale, BOOL views) {
 FOR_EACH_SCALE(test_repaint_table_gets_another_width) {
     check_table_width(scale, NO);
     if (!g_current_test_failed) check_table_width(scale, YES);
+}
+
+/* The layouts which a change has solved until the window can be painted */
+static int solves_of(NSWindow *window, void (^change)(void)) {
+    unsigned long before = _CRViewLayoutSolveCount();
+    change();
+    _cr_win32_window_layout_if_needed(_cr_win32_window_peer(window));
+    return (int)(_CRViewLayoutSolveCount() - before);
+}
+
+/* The cells of a row, and the label in each, are where the table has them */
+static BOOL row_is_laid_out(NSTableView *table, NSInteger row) {
+    for (NSInteger column = 0; column < 2; column++) {
+        NSTableCellView *cell = [table viewAtColumn:column row:row makeIfNecessary:NO];
+        if (!cell) return NO;
+        int width = 0, height = 0;
+        _crb_view_size([cell _peer], &width, &height);
+        NSRect place = [table frameOfCellAtColumn:column row:row];
+        NSRect shown = [cell convertRect:cell.bounds toView:table];
+        if (fabs(shown.origin.x - place.origin.x) > 1 || fabs(shown.origin.y - place.origin.y) > 1) return NO;
+        if (abs(width - (int)place.size.width) > 1 || abs(height - (int)place.size.height) > 1) return NO;
+        _crb_view_size([cell.textField _peer], &width, &height);
+        if (width != 90 || height != 18) return NO;
+    }
+    return YES;
+}
+
+/* The rows which show, also in part */
+static NSRange rows_which_show(NSTableView *table) {
+    NSRect visible = table.enclosingScrollView.documentVisibleRect;
+    NSInteger first = [table rowAtPoint:NSMakePoint(10, MAX(NSMinY(visible), NSMinY([table rectOfRow:0])))];
+    NSInteger last = [table rowAtPoint:NSMakePoint(10, NSMaxY(visible) - 1)];
+    return NSMakeRange((NSUInteger)first, (NSUInteger)(last - first + 1));
+}
+
+/* Every cell has a layout of its own. Rows which come and go, and labels which change, in a row or beside the table, solve
+   those which they change, not those of all the rows. What changes the size of something still lays all of it out. */
+static void test_repaint_rows_are_laid_out_alone(void) {
+    CRRepaintRows *rows = [CRRepaintRows new];
+    rows->views = YES;
+    NSScrollView *scroll;
+    NSTableView *table;
+    NSWindow *window = table_window(1, rows, &scroll, &table);
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    NSTextField *label = [NSTextField labelWithString:@"A label"];
+    label.frame = NSMakeRect(290, 20, 100, 20);
+    [window.contentView addSubview:label];
+    table.rowHeight = 14; /* (more rows show) */
+    pump();
+    ASSERT_PAINTS_THE_SAME(window, "at first");
+    int cells = (int)rows_which_show(table).length * 2;
+    ASSERT_TRUE(cells > 12);
+
+    for (int i = 0; i < 12; i++) {
+        int solves = solves_of(window, ^{
+            [table scrollPoint:NSMakePoint(0, scroll.documentVisibleRect.origin.y + 20)];
+        });
+        /* (a layout of the window solves one for each cell, also for those of the spare rows) */
+        if (solves > 6) fprintf(stderr, "    scroll step %d: %d layouts solved, %d cells show\n", i, solves, cells);
+        ASSERT_TRUE(solves < cells);
+        NSRange live = rows_which_show(table);
+        ASSERT_TRUE(row_is_laid_out(table, (NSInteger)live.location));
+        ASSERT_TRUE(row_is_laid_out(table, (NSInteger)NSMaxRange(live) - 1));
+        ASSERT_PAINTS_THE_SAME(window, "rows came and went");
+        pump();
+        ASSERT_PAINTS_THE_SAME(window, "rows came and went, later");
+    }
+
+    NSInteger row = [table rowAtPoint:NSMakePoint(10, NSMidY(scroll.documentVisibleRect))];
+    NSTableCellView *cell = [table viewAtColumn:0 row:row makeIfNecessary:NO];
+    int solves = solves_of(window, ^{ cell.textField.stringValue = @"Another text"; });
+    if (solves > 2) fprintf(stderr, "    a label in a row: %d layouts solved\n", solves);
+    ASSERT_TRUE(solves >= 1 && solves <= 2);
+    ASSERT_PAINTS_THE_SAME(window, "a label in a row has another text");
+    solves = solves_of(window, ^{ label.stringValue = @"Another text"; });
+    if (solves > 6) fprintf(stderr, "    a label beside the table: %d layouts solved\n", solves);
+    ASSERT_TRUE(solves >= 1 && solves <= 6);
+    ASSERT_PAINTS_THE_SAME(window, "a label beside the table has another text");
+
+    /* a cell which moves, or hides, in its row */
+    solves_of(window, ^{ cell.textField.frame = NSMakeRect(30, 2, 40, 18); });
+    int width = 0, height = 0;
+    _crb_view_size([cell.textField _peer], &width, &height);
+    ASSERT_EQ(width, 40);
+    ASSERT_PAINTS_THE_SAME(window, "a label moved in its row");
+    cell.textField.frame = NSMakeRect(4, 2, 90, 18);
+    cell.hidden = YES;
+    ASSERT_PAINTS_THE_SAME(window, "a cell was hidden");
+    cell.hidden = NO;
+    ASSERT_PAINTS_THE_SAME(window, "a cell was shown");
+    ASSERT_TRUE(row_is_laid_out(table, row));
+
+    /* a table which was hidden meanwhile */
+    scroll.hidden = YES;
+    solves_of(window, ^{ cell.textField.frame = NSMakeRect(30, 2, 50, 18); });
+    scroll.hidden = NO;
+    ASSERT_PAINTS_THE_SAME(window, "the table was shown again");
+    _crb_view_size([cell.textField _peer], &width, &height);
+    ASSERT_EQ(width, 50);
+    cell.textField.frame = NSMakeRect(4, 2, 90, 18);
+
+    /* the heights of the rows, the scale and the theme change them all */
+    CGFloat before = table.frame.size.height;
+    table.rowHeight += 6;
+    pump();
+    ASSERT_DOUBLE_EQ(table.frame.size.height, before + 500 * 6, 0.5);
+    _crb_view_size([table _peer], &width, &height);
+    ASSERT_EQ(height, (int)table.frame.size.height);
+    NSRange live = rows_which_show(table);
+    for (NSUInteger r = live.location; r < NSMaxRange(live); r++) ASSERT_TRUE(row_is_laid_out(table, (NSInteger)r));
+    ASSERT_PAINTS_THE_SAME(window, "higher rows");
+    cells = (int)live.length * 2;
+    ASSERT_TRUE(solves_of(window, ^{ _cr_win32_popup_set_scale(w, 1.5); }) >= cells);
+    ASSERT_PAINTS_THE_SAME(window, "another scale");
+    ASSERT_TRUE(solves_of(window, ^{
+        _cr_win32_windows_theme_changed();
+        _cr_win32_window_schedule_layout(w);
+    }) >= cells);
+    [window close];
 }
 
 /* --- Changes of the views --- */
@@ -1494,6 +1614,7 @@ void run_win32_repaint_tests(void) {
     RUN_TEST(test_repaint_scrolled_inside_of_a_scrolled_document);
     RUN_TEST(test_repaint_scrolled_table);
     RUN_TEST(test_repaint_table_gets_another_width);
+    RUN_TEST(test_repaint_rows_are_laid_out_alone);
     RUN_TEST(test_repaint_random_changes);
 }
 

@@ -17,6 +17,7 @@
 #import "_CRTables.h"
 #import "_CREvents.h"
 #import "backend/_crb_app.h"
+#import "backend/_crb_layout.h"
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -419,7 +420,12 @@ static NSString *_cr_cell_value_string(id val) {
     rowView.frame = NSMakeRect(0, y, self.frame.size.width, [self _modelHeightOfRow:row]);
     rowView.selected = [self _rowShowsSelected:row];
     rowView.emphasized = [self _rowShowsEmphasized:row];
-    if (attach) [self addSubview:rowView];
+    if (attach) {
+        /* The table goes by its row model, not by the views of the rows: they come and go without a layout around them. (Only
+           what a scroll view shows has a layout of its own; elsewhere the views around the table place its rows too.) */
+        _crb_view_set_layout_inside([rowView _peer], self.enclosingScrollView.documentView == self);
+        [self addSubview:rowView];
+    }
     NSUInteger columns = MAX(_columns.count, (NSUInteger)1);
     for (NSUInteger i = 0; i < columns; i++) {
         NSTableColumn *column = _columns.count ? _columns[i] : nil;

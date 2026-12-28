@@ -263,6 +263,14 @@ static void _cr_tell_backing(NSView *view) {
     [self _tellMovedFrom:oldWindow to:newWindow sight:(_CRSightChange){0}];
 }
 
+/* A subview which comes or goes changes the size of nothing around sv: it is a row of a table, or in one. The backend, which
+   is told of it, lays out what has to be then; else a layout is asked for, up to the root of it. */
+static BOOL _cr_changes_layout_inside(NSView *sv, NSView *subview) {
+    if (!_crb_view_has_layout_inside(sv->_peer) && !_crb_view_has_layout_inside(subview->_peer)) return NO;
+    _CRViewLayoutAsked();
+    return YES;
+}
+
 /* Takes the view, which goes to `to`, out of the subviews of its superview. Nothing is told but -willRemoveSubview:. */
 - (void)_leaveSuperviewFor:(NSView *)to {
     NSView *sv = _superview;
@@ -274,11 +282,13 @@ static void _cr_tell_backing(NSView *view) {
     /* As in AppKit, taking the first responder (or the view around it) out of the window makes the window the first
        responder */
     _CRViewDropFocus(self.window, self);
+    BOOL inside = _cr_changes_layout_inside(sv, self);
     if (_peer) {
         _crb_view_remove_from_parent(_peer);
+        _crb_view_set_layout_inside(_peer, NO); /* (its next superview may go by its size) */
     }
     _hasSolvedLayout = NO;
-    [sv _invalidateAutoLayout];
+    if (!inside) [sv _invalidateAutoLayout];
 }
 
 /* The one way to another superview (nil: none), which tells the view and the views in it once, as AppKit does
@@ -534,7 +544,7 @@ static CGFloat _cr_clamp(CGFloat value, CGFloat low, CGFloat high) { return fmin
     if (child && _peer) {
         _crb_view_add_child(_peer, child);
     }
-    [self _invalidateAutoLayout];
+    if (!_cr_changes_layout_inside(self, view)) [self _invalidateAutoLayout];
     _CRTableRowTellAddedView(self, view);
     [self didAddSubview:view];
 }
@@ -1233,6 +1243,7 @@ static BOOL _cr_has_constraints(NSView *view) {
     if ([self _placeAlone]) return;
     _crb_view_queue_place(parent);
     _CRViewLayoutAsked();
+    if (_crb_view_has_layout_inside(parent)) return; /* (a row, which places its cells itself) */
     /* below the root of a layout the places come from the root's solution, so that is made again too */
     CRViewPeer outer = _crb_view_parent(parent);
     if (outer && _crb_view_hosts_subviews(outer) && !_crb_view_has_custom_layout(outer)) {

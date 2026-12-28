@@ -146,6 +146,18 @@ void _crb_view_queue_layout(CRViewPeer peer) {
     _cr_layout_queued((GtkWidget *)peer);
 }
 
+/* (GTK asks for a layout of the widgets around by itself when a widget comes or goes, and leaves out those which keep their
+   size and have not asked) */
+void _crb_view_set_layout_inside(CRViewPeer peer, BOOL inside) {
+    (void)peer;
+    (void)inside;
+}
+
+BOOL _crb_view_has_layout_inside(CRViewPeer peer) {
+    (void)peer;
+    return NO;
+}
+
 /* --- The view widget's entry points --- */
 
 GtkSizeRequestMode _cr_al_get_request_mode_impl(GtkWidget *widget) {

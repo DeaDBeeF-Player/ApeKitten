@@ -49,5 +49,10 @@ extern void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height
 extern void _crb_view_was_placed(CRViewPeer peer);
 /* The size the widget asks for is to be measured again, and the widget placed again */
 extern void _crb_view_queue_layout(CRViewPeer peer);
+/* The widget (that of a row in a table) asks for no size, and nothing around it goes by it: what is in it is laid out
+   without the widgets around it, and when it comes into its parent or leaves it, only that places its children again. A
+   backend whose toolkit looks after this itself says NO in the second function, and is told of every change. */
+extern void _crb_view_set_layout_inside(CRViewPeer peer, BOOL inside);
+extern BOOL _crb_view_has_layout_inside(CRViewPeer peer);
 
 #endif /* APEKITTEN_CRB_LAYOUT_H */
