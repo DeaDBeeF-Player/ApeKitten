@@ -209,6 +209,10 @@ extern void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, i
 /* The widget got its size: lays out the subviews */
 extern void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height);
 
+/* How often the constraints of a tree of views were solved since the start, to measure or to place it (for the tests: it
+   is what a layout costs) */
+extern unsigned long _CRViewLayoutSolveCount(void);
+
 /* The natural size of the view's widget, NSViewNoIntrinsicMetric along the axes named: what a built-in control reports
    from -intrinsicContentSize (NSViewLayout.m) */
 extern NSSize _CRWidgetIntrinsicSize(NSView *view, BOOL noWidth, BOOL noHeight);

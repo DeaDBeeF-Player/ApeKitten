@@ -688,7 +688,12 @@ static BOOL _cr_is_descendant(NSView *candidate, NSView *ancestor) {
     return NO;
 }
 
+static unsigned long g_solves;
+
+unsigned long _CRViewLayoutSolveCount(void) { return g_solves; }
+
 static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) {
+    g_solves++;
     memset(ctx, 0, sizeof(*ctx));
     ctx->solver = cr_solver_new();
     ctx->isMeasure = isMeasure;

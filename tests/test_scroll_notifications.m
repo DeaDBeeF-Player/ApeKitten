@@ -22,6 +22,7 @@
 #endif
 #ifndef __APPLE__
 #import "../ApeKitten/AppKit/_CREvents.h"
+#import "../ApeKitten/AppKit/_CRViewLayout.h"
 #import "../ApeKitten/AppKit/_CRWindow.h"
 #import "../ApeKitten/AppKit/backend/_crb_container.h"
 #endif
@@ -1489,7 +1490,208 @@ static void test_pinned_title_and_end_in_a_list_like_view(void) {
     [window close];
 }
 
+#ifndef __APPLE__
+/* A window as a player has it: a list with a header, or a plain document, beside a second list, with a row of controls
+   above and a status line below */
+@interface CRScrollRows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@property (nonatomic) NSInteger count;
+@end
+@implementation CRScrollRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { (void)tableView; return self.count; }
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSTextField *field = [tableView makeViewWithIdentifier:column.identifier owner:self];
+    if (!field) {
+        field = [NSTextField labelWithString:@""];
+        field.identifier = column.identifier;
+    }
+    field.stringValue = [NSString stringWithFormat:@"%@ %d", column.identifier, (int)row];
+    return field;
+}
+@end
+
+typedef struct {
+    NSWindow *window;
+    NSScrollView *scroll;
+    NSLayoutConstraint *height; /* of the plain document */
+    CRScrollRows *rows;
+} CRListWindow;
+
+static NSScrollView *make_list(CRScrollRows *rows, BOOL header) {
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.hasVerticalScroller = YES;
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    if (!header) table.headerView = nil;
+    for (int i = 0; i < 4; i++) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"Column %d", i]];
+        column.width = 80;
+        [table addTableColumn:column];
+    }
+    table.dataSource = rows;
+    table.delegate = rows;
+    scroll.documentView = table;
+    return scroll;
+}
+
+static CRListWindow make_list_window(BOOL table) {
+    [NSApplication sharedApplication];
+    CRListWindow f;
+    CRScrollRows *rows = [[CRScrollRows alloc] init];
+    rows.count = 1000;
+    f.rows = rows;
+    f.height = nil;
+    f.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 400)
+                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                             backing:NSBackingStoreBuffered defer:NO];
+    f.window.releasedWhenClosed = NO;
+    NSView *content = f.window.contentView;
+    NSStackView *bar = [NSStackView stackViewWithViews:@[
+        [NSButton buttonWithTitle:@"Play" target:nil action:nil], [NSButton buttonWithTitle:@"Stop" target:nil action:nil],
+        [NSTextField labelWithString:@"A title"], [NSSlider sliderWithValue:0.5 minValue:0 maxValue:1 target:nil action:nil]
+    ]];
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    NSTextField *status = [NSTextField labelWithString:@"1000 tracks"];
+    status.translatesAutoresizingMaskIntoConstraints = NO;
+    NSScrollView *side = make_list(rows, NO);
+    if (table) {
+        f.scroll = make_list(rows, YES);
+    } else {
+        f.scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        f.scroll.translatesAutoresizingMaskIntoConstraints = NO;
+        f.scroll.hasVerticalScroller = YES;
+        NSView *document = [[CRNotifyFlipped alloc] initWithFrame:NSZeroRect];
+        document.translatesAutoresizingMaskIntoConstraints = NO;
+        f.scroll.documentView = document;
+        [document.leadingAnchor constraintEqualToAnchor:f.scroll.contentView.leadingAnchor].active = YES;
+        [document.topAnchor constraintEqualToAnchor:f.scroll.contentView.topAnchor].active = YES;
+        [document.widthAnchor constraintEqualToAnchor:f.scroll.contentView.widthAnchor].active = YES;
+        f.height = [document.heightAnchor constraintEqualToConstant:20000];
+        f.height.active = YES;
+    }
+    for (NSView *view in @[ bar, side, f.scroll, status ]) [content addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.topAnchor constraintEqualToAnchor:content.topAnchor constant:4],
+        [bar.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:4],
+        [bar.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-4],
+        [side.topAnchor constraintEqualToAnchor:bar.bottomAnchor constant:4],
+        [side.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [side.widthAnchor constraintEqualToConstant:160],
+        [side.bottomAnchor constraintEqualToAnchor:status.topAnchor constant:-4],
+        [f.scroll.topAnchor constraintEqualToAnchor:side.topAnchor],
+        [f.scroll.leadingAnchor constraintEqualToAnchor:side.trailingAnchor constant:4],
+        [f.scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [f.scroll.bottomAnchor constraintEqualToAnchor:side.bottomAnchor],
+        [status.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:4],
+        [status.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-4],
+        [status.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-4],
+    ]];
+    [f.window makeKeyAndOrderFront:nil];
+    pump(500);
+    return f;
+}
+
+/* How many layouts were solved for a scroll to y, -1 if it does not get there */
+static int solves_of_scroll(CRListWindow f, CGFloat y) {
+    unsigned long before = _CRViewLayoutSolveCount();
+    [f.scroll.documentView scrollPoint:NSMakePoint(0, y)];
+    pump(100);
+    if (fabs(f.scroll.documentVisibleRect.origin.y - y) > 0.5) return -1;
+    return (int)(_CRViewLayoutSolveCount() - before);
+}
+
+/* A scroll step changes the size of nothing, so nothing in the window is laid out again */
+static void test_scroll_step_solves_no_layout(void) {
+    CRListWindow f = make_list_window(NO);
+    for (int step = 1; step <= 5; step++) ASSERT_EQ(solves_of_scroll(f, step * 40), 0);
+    [f.window close];
+}
+
+#ifndef _WIN32 /* (there the header of a table asks for a layout of the window in every step, to be placed again) */
+/* A table lays out its own rows, once; only a step which brings other rows may ask for more */
+static void test_scroll_step_of_a_table_lays_out_only_its_rows(void) {
+    CRListWindow f = make_list_window(YES);
+    ASSERT_TRUE(solves_of_scroll(f, 400) >= 0);
+    int more = 0; /* the steps with more than one */
+    for (int step = 1; step <= 8; step++) {
+        int solves = solves_of_scroll(f, 400 + step);
+        ASSERT_TRUE(solves >= 0);
+        if (solves > 1) more++;
+    }
+    ASSERT_TRUE(more <= 2); /* (a row may come at the top or at the bottom) */
+    [f.window close];
+}
+#endif
+
+/* What really changes a size is laid out after a scroll as before it */
+static void test_layout_follows_after_scroll_steps(void) {
+    CRListWindow f = make_list_window(NO);
+    ASSERT_TRUE(solves_of_scroll(f, 40) >= 0);
+    ASSERT_TRUE(solves_of_scroll(f, 80) >= 0);
+    f.height.constant = 30000;
+    pump(200);
+    ASSERT_DOUBLE_EQ(f.scroll.documentView.frame.size.height, 30000.0, 0.5);
+    ASSERT_TRUE(solves_of_scroll(f, 25000) >= 0);
+    /* lower than what shows: there is nothing to scroll, then there is again */
+    f.height.constant = 50;
+    pump(200);
+    ASSERT_DOUBLE_EQ(f.scroll.documentView.frame.size.height, 50.0, 0.5);
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 0.0, 0.5);
+    f.height.constant = 5000;
+    pump(200);
+    ASSERT_TRUE(solves_of_scroll(f, 1000) >= 0);
+    ASSERT_TRUE(solves_of_scroll(f, 1040) >= 0);
+    NSSize before = f.scroll.frame.size;
+    [f.window setContentSize:NSMakeSize(740, 460)];
+    pump(300);
+    ASSERT_DOUBLE_EQ(f.scroll.frame.size.width, before.width + 100.0, 0.5);
+    ASSERT_DOUBLE_EQ(f.scroll.frame.size.height, before.height + 60.0, 0.5);
+    ASSERT_DOUBLE_EQ(f.scroll.documentView.frame.size.width, f.scroll.contentSize.width, 0.5);
+    [f.window close];
+
+    f = make_list_window(YES);
+    NSTableView *table = f.scroll.documentView;
+    ASSERT_TRUE(solves_of_scroll(f, 40) >= 0);
+    ASSERT_TRUE(solves_of_scroll(f, 42) >= 0);
+    CGFloat height = table.frame.size.height;
+    f.rows.count = 2000;
+    [table reloadData];
+    pump(300);
+    ASSERT_DOUBLE_EQ(table.frame.size.height, height * 2, 100.0);
+    ASSERT_TRUE(solves_of_scroll(f, height + 200) >= 0);
+    f.rows.count = 1000;
+    [table reloadData];
+    pump(300);
+    ASSERT_DOUBLE_EQ(table.frame.size.height, height, 0.5);
+    table.rowHeight += 10;
+    pump(300);
+    ASSERT_DOUBLE_EQ(table.frame.size.height, height + 10000.0, 0.5);
+    [f.window setContentSize:NSMakeSize(740, 460)];
+    pump(300);
+    ASSERT_TRUE(table.frame.size.width >= f.scroll.contentSize.width);
+    [f.window close];
+}
+#endif
+
 #if !defined(_WIN32) && !defined(__APPLE__)
+#if CR_GTK == 3
+/* The slider goes with the content, also where the scroll bar does not lay itself out */
+static void test_slider_of_the_scroll_bar_follows_the_scroll(void) {
+    CRListWindow f = make_list_window(NO);
+    GtkRange *bar = GTK_RANGE(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW([f.scroll _gtkWidget])));
+    int start = 0, end = 0, start2 = 0, end2 = 0, start3 = 0, end3 = 0;
+    gtk_range_get_slider_range(bar, &start, &end);
+    ASSERT_TRUE(solves_of_scroll(f, 10000) >= 0);
+    gtk_range_get_slider_range(bar, &start2, &end2);
+    ASSERT_TRUE(solves_of_scroll(f, 0) >= 0);
+    gtk_range_get_slider_range(bar, &start3, &end3);
+    ASSERT_TRUE(start2 > start + 50);
+    ASSERT_EQ(end2 - start2, end - start);
+    ASSERT_EQ(start3, start);
+    ASSERT_EQ(end3, end);
+    [f.window close];
+}
+#endif
+
 /* The user scrolls: here by the adjustments of the scrolled window, which the wheel, the scroll bar, kinetic scrolling
    and the keys of a scrolled window all change */
 static void user_scroll_to(NSScrollView *scroll, double y) {
@@ -1611,7 +1813,17 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_frame_change_notifications);
     RUN_TEST(test_scroll_view_frame_follows_the_window);
     RUN_TEST(test_pinned_title_and_end_in_a_list_like_view);
+#ifndef __APPLE__
+    RUN_TEST(test_scroll_step_solves_no_layout);
+#ifndef _WIN32
+    RUN_TEST(test_scroll_step_of_a_table_lays_out_only_its_rows);
+#endif
+    RUN_TEST(test_layout_follows_after_scroll_steps);
+#endif
 #if !defined(_WIN32) && !defined(__APPLE__)
+#if CR_GTK == 3
+    RUN_TEST(test_slider_of_the_scroll_bar_follows_the_scroll);
+#endif
     RUN_TEST(test_user_scroll_posts_bounds_and_live_scroll_notifications);
     RUN_TEST(test_view_at_the_top_of_what_shows_after_a_smooth_scroll);
 #if CR_GTK == 3

@@ -49,6 +49,26 @@ static void _cr_scroll_adjustment_changed(GtkAdjustment *adjustment, gpointer sc
     }
 }
 
+#if CR_GTK == 3
+/* A scroll bar of GTK 3 asks for another size of itself for every change of the value, only to move its slider: GTK then
+   measures everything around it up to the window and lays the whole window out again, in every step of a scroll. The
+   size does not depend on the value, so the scroll bar is only allocated again, which puts the slider in its place and
+   touches nothing around it. */
+static void _cr_scroll_bar_value_changed(GtkAdjustment *adjustment, gpointer scrollBar) {
+    (void)adjustment;
+    gtk_widget_queue_allocate(GTK_WIDGET(scrollBar));
+    _cr_layout_queued(GTK_WIDGET(scrollBar));
+}
+
+static void _cr_scroll_bar_keeps_size(GtkAdjustment *adjustment, GtkWidget *scrollBar) {
+    guint own = g_signal_handlers_block_matched(adjustment, G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DATA,
+                                                g_signal_lookup("value-changed", GTK_TYPE_ADJUSTMENT), 0, NULL, NULL,
+                                                scrollBar);
+    if (own == 0) return; /* (it follows the value in another way) */
+    g_signal_connect_object(adjustment, "value-changed", G_CALLBACK(_cr_scroll_bar_value_changed), scrollBar, 0);
+}
+#endif
+
 /* The page size of an adjustment is the size of what shows: it changes with the size of the scrolled window */
 static void _cr_scroll_page_changed(GtkAdjustment *adjustment, gpointer scrolledWindow) {
     double page = gtk_adjustment_get_page_size(adjustment);
@@ -75,6 +95,10 @@ void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
                          G_CALLBACK(_cr_scroll_adjustment_changed), sw);
         g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "changed", G_CALLBACK(_cr_scroll_page_changed), sw);
         g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "changed", G_CALLBACK(_cr_scroll_page_changed), sw);
+#if CR_GTK == 3
+        _cr_scroll_bar_keeps_size(gtk_scrolled_window_get_hadjustment(sw), gtk_scrolled_window_get_hscrollbar(sw));
+        _cr_scroll_bar_keeps_size(gtk_scrolled_window_get_vadjustment(sw), gtk_scrolled_window_get_vscrollbar(sw));
+#endif
     }
     _crb_scroll_view_set_fit(peer, NO, NO, NO); /* the old content leaves as it came */
     _cr_gtk_set_child((GtkWidget *)peer, (GtkWidget *)content);

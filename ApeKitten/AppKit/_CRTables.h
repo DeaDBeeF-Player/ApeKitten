@@ -74,6 +74,7 @@ typedef NS_ENUM(int, CRTableDrop) {
     BOOL _liveHasGaps;       /* _live is not one run of rows: those which came between them have no views yet */
     BOOL _selectionLost;     /* a selected row went, which is told at the last endUpdates */
     BOOL _syncing;
+    NSSize _syncedSize, _syncedIntrinsicSize; /* the sizes which the layout was last asked for */
     BOOL _emphasizedNow;
     BOOL _resigning;
     BOOL _focusFromPointer;      /* a click brought the focus here, and no key was pressed since: no mark of the focus */
