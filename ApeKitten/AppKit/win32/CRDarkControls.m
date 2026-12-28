@@ -71,7 +71,6 @@ void _cr_win32_native_update_look(_CRWin32Control *peer) {
         COMBOBOXINFO info = { .cbSize = sizeof(info) };
         if (GetComboBoxInfo(peer->hwnd, &info)) _cr_win32_set_window_theme(info.hwndList, dark ? CR_DARK_LOOK : NULL);
     }
-    if (peer->nativeKind == _CRNativeSlider) peer->keepsOldBackground = !dark;
     [peer themeChanged];
     RedrawWindow(peer->hwnd, NULL, NULL, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
 }

@@ -337,7 +337,18 @@ static void _cr_refresh_background(_CRWin32Window *w, _CRWin32Control *peer) {
     HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
     HGDIOBJ oldSource = SelectObject(source, (HBITMAP)_cr_image_hbitmap(w->back));
     HGDIOBJ oldCopy = SelectObject(copy, bitmap);
-    BitBlt(copy, 0, 0, width, height, source, r.left, r.top, SRCCOPY);
+    /* The window's colour where the back buffer doesn't reach, as in a window which grows: the system copies black there. */
+    RECT back = { 0, 0, backWidth, backHeight }, wanted = { r.left, r.top, r.left + width, r.top + height }, all, there;
+    SetRect(&all, 0, 0, width, height);
+    if (!IntersectRect(&there, &back, &wanted)) SetRectEmpty(&there);
+    if (!EqualRect(&there, &wanted)) {
+        CRThemeRGB c = _crb_theme()->windowBackground;
+        HBRUSH brush = CreateSolidBrush(RGB((int)(c.r * 255 + 0.5), (int)(c.g * 255 + 0.5), (int)(c.b * 255 + 0.5)));
+        FillRect(copy, &all, brush);
+        DeleteObject(brush);
+    }
+    BitBlt(copy, there.left - r.left, there.top - r.top, there.right - there.left, there.bottom - there.top, source,
+           there.left, there.top, SRCCOPY);
     SelectObject(source, oldSource);
     SelectObject(copy, oldCopy);
     if (peer->background) DeleteObject(peer->background);
@@ -347,10 +358,8 @@ static void _cr_refresh_background(_CRWin32Window *w, _CRWin32Control *peer) {
     DeleteDC(source);
     DeleteDC(copy);
     ReleaseDC(NULL, screen);
-    if (peer->keepsOldBackground) {
-        peer->keepsOldBackground = NO;
-        SendMessageW(peer->hwnd, WM_THEMECHANGED, 0, 0);
-    }
+    /* a trackbar asks for its background once, and again after this (a dark one is painted here) */
+    if (peer->nativeKind == _CRNativeSlider && !peer->dark) SendMessageW(peer->hwnd, WM_THEMECHANGED, 0, 0);
     /* (with its frame: that of a search field shows what is behind it at the corners) */
     RedrawWindow(peer->hwnd, NULL, NULL, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE);
 }

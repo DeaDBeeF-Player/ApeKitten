@@ -1425,6 +1425,69 @@ static void test_layout_leaves_a_control_in_its_place_alone(void) {
     [window close];
 }
 
+static LRESULT CALLBACK counts_theme_changes(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR identifier,
+                                             DWORD_PTR data) {
+    (void)identifier;
+    if (message == WM_THEMECHANGED) (*(int *)data)++;
+    return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
+/* The colour of what is behind a control, as the system asks for it, at a place of the control */
+static COLORREF colour_behind(NSView *view, int x, int y) {
+    HWND hwnd = native_of(view);
+    HDC screen = GetDC(NULL), memory = CreateCompatibleDC(screen);
+    HBITMAP bitmap = CreateCompatibleBitmap(screen, x + 1, y + 1);
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    HBRUSH brush = (HBRUSH)SendMessageW(GetParent(hwnd), WM_CTLCOLORSTATIC, (WPARAM)memory, (LPARAM)hwnd);
+    RECT all = { 0, 0, x + 1, y + 1 };
+    FillRect(memory, &all, brush);
+    COLORREF colour = GetPixel(memory, x, y);
+    SelectObject(memory, old);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(NULL, screen);
+    return colour;
+}
+
+/* A window which grows step by step shows a control at its lower edge before its picture is as tall. What is behind the
+   rest of the control is the window's colour until then. A trackbar asks for that only once: it has to be told when it
+   is another one. */
+static void test_slider_in_a_growing_window_has_the_background_of_the_window(void) {
+    NSWindow *window = new_window(300, 100);
+    NSSlider *slider = [NSSlider sliderWithValue:50 minValue:0 maxValue:100 target:nil action:NULL];
+    slider.autoresizingMask = NSViewMinYMargin; /* (stays at its distance from the top) */
+    place(window, slider, 10, -14, 200, 24);
+    [window orderFront:nil];
+    pump();
+    COLORREF wanted = colour_behind(slider, 100, 2);
+    ASSERT_TRUE(wanted != 0);
+    ASSERT_EQ(colour_behind(slider, 100, 20), wanted);
+
+    int asked = 0;
+    SetWindowSubclass(native_of(slider), counts_theme_changes, 6, (DWORD_PTR)&asked);
+    [window setContentSize:NSMakeSize(300, 200)];
+    pump();
+    ASSERT_DOUBLE_EQ(slider.frame.origin.y, 86, 0.01);
+    ASSERT_EQ(colour_behind(slider, 100, 20), wanted);
+    ASSERT_TRUE(asked > 0);
+    /* and nothing for a paint which changes nothing there */
+    asked = 0;
+    _cr_win32_view_repaint(peer_of(window.contentView));
+    pump();
+    ASSERT_EQ(asked, 0);
+    /* another colour behind it */
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 70, 300, 60)];
+    box.boxType = NSBoxCustom;
+    box.borderWidth = 0;
+    box.fillColor = [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1];
+    [window.contentView addSubview:box positioned:NSWindowBelow relativeTo:slider];
+    pump();
+    ASSERT_EQ(colour_behind(slider, 100, 20), RGB(255, 0, 0));
+    ASSERT_TRUE(asked > 0);
+    RemoveWindowSubclass(native_of(slider), counts_theme_changes, 6);
+    [window close];
+}
+
 void run_win32_control_tests(void) {
     [NSApplication sharedApplication];
     /* (each with a pool of its own, so that what it made goes away right after it) */
@@ -1458,6 +1521,7 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_separator_spinner_and_image_view);
     RUN_AND_DRAIN(test_clipping_hiding_and_moving);
     RUN_AND_DRAIN(test_layout_leaves_a_control_in_its_place_alone);
+    RUN_AND_DRAIN(test_slider_in_a_growing_window_has_the_background_of_the_window);
     RUN_AND_DRAIN(test_toolbar_selection);
 }
 

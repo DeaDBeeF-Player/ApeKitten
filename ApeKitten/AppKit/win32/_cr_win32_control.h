@@ -34,7 +34,6 @@ typedef enum {
     BOOL dark;   /* it has the look of the dark theme now */
     int darkHot; /* dark: the pointer is over it (over a tab: the number of the tab, from 1) */
     int scrollerLook;        /* _cr_win32_give_scroller_look */
-    BOOL keepsOldBackground; /* a trackbar, which asks for its background once: it is to ask again when there is a new one */
     RECT placeAsked, placed; /* the place which the layout gave it, and what came of it (a combo box has its own height) */
     BOOL enabled;
     BOOL inert; /* the native control is not shown: the peer paints what there is itself, takes no focus */
