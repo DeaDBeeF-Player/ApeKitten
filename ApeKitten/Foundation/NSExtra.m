@@ -876,22 +876,61 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 
 /* --- NSCache --- */
 
+@interface _CRCacheEntry : NSObject {
+  @public
+    id _object;
+    NSUInteger _cost;
+    unsigned long long _used; /* the number of the last use: the lowest is dropped first */
+}
+@end
+
+@implementation _CRCacheEntry
+@end
+
+/* A limit of 0 is none. As in Foundation, the object which was not used for the longest time is dropped first, and one
+   which costs more than totalCostLimit does not stay (nor do the others then). */
 @implementation NSCache {
-    NSMutableDictionary *_dict;
-    NSMutableArray *_order;
+    NSMutableDictionary<id, _CRCacheEntry *> *_entries;
+    NSUInteger _totalCost;
+    unsigned long long _uses;
 }
 
 - (instancetype)init {
     self = [super init];
-    if (self) {
-        _dict = [NSMutableDictionary dictionary];
-        _order = [NSMutableArray array];
-    }
+    if (self) _entries = [NSMutableDictionary dictionary];
     return self;
 }
 
+- (void)_dropObjectsOverTheLimits {
+    while ((_countLimit > 0 && _entries.count > _countLimit) || (_totalCostLimit > 0 && _totalCost > _totalCostLimit)) {
+        id oldest = nil;
+        unsigned long long used = 0;
+        for (id key in _entries) {
+            _CRCacheEntry *entry = [_entries objectForKey:key];
+            if (!oldest || entry->_used < used) {
+                oldest = key;
+                used = entry->_used;
+            }
+        }
+        [self removeObjectForKey:oldest];
+    }
+}
+
+- (void)setCountLimit:(NSUInteger)limit {
+    _countLimit = limit;
+    [self _dropObjectsOverTheLimits];
+}
+
+- (void)setTotalCostLimit:(NSUInteger)limit {
+    _totalCostLimit = limit;
+    [self _dropObjectsOverTheLimits];
+}
+
 - (id)objectForKey:(id)key {
-    return key ? [_dict objectForKey:key] : nil;
+    _CRCacheEntry *entry = key ? [_entries objectForKey:key] : nil;
+    if (!entry) return nil;
+    entry->_used = ++_uses;
+    return entry->_object;
 }
 
 - (void)setObject:(id)obj forKey:(id)key {
@@ -899,34 +938,28 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 }
 
 - (void)setObject:(id)obj forKey:(id)key cost:(NSUInteger)g {
-    (void)g;
     if (!key) return;
-    if (!obj) {
-        [self removeObjectForKey:key];
-        return;
-    }
-    if (![_dict objectForKey:key]) {
-        [_order addObject:key];
-    }
-    [_dict setObject:obj forKey:key];
-    if (_countLimit > 0) {
-        while (_order.count > _countLimit) {
-            id oldest = _order[0];
-            [_order removeObjectAtIndex:0];
-            [_dict removeObjectForKey:oldest];
-        }
-    }
+    [self removeObjectForKey:key];
+    if (!obj) return;
+    _CRCacheEntry *entry = [[_CRCacheEntry alloc] init];
+    entry->_object = obj;
+    entry->_cost = g;
+    entry->_used = ++_uses;
+    [_entries setObject:entry forKey:key];
+    _totalCost += g;
+    [self _dropObjectsOverTheLimits];
 }
 
 - (void)removeObjectForKey:(id)key {
-    if (!key) return;
-    [_dict removeObjectForKey:key];
-    [_order removeObject:key];
+    _CRCacheEntry *entry = key ? [_entries objectForKey:key] : nil;
+    if (!entry) return;
+    _totalCost -= entry->_cost;
+    [_entries removeObjectForKey:key];
 }
 
 - (void)removeAllObjects {
-    [_dict removeAllObjects];
-    [_order removeAllObjects];
+    [_entries removeAllObjects];
+    _totalCost = 0;
 }
 
 @end
