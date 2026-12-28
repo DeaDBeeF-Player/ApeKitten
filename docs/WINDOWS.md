@@ -55,7 +55,14 @@ The runtime, Foundation and AppKit are one DLL, `build/windows/bin/libapekitten.
 nothing of ApeKitten, compiles its Objective-C with the flags of `OBJCFLAGS` in `Makefile.windows` and links the import
 library (`CLIENT_LIBS`); the DLL and those next to it in `build/windows/bin` go where Windows finds them, for example
 next to the `.exe`. There is one runtime in a process only this way: do not also link the object files statically into
-a module of the same program. Every symbol is exported (about 5500; a DLL can have 65535).
+a module of the same program.
+
+Every symbol of ApeKitten is exported (about 3000; a DLL can have 65535), but not the constants of the Windows SDK
+which come from `libuuid.a` and `libgdiplus.a`: `scripts/windows-excluded-symbols.sh` lists those during the build. A
+static library which is added to `LIBS` belongs into `STATIC_LIBS` too. `make -f Makefile.windows check-exports`, part
+of `test`, compares the exports with what the public headers declare (`scripts/check-windows-exports.py`). Another build
+which links the DLL needs the same options of the linker as the rule in `Makefile.windows`; with `--gc-sections` and
+without `-include:.objc_ctor` no class would be registered.
 
 Rules:
 

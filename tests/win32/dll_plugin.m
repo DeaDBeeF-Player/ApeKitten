@@ -164,6 +164,10 @@ static void check_classes(void) {
     CHECK(class_getSuperclass([view class]) == [NSView class]);
     CHECK(objc_getClass("CRPluginView") == [CRPluginView class]);
 
+    /* a class and a category of the DLL which no symbol of this module refers to: the linker has kept them */
+    CHECK(objc_getClass("NSStatusItem") != Nil);
+    CHECK([[NSString string] respondsToSelector:sel_registerName("sizeWithAttributes:")]);
+
     /* the category is on the strings of the DLL too */
     NSString *fromTheDll = [NSString stringWithFormat:@"%d, made in the DLL", 1];
     CHECK([fromTheDll respondsToSelector:@selector(crPluginShout)]);

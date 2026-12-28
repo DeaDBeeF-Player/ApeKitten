@@ -91,6 +91,11 @@ MANIFEST_OBJ := $(BUILD_DIR)/app.res.o
 # Everything above (runtime, Foundation, AppKit) as one DLL, and what a program or plugin DLL links with it
 DLL := $(BIN_DIR)/libapekitten.dll
 IMPLIB := $(BUILD_DIR)/libapekitten.dll.a
+# The static libraries among LIBS whose symbols the DLL must not export (the others are import libraries), the list of
+# those symbols, and the time stamp of the check that the DLL exports what the public headers declare
+STATIC_LIBS := $(addprefix $(TOOLS)/x86_64-w64-mingw32/lib/,libuuid.a libgdiplus.a)
+EXCLUDED_SYMBOLS := $(BUILD_DIR)/excluded-symbols.rsp
+EXPORTS_CHECKED := $(BUILD_DIR)/exports-checked.stamp
 # (the same manifest as resource 2: CRActCtx.m)
 DLL_MANIFEST_OBJ := $(BUILD_DIR)/app_dll.res.o
 CLIENT_LIBS := $(IMPLIB) -ldispatch -lBlocksRuntime -lgdi32 -luser32
@@ -131,11 +136,14 @@ $(BUILD_DIR)/test_image_drawing.o $(BUILD_DIR)/test_affine_transform.o: OBJCFLAG
 DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libwinpthread-1.dll
 BIN_DLLS := $(addprefix $(BIN_DIR)/,$(DLLS))
 
-.PHONY: all check-selectors test dll samples hello-alert sine-wave image-loader kitchen-sink modern-menu clean
+.PHONY: all check-selectors check-exports test dll samples hello-alert sine-wave image-loader kitchen-sink modern-menu clean
 
 all: $(TEST_TARGET) $(SAMPLES) $(DLL_HOST) $(DLL_PLUGIN)
 
 dll: $(DLL)
+
+# (needs python3; part of a test run which uses the DLL)
+check-exports: $(EXPORTS_CHECKED)
 
 # The sample programs: .exe files with libapekitten.dll and the DLLs it needs in $(BIN_DIR)
 samples: $(SAMPLES)
@@ -181,11 +189,24 @@ $(MANIFEST_OBJ): ApeKitten/AppKit/win32/app.rc ApeKitten/AppKit/win32/app.manife
 $(DLL_MANIFEST_OBJ): ApeKitten/AppKit/win32/app_dll.rc ApeKitten/AppKit/win32/app.manifest | $(BUILD_DIR)
 	cd ApeKitten/AppKit/win32 && $(TOOLS)/bin/x86_64-w64-mingw32-windres app_dll.rc $(abspath $@)
 
-# Every symbol is exported. The class of constant strings also has to be exported by name as data: clang refers to it as
-# an imported one (__imp_).
-$(DLL): $(CORE_OBJS) $(APPKIT_OBJS) $(DLL_MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
+# The symbols of the static libraries with the constants of the Windows SDK
+$(EXCLUDED_SYMBOLS): $(STATIC_LIBS) scripts/windows-excluded-symbols.sh | $(BUILD_DIR)
+	scripts/windows-excluded-symbols.sh $(TOOLS)/bin/x86_64-w64-mingw32-nm $@ $(STATIC_LIBS)
+
+# Every symbol of our own is exported. The class of constant strings also has to be exported by name as data: clang
+# refers to it as an imported one (__imp_).
+#
+# --gc-sections drops the unused constants of the SDK. The linker drops only COMDAT sections which nothing refers to;
+# the lists of classes and categories are in ordinary ones. What registers them (.objc_ctor, which clang makes) is
+# in such a section and has to be named, or no class would exist at run time.
+$(DLL): $(CORE_OBJS) $(APPKIT_OBJS) $(DLL_MANIFEST_OBJ) $(BIN_DLLS) $(EXCLUDED_SYMBOLS) | $(BIN_DIR)
 	$(CC) $(LDFLAGS) -shared $(CORE_OBJS) $(APPKIT_OBJS) $(DLL_MANIFEST_OBJ) $(LIBS) -Wl,--export-all-symbols \
+		-Wl,@$(EXCLUDED_SYMBOLS) -Wl,--gc-sections -Wl,--icf=none -Wl,-Xlink=-include:.objc_ctor \
 		-Xlinker '-Xlink=-export:$$_OBJC_CLASS_NSConstantString,data' -Wl,--out-implib,$(IMPLIB) -o $@
+
+$(EXPORTS_CHECKED): $(DLL) $(EXCLUDED_SYMBOLS) scripts/check-windows-exports.py $(shell find ApeKitten runtime -name '*.h')
+	scripts/check-windows-exports.py --stamp $@ --readobj $(TOOLS)/bin/llvm-readobj --excluded $(EXCLUDED_SYMBOLS) \
+		--root . $(DLL) -- $(CC) $(filter-out -MMD -MP -g -x objective-c,$(OBJCFLAGS))
 
 # (written by the link of the DLL)
 $(IMPLIB): $(DLL) ;
@@ -228,7 +249,7 @@ $(CAPTURE_DLL): tests/win32/capture_window.c | $(BIN_DIR)
 # links all the test objects as a full one does, and builds only what is out of date; the samples and DLLs which
 # win32_sample and win32_dll need are left out of a SUITE run which names neither.
 TEST_ARGS := $(if $(SUITE),--suite=$(SUITE)) $(if $(ONLY),--only=$(ONLY))
-TEST_EXTRAS := $(SAMPLES) $(CAPTURE_DLL) $(DLL_HOST) $(DLL_PLUGIN)
+TEST_EXTRAS := $(SAMPLES) $(CAPTURE_DLL) $(DLL_HOST) $(DLL_PLUGIN) $(EXPORTS_CHECKED)
 ifneq ($(SUITE),)
 ifeq ($(ONLY),)
 ifeq ($(findstring win32_sample,$(SUITE))$(findstring win32_dll,$(SUITE)),)
