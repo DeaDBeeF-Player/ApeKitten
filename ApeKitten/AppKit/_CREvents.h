@@ -34,6 +34,8 @@ extern BOOL g_cr_key_down_unhandled;
 /* The same for a mouse down, a secondary mouse down or a scroll wheel event (NSResponder's mouseDown:, rightMouseDown:
    and scrollWheel: at the end of the chain): nobody in the chain took it. */
 extern BOOL g_cr_mouse_unhandled;
+/* The same for contextMenuKeyDown: and showContextMenuForSelection: */
+extern BOOL g_cr_menu_key_unhandled;
 
 /* The key press which the backend hands over comes from a key which is held (-[NSEvent isARepeat]). The backend sets it
    before each _CRWindowKeyPressed. */

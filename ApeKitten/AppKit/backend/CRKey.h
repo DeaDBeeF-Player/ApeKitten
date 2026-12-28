@@ -42,6 +42,7 @@ enum {
     CRKeyDown,
     CRKeyLeft,
     CRKeyRight,
+    CRKeyMenu, /* the key for the context menu */
 
     /* the modifier keys, left and right alike: CRKeyShift to CRKeyShiftLock */
     CRKeyShift,

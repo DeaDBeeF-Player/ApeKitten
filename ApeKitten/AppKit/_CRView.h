@@ -95,6 +95,10 @@
 /* The part of the view itself which its enclosing scroll view shows, in the view's coordinates (the bounds with none):
    what a paint needs of it. (-visibleRect can be more.) */
 - (NSRect)_crShownRect;
+/* A menu which is asked for by keyboard opens in this part of the view: what shows, without what lies over it */
+- (NSRect)_crMenuArea;
+/* Shows that menu below the rect (the view's coordinates) and returns when it has closed */
+- (void)_crShowContextMenu:(NSMenu *)menu beside:(NSRect)rect;
 @end
 
 /* The view's controller, which takes part in the chain of actions with a nil target */

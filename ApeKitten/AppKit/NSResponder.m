@@ -9,6 +9,8 @@
 BOOL g_cr_key_down_unhandled = NO;
 /* The same for mouseDown:, rightMouseDown: and scrollWheel: (GTK 3 lets the native widgets have what nobody took) */
 BOOL g_cr_mouse_unhandled = NO;
+/* The same for contextMenuKeyDown: and showContextMenuForSelection: */
+BOOL g_cr_menu_key_unhandled = NO;
 
 @implementation NSResponder
 
@@ -104,6 +106,16 @@ BOOL g_cr_mouse_unhandled = NO;
 - (void)keyUp:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
     if (next) [next keyUp:event];
+}
+- (void)contextMenuKeyDown:(NSEvent *)event {
+    NSResponder *next = self.nextResponder;
+    if (next) [next contextMenuKeyDown:event];
+    else g_cr_menu_key_unhandled = YES;
+}
+- (void)showContextMenuForSelection:(id)sender {
+    NSResponder *next = self.nextResponder;
+    if (next) [next showContextMenuForSelection:sender];
+    else g_cr_menu_key_unhandled = YES;
 }
 
 @end

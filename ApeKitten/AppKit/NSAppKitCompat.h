@@ -308,7 +308,8 @@ enum {
     NSHomeFunctionKey      = 0xF729,
     NSEndFunctionKey        = 0xF72B,
     NSPageUpFunctionKey     = 0xF72C,
-    NSPageDownFunctionKey   = 0xF72D
+    NSPageDownFunctionKey   = 0xF72D,
+    NSMenuFunctionKey       = 0xF735 /* the key for the context menu */
 };
 
 /* Function keys, same values as AppKit's NSEvent.h (F1 = 0xF704 ... F35 = 0xF726) */

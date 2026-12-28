@@ -667,6 +667,7 @@ static unsigned short _cr_mac_key_code(CRKey key, unsigned keycode) {
         case CRKeyDown: return 0x7D;
         case CRKeyLeft: return 0x7B;
         case CRKeyRight: return 0x7C;
+        case CRKeyMenu: return 0x6E; /* kVK_ContextualMenu: of a PC keyboard on a Mac */
         /* the right hand modifiers have codes of their own */
         case CRKeyShift: return scan == 0x36 ? 0x3C : 0x38;
         case CRKeyControl: return scan == 0x11D ? 0x3E : 0x3B;
@@ -690,6 +691,7 @@ static NSEventModifierFlags _cr_key_kind_flags(CRKey key) {
         case CRKeyUp: case CRKeyDown: case CRKeyLeft: case CRKeyRight:
             return NSEventModifierFlagFunction | NSEventModifierFlagNumericPad;
         case CRKeyDelete: case CRKeyHome: case CRKeyEnd: case CRKeyPageUp: case CRKeyPageDown:
+        case CRKeyMenu:
             return NSEventModifierFlagFunction;
         case CRKeyInsert:
             return NSEventModifierFlagFunction | NSEventModifierFlagHelp;
@@ -772,6 +774,7 @@ NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventM
     case CRKeyEnd: special = 0xF72B; break;
     case CRKeyPageUp: special = 0xF72C; break;
     case CRKeyPageDown: special = 0xF72D; break;
+    case CRKeyMenu: special = NSMenuFunctionKey; break;
     default:
         if (key >= CRKeyF1 && key <= CRKeyF35) special = (unichar)(0xF704 + (key - CRKeyF1));
         break;
@@ -806,10 +809,38 @@ _CRKeyLetters _CROtherLettersOfKeyEvent(NSEvent *event) {
     return other;
 }
 
+/* Shift+F10 and the Menu key ask for the context menu on Windows and Linux. A key which is held asks once. */
+static BOOL _cr_key_asks_for_menu(CRKey key, NSEventModifierFlags flags) {
+    NSEventModifierFlags held = flags & (NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption |
+                                         NSEventModifierFlagCommand);
+    if (_CRKeyRepeats) return NO;
+    return key == CRKeyMenu ? held == 0 : key == CRKeyF1 + 9 && held == NSEventModifierFlagShift;
+}
+
+/* What the hotkey for context menus does in AppKit (macOS 15): contextMenuKeyDown: goes up the responder chain, and if
+   nobody takes it showContextMenuForSelection: does. NO: no view has a menu, or the key is for the native text. */
+static BOOL _cr_open_menu_for_key(NSView *view, NSEvent *event) {
+    /* (a native text opens its own menu for the key: cut, copy, paste) */
+    BOOL text = [view isKindOfClass:[NSText class]] || [view isKindOfClass:[NSTextField class]];
+    if (text && !_CRViewAnswersSecondaryClick(view)) return NO;
+    /* the view a backend names may be the one around the native widget of the first responder */
+    NSResponder *first = view.window.firstResponder;
+    if (![first isKindOfClass:[NSView class]] || ![(NSView *)first isDescendantOf:view]) first = view;
+    g_cr_menu_key_unhandled = NO;
+    [first contextMenuKeyDown:event];
+    if (g_cr_menu_key_unhandled) {
+        g_cr_menu_key_unhandled = NO;
+        [first showContextMenuForSelection:nil];
+    }
+    BOOL opened = !g_cr_menu_key_unhandled;
+    g_cr_menu_key_unhandled = NO;
+    return opened;
+}
+
 /* A key went down for the view which has the keyboard focus. As in AppKit, a keyDown: that does not hand the event on
    (to super or the next responder) consumes it (YES: the toolkit must not handle the key any more); one that does,
    with nobody taking it, leaves it to the toolkit's default handling: focus navigation with Tab and the arrows, the
-   default button, and so on (NO). */
+   default button, and so on (NO). Before that, the keys for the context menu open that of the view. */
 BOOL _CRViewKeyDown(NSView *view, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     /* a modifier key alone is no key down in AppKit: it is flagsChanged: (see _CRWindowFlagsChanged), which the
        toolkit still gets to see */
@@ -818,9 +849,10 @@ BOOL _CRViewKeyDown(NSView *view, CRKey key, unsigned keycode, NSEventModifierFl
     NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, key, keycode, flags);
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view keyDown:ev];
-    _CRSetCurrentEvent(prevEvent);
     BOOL unhandled = g_cr_key_down_unhandled;
+    if (unhandled && _cr_key_asks_for_menu(key, flags)) unhandled = !_cr_open_menu_for_key(view, ev);
     g_cr_key_down_unhandled = NO;
+    _CRSetCurrentEvent(prevEvent);
     return !unhandled;
 }
 

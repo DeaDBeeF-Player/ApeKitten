@@ -211,18 +211,21 @@ BOOL _cr_win32_menu_command(_CRWin32Window *w, unsigned command) {
 
 /* --- Context menus --- */
 
-/* Opens the menu at a point of the screen, and sends the action of the item which was chosen */
-static void _cr_menu_track(_CRWin32Menu *m, HWND owner, POINT point) {
+/* Opens the menu at a point of the screen, and sends the action of the item which was chosen. free: a rectangle of the
+   screen which the menu is not to cover, or NULL. */
+static void _cr_menu_track(_CRWin32Menu *m, HWND owner, POINT point, const RECT *free) {
     g_popup = m;
-    unsigned command = (unsigned)TrackPopupMenuEx(m->top->handle, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y,
-                                                  owner, NULL);
+    TPMPARAMS params = { .cbSize = sizeof(params) };
+    if (free) params.rcExclude = *free;
+    unsigned command = (unsigned)TrackPopupMenuEx(m->top->handle, TPM_RETURNCMD | TPM_RIGHTBUTTON | (free ? TPM_VERTICAL : 0),
+                                                  point.x, point.y, owner, free ? &params : NULL);
     g_popup = nil;
     _CRContextMenuDidClose(); /* (before the action, also when there is no view) */
     NSMenuItem *item = command ? m->items[@(command)] : nil;
     if (item && item.isEnabled) _CRMenuItemPerform(item, m->contextView);
 }
 
-void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *at) {
+void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *at, const NSRect *beside) {
     CRViewPeer peer = [view _peer];
     _CRWin32Window *w = peer ? _cr_win32_view_window(_cr_win32_view(peer)) : nil;
     if (!menu || !w || !w->hwnd || g_popup || !IsWindowVisible(w->hwnd)) return;
@@ -233,24 +236,32 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *at) {
     /* without a position: under the view */
     double px = x + (at ? at->x : 0);
     double py = y + (at ? (view.isFlipped ? at->y : v->height - at->y) : v->height);
+    double above = 0;
+    if (beside) {
+        above = y + (view.isFlipped ? NSMinY(*beside) : v->height - NSMaxY(*beside));
+        px = x + NSMinX(*beside);
+        py = above + beside->size.height;
+    }
 
     _CRWin32Menu *m = _cr_menu_create(menu, view, NO);
     if (GetMenuItemCount(m->top->handle) <= 0) return;
     double scale = _cr_win32_window_scale(w);
     POINT point = { (LONG)(px * scale + 0.5), (LONG)(py * scale + 0.5) };
+    RECT free = { point.x, (LONG)(above * scale + 0.5), (LONG)((px + (beside ? beside->size.width : 0)) * scale + 0.5), point.y };
+    MapWindowPoints(w->hwnd, NULL, (POINT *)&free, 2);
     ClientToScreen(w->hwnd, &point);
     /* the menu takes the release of the button which opened it */
     w->pressActive = NO;
     w->pressView = nil;
     ReleaseCapture();
-    _cr_menu_track(m, w->hwnd, point);
+    _cr_menu_track(m, w->hwnd, point, beside ? &free : NULL);
 }
 
 void _cr_win32_menu_popup_at(NSMenu *menu, HWND owner, POINT point) {
     if (!menu || g_popup) return;
     _CRContextMenuRun(menu, ^{
         _CRWin32Menu *m = _cr_menu_create(menu, nil, NO);
-        if (GetMenuItemCount(m->top->handle) > 0) _cr_menu_track(m, owner, point);
+        if (GetMenuItemCount(m->top->handle) > 0) _cr_menu_track(m, owner, point, NULL);
     });
 }
 

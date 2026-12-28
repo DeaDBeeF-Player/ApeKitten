@@ -371,6 +371,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_modern_direction.o \
 	$(BUILD_DIR)/test_modern_reader.o \
 	$(BUILD_DIR)/test_modern_context.o \
+	$(BUILD_DIR)/test_menu_key.o \
 	$(BUILD_DIR)/test_modern_item_views.o \
 	$(BUILD_DIR)/test_hidpi.o \
 	$(BUILD_DIR)/test_metal.o \
@@ -1163,6 +1164,9 @@ $(BUILD_DIR)/test_modern_animation.o: tests/test_modern_animation.m tests/test_h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_context.o: tests/test_modern_context.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_menu_key.o: tests/test_menu_key.m tests/test_harness.h tests/menu_events.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_modern_item_views.o: tests/test_modern_item_views.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRModernMenuController.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

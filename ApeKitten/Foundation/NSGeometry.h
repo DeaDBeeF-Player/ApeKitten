@@ -66,6 +66,12 @@ typedef const void *CGColorRef;
 static const CGPoint CGPointZero = { 0.0, 0.0 };
 static const CGSize CGSizeZero = { 0.0, 0.0 };
 static const CGRect CGRectZero = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+/* No rectangle at all, not even an empty one */
+static const CGRect CGRectNull = { { __builtin_inf(), __builtin_inf() }, { 0.0, 0.0 } };
+
+static inline BOOL CGRectIsNull(CGRect rect) {
+    return rect.origin.x == __builtin_inf() || rect.origin.y == __builtin_inf();
+}
 
 static inline CGPoint CGPointMake(CGFloat x, CGFloat y) {
     return NSMakePoint(x, y);

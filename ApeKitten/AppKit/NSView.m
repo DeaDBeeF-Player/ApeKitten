@@ -11,6 +11,7 @@
 
 #import "_CRView.h"
 #import "_CRControls.h"
+#import "_CRMenus.h"
 #import "_CRToolbar.h"
 #import "_CRWindow.h"
 #import "_CRAnimation.h"
@@ -379,6 +380,43 @@ static void _cr_tell_backing(NSView *view) {
     }
     [super rightMouseDown:event];
 }
+
+static CGFloat _cr_clamp(CGFloat value, CGFloat low, CGFloat high) { return fmin(fmax(value, low), high); }
+
+- (void)showContextMenuForSelection:(id)sender {
+    NSRect anchor = self.bounds;
+    if ([self respondsToSelector:@selector(selectionAnchorRect)]) {
+        anchor = ((id<NSViewContentSelectionInfo>)self).selectionAnchorRect;
+    }
+    NSMenu *menu = nil;
+    /* (the menu of a pop-up button is the list which it opens) */
+    if (!CGRectIsNull(anchor) && ![self isKindOfClass:[NSPopUpButton class]]) {
+        /* The event is where the selection is, also out of sight: a menuForEvent: looks there for what it is about. (Its
+           button is the secondary one as after a click; AppKit leaves it at 0.) */
+        NSEvent *event = [[NSEvent alloc] init];
+        event.type = NSEventTypeRightMouseDown;
+        event.window = self.window;
+        event.buttonNumber = 1;
+        event.clickCount = 1;
+        event.locationInWindow = [self convertPoint:NSMakePoint(NSMidX(anchor), NSMidY(anchor)) toView:nil];
+        menu = [self menuForEvent:event];
+    }
+    if (!menu) {
+        [super showContextMenuForSelection:sender];
+        return;
+    }
+    NSRect area = [self _crMenuArea];
+    if (!NSIsEmptyRect(area)) {
+        CGFloat left = _cr_clamp(NSMinX(anchor), NSMinX(area), NSMaxX(area)), top = _cr_clamp(NSMinY(anchor), NSMinY(area), NSMaxY(area));
+        anchor = NSMakeRect(left, top, _cr_clamp(NSMaxX(anchor), NSMinX(area), NSMaxX(area)) - left,
+                            _cr_clamp(NSMaxY(anchor), NSMinY(area), NSMaxY(area)) - top);
+    }
+    [self _crShowContextMenu:menu beside:anchor];
+}
+
+- (NSRect)_crMenuArea { return [self _crShownRect]; }
+
+- (void)_crShowContextMenu:(NSMenu *)menu beside:(NSRect)rect { _CRContextMenuOpenBeside(menu, self, rect); }
 
 - (NSWindow *)window {
     for (NSView *cur = self; cur; cur = cur->_superview) {

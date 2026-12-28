@@ -198,6 +198,21 @@ its action; an item with a view should have both. There `highlighted` is always 
 `-cancelTrackingWithoutAnimation` do nothing. A copy of an item has no view (AppKit archives and unarchives it), and a view
 which gets another height while its menu is open gets the row for it at the next opening.
 
+### `ApeKitten/AppKit/NSEvent.h`: `contextMenuKeyDown:`, `showContextMenuForSelection:`
+
+AppKit (macOS 15) opens the context menu of the focused view for a hotkey of the system, Control+Return, which the user can
+change. Here the keys are Shift+F10 and the Menu key (`NSMenuFunctionKey` as a key equivalent), as on Windows and the
+desktops of Linux, and Control+Return is a key like any other. The rest is as in AppKit: event monitors, key equivalents and
+the `keyDown:` of the views have the key before; then the two methods go up the responder chain, and a view opens what
+`menuForEvent:` answers at its `selectionAnchorRect`. What differs:
+
+- The event which `menuForEvent:` gets has the `buttonNumber` 1, as after a click; AppKit leaves it at 0.
+- `clickedRow` of a table is the selected row while its menu opens and is open; AppKit leaves it at -1.
+- A native text field or text view without a menu of its own opens that of the system or toolkit (cut, copy, paste) before
+  any of this. One with a menu of its own shows that for a click, but may show the native one for the keys.
+- `showContextMenuForSelection:` of `NSResponder` passes on to the next responder; AppKit's `NSResponder` has only the
+  declaration. `NSApplication` has neither method: the chain ends at the window.
+
 ### `ApeKitten/AppKit/NSMenu.h`: `font`
 
 Only the menus which ApeKitten draws itself follow it, when they are opened without a menu bar: with the size of the font,

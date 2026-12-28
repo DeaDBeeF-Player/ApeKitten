@@ -38,6 +38,7 @@ CRKey _cr_win32_named_key(WPARAM virtualKey, LPARAM lparam) {
         case VK_DOWN: return CRKeyDown;
         case VK_LEFT: return CRKeyLeft;
         case VK_RIGHT: return CRKeyRight;
+        case VK_APPS: return CRKeyMenu;
         case VK_SHIFT: return CRKeyShift;
         case VK_CONTROL: return CRKeyControl;
         case VK_MENU: return CRKeyOption;

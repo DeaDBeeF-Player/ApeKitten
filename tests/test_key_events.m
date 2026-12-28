@@ -67,6 +67,7 @@ static void test_editing_keys(void) {
         { CRKeyEnd, 0xF72B, 0x77, FN },
         { CRKeyPageUp, 0xF72C, 0x74, FN },
         { CRKeyPageDown, 0xF72D, 0x79, FN },
+        { CRKeyMenu, 0xF735, 0x6E, FN },
     };
     CHECK_CASES(cases);
 }
@@ -144,7 +145,7 @@ static void test_modifiers(void) {
 static void test_key_equivalents_of_keys(void) {
     static const struct { unichar unit; CRKey key; } cases[] = {
         { '\r', CRKeyReturn }, { 0x03, CRKeyKeypadEnter }, { 0xF746, CRKeyInsert }, { 0xF728, CRKeyDelete },
-        { 0xF700, CRKeyUp },   { 0xF708, CRKeyF1 + 4 },
+        { 0xF700, CRKeyUp },   { 0xF708, CRKeyF1 + 4 },     { 0xF735, CRKeyMenu },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         NSEvent *e = _CRMakeKeyEvent(NSEventTypeKeyDown, cases[i].key, 0, 0);
@@ -227,6 +228,7 @@ static void test_gdk_keys(void) {
         { GDK_KEY_eacute, 0x00E9 },               { GDK_KEY_Shift_R, CRKeyShift },
         { GDK_KEY_Control_L, CRKeyControl },      { GDK_KEY_Alt_L, CRKeyOption },
         { GDK_KEY_Super_L, CRKeyCommand },        { GDK_KEY_Caps_Lock, CRKeyCapsLock },
+        { GDK_KEY_Menu, CRKeyMenu },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         ASSERT_EQ(_CRKeyFromGdk(cases[i].keyval), cases[i].key);
@@ -277,6 +279,7 @@ static void test_win32_keys(void) {
         { VK_SHIFT, NO, CRKeyShift },        { VK_CONTROL, NO, CRKeyControl },
         { VK_MENU, NO, CRKeyOption },        { VK_LWIN, YES, CRKeyCommand },
         { VK_CAPITAL, NO, CRKeyCapsLock },   { 'A', NO, CRKeyNone },
+        { VK_APPS, YES, CRKeyMenu },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         ASSERT_EQ(_cr_win32_named_key(cases[i].vk, key_lparam(cases[i].vk, cases[i].extended)), cases[i].key);

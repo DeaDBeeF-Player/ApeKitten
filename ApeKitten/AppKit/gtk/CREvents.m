@@ -30,6 +30,7 @@ static const struct {
     { GDK_KEY_Down, CRKeyDown },
     { GDK_KEY_Left, CRKeyLeft },
     { GDK_KEY_Right, CRKeyRight },
+    { GDK_KEY_Menu, CRKeyMenu },
     { GDK_KEY_Shift_L, CRKeyShift }, { GDK_KEY_Shift_R, CRKeyShift },
     { GDK_KEY_Control_L, CRKeyControl }, { GDK_KEY_Control_R, CRKeyControl },
     { GDK_KEY_Alt_L, CRKeyOption }, { GDK_KEY_Alt_R, CRKeyOption },

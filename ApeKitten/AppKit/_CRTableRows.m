@@ -1267,6 +1267,33 @@ static NSString *_cr_cell_value_string(id val) {
     _clickedColumn = -1;
 }
 
+/* --- The context menu by keyboard: that of the selected row --- */
+
+/* (as AppKit's: the rect of one row, also out of sight, and none without a selection) */
+- (NSRect)selectionAnchorRect {
+    NSInteger row = self.selectedRow;
+    return row >= 0 ? [self rectOfRow:row] : CGRectNull;
+}
+
+- (void)showContextMenuForSelection:(id)sender {
+    /* The row counts as the clicked one, which a program asks for when it fills the menu. (AppKit leaves it at -1.) */
+    _clickedRow = self.selectedRow;
+    [super showContextMenuForSelection:sender];
+    _clickedRow = -1;
+}
+
+- (NSRect)_crMenuArea {
+    NSRect area = [self _visibleRect];
+    CGFloat header = MIN([self _headerCover], area.size.height);
+    return NSMakeRect(area.origin.x, area.origin.y + header, area.size.width, area.size.height - header);
+}
+
+- (void)_crShowContextMenu:(NSMenu *)menu beside:(NSRect)rect {
+    [self _beginContextMenuHighlightForRow:_clickedRow];
+    [super _crShowContextMenu:menu beside:rect];
+    [self _endContextMenuHighlight];
+}
+
 - (BOOL)_moveLeadByRows:(NSInteger)delta extend:(BOOL)extend {
     NSInteger count = [self _modelRowCount];
     if (count == 0) return NO;

@@ -127,6 +127,14 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 - (void)scrollWheel:(NSEvent *)event NS_SWIFT_NAME(scrollWheel(with:));
 - (void)keyDown:(NSEvent *)event NS_SWIFT_NAME(keyDown(with:));
 - (void)keyUp:(NSEvent *)event NS_SWIFT_NAME(keyUp(with:));
+/* APEKITTEN STUB: other keys than AppKit's, a hotkey of the system (Control+Return): Shift+F10 and the Menu key.
+   The key for the context menu, which nobody took as a key equivalent or in -keyDown:. Overridden to do something else, with
+   a call of super to pass it on; if nobody in the responder chain takes it, the first responder gets
+   -showContextMenuForSelection:. */
+- (void)contextMenuKeyDown:(NSEvent *)event NS_SWIFT_NAME(contextMenuKeyDown(_:));
+/* Opens a context menu at the selection. A view does it with what -menuForEvent: answers (see NSViewContentSelectionInfo in
+   NSView.h); a responder without a menu passes it on to the next one (here also by a call of super). */
+- (void)showContextMenuForSelection:(nullable id)sender NS_SWIFT_NAME(showContextMenuForSelection(_:));
 
 @end
 

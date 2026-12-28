@@ -186,6 +186,16 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 
 @end
 
+/* What a view tells of its selection. NSTableView has it; a view of the program which shows a selection may have it too. */
+@protocol NSViewContentSelectionInfo <NSObject>
+@optional
+/* Where a context menu which is asked for by keyboard opens (-showContextMenuForSelection:): below this rect, in the view's
+   coordinates, or at the edge of what shows of the view if the rect is scrolled out of it. -menuForEvent: gets a secondary
+   mouse down in the middle of the rect (in the view's middle if there is no such property). CGRectNull: nothing is
+   selected, and the next responder is asked. */
+@property (readonly) NSRect selectionAnchorRect;
+@end
+
 /* Anchors and layout guides (NSLayoutConstraint.m) */
 @interface NSView (NSLayoutAnchors)
 

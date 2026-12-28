@@ -32,6 +32,7 @@ typedef enum {
     UserKeyEnd,
     UserKeyTab,
     UserKeyBackspace,
+    UserKeyMenu,
 } UserKey;
 
 typedef enum { MOVE, DOWN, UP } Act;
@@ -94,15 +95,16 @@ static inline void user_hold(NSEventModifierFlags flags) {
 static inline void user_send_key(NSWindow *window, UINT vk, BOOL press, BOOL system) {
     HWND hwnd = _cr_win32_window_hwnd(window), focus = GetFocus();
     LPARAM lparam = 1 | ((LPARAM)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16);
-    if (vk >= VK_PRIOR && vk <= VK_DOWN) lparam |= (LPARAM)KF_EXTENDED << 16;
-    if (system) lparam |= (LPARAM)KF_ALTDOWN << 16;
+    if ((vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_APPS) lparam |= (LPARAM)KF_EXTENDED << 16;
+    if (system && vk != VK_F10) lparam |= (LPARAM)KF_ALTDOWN << 16; /* (F10 is a system key without Alt too) */
     UINT message = press ? (system ? WM_SYSKEYDOWN : WM_KEYDOWN) : (system ? WM_SYSKEYUP : WM_KEYUP);
     SendMessageW(focus && IsChild(hwnd, focus) ? focus : hwnd, message, vk, press ? lparam : lparam | (LPARAM)0xC0000000);
 }
 
 /* Press and release */
 static inline void user_key(NSWindow *window, int key, NSEventModifierFlags flags) {
-    static const UINT named[] = { 0, VK_DOWN, VK_UP, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE, VK_F10, VK_END, VK_TAB, VK_BACK };
+    static const UINT named[] = { 0, VK_DOWN, VK_UP, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE, VK_F10, VK_END, VK_TAB, VK_BACK,
+                                  VK_APPS };
     UINT vk = key < 32 ? named[key] : key >= 'a' && key <= 'z' ? (UINT)(key - 'a' + 'A') : (UINT)key;
     BOOL system = vk == VK_F10 || ((flags & NSEventModifierFlagOption) && !(flags & NSEventModifierFlagControl));
     user_hold(flags);
@@ -158,7 +160,7 @@ static inline void user_scroll(NSView *view, NSPoint at) { user_scroll_by(view, 
 
 static inline void user_key(NSWindow *window, int key, NSEventModifierFlags flags) {
     static const guint named[] = { 0, GDK_KEY_Down, GDK_KEY_Up, GDK_KEY_Left, GDK_KEY_Right, GDK_KEY_Return, GDK_KEY_Escape,
-                                   GDK_KEY_F10, GDK_KEY_End, GDK_KEY_Tab, GDK_KEY_BackSpace };
+                                   GDK_KEY_F10, GDK_KEY_End, GDK_KEY_Tab, GDK_KEY_BackSpace, GDK_KEY_Menu };
     guint state = (flags & NSEventModifierFlagControl ? GDK_CONTROL_MASK : 0) |
                   (flags & NSEventModifierFlagShift ? GDK_SHIFT_MASK : 0) |
                   (flags & NSEventModifierFlagOption ? GDK_MOD1_MASK : 0);

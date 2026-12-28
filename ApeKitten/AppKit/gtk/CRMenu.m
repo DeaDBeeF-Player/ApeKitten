@@ -454,6 +454,14 @@ static void _cr_menu_connect_submenu(GtkWidget *widget, NSMenu *submenu) {
     g_signal_connect(widget, "hide", G_CALLBACK(_cr_submenu_hidden_cb), NULL);
 }
 
+/* A rectangle of the view in the coordinates of its widget */
+static GdkRectangle _cr_widget_rect_of_view_rect(NSView *view, NSRect rect) {
+    NSPoint a = [view _gtkPointFromViewPoint:rect.origin];
+    NSPoint b = [view _gtkPointFromViewPoint:NSMakePoint(NSMaxX(rect), NSMaxY(rect))];
+    GdkRectangle r = { (int)a.x, (int)MIN(a.y, b.y), MAX((int)(b.x - a.x), 1), MAX((int)fabs(b.y - a.y), 1) };
+    return r;
+}
+
 #if CR_GTK == 3
 /* GTK 3 context menu: a GtkMenu built from the same GMenuModel as the GTK 4 popover (so validation, check marks,
    accelerator labels, separators, submenus and the actions are the same code), shown at the event or under the
@@ -523,7 +531,7 @@ static void _cr_menu_connect_submenus(GtkWidget *gtkMenu, _CRMenuNode *node) {
     g_list_free(children);
 }
 
-void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
+void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where, const NSRect *beside) {
     GtkWidget *parent = [view _peer];
     GdkWindow *window = parent ? gtk_widget_get_window(parent) : NULL;
     if (!window || !gtk_widget_get_mapped(parent)) return;
@@ -565,6 +573,12 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
         NSPoint at = [view _gtkPointFromViewPoint:*where];
         GdkRectangle rect = _cr_widget_rect_in_window(parent, (int)at.x, (int)at.y, 1, 1);
         gtk_menu_popup_at_rect(GTK_MENU(gtkMenu), window, &rect, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_NORTH_WEST, trigger);
+    } else if (beside) {
+        GdkRectangle in = _cr_widget_rect_of_view_rect(view, *beside);
+        GdkRectangle rect = _cr_widget_rect_in_window(parent, in.x, in.y, in.width, in.height);
+        gtk_menu_popup_at_rect(GTK_MENU(gtkMenu), window, &rect, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, trigger);
+        /* (as GTK does it for the menus of its own widgets) */
+        gtk_menu_shell_select_first(GTK_MENU_SHELL(gtkMenu), FALSE);
     } else {
         /* no position: under the view, left edges together (GTK 4: the popover of the whole view) */
         gtk_menu_popup_at_widget(GTK_MENU(gtkMenu), parent, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, trigger);
@@ -640,7 +654,7 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
     return G_SOURCE_REMOVE;
 }
 
-void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
+void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where, const NSRect *beside) {
     GtkWidget *parent = [view _peer];
     if (!parent) return;
 
@@ -655,12 +669,13 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     if (_cr_widget_is_native_control(own) && gtk_widget_get_parent(own)) parent = gtk_widget_get_parent(own);
     gtk_widget_set_parent(popover, parent);
 
-    if (where) {
-        /* the point in the space of the widget the popover is a child of */
-        NSPoint at = [view _gtkPointFromViewPoint:*where];
-        double ax = at.x, ay = at.y;
-        if (parent != own) _cr_gtk_translate_point(own, parent, at.x, at.y, &ax, &ay);
-        GdkRectangle rect = { (int)ax, (int)ay, 1, 1 };
+    if (where || beside) {
+        /* the point or the rectangle in the space of the widget the popover is a child of */
+        GdkRectangle rect = _cr_widget_rect_of_view_rect(view, beside ? *beside : NSMakeRect(where->x, where->y, 0, 0));
+        double ax = rect.x, ay = rect.y;
+        if (parent != own) _cr_gtk_translate_point(own, parent, ax, ay, &ax, &ay);
+        rect.x = (int)ax;
+        rect.y = (int)ay;
         gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     }
 

@@ -67,6 +67,7 @@ BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFl
         case 0xF72B: key = CRKeyEnd; break;
         case 0xF72C: key = CRKeyPageUp; break;
         case 0xF72D: key = CRKeyPageDown; break;
+        case NSMenuFunctionKey: key = CRKeyMenu; break;
         default:
             if (ch >= NSF1FunctionKey && ch <= NSF35FunctionKey) { key = CRKeyF1 + (ch - NSF1FunctionKey); break; }
             if (_crb_char_is_upper(ch)) { m |= NSEventModifierFlagShift; ch = (unichar)_crb_char_to_lower(ch); }
@@ -313,6 +314,7 @@ NSString *_CRMenuItemShortcutText(NSMenuItem *item) {
         case CRKeyEnd: name = _CRLocalizedContext("key", @"End"); break;
         case CRKeyPageUp: name = _CRLocalizedContext("key", @"PgUp"); break;
         case CRKeyPageDown: name = _CRLocalizedContext("key", @"PgDn"); break;
+        case CRKeyMenu: name = @"Menu"; break;
         case ' ': name = _CRLocalizedContext("key", @"Space"); break;
         default:
             if (key >= CRKeyF1 && key <= CRKeyF35) {
