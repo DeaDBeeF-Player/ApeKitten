@@ -15,6 +15,7 @@
 #import "../ApeKitten/AppKit/_CRViewLayout.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 #import "win32/paint_compare.h"
 #import "test_harness.h"
 #include "win32/quiet_pump.h"
@@ -1330,6 +1331,41 @@ FOR_EACH_SCALE(test_repaint_native_control_in_a_table_header) {
     [window close];
 }
 
+static int g_nativeLooks;
+
+/* In the class of the control, which inherits it */
+static CRNativeChange counted_native_change(id self, SEL _cmd, double scale, int x, int y, BOOL shown) {
+    g_nativeLooks++;
+    IMP inherited = class_getMethodImplementation([_CRWin32Control class], _cmd);
+    return ((CRNativeChange(*)(id, SEL, double, int, int, BOOL))(void *)inherited)(self, _cmd, scale, x, y, shown);
+}
+
+/* A layout looks at each native control once, however deep in the window it is */
+static void test_repaint_layout_looks_at_a_control_once(void) {
+    NSView *content = plain(0, 0, WIDTH, HEIGHT, [NSColor whiteColor]);
+    NSWindow *window = scaled_window(1, content);
+    NSView *inner = content;
+    for (int i = 0; i < 12; i++) {
+        NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(1, 1, WIDTH - 40, HEIGHT - 40)];
+        [inner addSubview:view];
+        inner = view;
+    }
+    NSButton *button = [NSButton checkboxWithTitle:@"Deep" target:nil action:NULL];
+    button.frame = NSMakeRect(20, 20, 100, 22);
+    [inner addSubview:button];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    SEL look = @selector(nativeChangeAtScale:x:y:shown:);
+    ASSERT_TRUE(class_addMethod(object_getClass(_cr_win32_view([button _peer])), look, (IMP)(void *)counted_native_change,
+                                class_getMethodTypeEncoding([_CRWin32Control class], look)));
+    g_nativeLooks = 0;
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    _cr_win32_window_schedule_layout(w);
+    _cr_win32_window_layout_if_needed(w);
+    ASSERT_EQ(g_nativeLooks, 1);
+    [window close];
+}
+
 /* --- What the screen shows in between ---
    The system can show the window at any time, so the screen has to go from one whole picture to the next. The tests look
    at a window at the moments when the system tells it, or a native control, of a change. */
@@ -1584,6 +1620,7 @@ static void test_repaint_window_of_another_height(void) {
 }
 
 void run_win32_repaint_tests(void) {
+    RUN_TEST(test_repaint_layout_looks_at_a_control_once);
     RUN_TEST(test_repaint_pages_change_in_one_step);
     RUN_TEST(test_repaint_control_which_comes_back);
     RUN_TEST(test_repaint_drawn_buttons_are_not_cleared);

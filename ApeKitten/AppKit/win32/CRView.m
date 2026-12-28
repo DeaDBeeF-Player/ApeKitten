@@ -281,7 +281,9 @@ CRNativeChange _cr_win32_view_native_change(_CRWin32View *v, double scale, int o
     CRNativeChange most = v->hwnd ? [v nativeChangeAtScale:scale x:x y:y shown:shown] : CRNativeStays;
     for (_CRWin32View *child in v->children) {
         if (most == CRNativeComesOrGoes) break;
-        most = MAX(most, _cr_win32_view_native_change(child, scale, x, y, shown));
+        /* (not inside of MAX, which would look at the child twice, and at what is in it four times) */
+        CRNativeChange change = _cr_win32_view_native_change(child, scale, x, y, shown);
+        most = MAX(most, change);
     }
     return most;
 }
