@@ -178,6 +178,13 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   bench-paint` measures the time and the number of the pixels.
 - A window is painted after its layout. Until then `WM_ERASEBKGND` shows the last picture where something was uncovered,
   and the background of the window where that has grown.
+- The system can show the window at any moment, a child window as soon as it moves, and `WM_PAINT` comes last. So the screen
+  has to go from one whole picture to the next (`_cr_window_show_layout`). A layout which changes native controls paints the
+  window at once, the back buffer first. When controls come or go they do it with `SWP_NOREDRAW`, and one copy puts the
+  picture with them (`WM_PRINT`) on the screen. A control which is taken out of a shown window, or hidden, stays until that
+  layout (`_cr_win32_view_leave_native`). A window which gets another size from the program is laid out and painted for it
+  before `SetWindowPos` (`_cr_window_resize`).
+- A new content view which needs more room makes the window larger with the next layout, as in AppKit, not at once.
 - Input goes through the same dispatch as on Linux. A primary click gives the focus to a view which accepts it, and
   Tab moves it. Tab also stops at buttons and other controls which are pressed (on macOS only with "Keyboard
   navigation"), but a click on one of them leaves the focus where it is (`CRFocus.m`).

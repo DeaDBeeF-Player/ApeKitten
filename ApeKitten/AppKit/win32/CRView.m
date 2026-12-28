@@ -82,6 +82,14 @@
     (void)shown;
 }
 
+- (CRNativeChange)nativeChangeAtScale:(double)scale x:(int)px y:(int)py shown:(BOOL)shown {
+    (void)scale;
+    (void)px;
+    (void)py;
+    (void)shown;
+    return CRNativeStays;
+}
+
 - (void)parkNative {}
 
 - (void)pointerPressed:(unsigned)button clicks:(int)clicks modifiers:(NSEventModifierFlags)flags x:(double)px
@@ -253,9 +261,36 @@ void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int 
     for (_CRWin32View *child in v->children) _cr_win32_view_sync_native(child, scale, x, y, shown);
 }
 
+CRNativeChange _cr_win32_view_native_change(_CRWin32View *v, double scale, int originX, int originY, BOOL shown) {
+    int x = originX + v->x, y = originY + v->y;
+    shown = shown && v->visible && !v->paneHidden && v->opacity > 0;
+    CRNativeChange most = v->hwnd ? [v nativeChangeAtScale:scale x:x y:y shown:shown] : CRNativeStays;
+    for (_CRWin32View *child in v->children) {
+        if (most == CRNativeComesOrGoes) break;
+        most = MAX(most, _cr_win32_view_native_change(child, scale, x, y, shown));
+    }
+    return most;
+}
+
 void _cr_win32_view_park_native(_CRWin32View *v) {
     [v parkNative];
     for (_CRWin32View *child in v->children) _cr_win32_view_park_native(child);
+}
+
+static void _cr_leave_native(_CRWin32Window *w, _CRWin32View *v) {
+    if (v->hwnd && GetParent(v->hwnd) == w->hwnd && IsWindowVisible(v->hwnd)) {
+        if (!w->leaving) w->leaving = [NSMutableArray array];
+        if (![w->leaving containsObject:v]) [w->leaving addObject:v];
+    } else {
+        [v parkNative];
+    }
+    for (_CRWin32View *child in v->children) _cr_leave_native(w, child);
+}
+
+void _cr_win32_view_leave_native(_CRWin32View *v) {
+    _CRWin32Window *w = _cr_win32_view_window(v);
+    if (w && _cr_win32_window_keeps_picture(w)) _cr_leave_native(w, v);
+    else _cr_win32_view_park_native(v);
 }
 
 void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32View *> *out) {
@@ -380,8 +415,11 @@ void _cr_win32_view_stack_native(_CRWin32View *v, HWND window, HWND *below) {
             while (h && h != hwnd) h = GetWindow(h, GW_HWNDPREV);
             /* just above the one below (no window there: on top) */
             if (!h) {
+                _CRWin32Window *w = _cr_win32_view_window(v);
+                BOOL quiet = w && w->quiet;
                 SetWindowPos(hwnd, GetWindow(*below, GW_HWNDPREV), 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | (quiet ? SWP_NOREDRAW : 0));
+                if (quiet && IsWindowVisible(hwnd) && ![w->arrived containsObject:v]) [w->arrived addObject:v];
             }
         }
         *below = hwnd;
@@ -396,7 +434,7 @@ void _crb_view_remove_from_parent(CRViewPeer peer) {
     _crb_view_drop_focus(peer);
     _cr_win32_schedule_layout(p);
     _cr_win32_view_leaves(v);
-    _cr_win32_view_park_native(v);
+    _cr_win32_view_leave_native(v);
     v->parent = nil;
     [p->children removeObject:v];
 }
@@ -444,7 +482,11 @@ void _crb_view_set_visible(CRViewPeer peer, BOOL visible) {
     _CRWin32View *v = _cr_win32_view(peer);
     if (v->visible == visible) return;
     v->visible = visible;
-    if (v->hwnd && !visible) ShowWindow(v->hwnd, SW_HIDE);
+    if (v->hwnd && !visible) {
+        _CRWin32Window *w = _cr_win32_view_window(v);
+        /* (else the layout hides it) */
+        if (!w || !_cr_win32_window_keeps_picture(w)) ShowWindow(v->hwnd, SW_HIDE);
+    }
     _cr_win32_schedule_layout(v);
     _crb_view_invalidate(peer);
 }

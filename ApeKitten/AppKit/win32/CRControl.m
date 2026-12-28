@@ -1282,7 +1282,7 @@ void _crb_segmented_set_count(CRViewPeer peer, NSSegmentedControl *control, NSIn
     group->control = (__bridge void *)control;
     group->selectOne = selectOne;
     for (_CRWin32View *old in group->children) {
-        [(_CRWin32Segment *)old parkNative];
+        _cr_win32_view_leave_native(old);
         old->parent = nil;
     }
     [group->children removeAllObjects];

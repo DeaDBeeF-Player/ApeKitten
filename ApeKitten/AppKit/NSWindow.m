@@ -148,12 +148,10 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSPoint _animatedOffset;    /* -_placementOffset when it began */
     NSSize _contentLeast;       /* the least size of the content, which the window may be smaller than on the way */
     CFTimeInterval _animatedAt; /* when it ended: a toolkit may tell of the last steps after that */
-    NSRect _frameBeforeContent; /* a new content has just made the window larger: the frame before, else empty */
 }
 - (void)_endFrameAnimationAtTarget:(BOOL)atTarget;
 - (void)_noteSizeAfterAnimation:(NSSize)size;
 - (void)_noteLeastContent;
-- (void)_noteFrameBeforeContent:(NSRect)frame;
 - (BOOL)_wasJustAnimated;
 - (BOOL)_hasSheet:(NSWindow *)sheetWindow;
 - (void)_presentSheet;
@@ -715,11 +713,16 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 /* AppKit sizes a window by its content area; the toolkit sizes it with the chrome included.
    GTK4 automatically enforces the content view's Cassowary minimum size as a floor. */
 - (void)_applyWantedContentSize {
+    [self _applyWantedContentSizeAtOnce:YES];
+}
+
+- (void)_applyWantedContentSizeAtOnce:(BOOL)atOnce {
     if (!_peer || _wantedContentSize.width <= 0.0 || _wantedContentSize.height <= 0.0) return;
     [self _noteSizeAfterAnimation:NSMakeSize(_wantedContentSize.width, _wantedContentSize.height + [self _chromeHeight])];
     if (_maxWasSet || _minIsContent) [self _applySizeLimits]; /* (the chrome may have changed) */
-    _crb_window_set_size(_peer, (int)_wantedContentSize.width,
-                         (int)(_wantedContentSize.height + [self _chromeHeight]));
+    int width = (int)_wantedContentSize.width, height = (int)(_wantedContentSize.height + [self _chromeHeight]);
+    if (atOnce) _crb_window_set_size(_peer, width, height);
+    else _crb_window_fit(_peer, width, height);
     /* (now where the toolkit has done it at once, else it tells when it has) */
     if (_placementDone) _CRWindowFrameSizeChanged(self);
 }
@@ -937,12 +940,11 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         BOOL wasChanging = _changingFirstResponder;
         _changingFirstResponder = YES;
         _changingChrome = YES;
-        NSRect before = self.frame;
         _crb_window_set_content(_peer, _contentView ? [_contentView _peer] : NULL);
         _changingChrome = NO;
         [self _noteLeastContent];
-        [self _applyWantedContentSize];
-        [self _noteFrameBeforeContent:before];
+        /* (as in AppKit the window makes room for it with the next layout only) */
+        [self _applyWantedContentSizeAtOnce:NO];
         _changingFirstResponder = wasChanging;
         if (keepResponder) {
             NSView *view = [keepResponder isKindOfClass:[NSView class]] ? (NSView *)keepResponder : nil;
@@ -1047,7 +1049,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
 - (id)_crAnimatedValueForKey:(NSString *)key {
     if (![key isEqualToString:@"frame"]) return [super _crAnimatedValueForKey:key];
-    return [NSValue valueWithRect:NSIsEmptyRect(_frameBeforeContent) ? self.frame : _frameBeforeContent];
+    return [NSValue valueWithRect:self.frame];
 }
 
 - (void)_crSetAnimatedValue:(id)value forKey:(NSString *)key {
@@ -1089,22 +1091,6 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     }
     /* (the content asks for room again, or no longer) */
     if (_peer && [_contentView _peer]) _crb_view_queue_layout([_contentView _peer]);
-    if (to && !NSIsEmptyRect(_frameBeforeContent)) {
-        [self _crSetAnimatedValue:[NSValue valueWithRect:_frameBeforeContent] forKey:key];
-        _frameBeforeContent = NSZeroRect;
-    }
-}
-
-/* Windows makes the window larger at once when a new content needs more room, AppKit only with the next layout. An
-   animation which begins right after that (a preferences window shows another page) starts from the frame before it. */
-- (void)_noteFrameBeforeContent:(NSRect)frame {
-    if (NSEqualSizes(frame.size, self.frame.size) || ![self _crShowsAnimationOfKey:@"frame"]) return;
-    if (NSIsEmptyRect(_frameBeforeContent)) _frameBeforeContent = frame;
-    __weak NSWindow *weak = self;
-    _crb_app_perform_when_idle(^{
-        NSWindow *strong = weak;
-        if (strong) strong->_frameBeforeContent = NSZeroRect;
-    });
 }
 
 /* What the content needs in the width which the window goes to */
@@ -1152,11 +1138,6 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     NSTimeInterval duration = 0.0;
     if (animateFlag && _CRAnimationsAreWanted() && [self _crShowsAnimationOfKey:@"frame"]) {
         duration = [self animationResizeTime:frameRect];
-        if (!NSIsEmptyRect(_frameBeforeContent)) {
-            CGFloat change = MAX(fabs(frameRect.size.width - _frameBeforeContent.size.width),
-                                 fabs(frameRect.size.height - _frameBeforeContent.size.height));
-            duration = MAX(duration, MIN(0.2414 * log(1.0 + change / 100.0), 0.35));
-        }
     }
     if (duration <= 0.0 || frameRect.size.width <= 0.0 || frameRect.size.height <= 0.0) {
         [self setFrame:frameRect display:displayFlag];

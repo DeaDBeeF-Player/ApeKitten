@@ -126,6 +126,10 @@ static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             if (_cr_peer_of(hwnd) != peer) return 0; /* what a view did took the control away */
         }
     }
+    /* A button which is painted here covers all of its window. The system would clear it first, and not only right before:
+       a call which gives any window another place clears all those which wait for their paint, and the button would be gone
+       until then. */
+    if (message == WM_ERASEBKGND && hwnd == peer->hwnd && peer->ownerDrawn && peer->nativeKind == _CRNativeButton) return 1;
     if (hwnd == peer->hwnd && [peer ownMessage:message wparam:wparam lparam:lparam result:&result]) return result;
     if ([peer nativeMessage:message wparam:wparam lparam:lparam result:&result]) return result;
     if (hwnd == peer->hwnd && _cr_win32_dark_message(peer, message, wparam, lparam, &result)) return result;
@@ -387,6 +391,62 @@ void _cr_win32_native_refresh(_CRWin32Window *w) {
     if (!w->back) return;
     _cr_refresh_backgrounds(w, w->root);
     w->behindControls.count = 0;
+}
+
+/* The place of a child window which shows, in pixels of the window; what of it is cut off is not in the region (which is made
+   here) */
+static HRGN _cr_shown_region(HWND parent, HWND child, RECT *place) {
+    GetWindowRect(child, place);
+    MapWindowPoints(NULL, parent, (POINT *)place, 2);
+    HRGN region = CreateRectRgnIndirect(place), cut = CreateRectRgn(0, 0, 0, 0);
+    if (GetWindowRgn(child, cut) != ERROR) {
+        OffsetRgn(cut, place->left, place->top);
+        CombineRgn(region, region, cut, RGN_AND);
+    }
+    DeleteObject(cut);
+    return region;
+}
+
+void _cr_win32_native_print(_CRWin32Window *w, HDC picture, HRGN region) {
+    HWND arrived[64];
+    int count = 0;
+    for (_CRWin32View *v in w->arrived) {
+        if (count == 64) break; /* (the others appear when they are painted) */
+        if (v->hwnd && GetParent(v->hwnd) == w->hwnd && IsWindowVisible(v->hwnd)) arrived[count++] = v->hwnd;
+    }
+    for (HWND child = GetWindow(w->hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        BOOL arrives = NO;
+        for (int i = 0; i < count; i++) arrives = arrives || arrived[i] == child;
+        if (arrives || !IsWindowVisible(child)) continue;
+        RECT place;
+        HRGN shown = _cr_shown_region(w->hwnd, child, &place);
+        CombineRgn(region, region, shown, RGN_DIFF);
+        DeleteObject(shown);
+    }
+    /* (each one into a bitmap of its own: a control takes the origin of the DC for its own when it is painted) */
+    HDC memory = CreateCompatibleDC(picture);
+    for (int i = 0; i < count; i++) {
+        RECT place;
+        HRGN shown = _cr_shown_region(w->hwnd, arrived[i], &place);
+        int width = place.right - place.left, height = place.bottom - place.top;
+        HBITMAP bitmap = width > 0 && height > 0 && width <= 8192 && height <= 8192
+                             ? CreateCompatibleBitmap(picture, width, height) : NULL;
+        if (bitmap) {
+            HGDIOBJ old = SelectObject(memory, bitmap);
+            int saved = SaveDC(memory);
+            BitBlt(memory, 0, 0, width, height, picture, place.left, place.top, SRCCOPY);
+            SendMessageW(arrived[i], WM_PRINT, (WPARAM)memory,
+                         PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+            RestoreDC(memory, saved);
+            SelectClipRgn(picture, shown);
+            BitBlt(picture, place.left, place.top, width, height, memory, 0, 0, SRCCOPY);
+            SelectClipRgn(picture, NULL);
+            SelectObject(memory, old);
+            DeleteObject(bitmap);
+        }
+        DeleteObject(shown);
+    }
+    DeleteDC(memory);
 }
 
 void _cr_win32_native_theme_changed(_CRWin32View *v) {
@@ -744,6 +804,65 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
     return out->right > out->left && out->bottom > out->top;
 }
 
+/* Where the native control is to be in its window, and what is different now */
+typedef struct {
+    RECT now, wanted; /* its place, in pixels of the window */
+    BOOL stays;       /* it has the wanted one */
+    BOOL shown, wasShown;
+    BOOL cut, cutsAnew; /* it shows in part, the rectangle below; another part than now */
+    RECT rest;          /* in pixels of the control */
+} _CRNativePlace;
+
+static _CRNativePlace _cr_native_place(_CRWin32Control *c, _CRWin32Window *w, double scale, int px, int py, BOOL shown) {
+    _CRNativePlace p;
+    memset(&p, 0, sizeof(p));
+    /* (floor: a control which is partly outside of the window has negative numbers) */
+    RECT frame = { (LONG)floor(px * scale + 0.5), (LONG)floor(py * scale + 0.5),
+                   (LONG)floor((px + c->width) * scale + 0.5), (LONG)floor((py + c->height) * scale + 0.5) };
+    RECT part;
+    BOOL inside = _cr_visible_part(c, px, py, &part);
+    RECT r = p.wanted = [c nativeRectForFrame:frame scale:scale];
+    GetWindowRect(c->hwnd, &p.now);
+    MapWindowPoints(NULL, w->hwnd, (POINT *)&p.now, 2);
+    p.stays = EqualRect(&p.now, &c->placed) && EqualRect(&r, &c->placeAsked);
+    p.shown = shown && !c->inert && inside;
+    /* (ShowWindow tells nothing about a window whose parent is hidden: its own style does) */
+    p.wasShown = (GetWindowLongPtrW(c->hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (!p.shown) return p;
+    /* An edge which the ancestors do not cut (or by no more than the peer tolerates) leaves the window's own edge
+       visible, which may lie outside of the frame (a pop-up button is taller than the frame it was given): only
+       a cut edge is clipped, at the place where the cut is */
+    int tolerance = [c clipTolerance];
+    BOOL cutLeft = part.left - px > tolerance, cutTop = part.top - py > tolerance,
+         cutRight = px + c->width - part.right > tolerance, cutBottom = py + c->height - part.bottom > tolerance;
+    p.cut = cutLeft || cutTop || cutRight || cutBottom;
+    p.rest = (RECT){ cutLeft ? (LONG)(part.left * scale + 0.5) - r.left : 0,
+                     cutTop ? (LONG)(part.top * scale + 0.5) - r.top : 0,
+                     cutRight ? (LONG)(part.right * scale + 0.5) - r.left : r.right - r.left,
+                     cutBottom ? (LONG)(part.bottom * scale + 0.5) - r.top : r.bottom - r.top };
+    RECT before;
+    BOOL wasCut = GetWindowRgnBox(c->hwnd, &before) != ERROR;
+    p.cutsAnew = !p.stays || p.cut != wasCut || (p.cut && !EqualRect(&before, &p.rest));
+    return p;
+}
+
+- (CRNativeChange)nativeChangeAtScale:(double)scale x:(int)px y:(int)py shown:(BOOL)shown {
+    _CRWin32Window *w = _cr_win32_view_window(self);
+    if (!hwnd || !w || !w->hwnd) return CRNativeStays;
+    _CRNativePlace p = _cr_native_place(self, w, scale, px, py, shown);
+    if (GetParent(hwnd) != w->hwnd) return p.shown ? CRNativeComesOrGoes : CRNativeStays;
+    if (p.shown != p.wasShown) return CRNativeComesOrGoes;
+    return p.shown && (!p.stays || p.cutsAnew) ? CRNativeMoves : CRNativeStays;
+}
+
+/* As ShowWindow, but nothing of it is on the screen */
+static void _cr_show_quietly(HWND hwnd, BOOL shown) {
+    if (!shown && (GetFocus() == hwnd || IsChild(hwnd, GetFocus()))) SetFocus(GetParent(hwnd));
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+                 (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW) | SWP_NOREDRAW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                     SWP_NOACTIVATE);
+}
+
 - (void)syncNativeAtScale:(double)scale x:(int)px y:(int)py shown:(BOOL)shown {
     if (!hwnd) return;
     _CRWin32Window *w = _cr_win32_view_window(self);
@@ -751,47 +870,27 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
     if (GetParent(hwnd) != w->hwnd) SetParent(hwnd, w->hwnd);
     _cr_win32_native_apply_font(self, scale);
     _cr_win32_native_update_look(self);
-    /* (floor: a control which is partly outside of the window has negative numbers) */
-    RECT frame = { (LONG)floor(px * scale + 0.5), (LONG)floor(py * scale + 0.5), (LONG)floor((px + width) * scale + 0.5),
-                   (LONG)floor((py + height) * scale + 0.5) };
-    RECT part;
-    BOOL inside = _cr_visible_part(self, px, py, &part);
-    RECT r = [self nativeRectForFrame:frame scale:scale];
+    BOOL quiet = w->quiet;
+    _CRNativePlace p = _cr_native_place(self, w, scale, px, py, shown);
+    if (quiet && (p.shown != p.wasShown || (p.shown && (!p.stays || p.cutsAnew)))) {
+        if (p.wasShown) _cr_win32_places_add(&w->uncovered, p.now);
+        if (p.shown) [w->arrived addObject:self];
+    }
     /* A control which stays where it is, cut as before, is left alone: both calls below would have it painted again, and
        every step of a window which changes its size lays all of them out */
-    RECT place;
-    GetWindowRect(hwnd, &place);
-    MapWindowPoints(NULL, w->hwnd, (POINT *)&place, 2);
-    BOOL stays = EqualRect(&place, &placed) && EqualRect(&r, &placeAsked);
-    if (!stays) {
-        SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!p.stays) {
+        const RECT *r = &p.wanted;
+        SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                     SWP_NOZORDER | SWP_NOACTIVATE | (quiet ? SWP_NOREDRAW : 0));
         GetWindowRect(hwnd, &placed);
         MapWindowPoints(NULL, w->hwnd, (POINT *)&placed, 2);
-        placeAsked = r;
+        placeAsked = *r;
     }
-    shown = shown && !inert && inside;
-    if (shown) {
-        /* An edge which the ancestors do not cut (or by no more than the peer tolerates) leaves the window's own edge
-           visible, which may lie outside of the frame (a pop-up button is taller than the frame it was given): only
-           a cut edge is clipped, at the place where the cut is */
-        int tolerance = [self clipTolerance];
-        BOOL cutLeft = part.left - px > tolerance, cutTop = part.top - py > tolerance,
-             cutRight = px + width - part.right > tolerance, cutBottom = py + height - part.bottom > tolerance;
-        BOOL cut = cutLeft || cutTop || cutRight || cutBottom;
-        RECT rest = { cutLeft ? (LONG)(part.left * scale + 0.5) - r.left : 0,
-                      cutTop ? (LONG)(part.top * scale + 0.5) - r.top : 0,
-                      cutRight ? (LONG)(part.right * scale + 0.5) - r.left : r.right - r.left,
-                      cutBottom ? (LONG)(part.bottom * scale + 0.5) - r.top : r.bottom - r.top };
-        RECT before;
-        BOOL wasCut = GetWindowRgnBox(hwnd, &before) != ERROR;
-        if (!stays || cut != wasCut || (cut && !EqualRect(&before, &rest))) {
-            /* the system owns the region from now on */
-            SetWindowRgn(hwnd, cut ? CreateRectRgnIndirect(&rest) : NULL, TRUE);
-        }
-    }
-    /* (ShowWindow tells nothing about a window whose parent is hidden: its own style does) */
-    BOOL was = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
-    if (was != shown) ShowWindow(hwnd, shown ? SW_SHOWNA : SW_HIDE);
+    /* the system owns the region from now on */
+    if (p.cutsAnew) SetWindowRgn(hwnd, p.cut ? CreateRectRgnIndirect(&p.rest) : NULL, !quiet);
+    if (p.wasShown == p.shown) return;
+    if (quiet) _cr_show_quietly(hwnd, p.shown);
+    else ShowWindow(hwnd, p.shown ? SW_SHOWNA : SW_HIDE);
 }
 
 - (void)parkNative {
@@ -803,5 +902,22 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
 }
 
 @end
+
+void _cr_win32_native_park_leaving(_CRWin32Window *w) {
+    NSArray<_CRWin32View *> *leaving = w->leaving;
+    w->leaving = nil;
+    for (_CRWin32View *v in leaving) {
+        /* (it came back, or is in another window already) */
+        if (!v->hwnd || GetParent(v->hwnd) != w->hwnd || _cr_win32_view_window(v) == w) continue;
+        if (w->quiet) {
+            RECT place;
+            GetWindowRect(v->hwnd, &place);
+            MapWindowPoints(NULL, w->hwnd, (POINT *)&place, 2);
+            _cr_win32_places_add(&w->uncovered, place);
+            _cr_show_quietly(v->hwnd, NO);
+        }
+        [v parkNative];
+    }
+}
 
 #endif /* _WIN32 */

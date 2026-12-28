@@ -123,6 +123,12 @@ static int _cr_menu_bar_width(HWND hwnd) {
 /* --- Layout and painting --- */
 
 static BOOL _cr_window_paint_back(_CRWin32Window *w);
+static void _cr_window_copy_back(_CRWin32Window *w, HDC dc);
+static void _cr_client_rect(_CRWin32Window *w, RECT *client);
+static void _cr_window_show_layout(_CRWin32Window *w, BOOL slides);
+static void _cr_window_put_picture(_CRWin32Window *w);
+static BOOL _cr_window_show_ahead(_CRWin32Window *w);
+static BOOL _cr_window_fit(_CRWin32Window *w);
 
 /* The height of the menu bar which is a view */
 static int _cr_menu_view_height(_CRWin32Window *w) {
@@ -142,17 +148,21 @@ static void _cr_window_layout(_CRWin32Window *w) {
     do {
         w->layoutAgain = NO;
         RECT client;
-        GetClientRect(w->hwnd, &client);
+        _cr_client_rect(w, &client);
         int width = _cr_points(w, client.right), height = _cr_points(w, client.bottom);
         if (w->content && width > 0 && height > 0 && !IsZoomed(w->hwnd) && !IsIconic(w->hwnd) && !w->fullScreen &&
             !w->popup) {
             int minW, minH;
             _cr_content_minimum(w, width, &minW, &minH);
             if (minW > width || minH > height) {
-                SIZE outer = _cr_outer_size(w, _cr_pixels(w, minW > width ? minW : width),
-                                            _cr_pixels(w, minH > height ? minH : height));
-                SetWindowPos(w->hwnd, NULL, 0, 0, outer.cx, outer.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-                GetClientRect(w->hwnd, &client);
+                int wide = _cr_pixels(w, minW > width ? minW : width), high = _cr_pixels(w, minH > height ? minH : height);
+                if (w->ahead) {
+                    w->aheadSize = (SIZE){ wide, high };
+                } else {
+                    SIZE outer = _cr_outer_size(w, wide, high);
+                    SetWindowPos(w->hwnd, NULL, 0, 0, outer.cx, outer.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                _cr_client_rect(w, &client);
                 width = _cr_points(w, client.right);
                 height = _cr_points(w, client.bottom);
             }
@@ -172,21 +182,162 @@ static void _cr_window_layout(_CRWin32Window *w) {
     _cr_win32_keep_sizes(kept);
     w->inLayout = NO;
     w->slidingPane = nil;
-    /* While the pointer drags (the divider of a split view), the next motion is always waiting, and WM_PAINT comes only
-       when no input is: the child windows would move at once and leave their old pictures behind until the pointer
-       rests. So the window is painted here, the back buffer first: the time between the move of the children and the
-       pixels around them is then only that of a copy. */
-    BOOL now = (w->pressActive || w->animated || slides) && !w->painting && !w->layered && IsWindowVisible(w->hwnd);
-    if (now) w->backReady = _cr_window_paint_back(w);
-    _cr_win32_view_sync_native(w->root, _cr_win32_window_scale(w), 0, 0, YES);
+    if (w->ahead) return; /* (_cr_window_resize shows it) */
+    _cr_window_show_layout(w, slides);
+}
+
+/* What was laid out goes to the screen: the native controls get their places, and what is around them is painted.
+   The system can show the window at any moment, and shows a control as soon as it is told of its place, but WM_PAINT comes
+   only when nothing else is waiting. So when a control changes, the window is painted here, the back buffer first: the
+   time between the move of the children and the pixels around them is then only that of a copy.
+   When controls come or go, as with another page of a tab view, there can be many of them, and they need their time to be
+   painted. Then they change without a trace on the screen (SWP_NOREDRAW), and a picture of the window with them is put
+   there in one piece. Afterwards they are painted as always, over their own picture. */
+static void _cr_window_show_layout(_CRWin32Window *w, BOOL slides) {
+    double scale = _cr_win32_window_scale(w);
+    CRNativeChange change = CRNativeStays;
+    if (_cr_win32_window_keeps_picture(w)) {
+        if (w->leaving.count) change = CRNativeComesOrGoes;
+        else if (!slides) change = _cr_win32_view_native_change(w->root, scale, 0, 0, YES);
+    }
+    /* (while the pointer drags, the next motion is always waiting) */
+    BOOL now = (w->pressActive || w->animated || slides || w->backReady || change != CRNativeStays) && !w->painting &&
+               !w->layered && IsWindowVisible(w->hwnd);
+    if (now && !w->backReady) w->backReady = _cr_window_paint_back(w);
+    BOOL quiet = now && w->backReady && change == CRNativeComesOrGoes;
+    if (quiet) {
+        w->quiet = YES;
+        w->uncovered.count = 0;
+        w->arrived = [NSMutableArray array];
+    }
+    _cr_win32_native_park_leaving(w);
+    _cr_win32_view_sync_native(w->root, scale, 0, 0, YES);
     HWND below = NULL;
     _cr_win32_view_stack_native(w->root, w->hwnd, &below);
+    w->quiet = NO;
     if (w->layered) _cr_win32_window_invalidate(w);
     else _cr_win32_window_follow(w); /* (what has another place now is painted again, no more) */
-    if (!now) return;
-    if (w->backReady) _cr_win32_native_refresh(w);
-    RedrawWindow(w->hwnd, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    if (now) {
+        if (w->backReady) _cr_win32_native_refresh(w);
+        if (quiet) _cr_window_put_picture(w);
+        RedrawWindow(w->hwnd, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    }
     w->backReady = NO;
+    w->arrived = nil;
+}
+
+/* Puts what the back buffer has now, and the native controls which are new, on the screen with one copy */
+static void _cr_window_put_picture(_CRWin32Window *w) {
+    RECT client;
+    GetClientRect(w->hwnd, &client);
+    HRGN region = CreateRectRgn(0, 0, 0, 0);
+    _CRWin32Places *lists[] = { &w->paintedPlaces, &w->uncovered };
+    for (int l = 0; l < 2; l++) {
+        for (int i = 0; i < lists[l]->count; i++) {
+            HRGN place = CreateRectRgnIndirect(&lists[l]->rects[i]);
+            CombineRgn(region, region, place, RGN_OR);
+            DeleteObject(place);
+            InvalidateRect(w->hwnd, &lists[l]->rects[i], FALSE); /* (the system was not told where a control has gone) */
+        }
+    }
+    for (_CRWin32View *v in w->arrived) {
+        RECT r;
+        if (!v->hwnd) continue;
+        GetWindowRect(v->hwnd, &r);
+        MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+        HRGN place = CreateRectRgnIndirect(&r);
+        CombineRgn(region, region, place, RGN_OR);
+        DeleteObject(place);
+        RedrawWindow(v->hwnd, NULL, NULL, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+    /* (with DCX_CACHE and without DCX_CLIPCHILDREN the child windows are not left out) */
+    HDC dc = GetDCEx(w->hwnd, NULL, DCX_CACHE);
+    HDC memory = dc ? CreateCompatibleDC(dc) : NULL;
+    HBITMAP bitmap = memory ? CreateCompatibleBitmap(dc, client.right, client.bottom) : NULL;
+    if (bitmap) {
+        HGDIOBJ old = SelectObject(memory, bitmap);
+        _cr_window_copy_back(w, memory);
+        _cr_win32_native_print(w, memory, region);
+        SelectClipRgn(dc, region);
+        BitBlt(dc, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
+        SelectClipRgn(dc, NULL);
+        SelectObject(memory, old);
+        DeleteObject(bitmap);
+    }
+    if (memory) DeleteDC(memory);
+    if (dc) ReleaseDC(w->hwnd, dc);
+    DeleteObject(region);
+}
+
+BOOL _cr_win32_window_keeps_picture(_CRWin32Window *w) {
+    return w->hwnd && w->back && !w->popup && !w->layered && !w->destroying && !w->painting && IsWindowVisible(w->hwnd) &&
+           !IsIconic(w->hwnd);
+}
+
+/* Gives the window another size (of the client area, in pixels) and the place it waits for. The views are laid out and
+   painted for that size before the window has it, which takes the most time: the system would show the old picture in a
+   window of the new size until then. WM_SIZE shows them. */
+static void _cr_window_resize(_CRWin32Window *w, int width, int height) {
+    RECT now;
+    GetClientRect(w->hwnd, &now);
+    BOOL other = now.right != width || now.bottom != height;
+    if (other && _cr_win32_window_keeps_picture(w) && !w->inLayout && !w->ahead) {
+        w->ahead = YES;
+        w->aheadSize = (SIZE){ width, height };
+        w->layoutPosted = NO;
+        _cr_window_layout(w);
+        width = w->aheadSize.cx; /* (the content may need more) */
+        height = w->aheadSize.cy;
+        w->backReady = _cr_window_paint_back(w);
+    }
+    SIZE outer = _cr_outer_size(w, width, height);
+    SetWindowPos(w->hwnd, NULL, w->place.x, w->place.y, outer.cx, outer.cy,
+                 (w->movesToPlace ? 0 : SWP_NOMOVE) | SWP_NOZORDER | SWP_NOACTIVATE);
+    w->movesToPlace = NO;
+    /* (no WM_SIZE came: something keeps the window at the size it had) */
+    if (w->ahead && !_cr_window_show_ahead(w)) _cr_win32_window_schedule_layout(w);
+}
+
+/* The window has got the size which its views were laid out for; NO: it has another one, or nothing was done for it */
+static BOOL _cr_window_show_ahead(_CRWin32Window *w) {
+    if (!w->ahead) return NO;
+    w->ahead = NO;
+    RECT client;
+    GetClientRect(w->hwnd, &client);
+    if (client.right != w->aheadSize.cx || client.bottom != w->aheadSize.cy) {
+        w->backReady = NO;
+        return NO;
+    }
+    /* (the system knew nothing of the new size when these were painted) */
+    for (int i = 0; w->backReady && i < w->paintedPlaces.count; i++) {
+        InvalidateRect(w->hwnd, &w->paintedPlaces.rects[i], FALSE);
+    }
+    _cr_window_show_layout(w, NO);
+    return YES;
+}
+
+/* The client area, in pixels: the one which the window gets next while its views are laid out for that */
+static void _cr_client_rect(_CRWin32Window *w, RECT *client) {
+    GetClientRect(w->hwnd, client);
+    if (w->ahead) SetRect(client, 0, 0, w->aheadSize.cx, w->aheadSize.cy);
+}
+
+/* The size for a new content (_crb_window_fit). NO: the window has it. */
+static BOOL _cr_window_fit(_CRWin32Window *w) {
+    if (!w->fitsLater || w->inLayout) return NO;
+    w->fitsLater = NO;
+    if (!IsWindowVisible(w->hwnd) || IsIconic(w->hwnd) || IsZoomed(w->hwnd) || w->fullScreen) return NO;
+    BOOL kept = _cr_win32_keep_sizes(YES);
+    if (!kept) _cr_win32_sizes_changed();
+    int minW, minH, width = w->fitWidth, height = w->fitHeight;
+    _cr_content_minimum(w, width, &minW, &minH);
+    RECT client;
+    GetClientRect(w->hwnd, &client);
+    int pixelsWide = _cr_pixels(w, MAX(width, minW)), pixelsHigh = _cr_pixels(w, MAX(height, minH));
+    BOOL other = pixelsWide != client.right || pixelsHigh != client.bottom;
+    if (other) _cr_window_resize(w, pixelsWide, pixelsHigh);
+    _cr_win32_keep_sizes(kept);
+    return other;
 }
 
 void _cr_win32_window_schedule_layout(_CRWin32Window *w) {
@@ -201,6 +352,7 @@ void _cr_win32_window_schedule_layout(_CRWin32Window *w) {
 void _cr_win32_window_layout_if_needed(_CRWin32Window *w) {
     if (!w->layoutPosted) return;
     w->layoutPosted = NO;
+    if (_cr_window_fit(w)) return;
     _cr_window_layout(w);
 }
 
@@ -236,7 +388,7 @@ static void _cr_window_paint_place(_CRWin32Window *w, CGContextRef context, cons
    back buffer. */
 static BOOL _cr_window_paint_back(_CRWin32Window *w) {
     RECT client;
-    GetClientRect(w->hwnd, &client);
+    _cr_client_rect(w, &client);
     if (client.right <= 0 || client.bottom <= 0) return NO;
     if (!w->back || CGImageGetWidth(w->back) != (size_t)client.right ||
         CGImageGetHeight(w->back) != (size_t)client.bottom) {
@@ -569,6 +721,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
                 /* destroyed by the system (with its owner): the peer is gone */
                 _cr_win32_drag_revoke(hwnd);
                 _cr_win32_view_park_native(w->root);
+                _cr_win32_native_park_leaving(w);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 w->hwnd = NULL;
                 w->tipControl = NULL; /* (destroyed with the window) */
@@ -595,7 +748,8 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             if (wparam != SIZE_MINIMIZED && w->root) {
                 if (w->inLayout) {
                     w->layoutAgain = YES;
-                } else {
+                } else if (!_cr_window_show_ahead(w)) {
+                    w->fitsLater = NO;
                     w->layoutPosted = NO;
                     _cr_window_layout(w);
                 }
@@ -866,6 +1020,7 @@ void _crb_window_destroy(CRWindowPeer peer, void *window) {
     w->nsWindow = NULL;
     w->destroying = YES;
     _cr_win32_view_park_native(w->root); /* the controls keep their state */
+    _cr_win32_native_park_leaving(w);
     w->root->window = nil;
     w->focus = nil;
     w->pressView = nil;
@@ -967,20 +1122,36 @@ void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
     _cr_content_minimum(w, width, &minW, &minH);
     if (minW > width) width = minW;
     if (minH > height) height = minH;
-    SIZE outer = _cr_outer_size(w, _cr_pixels(w, width), _cr_pixels(w, height));
     RECT before, after;
     GetClientRect(w->hwnd, &before);
-    SetWindowPos(w->hwnd, NULL, w->place.x, w->place.y, outer.cx, outer.cy,
-                 (w->movesToPlace ? 0 : SWP_NOMOVE) | SWP_NOZORDER | SWP_NOACTIVATE);
-    w->movesToPlace = NO;
+    int pixelsWide = _cr_pixels(w, width), pixelsHigh = _cr_pixels(w, height);
+    w->fitsLater = NO;
+    if (before.right != pixelsWide || before.bottom != pixelsHigh || w->movesToPlace) {
+        _cr_window_resize(w, pixelsWide, pixelsHigh);
+    }
     _cr_win32_keep_sizes(kept);
     GetClientRect(w->hwnd, &after);
     if (EqualRect(&before, &after)) _cr_win32_window_schedule_layout(w); /* (else WM_SIZE has laid out) */
 }
 
+/* The room which the content needs is not made at once: the old picture would be in a window of the new size until the next
+   layout, and an animation of the frame which the program begins now is to start from the size the window has */
+void _crb_window_fit(CRWindowPeer peer, int width, int height) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd || width <= 0 || height <= 0 || w->popup || !IsWindowVisible(w->hwnd) || IsIconic(w->hwnd)) {
+        _crb_window_set_size(peer, width, height);
+        return;
+    }
+    w->fitsLater = YES;
+    w->fitWidth = width;
+    w->fitHeight = height;
+    _cr_win32_window_schedule_layout(w);
+}
+
 void _crb_window_set_animated(CRWindowPeer peer, BOOL animated) {
     _CRWin32Window *w = _cr_peer(peer);
     w->animated = animated;
+    w->fitsLater = NO;
     w->movesToPlace = NO;
 }
 
@@ -1012,7 +1183,7 @@ void _crb_window_set_max_size(CRWindowPeer peer, int width, int height) {
 void _crb_window_size(CRWindowPeer peer, int *width, int *height) {
     _CRWin32Window *w = _cr_peer(peer);
     RECT client = { 0, 0, 0, 0 };
-    if (w->hwnd) GetClientRect(w->hwnd, &client);
+    if (w->hwnd) _cr_client_rect(w, &client);
     *width = _cr_points(w, client.right);
     *height = _cr_points(w, client.bottom);
 }

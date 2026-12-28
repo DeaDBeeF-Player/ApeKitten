@@ -49,6 +49,9 @@ extern void _crb_window_set_icon(CRWindowPeer _Nonnull peer, CGImageRef _Nullabl
 /* The size the window is to have, shown or not. All three without a title bar and shadow, also where the toolkit draws
    them inside its window. */
 extern void _crb_window_set_size(CRWindowPeer _Nonnull peer, int width, int height);
+/* The same after the window got another content: it need not have the size before the next layout (as in AppKit), and does
+   not get it when another size is set or an animation of its frame begins until then */
+extern void _crb_window_fit(CRWindowPeer _Nonnull peer, int width, int height);
 extern void _crb_window_set_min_size(CRWindowPeer _Nonnull peer, int width, int height);
 /* YES: from now on the window gets another place and size for each picture (_crb_window_move_to, then _crb_window_set_size),
    and is to be painted before the next ones; NO: before the last of them, or when they have ended in another way */

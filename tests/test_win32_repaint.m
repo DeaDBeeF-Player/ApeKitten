@@ -1177,7 +1177,264 @@ FOR_EACH_SCALE(test_repaint_native_control_in_a_table_header) {
     [window close];
 }
 
+/* --- What the screen shows in between ---
+   The system can show the window at any time, so the screen has to go from one whole picture to the next. The tests look
+   at a window at the moments when the system tells it, or a native control, of a change. */
+
+typedef struct {
+    NSWindow *__unsafe_unretained window;
+    int sizes;            /* how often the window got another size */
+    int heights[64];      /* the client area then */
+    int unpainted;        /* how many times the back buffer had not that size yet */
+    int changed, tooSoon; /* native controls which came or went, and how many did before the window was painted */
+    COLORREF wanted;      /* what the back buffer has at (x, y) when it is */
+    int x, y;
+} Watch;
+
+static COLORREF back_pixel(NSWindow *window, int x, int y) {
+    size_t stride;
+    const unsigned char *pixels = _cr_image_pixels(_cr_win32_window_peer(window)->back, &stride);
+    uint32_t p = ((const uint32_t *)(const void *)(pixels + (size_t)y * stride))[x];
+    return RGB((p >> 16) & 255, (p >> 8) & 255, p & 255);
+}
+
+static COLORREF screen_pixel(HWND hwnd, int x, int y) {
+    HDC dc = GetDC(hwnd);
+    COLORREF colour = GetPixel(dc, x, y);
+    ReleaseDC(hwnd, dc);
+    return colour;
+}
+
+static LRESULT CALLBACK watch_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR data) {
+    Watch *watch =(Watch *)data;
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, watch_proc, id);
+    if (!watch->window) return DefSubclassProc(hwnd, message, wparam, lparam);
+    _CRWin32Window *w =_cr_win32_window_peer(watch->window);
+    if (message == WM_SIZE && hwnd == w->hwnd && watch->sizes < 64) {
+        watch->heights[watch->sizes++] = HIWORD(lparam);
+        if (!w->back || CGImageGetHeight(w->back) != HIWORD(lparam)) watch->unpainted++;
+    }
+    if (message == WM_WINDOWPOSCHANGING && hwnd != w->hwnd &&
+        ((const WINDOWPOS *)lparam)->flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) {
+        watch->changed++;
+        if (back_pixel(watch->window, watch->x, watch->y) != watch->wanted) watch->tooSoon++;
+    }
+    return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
+static HWND watch_control(Watch *watch, NSView *control) {
+    HWND hwnd = _cr_win32_view([control _peer])->hwnd;
+    SetWindowSubclass(hwnd, watch_proc, 77, (DWORD_PTR)watch);
+    return hwnd;
+}
+
+static BOOL shows_in(HWND control, NSWindow *window) {
+    return GetParent(control) == _cr_win32_window_hwnd(window) && IsWindowVisible(control);
+}
+
+/* A page with a native control and some rows below it */
+static CRPaintedView *page_with_control(NSColor *back, CGFloat height, CGFloat y, NSButton **control) {
+    CRPaintedView *page = plain(0, 0, WIDTH, height, back);
+    *control = [NSButton checkboxWithTitle:@"Choice" target:nil action:NULL];
+    (*control).frame = NSMakeRect(20, y, 120, 22);
+    [page addSubview:*control];
+    return page;
+}
+
+/* One page takes the place of another (way 0), or is hidden while the other one shows (1): the old native control stays
+   until the picture without it is there, and nothing is left for later when the controls have changed */
+static void test_repaint_pages_change_in_one_step(void) {
+    for (int way = 0; way < 2; way++) {
+        CRPaintedView *content = plain(0, 0, WIDTH, HEIGHT, [NSColor whiteColor]);
+        NSWindow *window = scaled_window(1, content);
+        NSButton *oldControl, *newControl;
+        CRPaintedView *oldPage = page_with_control([NSColor redColor], HEIGHT, 20, &oldControl);
+        CRPaintedView *newPage = page_with_control([NSColor blueColor], HEIGHT, 100, &newControl);
+        [content addSubview:oldPage];
+        if (way) {
+            [content addSubview:newPage];
+            newPage.hidden = YES;
+        }
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        static Watch watch; /* (the controls live on for a while after the test) */
+        watch = (Watch){ .window = window, .wanted = RGB(0, 0, 255), .x = 200, .y = 150 };
+        ASSERT_EQ(back_pixel(window, watch.x, watch.y), RGB(255, 0, 0));
+        HWND was = watch_control(&watch, oldControl), is = watch_control(&watch, newControl);
+        HWND hwnd = _cr_win32_window_hwnd(window);
+        ASSERT_TRUE(shows_in(was, window) && !shows_in(is, window));
+
+        if (way) {
+            oldPage.hidden = YES;
+            newPage.hidden = NO;
+            oldControl.hidden = YES;
+        } else {
+            [oldPage removeFromSuperview];
+            [content addSubview:newPage];
+        }
+        ASSERT_TRUE(shows_in(was, window));
+        _cr_win32_window_layout_if_needed(_cr_win32_window_peer(window));
+        ASSERT_TRUE(!shows_in(was, window) && shows_in(is, window));
+        ASSERT_TRUE(watch.changed >= 2);
+        ASSERT_EQ(watch.tooSoon, 0);
+        ASSERT_TRUE(!GetUpdateRect(hwnd, NULL, FALSE) && !GetUpdateRect(is, NULL, FALSE));
+        ASSERT_EQ(screen_pixel(hwnd, watch.x, watch.y), RGB(0, 0, 255));
+        ASSERT_EQ(screen_pixel(hwnd, 60, 31), RGB(0, 0, 255)); /* (where the old control was) */
+        pump();
+        ASSERT_PAINTS_THE_SAME(window, way ? "a hidden page" : "a replaced page");
+        watch.window = nil;
+        [window close];
+    }
+}
+
+/* A control which is taken out and put in again before the layout never goes; one which goes with its view does */
+static void test_repaint_control_which_comes_back(void) {
+    CRPaintedView *content = plain(0, 0, WIDTH, HEIGHT, [NSColor whiteColor]);
+    NSWindow *window = scaled_window(1, content);
+    NSButton *control;
+    CRPaintedView *page = page_with_control([NSColor redColor], HEIGHT, 20, &control);
+    [content addSubview:page];
+    HWND released;
+    @autoreleasepool {
+        NSButton *other = [NSButton checkboxWithTitle:@"Other" target:nil action:NULL];
+        other.frame = NSMakeRect(20, 60, 120, 22);
+        [content addSubview:other];
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        released = _cr_win32_view([other _peer])->hwnd;
+        ASSERT_TRUE(shows_in(released, window));
+        [other removeFromSuperview];
+    }
+    static Watch watch;
+    watch = (Watch){ .window = window };
+    HWND hwnd = watch_control(&watch, control);
+    [page removeFromSuperview];
+    [content addSubview:page];
+    pump();
+    ASSERT_TRUE(shows_in(hwnd, window) && !IsWindow(released));
+    ASSERT_EQ(watch.changed, 0);
+    watch.window = nil;
+    /* the window is closed with a control on its way out: that stays usable in another one */
+    [page removeFromSuperview];
+    [window close];
+    window = nil;
+    pump();
+    CRPaintedView *second = plain(0, 0, WIDTH, HEIGHT, [NSColor whiteColor]);
+    window = scaled_window(1, second);
+    [second addSubview:page];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(IsWindow(hwnd) && shows_in(hwnd, window));
+    [window close];
+}
+
+/* A button which is painted here covers all of its window, so nothing clears it before: its picture would be gone until
+   it is painted, which can be much later */
+static void test_repaint_drawn_buttons_are_not_cleared(void) {
+    CRPaintedView *content = plain(0, 0, WIDTH, HEIGHT, [NSColor whiteColor]);
+    NSWindow *window = scaled_window(1, content);
+    NSSegmentedControl *segments = [NSSegmentedControl segmentedControlWithLabels:@[ @"A", @"B" ]
+                                                                     trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                           target:nil action:NULL];
+    segments.frame = NSMakeRect(20, 20, 200, 24);
+    segments.selectedSegment = 0;
+    [content addSubview:segments];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND first = _cr_win32_view([segments _peer])->children[0]->hwnd;
+    COLORREF chosen = screen_pixel(first, 12, 12);
+    ASSERT_TRUE(chosen != GetSysColor(COLOR_BTNFACE) && chosen != RGB(255, 255, 255));
+    segments.selectedSegment = 1;
+    RedrawWindow(first, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW);
+    ASSERT_EQ(screen_pixel(first, 12, 12), chosen);
+    pump();
+    ASSERT_TRUE(screen_pixel(first, 12, 12) != chosen);
+    [window close];
+}
+
+/* The pages of a preferences window, one higher than the other: the window goes from one height to the other in the steps
+   of the animation only, and each step is painted when the window gets it */
+static void test_repaint_window_of_another_height(void) {
+    _CRAnimationSetTestClock(YES);
+    _CRAnimationsSetWanted(1);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(150, 150, WIDTH, 150)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    CRPaintedView *pages[2];
+    NSButton *controls[2];
+    for (int i = 0; i < 2; i++) {
+        CGFloat height = i ? 400 : 150;
+        NSButton *control;
+        pages[i] = page_with_control(i ? [NSColor blueColor] : [NSColor redColor], height, 20, &control);
+        controls[i] = control;
+        NSView *block = [[NSView alloc] initWithFrame:NSZeroRect];
+        block.translatesAutoresizingMaskIntoConstraints = NO;
+        [pages[i] addSubview:block];
+        [NSLayoutConstraint activateConstraints:@[
+            [block.topAnchor constraintEqualToAnchor:pages[i].topAnchor],
+            [block.bottomAnchor constraintEqualToAnchor:pages[i].bottomAnchor],
+            [block.leadingAnchor constraintEqualToAnchor:pages[i].leadingAnchor],
+            [block.heightAnchor constraintEqualToConstant:height],
+            [block.widthAnchor constraintEqualToConstant:10],
+        ]];
+    }
+    window.contentView = pages[0];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    static Watch watch;
+    watch = (Watch){ .window = window };
+    SetWindowSubclass(hwnd, watch_proc, 77, (DWORD_PTR)&watch);
+    double scale = window.backingScaleFactor;
+    for (int i = 1; i >= 0; i--) {
+        NSRect from = window.frame, to = [window frameRectForContentRect:NSMakeRect(0, 0, WIDTH, i ? 400 : 150)];
+        to.origin = NSMakePoint(from.origin.x, NSMaxY(from) - to.size.height);
+        watch.sizes = watch.unpainted = 0;
+        window.contentView = nil;
+        window.contentView = pages[i];
+        ASSERT_TRUE(NSEqualRects(window.frame, from)); /* (as in AppKit) */
+        [window setFrame:to display:YES animate:YES];
+        pump();
+        ASSERT_EQ(watch.sizes, 0);
+        for (int step = 0; step <= 5; step++) {
+            _CRAnimationStep(i * 10 + step * 0.1);
+            pump();
+            ASSERT_PAINTS_THE_SAME(window, "a step");
+        }
+        ASSERT_TRUE(NSEqualRects(window.frame, to));
+        ASSERT_TRUE(watch.sizes >= 2 && watch.sizes <= 6);
+        int before = (int)(from.size.height * scale + 0.5);
+        for (int k = 0; k < watch.sizes; k++) {
+            ASSERT_TRUE(i ? watch.heights[k] > before : watch.heights[k] < before);
+            before = watch.heights[k];
+        }
+        ASSERT_EQ(before, (int)(to.size.height * scale + 0.5));
+        ASSERT_EQ(watch.unpainted, 0);
+        ASSERT_TRUE(shows_in(_cr_win32_view([controls[i] _peer])->hwnd, window));
+    }
+    /* without an animation: with the next layout, in one step */
+    watch.sizes = watch.unpainted = 0;
+    NSRect from = window.frame;
+    window.contentView = pages[1];
+    ASSERT_TRUE(NSEqualRects(window.frame, from));
+    pump();
+    ASSERT_EQ(watch.sizes, 1);
+    ASSERT_EQ(watch.unpainted, 0);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, 400, 0.01);
+    ASSERT_PAINTS_THE_SAME(window, "at once");
+    watch.window = nil;
+    [window close];
+    _CRAnimationsSetWanted(0);
+    _CRAnimationSetTestClock(NO);
+}
+
 void run_win32_repaint_tests(void) {
+    RUN_TEST(test_repaint_pages_change_in_one_step);
+    RUN_TEST(test_repaint_control_which_comes_back);
+    RUN_TEST(test_repaint_drawn_buttons_are_not_cleared);
+    RUN_TEST(test_repaint_window_of_another_height);
     RUN_TEST(test_repaint_scroll_paints_what_comes_into_sight);
     RUN_TEST(test_repaint_scroll_paints_little_below_other_views);
     RUN_TEST(test_repaint_table_scroll_paints_what_comes_into_sight);

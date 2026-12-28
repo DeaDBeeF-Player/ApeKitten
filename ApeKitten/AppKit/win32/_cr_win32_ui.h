@@ -65,6 +65,13 @@ typedef struct {
     BOOL below; /* what is in it knows its place too; NO: none of it shows */
 } _CRWin32Painted;
 
+/* What a layout does to native controls */
+typedef enum {
+    CRNativeStays,
+    CRNativeMoves,       /* also: is cut off somewhere else */
+    CRNativeComesOrGoes
+} CRNativeChange;
+
 @interface _CRWin32View : NSObject {
 @public
     _CRWin32Painted painted;
@@ -117,6 +124,8 @@ typedef struct {
 /* The native control goes where the peer is, at (x, y) points of its window, and shows the part its ancestors leave
    visible (CRNative.m) */
 - (void)syncNativeAtScale:(double)scale x:(int)x y:(int)y shown:(BOOL)shown;
+/* What that would change on the screen now */
+- (CRNativeChange)nativeChangeAtScale:(double)scale x:(int)x y:(int)y shown:(BOOL)shown;
 /* The native control leaves its window, which may be destroyed */
 - (void)parkNative;
 /* A button went down on the peer or on what is in it, at (x, y) of the peer; before the view hears of it */
@@ -191,6 +200,15 @@ typedef struct {
     BOOL animated;     /* it gets another frame for each picture (_crb_window_set_animated) */
     BOOL movesToPlace; /* ... and this place together with its next size */
     POINT place;
+    BOOL ahead;        /* the views are laid out and painted for the size which the window gets next: */
+    SIZE aheadSize;    /* its client area, in pixels */
+    BOOL fitsLater;    /* the next layout gives the window this size (points), or the least one of its content */
+    int fitWidth, fitHeight;
+    /* the native controls while the screen goes from one picture to the next (_cr_window_show_layout) */
+    BOOL quiet;                 /* they come, go and move without a trace on the screen; what that would have changed: */
+    _CRWin32Places uncovered;   /* where they were */
+    NSMutableArray<_CRWin32View *> *arrived; /* which ones show, or show somewhere else, since */
+    NSMutableArray<_CRWin32View *> *leaving; /* those which were taken out, and stay until the picture without them is there */
     int minWidth, minHeight;
     int maxWidth, maxHeight; /* 0: none */
     /* input */
@@ -247,6 +265,8 @@ BOOL _cr_win32_view_is_laid_out(_CRWin32View *v);
 BOOL _cr_win32_view_shows(_CRWin32View *v);
 /* Puts the child windows where their peers are */
 void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int originY, BOOL visible);
+/* The largest change which that would make */
+CRNativeChange _cr_win32_view_native_change(_CRWin32View *v, double scale, int originX, int originY, BOOL visible);
 void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32View *> *out);
 void _cr_win32_schedule_layout(_CRWin32View *v);
 /* What a peer asks for may be another size from now on: all are measured again (every request for a layout of a view says
@@ -257,6 +277,9 @@ void _cr_win32_sizes_changed(void);
 BOOL _cr_win32_keep_sizes(BOOL keep);
 /* Takes the native controls of v and of what is in it out of their window */
 void _cr_win32_view_park_native(_CRWin32View *v);
+/* The same for a part of a window which is shown: those which can be seen go with the next layout, together with the views
+   around them, which are still on the screen until then */
+void _cr_win32_view_leave_native(_CRWin32View *v);
 /* Puts the native windows of the subtree, which are children of window, in the order of the tree; start with
    *below = NULL */
 void _cr_win32_view_stack_native(_CRWin32View *v, HWND window, HWND *below);
@@ -293,6 +316,11 @@ BOOL _cr_win32_places_touch(const _CRWin32Places *places, const RECT *r);
 BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
 /* The window was painted: the native controls over what has changed are painted again */
 void _cr_win32_native_refresh(_CRWin32Window *w);
+/* Puts the native controls which have arrived into a picture of the client area as they are; behind them is the back
+   buffer. Takes the places of the others which show out of the region. */
+void _cr_win32_native_print(_CRWin32Window *w, HDC picture, HRGN region);
+/* Takes the native controls which wait for it (_cr_win32_view_leave_native) out of the window, quietly if it is so now */
+void _cr_win32_native_park_leaving(_CRWin32Window *w);
 /* Paints the native controls of the peer and of what is in it into the context, whose origin is at the top left of the
    peer, y pointing down, without what is behind them */
 void _cr_win32_native_paint_picture(_CRWin32View *v, CGContextRef context);
@@ -320,6 +348,8 @@ HWND _cr_win32_window_hwnd(NSWindow *window);
 _CRWin32Window *_cr_win32_window_peer(NSWindow *window);
 double _cr_win32_window_scale(_CRWin32Window *w);
 void _cr_win32_window_schedule_layout(_CRWin32Window *w);
+/* The window is on the screen with a picture, so a change of its native controls waits for the next one */
+BOOL _cr_win32_window_keeps_picture(_CRWin32Window *w);
 /* An icon of the pixels of the image, scaled to cx x cy (to be destroyed); NULL if that fails */
 HICON _cr_win32_icon_of_image(CGImageRef image, int cx, int cy);
 /* The first icon of the program's file, in the size cx x cy (to be destroyed); NULL if it has none */
