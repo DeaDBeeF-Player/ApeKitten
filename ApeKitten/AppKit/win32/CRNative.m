@@ -236,23 +236,32 @@ void _cr_win32_native_detach(HWND part) {
 
 /* --- Fonts and text --- */
 
-NSString *_cr_win32_font_family(_CRWin32Control *peer) {
-    NSString *family = peer->fontFamily ?: _crb_system_font_family();
+static NSString *_cr_installed_family(NSString *family) {
+    if (!family.length) return _crb_system_font_family();
     if ([family isEqualToString:@"Monospace"] || [family isEqualToString:@"Menlo"]) return @"Consolas";
     return family;
 }
 
-void _cr_win32_native_apply_font(_CRWin32Control *peer, double scale) {
-    if (!peer->hwnd || (peer->font && peer->fontScale == scale)) return;
+NSString *_cr_win32_font_family(_CRWin32Control *peer) {
+    return _cr_installed_family(peer->fontFamily);
+}
+
+HFONT _cr_win32_font_create(NSString *family, double size, BOOL bold, BOOL italic, double scale) {
     LOGFONTW spec = { 0 };
-    spec.lfHeight = -(LONG)(peer->fontSize * scale + 0.5); /* a point of AppKit is a pixel at 96 dpi */
-    spec.lfWeight = peer->fontBold ? FW_BOLD : FW_NORMAL;
+    spec.lfHeight = -(LONG)(size * scale + 0.5); /* a point of AppKit is a pixel at 96 dpi */
+    spec.lfWeight = bold ? FW_BOLD : FW_NORMAL;
+    spec.lfItalic = italic ? TRUE : FALSE;
     spec.lfCharSet = DEFAULT_CHARSET;
     spec.lfQuality = DEFAULT_QUALITY; /* as the system smooths text (not always ClearType), also when that changes */
-    WCHAR *face = _cr_win32_wstring(_cr_win32_font_family(peer));
+    WCHAR *face = _cr_win32_wstring(_cr_installed_family(family));
     if (face) wcsncpy(spec.lfFaceName, face, LF_FACESIZE - 1);
     free(face);
-    HFONT font = CreateFontIndirectW(&spec);
+    return CreateFontIndirectW(&spec);
+}
+
+void _cr_win32_native_apply_font(_CRWin32Control *peer, double scale) {
+    if (!peer->hwnd || (peer->font && peer->fontScale == scale)) return;
+    HFONT font = _cr_win32_font_create(peer->fontFamily, peer->fontSize, peer->fontBold, NO, scale);
     if (!font) return;
     SendMessageW(peer->hwnd, WM_SETFONT, (WPARAM)font, TRUE);
     if (peer->font) DeleteObject(peer->font);

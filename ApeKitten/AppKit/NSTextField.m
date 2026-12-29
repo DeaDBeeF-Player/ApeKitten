@@ -6,6 +6,7 @@
 /* NSTextField (labels, editable fields, table cells) and its kinds: secure, search, combo box */
 
 #import "_CRControls.h"
+#import "_CRExpansionToolTip.h"
 #import "_CRMenus.h"
 #import "_CRModernMenu.h"
 #import "_CRModernMenuController.h"
@@ -39,6 +40,7 @@ BOOL _CRIsEditAction(SEL action) {
    A label (labelWithString:, wrappingLabelWithString:) whose attributed string has runs of different fonts or colours
    is drawn by the shared code, not by the toolkit's label: its peer is a plain view whose -drawRect: lays the string
    out with _CRTextLayout. The label is given a native peer again when it gets a string of one run (or a plain string).
+   A label of a class with a -drawRect: of its own always has the plain view, so that its own drawing is what shows.
    Not drawn this way: the fields (also those which look like a label), which show the first run's font and colour. */
 
 static BOOL _cr_fonts_match(NSFont *a, NSFont *b) {
@@ -80,6 +82,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     BOOL _onEmphasizedBackground;
     BOOL _pressForwarded; /* the press which is going on was given to the table (see -mouseDown:) */
     BOOL _drawn;          /* a label with several runs: the peer is a plain view which draws _drawnText */
+    BOOL _alwaysDrawn;    /* a label whose class has a -drawRect: of its own: _drawn, whatever its text is */
     BOOL _labelWraps;     /* a wrapping label (wrappingLabelWithString:) */
     BOOL _themeObserved;  /* the widget's text colour is set again when the theme changes */
     NSAttributedString *_drawnText;
@@ -150,8 +153,9 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     [lbl setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
     if (lbl->_peer && lbl->_isLabel) {
-        _crb_label_set_wrap(lbl->_peer);
         lbl->_labelWraps = YES;
+        if (lbl->_drawn) [lbl _drawnTextChanged];
+        else _crb_label_set_wrap(lbl->_peer);
     }
     return lbl;
 }
@@ -176,15 +180,24 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     }
 }
 
+- (BOOL)_classDrawsItself {
+    SEL sel = @selector(drawRect:);
+    return class_getMethodImplementation(object_getClass(self), sel) != class_getMethodImplementation([NSTextField class], sel);
+}
+
 - (instancetype)_initAsLabelWithString:(NSString *)stringValue {
     _isLabel = YES;
+    if ([self _classDrawsItself]) {
+        _alwaysDrawn = _drawn = YES; /* (before -_createPeer) */
+        _drawnText = [[NSAttributedString alloc] initWithString:stringValue ?: @""];
+    }
     self = [super initWithFrame:NSZeroRect];
     if (self) {
         [self _setDefaultHugging];
         _editable = NO;
         _selectable = NO;
         _textColor = NSColor.labelColor; /* AppKit's for a label */
-        if (_peer && stringValue) {
+        if (_peer && stringValue && !_drawn) {
             _crb_field_set_text(_peer, YES, stringValue);
         }
     }
@@ -595,7 +608,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
             self.lineBreakMode = style.lineBreakMode;
         }
     }
-    if (_isLabel && _peer && _cr_has_several_runs(value)) {
+    if (_isLabel && _peer && value && (_alwaysDrawn || _cr_has_several_runs(value))) {
         [self _setDrawnText:value];
         return;
     }
@@ -856,6 +869,43 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     CGContextRestoreGState(cg);
 }
 
+/* --- Expansion tool tips (_CRExpansionToolTip.h) --- */
+
+- (void)setAllowsExpansionToolTips:(BOOL)allows {
+    _allowsExpansionToolTips = allows;
+    if (allows) _CRExpansionToolTipAddField(self);
+}
+
+- (NSFont *)_expansionFont {
+    NSFont *font = _drawnText.length ? [_drawnText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] : nil;
+    return font ?: self.font ?: [NSFont systemFontOfSize:13.0];
+}
+
+/* The size of the text when nothing of it is left out */
+- (NSSize)_wholeTextSize {
+    if (_drawn) return [self _drawnLayoutForWidth:0.0].size;
+    NSFont *font = [self _expansionFont];
+    CRTextLayoutRef layout = _crb_text_create(NULL, self.stringValue, font.familyName ?: _CRSystemFontFamily(), font.pointSize,
+                                              _CRFontTraits(font), CRTextAlignmentLeft, 0);
+    NSSize size = _crb_text_size(layout);
+    _crb_text_release(layout);
+    return size;
+}
+
+/* (A field with a frame, and one which is being edited, scrolls its text) */
+- (BOOL)_textIsCutOff {
+    if (!_peer || _labelWraps || self.stringValue.length == 0) return NO;
+    if (!_isLabel && (_bezeled || _bordered || _cellFocused || _sessionOpen)) return NO;
+    return [self _wholeTextSize].width > self.bounds.size.width - 2.0 * _crb_label_padding() + 0.5;
+}
+
+- (BOOL)_showExpansionToolTip {
+    NSSize size = [self _wholeTextSize];
+    /* where the text begins; it is centred vertically */
+    NSRect rect = NSMakeRect(_crb_label_padding(), (self.bounds.size.height - size.height) / 2.0, size.width, size.height);
+    return _crb_expansion_tip_show(_peer, self.stringValue, [self _expansionFont], rect);
+}
+
 /* A text which the program sets is the value from then on (during an edit: when that ends) */
 - (void)setStringValue:(NSString *)stringValue {
     if (!_sessionOpen) {
@@ -868,6 +918,11 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (void)_setText:(NSString *)stringValue {
     NSString *text = stringValue ?: @"";
     if (!_peer) return;
+    if (_alwaysDrawn) {
+        [self _setDrawnText:[[NSAttributedString alloc] initWithString:text]];
+        [self _widgetSizeChanged];
+        return;
+    }
     if (_drawn) [self _endDrawn];
     if (_isLabel) {
         _crb_field_set_text(_peer, YES, text);

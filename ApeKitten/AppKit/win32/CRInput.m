@@ -11,7 +11,9 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
+#import "_cr_win32_control.h"
 #import "../_CRMenuBarVisibility.h"
+#include <math.h>
 #include <windowsx.h>
 #include <commctrl.h>
 
@@ -257,6 +259,66 @@ static void _cr_update_tip(_CRWin32Window *w, _CRWin32View *peer) {
     free(wide);
     w->tipText = [text copy];
     w->tipRect = rect;
+}
+
+/* The expansion tool tip: a tool tip of the system which is told where to be and when, over the text it shows in full. It
+   leaves the mouse to what is below it. */
+static HWND g_expansionTip;
+static HFONT g_expansionFont;
+
+void _crb_expansion_tip_hide(void) {
+    if (IsWindow(g_expansionTip)) DestroyWindow(g_expansionTip); /* (it may have gone with its window) */
+    g_expansionTip = NULL;
+    if (g_expansionFont) DeleteObject(g_expansionFont);
+    g_expansionFont = NULL;
+}
+
+BOOL _crb_expansion_tip_show(CRViewPeer peer, NSString *text, NSFont *font, NSRect textRect) {
+    _crb_expansion_tip_hide();
+    _CRWin32View *v = peer ? _cr_win32_view(peer) : nil;
+    _CRWin32Window *w = v ? _cr_win32_view_window(v) : nil;
+    if (!w || !w->hwnd || !IsWindowVisible(w->hwnd)) return NO;
+    g_expansionTip = _cr_tip_control_new(w->hwnd);
+    if (!g_expansionTip) return NO;
+    BOOL dark = NO;
+    _cr_win32_give_dark_look(g_expansionTip, &dark);
+    double scale = _cr_win32_window_scale(w);
+    g_expansionFont = _cr_win32_font_create(font.fontName, font.pointSize, font.isBold, font.isItalic, scale);
+    if (g_expansionFont) SendMessageW(g_expansionTip, WM_SETFONT, (WPARAM)g_expansionFont, FALSE);
+
+    WCHAR *wide = _cr_win32_wstring(text);
+    TTTOOLINFOW tool = { 0 };
+    tool.cbSize = TTTOOLINFOW_V2_SIZE;
+    tool.uFlags = TTF_TRACK | TTF_ABSOLUTE | TTF_TRANSPARENT;
+    tool.hwnd = w->hwnd;
+    tool.uId = 1;
+    tool.lpszText = wide ? wide : _cr_no_tip;
+    SendMessageW(g_expansionTip, TTM_ADDTOOLW, 0, (LPARAM)&tool); /* the text is copied */
+    /* its size (the tool tip itself does not know it before it shows) */
+    RECT textSize = { 0, 0, 0, 0 };
+    HDC dc = GetDC(g_expansionTip);
+    HGDIOBJ old = SelectObject(dc, (HGDIOBJ)SendMessageW(g_expansionTip, WM_GETFONT, 0, 0));
+    DrawTextW(dc, tool.lpszText, -1, &textSize, DT_CALCRECT | DT_NOPREFIX);
+    SelectObject(dc, old);
+    ReleaseDC(g_expansionTip, dc);
+    free(wide);
+
+    /* where the text goes, on the screen; the tool tip has a margin around it */
+    int ox = 0, oy = 0;
+    _cr_win32_view_origin(v, &ox, &oy);
+    POINT at = { (LONG)floor((ox + NSMinX(textRect)) * scale + 0.5), (LONG)floor((oy + NSMidY(textRect)) * scale + 0.5) };
+    ClientToScreen(w->hwnd, &at);
+    RECT frame = { at.x, at.y - textSize.bottom / 2, at.x + textSize.right, at.y - textSize.bottom / 2 + textSize.bottom };
+    SendMessageW(g_expansionTip, TTM_ADJUSTRECT, TRUE, (LPARAM)&frame);
+    int left = frame.left, top = frame.top, width = frame.right - frame.left;
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        if (left + width > monitor.rcMonitor.right) left = monitor.rcMonitor.right - width;
+        if (left < monitor.rcMonitor.left) left = monitor.rcMonitor.left;
+    }
+    SendMessageW(g_expansionTip, TTM_TRACKPOSITION, 0, MAKELPARAM(left, top));
+    SendMessageW(g_expansionTip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&tool);
+    return YES;
 }
 
 /* --- Motion --- */

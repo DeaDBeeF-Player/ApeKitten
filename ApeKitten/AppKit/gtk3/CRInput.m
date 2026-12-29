@@ -503,7 +503,9 @@ static void _cr_router_leave_cb(GtkEventControllerMotion *ctrl, gpointer data) {
     /* leaving into a native child with a window of its own is no leaving of the toplevel */
     GdkEvent *ev = gtk_get_current_event();
     BOOL inferior = ev && (ev->type == GDK_LEAVE_NOTIFY) && ev->crossing.detail == GDK_NOTIFY_INFERIOR;
+    BOOL tip = _cr_expansion_tip_made_leave(r->toplevel, ev);
     if (ev) gdk_event_free(ev);
+    if (tip) return;
     if (inferior) _cr_router_crossed(r);
     if (inferior || r->pressActive) return;
     _CRWindowPointerLeft(r->window);

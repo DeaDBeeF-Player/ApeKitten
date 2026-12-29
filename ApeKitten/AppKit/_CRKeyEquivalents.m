@@ -9,6 +9,7 @@
  */
 
 #import "_CREvents.h"
+#import "_CRExpansionToolTip.h"
 #import "_CRMenuBarVisibility.h"
 #import "_CRMenus.h"
 #import "_CRModernMenuSearch.h"
@@ -526,6 +527,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
 
 /* The key is the current event while the window handles it (monitors, key equivalents, the buttons it presses) */
 BOOL _CRWindowKeyPressed(NSWindow *window, CRViewPeer focus, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+    _CRExpansionToolTipDismiss();
     NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, key, keycode, flags);
     ev.window = window;
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);

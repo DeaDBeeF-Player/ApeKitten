@@ -170,6 +170,8 @@ NSSize _cr_win32_native_text_size(_CRWin32Control *peer, NSString *text);
 /* The height of a line and the baseline in it, in points, of the peer's font */
 void _cr_win32_font_metrics(_CRWin32Control *peer, double *lineHeight, double *ascent);
 NSString *_cr_win32_font_family(_CRWin32Control *peer);
+/* A font for a native control (family nil: the system's; size in points), the caller's to delete */
+HFONT _cr_win32_font_create(NSString *family, double size, BOOL bold, BOOL italic, double scale);
 /* The native control has to be painted again */
 void _cr_win32_native_redraw(_CRWin32Control *peer);
 /* The layout of the window, and its picture, are to be made again */

@@ -288,6 +288,7 @@ extern void run_text_smoothing_tests(void);
 extern void run_text_runs_tests(void);
 extern void run_textlayout_tests(void);
 extern void run_labelruns_tests(void);
+extern void run_expansiontip_tests(void);
 extern void run_truncation_tests(void);
 extern void run_fonttraits_tests(void);
 extern void run_menu_shortcuts_tests(void);
@@ -364,7 +365,7 @@ static const TestSuite g_suites[] = {
     SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(pdfstroke), SUITE(win32_window), SUITE(win32_repaint), SUITE(key_events), SUITE(focus_chain),
     SUITE(win32_control), SUITE(win32_container), SUITE(win32_tabs_text), SUITE(win32_popover),
     SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(paint_clip), SUITE(selection_shape), SUITE(context_menu_outline), SUITE(table_dnd), SUITE(table_keys), SUITE(table_header), SUITE(field_selection), SUITE(win32_pictures),
-    SUITE(table_attributed), SUITE(tabs_text), SUITE(text_smoothing), SUITE(text_runs), SUITE(textlayout), SUITE(labelruns), SUITE(truncation), SUITE(fonttraits), SUITE(textutf16), SUITE(menu_shortcuts), SUITE(menu_literal), SUITE(modernmenu),SUITE(menus_toolbars), SUITE(search_index), SUITE(pasteboard), SUITE(view_layout), SUITE(progress), SUITE(scroll_notifications), SUITE(popover_fit), SUITE(undo), SUITE(localization), SUITE(text_signatures),
+    SUITE(table_attributed), SUITE(tabs_text), SUITE(text_smoothing), SUITE(text_runs), SUITE(textlayout), SUITE(labelruns), SUITE(expansiontip), SUITE(truncation), SUITE(fonttraits), SUITE(textutf16), SUITE(menu_shortcuts), SUITE(menu_literal), SUITE(modernmenu),SUITE(menus_toolbars), SUITE(search_index), SUITE(pasteboard), SUITE(view_layout), SUITE(progress), SUITE(scroll_notifications), SUITE(popover_fit), SUITE(undo), SUITE(localization), SUITE(text_signatures),
     SUITE(modern_search), SUITE(modern_popup), SUITE(modern_open), SUITE(modern_result), SUITE(modern_direction), SUITE(modern_reader), SUITE(menu_key), SUITE(menu_bar_visible), SUITE(win32_popup), SUITE(win32_menus),
     SUITE(tabsfit), SUITE(drag_image), SUITE(toolbarmetrics), SUITE(button_types), SUITE(copying),
     SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel), SUITE(save_panel),SUITE(color_panel), SUITE(modern_layout), SUITE(modern_behaviour), SUITE(menu_access_keys), SUITE(menu_alternates), SUITE(animation), SUITE(modern_animation), SUITE(win32_action), SUITE(win32_icon),SUITE(win32_dnd),

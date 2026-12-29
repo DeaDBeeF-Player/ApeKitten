@@ -94,6 +94,8 @@ ApeKitten/
     NSEvent.m NSResponder.m _CREventDispatch.m _CRKeyEquivalents.m
                           events: the object model, event building, dispatch to views and windows, tracking loops,
                           key equivalents (_CREvents.h); no toolkit header or type
+    _CRExpansionToolTip.m the whole text of a label which is cut off, shown over it while the pointer rests there: when it
+                          opens and closes (the backends show it, backend/_crb_view.h); no toolkit header or type
     NSLayoutConstraint.m NSViewLayout.m NSStackView.m
                           layout: constraints, anchors and guides, the solver over a view tree (CRCassowary.h),
                           autoresizing, intrinsic and fitting sizes, the stack view (_CRViewLayout.h); no toolkit
@@ -182,9 +184,10 @@ ApeKitten/
                           redo on GTK4), CRPopover.m (GtkPopover), CRAnimation.m (the frame clock),
                           CRDebug.m (the widget tree dump)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop), CRPopup.m (popup windows),
-                          CRAccessible.m (the accessible object of a menu's row); compiled for GTK=3
+                          CRExpansionTip.m (the whole text of a label over it), CRAccessible.m (the accessible object of a
+                          menu's row); compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop),
-                          CRPopup.m, CRAccessible.m (stubs, docs/STUBS.md); compiled for GTK=4
+                          CRExpansionTip.m, CRPopup.m, CRAccessible.m (both stubs, docs/STUBS.md); compiled for GTK=4
     win32/                the Windows backend (docs/WINDOWS.md). Whole files under #ifdef _WIN32. C++ files for GDI+
                           and the system, with the C interface _cr_win32.h: CRGraphics.cpp (images and graphics
                           contexts), CRTextGDIPlus.cpp (text), CRThemeSystem.cpp (colours, dark mode, font); over it

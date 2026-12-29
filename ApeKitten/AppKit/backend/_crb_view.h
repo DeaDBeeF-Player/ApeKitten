@@ -23,7 +23,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #include "CRViewPeer.h"
 
-@class NSView, NSWindow, NSDraggingSession, NSDraggingItem, NSEvent;
+@class NSFont, NSView, NSWindow, NSDraggingSession, NSDraggingItem, NSEvent;
 
 /* --- Life --- */
 
@@ -66,6 +66,12 @@ extern void _crb_view_set_opacity(CRViewPeer peer, CGFloat opacity);
 /* The text which shows when the pointer rests over the peer, nil or empty for none. Where the pointer is over a peer
    without one, the text of the nearest peer around it which has one shows (as AppKit does with views). */
 extern void _crb_view_set_tooltip(CRViewPeer peer, NSString *toolTip);
+/* Shows a tool tip over the peer, with nothing but this text in this font. Where the text goes: textRect, in the points of
+   the peer, which may reach over its right edge and that of its window; on the screen it is moved to where all of it
+   shows, if there is room. It is there only to be seen: it takes no input, and no focus. There is one at a time.
+   NO: nothing shows (the peer is in no window on the screen). */
+extern BOOL _crb_expansion_tip_show(CRViewPeer peer, NSString *text, NSFont *font, NSRect textRect);
+extern void _crb_expansion_tip_hide(void);
 
 /* --- Invalidating --- */
 

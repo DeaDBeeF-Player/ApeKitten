@@ -218,6 +218,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSEvent.o \
 	$(BUILD_DIR)/NSResponder.o \
 	$(BUILD_DIR)/_CREventDispatch.o \
+	$(BUILD_DIR)/_CRExpansionToolTip.o \
 	$(BUILD_DIR)/_CRKeyEquivalents.o \
 	$(BUILD_DIR)/_CRMenuAccessKeys.o \
 	$(BUILD_DIR)/_CRMenuBarVisibility.o \
@@ -359,6 +360,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_text_runs.o \
 	$(BUILD_DIR)/test_text_layout.o \
 	$(BUILD_DIR)/test_label_runs.o \
+	$(BUILD_DIR)/test_expansion_tool_tip.o \
 	$(BUILD_DIR)/test_truncation.o \
 	$(BUILD_DIR)/test_font_traits.o \
 	$(BUILD_DIR)/test_text_utf16.o \
@@ -884,6 +886,9 @@ $(BUILD_DIR)/NSResponder.o: ApeKitten/AppKit/NSResponder.m | $(BUILD_DIR)
 $(BUILD_DIR)/_CREventDispatch.o: ApeKitten/AppKit/_CREventDispatch.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRExpansionToolTip.o: ApeKitten/AppKit/_CRExpansionToolTip.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/_CRKeyEquivalents.o: ApeKitten/AppKit/_CRKeyEquivalents.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -1079,6 +1084,9 @@ $(BUILD_DIR)/test_text_layout.o: tests/test_text_layout.m tests/test_harness.h t
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_font_traits.o: tests/test_font_traits.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/_CRTextLayout.h ApeKitten/AppKit/_CRViewLayout.h ApeKitten/AppKit/backend/_crb_text.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_expansion_tool_tip.o: tests/test_expansion_tool_tip.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/_CREvents.h ApeKitten/AppKit/_CRExpansionToolTip.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_label_runs.o: tests/test_label_runs.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/_CRTextLayout.h ApeKitten/AppKit/_CRViewLayout.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

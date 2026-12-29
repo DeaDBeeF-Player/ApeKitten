@@ -9,6 +9,7 @@
  */
 
 #import "_CREvents.h"
+#import "_CRExpansionToolTip.h"
 #import "_CRMenuBarVisibility.h"
 #import "_CRWindow.h"
 #import <objc/runtime.h>
@@ -239,6 +240,7 @@ NSPoint _CRLastPointerOnScreen(void) {
    which does not hand it on to super), NO if it went through the whole chain: GTK 3 lets the native widgets have a
    press nobody took. */
 BOOL _CRViewMouseDown(NSView *view, unsigned btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
+    _CRExpansionToolTipDismiss();
     if (btn == CRButtonPrimary) {
         /* a backend which does not hit test from the top (GTK 4 gives the press to the view whose controller it
            reached) still lets the divider of a split view take the press on its grab margin */
@@ -550,23 +552,30 @@ void _CRViewMouseMoved(NSView *view, NSPoint point) {
         return;
     }
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    _cr_tracking_update(_CRTrackingRoot(view), point, ev);
+    NSView *root = _CRTrackingRoot(view);
+    _cr_tracking_update(root, point, ev);
     _CRSetCurrentEvent(prevEvent);
     _CRSplitViewsPointerMoved(view, point);
+    _CRExpansionToolTipPointerAt(root, point);
 }
 
 void _CRViewMouseEntered(NSView *view, NSPoint point) {
-    _cr_tracking_update(_CRTrackingRoot(view), point, nil);
+    NSView *root = _CRTrackingRoot(view);
+    _cr_tracking_update(root, point, nil);
+    _CRExpansionToolTipPointerAt(root, point);
 }
 
 void _CRViewMouseExited(NSView *view) {
     _CRMouseLocation = NSMakePoint(-1e6, -1e6);
-    if (view && _CRTrackingRoot(view) == view) _cr_tracking_left(view, nil);
+    if (!view || _CRTrackingRoot(view) != view) return;
+    _cr_tracking_left(view, nil);
+    _CRExpansionToolTipPointerLeft();
 }
 
 void _CRWindowPointerLeft(NSWindow *window) {
     _CRMouseLocation = NSMakePoint(-1e6, -1e6);
     if (window) _cr_tracking_left(nil, window);
+    _CRExpansionToolTipPointerLeft();
 }
 
 /* The wheel: the toolkits report scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and
@@ -584,6 +593,7 @@ NSEvent *_CRMakeScrollEvent(double dx, double dy) {
 /* YES if some responder took it (see _CRViewMouseDown) */
 BOOL _CRViewScroll(NSView *view, double dx, double dy) {
     NSEvent *ev = _CRMakeScrollEvent(dx, dy);
+    _CRExpansionToolTipPointerLeft(); /* (something else is under the pointer now) */
     _CRMenuBarForgetAlt();
     g_cr_mouse_unhandled = NO;
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
@@ -869,6 +879,7 @@ void _CRViewKeyUp(NSView *view, CRKey key, unsigned keycode, NSEventModifierFlag
    subclass intercepts the event without calling [super sendEvent:], the toolkit's sequence is claimed so child
    widgets do not also act on it. */
 BOOL _CRWindowSendMouseDown(NSWindow *win, unsigned btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
+    _CRExpansionToolTipDismiss();
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = win;
     ev.clickCount = (NSInteger)nPress;

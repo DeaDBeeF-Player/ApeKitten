@@ -62,6 +62,18 @@ static void _cr_install_default_style(void) {
         /* the line of AppKit's label of the 13 point system font is 16 high (GTK's is 14); a label with a font of its
            own has the height of that font set by _crb_control_set_font */
         "label.cr-text-label { padding-left: 2px; padding-right: 2px; min-height: 16px; }\n"
+        /* (gtk3/CRExpansionTip.m and gtk4/CRExpansionTip.m: the text lies over the one of a label, so nothing but this
+           padding is around it) */
+#if CR_GTK == 3
+        "tooltip.cr-expansion-tip, tooltip.cr-expansion-tip * { padding: 0; margin: 0; border: none; border-radius: 0;"
+        " box-shadow: none; min-height: 0; }\n"
+        "tooltip.cr-expansion-tip label { padding: 1px 2px; }\n"
+#else
+        "popover.cr-expansion-tip, popover.cr-expansion-tip > contents { padding: 0; margin: 0; border: none; border-radius: 0;"
+        " box-shadow: none; outline: none; min-height: 0; min-width: 0; }\n"
+        "popover.cr-expansion-tip > contents { background: #333333; color: white; }\n"
+        "popover.cr-expansion-tip label { padding: 1px 2px; }\n"
+#endif
         "button.cr-borderless { padding-left: 3px; padding-right: 3px; min-width: 22px; }\n"
         /* a borderless button that is only a picture is as large as the picture, so the gaps around it are
            the ones of the layout */

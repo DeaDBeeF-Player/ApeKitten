@@ -38,6 +38,11 @@ extern char *_cr_font_declarations(NSFont *font);
 /* The text of the widget and of the widgets in it has the font of its style each time it comes into a window
    (gtk/CRControl.m) */
 extern void _cr_widget_keep_font(GtkWidget *widget);
+#if CR_GTK == 3
+/* The leave event of the window comes from the expansion tool tip, which was shown under the pointer: the pointer is where
+   it was (gtk3/CRExpansionTip.m) */
+extern gboolean _cr_expansion_tip_made_leave(GtkWidget *toplevel, const GdkEvent *event);
+#endif
 /* The undo history of a text view the user has made (gtk/CRTextView.m): whether there is a change to undo or redo, and
    undoing or redoing the last one. */
 extern gboolean _cr_text_view_can_undo(GtkWidget *view, gboolean redo);
