@@ -9,6 +9,7 @@
 
 #import "_cr_internal_gtk.h"
 #import "../_CRModernMenu.h"
+#import "../backend/_crb_image.h"
 #import <objc/runtime.h>
 #import <string.h>
 
@@ -577,8 +578,35 @@ static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
     [(__bridge NSSearchField *)user_data _searchReturnPressed];
 }
 
+#if CR_GTK == 3
+/* GTK 3 paints the icons of the theme in the entry; those of the program are painted in their places (GTK 4 keeps the
+   theme's, which are widgets of their own there). The entry still decides when the clear button is there. */
+static gboolean _cr_search_draw_cb(GtkWidget *entry, cairo_t *cr, gpointer user_data) {
+    (void)user_data;
+    GtkStyleContext *style = gtk_widget_get_style_context(entry);
+    GdkRGBA color;
+    gtk_style_context_get_color(style, gtk_style_context_get_state(style), &color);
+    NSColor *ink = [NSColor colorWithSRGBRed:color.red green:color.green blue:color.blue alpha:color.alpha * 0.5];
+    static const GtkEntryIconPosition positions[] = { GTK_ENTRY_ICON_PRIMARY, GTK_ENTRY_ICON_SECONDARY };
+    for (int i = 0; i < 2; i++) {
+        if (gtk_entry_get_icon_storage_type(GTK_ENTRY(entry), positions[i]) == GTK_IMAGE_EMPTY) continue;
+        GdkRectangle area;
+        gtk_entry_get_icon_area(GTK_ENTRY(entry), positions[i], &area);
+        if (area.width <= 0 || area.height <= 0) continue;
+        _CRDrawIcon(cr, i == 0 ? CR_ICON_SEARCH : CR_ICON_CLEAR,
+                    CGPointMake(area.x + area.width / 2.0, area.y + area.height / 2.0),
+                    i == 0 ? CR_SEARCH_LENS_SIZE : CR_SEARCH_CLEAR_SIZE, ink);
+    }
+    return FALSE;
+}
+#endif
+
 CRViewPeer _crb_search_field_create(void *field) {
     GtkWidget *entry = gtk_search_entry_new();
+#if CR_GTK == 3
+    _cr_gtk_add_class(entry, "cr-search-icons");
+    g_signal_connect_after(entry, "draw", G_CALLBACK(_cr_search_draw_cb), NULL);
+#endif
     _cr_gtk_entry_disable_own_undo(entry);
     g_signal_connect(entry, "changed", G_CALLBACK(_cr_search_changed_cb), field);
     g_signal_connect(entry, "search-changed", G_CALLBACK(_cr_search_delayed_cb), field);

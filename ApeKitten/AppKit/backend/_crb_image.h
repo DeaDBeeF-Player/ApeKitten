@@ -35,4 +35,20 @@ extern double _crb_context_pixel_scale(CGContextRef _Nonnull c);
    the new label colour */
 extern void _CRRetintTemplateImages(void);
 
+/* The icons which the program provides for what is drawn here, as files in its resources ("name.pdf", see
+   docs/ARCHITECTURE.md). The sizes in a search field are those of NSSearchField. */
+#define CR_ICON_SEARCH @"crSearchTemplate"
+#define CR_ICON_CLEAR @"crClearTemplate"
+#define CR_ICON_SIDEBAR @"crSidebarTemplate"
+#define CR_ICON_EYEDROPPER @"crEyedropperTemplate"
+#define CR_ICON_FOLDER @"crFolder"
+#define CR_SEARCH_LENS_SIZE 12.5
+#define CR_SEARCH_CLEAR_SIZE 13.0
+
+/* Implemented by the shared code (NSImage.m): draws the template icon of the name in the colour, upright, as a square of
+   `size` around the point. It is made at the pixel size of the destination and lies on whole pixels. */
+@class NSColor;
+extern void _CRDrawIcon(CGContextRef _Nullable c, NSString *_Nonnull name, CGPoint center, CGFloat size,
+                        NSColor *_Nonnull color);
+
 #endif /* APEKITTEN_CRB_IMAGE_H */

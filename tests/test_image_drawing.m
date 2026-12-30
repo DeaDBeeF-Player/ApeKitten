@@ -12,6 +12,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import "../ApeKitten/AppKit/_CRDrawing.h"
 #import "../ApeKitten/AppKit/_CRTextLayout.h"
+#import "../ApeKitten/AppKit/backend/_crb_image.h"
+#import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "test_harness.h"
 #include <cairo.h>
 #include <dispatch/dispatch.h>
@@ -111,7 +113,6 @@ static void test_winding_rule_of_a_path(void) {
 
 /* (NSImage.m, _CRImageCache.m) */
 extern void _CRImageTint(CGImageRef image, NSColor *color);
-extern void _CRRetintTemplateImages(void);
 
 /* A template image is freed with its last reference: the list of the images to paint again in another theme does not
    keep it, and still paints the ones which are there */
@@ -1947,7 +1948,7 @@ static int draw_one_picture(size_t round, NSImage *source, NSImage *shared) {
         bad += half <= 0 || count_pixels_of(picture, RED, NO) != half;
         bad += count_pixels_of(picture, expected, YES) != half;
 
-        /* text, a shared template image drawn by a handler, a built-in one and a named one */
+        /* text, a shared template image drawn by a handler, and what stands for missing ones */
         NSImage *text = [[NSImage alloc] initWithSize:NSMakeSize(64, 24)];
         [text lockFocus];
         [[NSColor whiteColor] setFill];
@@ -2072,6 +2073,155 @@ static void test_copies_of_images_and_paths(void) {
     ASSERT_EQ(repCopy.bitmapData[31], 77);
 }
 
+/* --- The icons of the program (tests/data/icons) --- */
+
+extern CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, NSColor *tint);
+
+/* Is each of the three channels of the pixel as in the other one, or nearly? */
+static BOOL same_colour(uint32_t a, uint32_t b, int tolerance) {
+    for (int shift = 0; shift < 24; shift += 8) {
+        if (abs((int)(a >> shift & 0xff) - (int)(b >> shift & 0xff)) > tolerance) return NO;
+    }
+    return YES;
+}
+
+static uint32_t colour_pixel(NSColor *color) {
+    CGFloat r = 0, g = 0, b = 0;
+    [color getRed:&r green:&g blue:&b alpha:NULL];
+    return 0xFF000000u | (uint32_t)lround(r * 255) << 16 | (uint32_t)lround(g * 255) << 8 | (uint32_t)lround(b * 255);
+}
+
+/* Compares the folder with the shades of grey it is made of: middle grey is the accent colour, the paper stays nearly
+   white, the shadow keeps its alpha. Returns how many pixels of middle grey were right, -1 when any pixel was wrong. */
+static int check_folder(NSImage *folder, NSImage *grey) {
+    cairo_surface_t *made = (cairo_surface_t *)_CRImageCopySurface(folder, 112, 112, nil);
+    cairo_surface_t *shades = (cairo_surface_t *)_CRImageCopySurface(grey, 112, 112, nil);
+    uint32_t accent = colour_pixel([NSColor controlAccentColor]);
+    int middle = 0, white = 0, wrong = 0;
+    for (int y = 0; y < 112; y++) {
+        for (int x = 0; x < 112; x++) {
+            uint32_t from = bitmap_pixel(shades, x, y), to = bitmap_pixel(made, x, y);
+            if (from >> 24 != to >> 24) wrong++;
+            if (from >> 24 != 255) continue;
+            if (abs((int)(from & 0xff) - 0x80) <= 2) {
+                if (same_colour(to, accent, 5)) middle++;
+                else wrong++;
+            } else if ((from & 0xff) >= 0xf8) {
+                if (same_colour(to, 0xFFFFFFFFu, 16)) white++;
+                else wrong++;
+            }
+        }
+    }
+    CGImageRelease((CGImageRef)made);
+    CGImageRelease((CGImageRef)shades);
+    return wrong || !white ? -1 : middle;
+}
+
+static void test_folder_icon_has_the_accent_colour(void) {
+    [NSBundle addResourceDirectory:@"tests/data/icons"];
+    NSImage *grey = [NSImage imageNamed:@"crFolder"];
+    ASSERT_TRUE(grey != nil && !grey.template);
+    NSImage *folder = [[NSWorkspace sharedWorkspace] iconForFileType:NSFileTypeForHFSTypeCode('fldr')];
+    ASSERT_DOUBLE_EQ(folder.size.width, 28, 0);
+    ASSERT_DOUBLE_EQ(folder.size.height, 28, 0);
+    ASSERT_TRUE(check_folder(folder, grey) > 0);
+
+    /* another accent colour: the same image is drawn anew */
+    CRTheme *theme = (CRTheme *)_crb_theme();
+    CRThemeRGB before = theme->accentBackground;
+    theme->accentBackground = (CRThemeRGB){ 0.8, 0.3, 0.1 };
+    _CRColorsRefresh();
+    _CRRetintTemplateImages();
+    int changed = check_folder(folder, grey);
+    BOOL accent = same_colour(colour_pixel([NSColor controlAccentColor]), 0xFFCC4D1Au, 1);
+    theme->accentBackground = before;
+    _CRColorsRefresh();
+    _CRRetintTemplateImages();
+    ASSERT_TRUE(accent);
+    ASSERT_TRUE(changed > 0);
+    ASSERT_TRUE(check_folder(folder, grey) > 0);
+}
+
+/* Whatever the program does not have is the same face: an outline with two crosses and a mouth, tinted as a template */
+static void test_missing_icons_are_one_placeholder(void) {
+    NSArray<NSImage *> *missing = @[
+        [NSImage imageNamed:@"zzThereIsNoSuchIcon"],
+        [NSImage imageNamed:NSImageNameAddTemplate],
+        [NSImage imageNamed:NSImageNameCaution],
+        [NSImage imageNamed:NSImageNameStatusAvailable],
+        [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:nil],
+        [NSImage imageWithSystemSymbolName:@"zz.no.such.symbol" accessibilityDescription:nil],
+        [[NSWorkspace sharedWorkspace] iconForFileType:@"txt"],
+    ];
+    ASSERT_EQ((int)missing.count, 7);
+    ASSERT_TRUE([NSImage imageNamed:@""] == nil);
+    ASSERT_TRUE([NSImage imageWithSystemSymbolName:@"" accessibilityDescription:nil] == nil);
+    for (int scale = 1; scale <= 4; scale *= 4) {
+        cairo_surface_t *first = (cairo_surface_t *)_CRImageCopySurface(missing[0], 16 * scale, 16 * scale,
+                                                                       [NSColor redColor]);
+        for (NSImage *image in missing) {
+            ASSERT_TRUE(image.template);
+            ASSERT_DOUBLE_EQ(image.size.width, 16, 0);
+            ASSERT_DOUBLE_EQ(image.size.height, 16, 0);
+            cairo_surface_t *other = (cairo_surface_t *)_CRImageCopySurface(image, 16 * scale, 16 * scale,
+                                                                           [NSColor redColor]);
+            int different = 0;
+            for (int y = 0; y < 16 * scale; y++) {
+                for (int x = 0; x < 16 * scale; x++) {
+                    different += bitmap_pixel(first, x, y) != bitmap_pixel(other, x, y);
+                }
+            }
+            CGImageRelease((CGImageRef)other);
+            ASSERT_EQ(different, 0);
+        }
+        if (scale == 4) {
+            /* the points in the middle of the eyes, the mouth and the outline, and between them; the eyes are above */
+            static const struct { double x, y; BOOL inked; } points[] = {
+                { 5.5, 6, YES }, { 10.5, 6, YES }, { 8, 10.75, YES }, { 8, 1.5, YES }, { 1.5, 8, YES },
+                { 8, 6, NO }, { 5.5, 10.75, NO }, { 10.5, 10.75, NO }, { 0.4, 0.4, NO },
+            };
+            for (size_t i = 0; i < sizeof(points) / sizeof(*points); i++) {
+                uint32_t p = bitmap_pixel(first, (int)(points[i].x * scale), (int)(points[i].y * scale));
+                ASSERT_EQ(p, points[i].inked ? RED : 0u);
+            }
+        }
+        CGImageRelease((CGImageRef)first);
+    }
+}
+
+/* An icon which is drawn in a control: in the colour, with its alpha, and only in its square */
+static void test_drawn_icon_has_its_colour_and_place(void) {
+    [NSBundle addResourceDirectory:@"tests/data/icons"];
+    for (int scale = 1; scale <= 2; scale++) {
+        int side = 40 * scale;
+        CGContextRef c = CGBitmapContextCreateARGB32((size_t)side, (size_t)side);
+        CGContextScaleCTM(c, scale, scale);
+        _CRDrawIcon(c, CR_ICON_CLEAR, CGPointMake(20, 20), CR_SEARCH_CLEAR_SIZE,
+                    [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:0.5]);
+        CGImageRef image = CGBitmapContextCreateImage(c);
+        CGContextRelease(c);
+        cairo_surface_t *bitmap = (cairo_surface_t *)image;
+        cairo_surface_flush(bitmap);
+        int outside = 0, full = 0, other = 0;
+        for (int y = 0; y < side; y++) {
+            for (int x = 0; x < side; x++) {
+                uint32_t p = bitmap_pixel(bitmap, x, y);
+                double dx = fabs((x + 0.5) / scale - 20), dy = fabs((y + 0.5) / scale - 20);
+                if (p && (dx > 7.5 || dy > 7.5)) outside++;
+                if (p & 0xffff) other++;
+                if (abs((int)(p >> 24) - 128) <= 1) full++;
+            }
+        }
+        /* the cross is cut out of the disc: nothing in the middle */
+        uint32_t middle = bitmap_pixel(bitmap, side / 2, side / 2);
+        CGImageRelease(image);
+        ASSERT_EQ(outside, 0);
+        ASSERT_EQ(other, 0);
+        ASSERT_TRUE(full > 50 * scale * scale);
+        ASSERT_TRUE(middle >> 24 < 64);
+    }
+}
+
 void run_image_drawing_tests(void) {
     RUN_TEST(test_winding_rule_of_a_path);
     RUN_TEST(test_copies_of_images_and_paths);
@@ -2118,4 +2268,7 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_images_in_flipped_contexts);
     RUN_TEST(test_image_operations);
     RUN_TEST(test_image_copy_fraction_edges_and_mask);
+    RUN_TEST(test_folder_icon_has_the_accent_colour);
+    RUN_TEST(test_missing_icons_are_one_placeholder);
+    RUN_TEST(test_drawn_icon_has_its_colour_and_place);
 }

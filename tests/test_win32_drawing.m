@@ -661,14 +661,14 @@ static void test_nsimage_pdf(void) {
     CGContextRelease(c);
 }
 
-static void test_builtin_images(void) {
+static void test_missing_image_is_a_placeholder(void) {
     NSImage *add = [NSImage imageNamed:NSImageNameAddTemplate];
     ASSERT_TRUE(add != nil);
     CGImageRef image = [add CGImageForProposedRect:NULL context:nil hints:nil];
     ASSERT_TRUE(image != NULL);
     int w = (int)CGImageGetWidth(image), h = (int)CGImageGetHeight(image);
-    ASSERT_TRUE((image_px(image, w / 2, h / 2) >> 24) == 255);
-    ASSERT_TRUE((image_px(image, 1, 1) >> 24) == 0);
+    ASSERT_TRUE((image_px(image, w / 2, h * 21 / 32) >> 24) > 200); /* the mouth */
+    ASSERT_TRUE((image_px(image, 0, 0) >> 24) == 0);
 }
 
 static CALayer *layer_tree(void) {
@@ -817,7 +817,7 @@ void run_win32_drawing_tests(void) {
     RUN_TEST(test_string_drawing);
     RUN_TEST(test_nsimage_from_data_and_template);
     RUN_TEST(test_nsimage_pdf);
-    RUN_TEST(test_builtin_images);
+    RUN_TEST(test_missing_image_is_a_placeholder);
     RUN_TEST(test_layers);
     const char *sheet = getenv("CR_TEST_PNG");
     if (sheet) write_sheet(sheet);

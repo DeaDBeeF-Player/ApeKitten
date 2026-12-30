@@ -11,6 +11,7 @@
 #import "_CRModernMenuMetrics.h"
 #import "_CREvents.h"
 #import "backend/_crb_events.h"
+#import "backend/_crb_image.h"
 #import <math.h>
 
 static NSColor *_cr_ms_color(uint32_t argb) {
@@ -194,18 +195,10 @@ static NSColor *_cr_ms_color(uint32_t argb) {
     shape.lineWidth = CR_MM_SEARCH_BORDER;
     [shape stroke];
 
-    static const double lens[4] = CR_MM_SEARCH_LENS, handle[2][2] = CR_MM_SEARCH_HANDLE;
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
     NSRect icon = [self _iconRect];
-    [_cr_ms_color(colors->fieldSymbol) setStroke];
-    NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(icon) + lens[0], NSMinY(icon) + lens[1],
-                                                                             lens[2], lens[3])];
-    circle.lineWidth = CR_MM_GLYPH_LINE;
-    [circle stroke];
-    NSBezierPath *line = [NSBezierPath bezierPath];
-    line.lineWidth = CR_MM_GLYPH_LINE;
-    [line moveToPoint:NSMakePoint(NSMinX(icon) + handle[0][0], NSMinY(icon) + handle[0][1])];
-    [line lineToPoint:NSMakePoint(NSMinX(icon) + handle[1][0], NSMinY(icon) + handle[1][1])];
-    [line stroke];
+    _CRDrawIcon(c, CR_ICON_SEARCH, CGPointMake(NSMidX(icon), NSMidY(icon)), CR_MM_SEARCH_LENS_SIZE,
+                _cr_ms_color(colors->fieldSymbol));
 
     NSString *placeholder = self.shownPlaceholder;
     if (placeholder) {
@@ -221,20 +214,14 @@ static NSColor *_cr_ms_color(uint32_t argb) {
 
     NSRect button = self.clearButtonRect;
     if (button.size.width <= 0.0) return;
+    NSColor *disc = _cr_ms_color(colors->fieldSymbol);
     if (_clearPressed && _pointerInClear) {
         [_cr_ms_color(colors->highlight) setFill];
         NSRect pressed = NSInsetRect(button, CR_MM_SEARCH_CLEAR_MARGIN, CR_MM_SEARCH_CLEAR_MARGIN);
         [[NSBezierPath bezierPathWithRoundedRect:pressed xRadius:pressed.size.height / 2 yRadius:pressed.size.height / 2] fill];
-        [_cr_ms_color(colors->highlightSecondary) setStroke];
+        disc = _cr_ms_color(colors->highlightSecondary);
     }
-    CGFloat half = CR_MM_SEARCH_CROSS / 2, x = NSMidX(button), y = NSMidY(button);
-    NSBezierPath *cross = [NSBezierPath bezierPath];
-    cross.lineWidth = CR_MM_GLYPH_LINE;
-    [cross moveToPoint:NSMakePoint(x - half, y - half)];
-    [cross lineToPoint:NSMakePoint(x + half, y + half)];
-    [cross moveToPoint:NSMakePoint(x + half, y - half)];
-    [cross lineToPoint:NSMakePoint(x - half, y + half)];
-    [cross stroke];
+    _CRDrawIcon(c, CR_ICON_CLEAR, CGPointMake(NSMidX(button), NSMidY(button)), CR_MM_SEARCH_CLEAR_SIZE, disc);
 }
 @end
 

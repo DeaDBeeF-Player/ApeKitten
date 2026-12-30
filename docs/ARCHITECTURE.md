@@ -82,8 +82,8 @@ ApeKitten/
                           or type
     NSImage.m _CRImageCache.m _CRBuiltinImages.m NSBitmapImageRep.m NSAppearance.m
                           images: the model, loading, drawing and template tinting, the bitmap cache of PDF and
-                          handler images, the built-in system images drawn with CG (_CRImage.h); the appearance
-                          names; no toolkit header or type
+                          handler images, what stands for a missing icon, the folder in the accent colour
+                          (_CRImage.h); the appearance names; no toolkit header or type
     NSApplication.m NSWindow.m NSWindowController.m NSViewController.m NSAlert.m NSScreen.m NSCursor.m
                           application and windows: launching and terminating, window life cycle, key and main window,
                           first responder, sheets, delegates, the controllers, the alert, screens and cursors, over
@@ -277,6 +277,27 @@ Other differences:
 - Known limit on X11: the content of a window first opens lower than the origin it was given, by the height of the title bar. The window manager puts the outer top left there, and the height of the title bar is not known before the window is mapped.
 
 State of GTK3: runs the sample apps and larger real-world applications, and passes the same test suites as GTK4 (`tests/gtk3_expected_failures.txt`, the list of tests which still wait for a missing part, is empty). The file dialogs are a first version. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
+
+### Icons of the program
+
+ApeKitten has no icon files. It draws some icons itself in places where AppKit uses those of the system, and takes them
+from the resources of the program (`+[NSImage imageNamed:]`, so a PDF, or a PNG), under these names:
+
+| Name | Where | Size in points |
+|---|---|---|
+| `crSidebarTemplate` | the toolbar item which shows and hides the sidebar | 16 x 16 |
+| `crSearchTemplate` | the magnifier in search fields (not with GTK 4, which keeps its own) and in the search of the Help menu | drawn at 12.5 and 10.5 |
+| `crClearTemplate` | the button there which clears the text: a disc with the cross cut out | drawn at 13 and 12 |
+| `crEyedropperTemplate` | the button of the colour panel which takes a colour from the screen | 16 x 16 |
+| `crFolder` | the file type icon of a folder (`NSWorkspace`) | 28 x 28 |
+
+Every other icon is missing too unless the program has a file of that name: there are no system images
+(`NSImageNameAddTemplate` and the like can be provided under their names, such as `NSAddTemplate`) and no SF Symbols. In
+the place of a missing icon is a face with crosses for eyes, always the same, 16 x 16 points, a template.
+
+The templates fill their page and are drawn in the colour of their place. `crFolder` is in shades of grey, and gets the
+accent colour: middle grey (`#808080`) becomes that colour, lighter shades are mixed with white and darker ones with
+black. It follows a change of the theme. The icons which the tests use are in `tests/data/icons`.
 
 ## Examples and Tests
 

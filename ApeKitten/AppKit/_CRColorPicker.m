@@ -6,6 +6,7 @@
 /* What is in the window of the colour panel, see _CRColorPicker.h */
 
 #import "_CRColorPicker.h"
+#import "backend/_crb_image.h"
 #import "backend/_crb_text.h"
 #import "backend/_crb_theme.h"
 #import "../Foundation/_CRLocalization.h"
@@ -481,28 +482,7 @@ static NSRect _cr_swatch(NSRect r, int row, int column) {
     CGContextSetRGBFillColor(c, paper.redComponent, paper.greenComponent, paper.blueComponent, paper.alphaComponent);
     CGContextFillPath(c);
     _cr_frame_colour(c, NSInsetRect(r, 0.5, 0.5), 3.5, 1, [NSColor separatorColor]);
-    NSColor *ink = [NSColor controlTextColor];
-    double x = NSMidX(r) - 8, y = NSMidY(r) - 8;
-    CGContextSetRGBStrokeColor(c, ink.redComponent, ink.greenComponent, ink.blueComponent, 1);
-    CGContextSetLineWidth(c, 1.4);
-    CGContextSetLineJoin(c, kCGLineJoinRound);
-    CGContextSetLineCap(c, kCGLineCapRound);
-    CGContextBeginPath(c);
-    /* the tube */
-    CGContextMoveToPoint(c, x + 8.6, y + 4.6);
-    CGContextAddLineToPoint(c, x + 2.8, y + 10.4);
-    CGContextAddLineToPoint(c, x + 2, y + 14);
-    CGContextAddLineToPoint(c, x + 5.6, y + 13.2);
-    CGContextAddLineToPoint(c, x + 11.4, y + 7.4);
-    /* the collar */
-    CGContextMoveToPoint(c, x + 7.4, y + 3.4);
-    CGContextAddLineToPoint(c, x + 12.6, y + 8.6);
-    /* the bulb */
-    CGContextMoveToPoint(c, x + 9.3, y + 5.3);
-    CGContextAddLineToPoint(c, x + 11.7, y + 2.7);
-    CGContextAddArc(c, x + 12.5, y + 3.5, 1.13, -M_PI * 0.75, M_PI * 0.25, 0);
-    CGContextAddLineToPoint(c, x + 10.7, y + 6.7);
-    CGContextStrokePath(c);
+    _CRDrawIcon(c, CR_ICON_EYEDROPPER, CGPointMake(NSMidX(r), NSMidY(r)), 16, [NSColor controlTextColor]);
     [self drawFocus:c radius:4];
 }
 

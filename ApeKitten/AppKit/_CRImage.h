@@ -4,8 +4,8 @@
  */
 
 /*
- * _CRImage.h: the parts of NSImage (NSImage.m, the bitmap cache of _CRImageCache.m, the built-in images of
- * _CRBuiltinImages.m). No toolkit header and no toolkit type here: what the code needs beyond CG* is in
+ * _CRImage.h: the parts of NSImage (NSImage.m, the bitmap cache of _CRImageCache.m, the placeholder and
+ * the folder of _CRBuiltinImages.m). No toolkit header and no toolkit type here: what the code needs beyond CG* is in
  * backend/_crb_image.h.
  */
 #ifndef APEKITTEN_CRIMAGE_H
@@ -70,13 +70,12 @@ extern CGImageRef _CRImageCreateCopy(CGImageRef image);
 - (CGImageRef)_copySurfaceForPixelWidth:(int)width height:(int)height tint:(NSColor *)tint;
 /* The bitmap an NSImageView or a draw wants: the pixels of a destination of the size in points on the context */
 - (CGImageRef)_copySurfaceForDestination:(NSSize)points context:(CGContextRef)c;
-- (instancetype)_initWithPixelSize:(NSSize)size;
 @end
 
-/* --- The built-in images (_CRBuiltinImages.m) --- */
+/* --- _CRBuiltinImages.m --- */
 
-/* The system image or SF Symbol of the name, nil if there is none */
-extern NSImage *_CRBuiltinImage(NSString *name);
+/* What stands for every icon which the program does not have, a template */
+extern NSImage *_CRPlaceholderImage(void);
 
 @interface NSImage (CRGenericIcons)
 + (NSImage *)_genericFolderIcon;

@@ -43,8 +43,7 @@ NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
     if (!fileType || [fileType isEqualToString:@"public.folder"] || [fileType isEqualToString:@"fldr"]) {
         return [NSImage _genericFolderIcon];
     }
-    return [NSImage imageWithSystemSymbolName:fileType accessibilityDescription:nil]
-        ?: [NSImage imageWithSystemSymbolName:@"doc" accessibilityDescription:nil];
+    return _CRPlaceholderImage(); /* the files have no icons */
 }
 
 - (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs {

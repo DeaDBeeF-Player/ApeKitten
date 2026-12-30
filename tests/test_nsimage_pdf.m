@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#import "../ApeKitten/AppKit/backend/_crb_image.h"
 #include "../ApeKitten/PDF/pdficon.h"
 #include "../ApeKitten/PDF/pdficon_cg.h"
 
@@ -819,6 +820,65 @@ static void test_toolbar_item_with_a_pdf_icon_shows_pixels(void) {
     pump(5);
 }
 
+#if CR_GTK == 3
+/* A search field shows the icons of the program in the places of those of the theme: the picture of the entry around an
+   icon is the background with that icon on it, and nothing else */
+static void test_search_field_shows_the_icons_of_the_program(void) {
+    [NSBundle addResourceDirectory:@"tests/data/icons"];
+    NSSearchField *field = [[NSSearchField alloc] initWithFrame:NSMakeRect(20, 20, 200, 28)];
+    field.stringValue = @"a";
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 80)];
+    [content addSubview:field];
+    NSWindow *win = show_window(content, 240, 80, @"Search icons");
+    GtkWidget *entry = _cr_gtk_test_find_type([field _gtkWidget], GTK_TYPE_ENTRY);
+    ASSERT_TRUE(entry != NULL);
+    cairo_surface_t *shown = render_widget(entry);
+    ASSERT_TRUE(shown != NULL);
+    cairo_surface_flush(shown);
+    GtkStyleContext *style = gtk_widget_get_style_context(entry);
+    GdkRGBA color;
+    gtk_style_context_get_color(style, gtk_style_context_get_state(style), &color);
+    NSColor *ink = [NSColor colorWithSRGBRed:color.red green:color.green blue:color.blue alpha:color.alpha * 0.5];
+    int different[2] = { 0, 0 }, inked[2] = { 0, 0 };
+    for (int i = 0; i < 2; i++) {
+        GdkRectangle area;
+        gtk_entry_get_icon_area(GTK_ENTRY(entry), i ? GTK_ENTRY_ICON_SECONDARY : GTK_ENTRY_ICON_PRIMARY, &area);
+        int cx = area.x + area.width / 2, cy = area.y + area.height / 2;
+        const unsigned char *data = cairo_image_surface_get_data(shown);
+        int stride = cairo_image_surface_get_stride(shown);
+        uint32_t back = *(const uint32_t *)(data + (cy - 8) * stride + cx * 4);
+        cairo_surface_t *wanted = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cairo_image_surface_get_width(shown),
+                                                             cairo_image_surface_get_height(shown));
+        cairo_t *cr = cairo_create(wanted);
+        cairo_set_source_rgb(cr, (back >> 16 & 0xff) / 255.0, (back >> 8 & 0xff) / 255.0, (back & 0xff) / 255.0);
+        cairo_paint(cr);
+        _CRDrawIcon(cr, i ? CR_ICON_CLEAR : CR_ICON_SEARCH,
+                    CGPointMake(area.x + area.width / 2.0, area.y + area.height / 2.0),
+                    i ? CR_SEARCH_CLEAR_SIZE : CR_SEARCH_LENS_SIZE, ink);
+        cairo_destroy(cr);
+        cairo_surface_flush(wanted);
+        const unsigned char *other = cairo_image_surface_get_data(wanted);
+        int other_stride = cairo_image_surface_get_stride(wanted);
+        for (int y = cy - 7; y <= cy + 7; y++) {
+            for (int x = cx - 7; x <= cx + 7; x++) {
+                uint32_t a = *(const uint32_t *)(data + y * stride + x * 4);
+                uint32_t b = *(const uint32_t *)(other + y * other_stride + x * 4);
+                if (abs((int)(a >> 8 & 0xff) - (int)(b >> 8 & 0xff)) > 12) different[i]++;
+                if (abs((int)(b >> 8 & 0xff) - (int)(back >> 8 & 0xff)) > 60) inked[i]++;
+            }
+        }
+        cairo_surface_destroy(wanted);
+    }
+    cairo_surface_destroy(shown);
+    [win close];
+    pump(5);
+    ASSERT_EQ(different[0], 0);
+    ASSERT_EQ(different[1], 0);
+    ASSERT_TRUE(inked[0] > 15);
+    ASSERT_TRUE(inked[1] > 50);
+}
+#endif
+
 static void test_widgets_with_a_blank_icon_show_nothing(void) {
     NSImage *blank = [[NSImage alloc] initWithData:make_pdf(26, 26, "")];
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
@@ -867,5 +927,8 @@ void run_nsimagepdf_tests(void) {
     RUN_TEST(test_image_view_with_a_pdf_shows_pixels_and_does_not_rerender_when_idle);
     RUN_TEST(test_image_view_releases_its_pdf_when_it_goes_away);
     RUN_TEST(test_toolbar_item_with_a_pdf_icon_shows_pixels);
+#if CR_GTK == 3
+    RUN_TEST(test_search_field_shows_the_icons_of_the_program);
+#endif
     RUN_TEST(test_widgets_with_a_blank_icon_show_nothing);
 }

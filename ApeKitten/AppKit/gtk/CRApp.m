@@ -109,6 +109,10 @@ static void _cr_install_default_style(void) {
         "scale:focus:focus-visible > trough { outline-offset: 8px; }\n"
 #endif
         "entry.search { border-radius: 9999px; }\n"
+#if CR_GTK == 3
+        /* (the icons of the theme, out of sight: those of the program are painted in their places, CRTextField.m) */
+        "entry.cr-search-icons image { -gtk-icon-transform: translate(-10000px, 0); }\n"
+#endif
         /* (the placeholder of a field: as strong as NSColor.placeholderTextColor) */
 #if CR_GTK == 3
         "@define-color placeholder_text_color mix(@theme_base_color, @theme_text_color, 0.62);\n"

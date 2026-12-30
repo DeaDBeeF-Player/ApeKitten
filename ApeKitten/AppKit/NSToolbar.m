@@ -14,6 +14,7 @@
 #import "_CRWindow.h"
 #import "backend/_crb_toolbar.h"
 #import "backend/_crb_app.h"
+#import "backend/_crb_image.h"
 #import "../Foundation/_CRLocalization.h"
 #import <objc/runtime.h>
 #import <stdlib.h>
@@ -438,29 +439,6 @@ void _CRToolbarsNeedValidation(void) {
 
 @end
 
-/* The picture of the sidebar button: a rounded rectangle with a divider and the left pane filled ("sidebar left"),
-   drawn here (a template, 16 pt like most pictures of toolbar buttons), as the platform has no symbol fonts */
-static NSImage *_cr_sidebar_glyph(void) {
-    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
-        (void)r;
-        [[NSColor blackColor] setFill];
-        [[NSColor blackColor] setStroke];
-        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.5, 3.5, 13, 9) xRadius:2 yRadius:2];
-        frame.lineWidth = 1.3;
-        [frame stroke];
-        NSBezierPath *pane = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(2.2, 4.2, 4.3, 7.6) xRadius:1 yRadius:1];
-        [pane fill];
-        NSBezierPath *divider = [NSBezierPath bezierPath];
-        divider.lineWidth = 1.3;
-        [divider moveToPoint:NSMakePoint(6.8, 3.8)];
-        [divider lineToPoint:NSMakePoint(6.8, 12.2)];
-        [divider stroke];
-        return YES;
-    }];
-    image.template = YES;
-    return image;
-}
-
 BOOL _CRToolbarKeepsFromTab(NSView *view) {
     for (NSView *bar = view.superview, *item = view; bar; item = bar, bar = bar.superview) {
         if ([bar isKindOfClass:[_CRToolbarView class]]) return ![(_CRToolbarView *)bar _itemSelects:item];
@@ -506,7 +484,7 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
             button.segmentStyle = NSSegmentStyleRounded;
             button.trackingMode = NSSegmentSwitchTrackingMomentary;
             button.segmentCount = 1;
-            [button setImage:_cr_sidebar_glyph() forSegment:0];
+            [button setImage:[NSImage imageNamed:CR_ICON_SIDEBAR] forSegment:0];
             [button setImageScaling:NSImageScaleProportionallyUpOrDown forSegment:0];
             [button setWidth:24 forSegment:0];
             [button setToolTip:_CRLocalized(@"Show or hide the sidebar") forSegment:0];

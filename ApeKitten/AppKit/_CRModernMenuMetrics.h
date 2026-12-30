@@ -79,11 +79,10 @@
 #define CR_MM_SEARCH_BORDER 1.0       /* own; it has no focus ring, since it is the only place to type while it is there */
 #define CR_MM_SEARCH_ICON 16.0        /* own: the square of the magnifier, whose left edge is that of the titles */
 #define CR_MM_SEARCH_ICON_GAP 8.0     /* own: between it and the text */
-#define CR_MM_SEARCH_LENS { 1.5, 1.5, 9.5, 9.5 } /* own: the circle in that square (x, y, width, height)... */
-#define CR_MM_SEARCH_HANDLE { { 9.7, 9.7 }, { 14.0, 14.0 } } /* ...and the line from it */
+#define CR_MM_SEARCH_LENS_SIZE 10.5   /* macOS: the magnifier, in the middle of that square */
 #define CR_MM_SEARCH_CLEAR_WIDTH 30.0 /* WinUI: the button at the right end */
 #define CR_MM_SEARCH_CLEAR_MARGIN 4.0 /* WinUI: free around what is drawn when it is pressed */
-#define CR_MM_SEARCH_CROSS 8.0        /* own: the square of its cross */
+#define CR_MM_SEARCH_CLEAR_SIZE 12.0  /* macOS: its disc */
 
 /* --- The menus which show where a search result is (_CRModernMenuResult.h), all own --- */
 

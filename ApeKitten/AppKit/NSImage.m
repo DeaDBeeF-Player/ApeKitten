@@ -147,21 +147,6 @@ static double _cr_default_image_scale(void) {
 
 @implementation NSImage
 
-/* An image whose bitmap has `size` pixels, whatever the scale of the screen: for the pictures AppKit draws itself on
-   a canvas of pixels (the built-in images) */
-- (instancetype)_initWithPixelSize:(NSSize)size {
-    self = [super init];
-    if (self) {
-        _size = size;
-        int w = (int)size.width;
-        int h = (int)size.height;
-        if (w > 0 && h > 0) {
-            _surface = _CRImageCreateBlank(w, h);
-        }
-    }
-    return self;
-}
-
 /* An empty picture of the size in points. Its bitmap has the pixels of the screen's scale (a 16 point image on a 2x
    screen: 32 pixels), -lockFocus draws into it with the points of the image, so what the program draws is sharp. */
 - (instancetype)initWithSize:(NSSize)size {
@@ -539,27 +524,34 @@ static NSImage *_cr_cache_image(NSString *name, NSImage *image) {
               accessibilityDescription:(NSString *)description {
     (void)description;
     if (!name || name.length == 0) return nil;
-    return _cr_cached_image(name) ?: _cr_cache_image(name, _CRBuiltinImage(name));
+    return _CRPlaceholderImage(); /* there are no symbols */
 }
 
 + (NSImage *)imageNamed:(NSString *)name {
     if (!name || name.length == 0) return nil;
-    NSImage *cached = _cr_cached_image(name);
-    if (cached) return cached;
-    NSImage *loaded = _cr_load_named_image(name) ?: _CRBuiltinImage(name);
-    if (loaded) return _cr_cache_image(name, loaded);
-    /* No file for it: a dot, so there is something to see and to click */
-    NSImage *dot = [self imageWithSize:NSMakeSize(16, 16)
-                               flipped:NO
-                        drawingHandler:^BOOL(NSRect dstRect) {
-        (void)dstRect;
-        [[NSColor labelColor] setFill];
-        NSBezierPath *p = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(2, 2, 12, 12)];
-        [p fill];
-        return YES;
-    }];
-    dot.template = YES;
-    return dot;
+    NSImage *image = _cr_cached_image(name) ?: _cr_cache_image(name, _cr_load_named_image(name));
+    if (image) return image;
+    if ([name isEqualToString:NSImageNameFolder]) return [self _genericFolderIcon];
+    /* (not kept under the name: the program may still name the directory which has the file) */
+    return _CRPlaceholderImage();
+}
+
+void _CRDrawIcon(CGContextRef c, NSString *name, CGPoint center, CGFloat size, NSColor *color) {
+    if (!c || !(size > 0)) return;
+    NSImage *image = [NSImage imageNamed:name];
+    double scale = _crb_context_pixel_scale(c);
+    if (!(scale > 0)) scale = 1;
+    int pixels = _cr_pdf_pixels(size, scale);
+    CGImageRef bitmap = [image _copySurfaceForPixelWidth:pixels height:pixels tint:color];
+    if (!bitmap) return;
+    CGFloat side = pixels / scale;
+    CGRect rect = CGRectMake(round((center.x - side / 2) * scale) / scale, round((center.y - side / 2) * scale) / scale,
+                             side, side);
+    CGContextSaveGState(c);
+    CGContextSetAlpha(c, color.alphaComponent); /* (the tint has none) */
+    _crb_draw_image(c, rect, bitmap, 1.0);
+    CGContextRestoreGState(c);
+    CGImageRelease(bitmap);
 }
 
 - (CGImageRef)CGImageForProposedRect:(NSRect *)proposedDestRect

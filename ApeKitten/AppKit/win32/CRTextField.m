@@ -14,6 +14,7 @@
 #import "_cr_win32_control.h"
 #import "../_CRModernMenu.h"
 #import "../_CRTables.h"
+#import "../backend/_crb_image.h"
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_text.h"
 #import "../../Foundation/_CRLocalization.h"
@@ -388,33 +389,12 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     CGContextSetLineWidth(c, 1);
     CGContextStrokePath(c);
 #undef SEARCH_PATH
-    /* the magnifier: a ring and a handle, in the secondary label colour */
-    CGFloat midY = h / 2;
-    CGContextSetRGBStrokeColor(c, fg.r, fg.g, fg.b, 0.5);
-    CGContextSetLineWidth(c, 1.4);
-    CGContextSetLineCap(c, kCGLineCapRound);
-    CGContextBeginPath(c);
-    CGContextAddArc(c, 12.5, midY - 1, 4.2, 0, 2 * M_PI, 0);
-    CGContextStrokePath(c);
-    CGContextBeginPath(c);
-    CGContextMoveToPoint(c, 15.7, midY + 2.2);
-    CGContextAddLineToPoint(c, 19, midY + 5.5);
-    CGContextStrokePath(c);
+    /* the magnifier in the secondary label colour, and the clear button while there is text */
+    _CRDrawIcon(c, CR_ICON_SEARCH, CGPointMake(CR_SEARCH_LEFT / 2.0 + 1.5, h / 2), CR_SEARCH_LENS_SIZE,
+                [NSColor colorWithSRGBRed:fg.r green:fg.g blue:fg.b alpha:0.5]);
     if ([self hasSearchText]) {
-        /* the clear button: a grey disc with a cross */
-        CGFloat cx = w - CR_SEARCH_RIGHT / 2.0 - 1;
-        CGContextBeginPath(c);
-        CGContextAddArc(c, cx, midY, 7, 0, 2 * M_PI, 0);
-        CGContextSetRGBFillColor(c, fg.r, fg.g, fg.b, 0.45);
-        CGContextFillPath(c);
-        CGContextSetRGBStrokeColor(c, bg.r, bg.g, bg.b, 1.0);
-        CGContextSetLineWidth(c, 1.4);
-        CGContextBeginPath(c);
-        CGContextMoveToPoint(c, cx - 2.4, midY - 2.4);
-        CGContextAddLineToPoint(c, cx + 2.4, midY + 2.4);
-        CGContextMoveToPoint(c, cx + 2.4, midY - 2.4);
-        CGContextAddLineToPoint(c, cx - 2.4, midY + 2.4);
-        CGContextStrokePath(c);
+        _CRDrawIcon(c, CR_ICON_CLEAR, CGPointMake(w - CR_SEARCH_RIGHT / 2.0 - 1, h / 2), CR_SEARCH_CLEAR_SIZE,
+                    [NSColor colorWithSRGBRed:fg.r green:fg.g blue:fg.b alpha:0.5]);
     }
 }
 
