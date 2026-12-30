@@ -1,4 +1,4 @@
-FROM ubuntu:latest
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV NO_AT_BRIDGE=1
@@ -32,7 +32,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN localedef -i de_DE -f UTF-8 de_DE.UTF-8
 
 # Build Apache-2.0 swift-corelibs-libdispatch from source
-RUN git clone --depth 1 https://github.com/swiftlang/swift-corelibs-libdispatch.git /tmp/libdispatch \
+RUN git clone --depth 1 --branch swift-6.4.4-RELEASE \
+        https://github.com/swiftlang/swift-corelibs-libdispatch.git /tmp/libdispatch \
     && cmake -S /tmp/libdispatch -B /tmp/libdispatch/build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER=clang \
