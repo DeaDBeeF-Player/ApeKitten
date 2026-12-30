@@ -578,6 +578,8 @@ static void _cr_popover_detach(_CRWin32Popover *p) {
     [p->content removeFromSuperview];
     p->content = nil;
     p->panel->popover = nil;
+    /* the window may live on (someone still has it), and lays out its views once more, as the content has left */
+    p->frame->popover = nil;
     p->panel = nil;
 }
 

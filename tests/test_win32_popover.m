@@ -11,6 +11,7 @@
 
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "test_harness.h"
+#import <objc/runtime.h>
 #undef interface
 
 #include "win32/quiet_pump.h"
@@ -572,6 +573,39 @@ static void test_popover_follows_its_view(void) {
     done(f);
 }
 
+/* Where the view keeps the object it does not retain under this name */
+static void *unretained_in(id object, const char *name) {
+    unsigned int count = 0;
+    Ivar *ivars = class_copyIvarList(object_getClass(object), &count);
+    void *held = (void *)-1;
+    for (unsigned int i = 0; i < count; i++) {
+        if (strcmp(ivar_getName(ivars[i]), name) == 0) {
+            held = *(void **)((char *)(__bridge void *)object + ivar_getOffset(ivars[i]));
+        }
+    }
+    free(ivars);
+    return held;
+}
+
+/* The window of a popover which was replaced (another positioning view) may live on: the program, or an autorelease
+   pool, still has it. The layout which the leaving content asked for there must not reach the popover, which is freed. */
+static void test_popover_replaced_window_forgets_it(void) {
+    Fixture f = fixture(NSPopoverBehaviorApplicationDefined);
+    show(f);
+    NSWindow *old = f.content.window;
+    NSView *bubble = old.contentView;
+    ASSERT_TRUE(unretained_in(bubble, "popover") != NULL && unretained_in(bubble, "popover") != (void *)-1);
+    NSView *anchor = [[NSView alloc] initWithFrame:NSMakeRect(100, 100, 50, 50)];
+    [f.view addSubview:anchor];
+    [f.popover close];
+    [f.popover showRelativeToRect:NSZeroRect ofView:anchor preferredEdge:NSRectEdgeMaxY];
+    ASSERT_TRUE(f.content.window != old);
+    ASSERT_TRUE(unretained_in(bubble, "popover") == NULL);
+    pump(); /* the layout of the old window */
+    ASSERT_TRUE(f.popover.shown);
+    done(f);
+}
+
 static void test_popover_life(void) {
     __weak NSPopover *released;
     Fixture f = fixture(NSPopoverBehaviorTransient);
@@ -618,6 +652,7 @@ void run_win32_popover_tests(void) {
     RUN_TEST(test_popover_escape_and_return);
     RUN_TEST(test_popover_return_in_a_text_field);
     RUN_TEST(test_popover_follows_its_view);
+    RUN_TEST(test_popover_replaced_window_forgets_it);
     RUN_TEST(test_popover_life);
 }
 
