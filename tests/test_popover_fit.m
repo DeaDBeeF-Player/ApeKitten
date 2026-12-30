@@ -15,6 +15,9 @@
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
 #include "render_view.h"
+#ifndef _WIN32
+#import "system_font_measure.h"
+#endif
 #ifdef _WIN32
 #import "win32/test_png.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
@@ -224,7 +227,8 @@ static void test_popover_grows_and_shrinks_with_the_content(void) {
 }
 
 /* The heights AppKit has (measured on macOS 27 with a label, a text field and a push button of the 13 point system
-   font): label 16, field 24 (the rounded bezel too), button 24, and the Rename Gallery content 72 high */
+   font): label 16, field 24 (the rounded bezel too), button 24, and the Rename Gallery content 72 high. A label is as
+   high as the line of its font, 16 at least: the desktop's font on GTK may have a higher line */
 static void test_label_field_and_content_heights_are_appkits(void) {
     NSWindow *window = new_window();
     NSTextField *label = [NSTextField labelWithString:@"Rename Gallery:"];
@@ -233,7 +237,12 @@ static void test_label_field_and_content_heights_are_appkits(void) {
     rounded.bezelStyle = NSTextFieldRoundedBezel;
     for (NSView *v in @[ label, field, rounded ]) [window.contentView addSubview:v];
     pump();
-    ASSERT_DOUBLE_EQ(label.fittingSize.height, 16, 0);
+#ifdef _WIN32
+    CGFloat labelHeight = 16;
+#else
+    CGFloat labelHeight = MAX(16, system_font_line_height(13));
+#endif
+    ASSERT_DOUBLE_EQ(label.fittingSize.height, labelHeight, 0);
     ASSERT_DOUBLE_EQ(field.fittingSize.height, 24, 0);
     ASSERT_DOUBLE_EQ(rounded.fittingSize.height, 24, 0);
 
@@ -244,10 +253,10 @@ static void test_label_field_and_content_heights_are_appkits(void) {
     popover.contentViewController = controller;
     [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
     pump();
-    ASSERT_DOUBLE_EQ(c.label.frame.size.height, 16, 0);
+    ASSERT_DOUBLE_EQ(c.label.frame.size.height, labelHeight, 0);
     ASSERT_DOUBLE_EQ(c.field.frame.size.height, 24, 0);
     ASSERT_DOUBLE_EQ(c.ok.frame.size.height, 24, 0);
-    ASSERT_DOUBLE_EQ(c.root.frame.size.height, 72, 0);
+    ASSERT_DOUBLE_EQ(c.root.frame.size.height, 72, 0); /* (the label is beside no other: the field decides) */
     [popover close];
     [window close];
 }

@@ -11,6 +11,9 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#ifndef _WIN32
+#import "system_font_measure.h"
+#endif
 #import <objc/runtime.h>
 #include <math.h>
 #include <time.h>
@@ -2687,7 +2690,11 @@ static void test_box_title_positions(void) {
     box.contentViewMargins = NSMakeSize(12, 8);
     pump();
     h = box.titleRect.size.height;
+#ifdef _WIN32
     ASSERT_DOUBLE_EQ(h, 24, 3.0);
+#else
+    ASSERT_DOUBLE_EQ(h, system_font_line_height(20), 1.0); /* (the title is a line of the desktop's font) */
+#endif
     ASSERT_FRAME(content, 12, 8, 176, 100 - 16 - (h - 2));
     [window close];
 }

@@ -23,6 +23,8 @@
 #include <string.h>
 #ifdef _WIN32
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#else
+#import "system_font_measure.h"
 #endif
 
 static void pump(void) {
@@ -204,20 +206,35 @@ static void test_labelruns_the_size_is_the_size_of_the_layout(void) {
 }
 
 static void test_labelruns_a_bold_run_makes_the_label_wider(void) {
+    NSString *value = @"Wide Open Spaces";
+#ifndef _WIN32
+    /* how much wider the bold face is depends on the font and, with hinting, on the word: one which shows it */
+    CGFloat wider = 0;
+    for (NSString *word in @[ @"Wide Open Spaces", @"Illuminations", @"Summer Collection", @"minimum millennium" ]) {
+        wider = system_font_text_size(word.UTF8String, 14, YES).width - system_font_text_size(word.UTF8String, 14, NO).width;
+        value = word;
+        if (wider >= 3) break;
+    }
+    ASSERT_TRUE(wider >= 3); /* (no bold face, see the message above, or a font which is hardly wider in bold) */
+#endif
     NSMutableAttributedString *a = [[NSMutableAttributedString alloc] init];
     [a appendAttributedString:[[NSAttributedString alloc] initWithString:@"Artist: " attributes:run_attributes([NSColor grayColor], NO, 14)]];
-    [a appendAttributedString:[[NSAttributedString alloc] initWithString:@"Wide Open Spaces" attributes:run_attributes([NSColor grayColor], NO, 14)]];
+    [a appendAttributedString:[[NSAttributedString alloc] initWithString:value attributes:run_attributes([NSColor grayColor], NO, 14)]];
     NSMutableAttributedString *b = [[NSMutableAttributedString alloc] init];
     [b appendAttributedString:[[NSAttributedString alloc] initWithString:@"Artist: " attributes:run_attributes([NSColor grayColor], NO, 14)]];
-    [b appendAttributedString:[[NSAttributedString alloc] initWithString:@"Wide Open Spaces" attributes:run_attributes([NSColor grayColor], YES, 14)]];
+    [b appendAttributedString:[[NSAttributedString alloc] initWithString:value attributes:run_attributes([NSColor grayColor], YES, 14)]];
     /* the regular value in a second colour, so that it too is a label of two runs */
-    [a addAttribute:NSForegroundColorAttributeName value:[NSColor darkGrayColor] range:NSMakeRange(8, 16)];
+    [a addAttribute:NSForegroundColorAttributeName value:[NSColor darkGrayColor] range:NSMakeRange(8, value.length)];
     NSTextField *plainValue = [NSTextField labelWithString:@""];
     plainValue.attributedStringValue = a;
     NSTextField *boldValue = [NSTextField labelWithString:@""];
     boldValue.attributedStringValue = b;
     ASSERT_TRUE([plainValue _isDrawnLabel] && [boldValue _isDrawnLabel]);
+#ifdef _WIN32
     ASSERT_TRUE(boldValue.intrinsicContentSize.width > plainValue.intrinsicContentSize.width + 3);
+#else
+    ASSERT_DOUBLE_EQ(boldValue.intrinsicContentSize.width - plainValue.intrinsicContentSize.width, wider, 1.01);
+#endif
 }
 
 static void test_labelruns_the_preferred_width_wraps_a_wrapping_label(void) {
@@ -539,8 +556,21 @@ static void test_labelruns_quick_look_values_are_bold(void) {
     /* a bold value is wider than the same value in the regular font, and the whole panel is darker */
     for (NSUInteger i = 0; i < 3; i++) {
         ASSERT_TRUE(boldLabels[i].intrinsicContentSize.width >= regularLabels[i].intrinsicContentSize.width);
+#ifdef _WIN32
         if (i < 2) ASSERT_TRUE(boldLabels[i].intrinsicContentSize.width > regularLabels[i].intrinsicContentSize.width + 2);
     }
+#else
+    }
+    /* by as much as the values are wider in the bold face of the desktop's font (the same words as above) */
+    const char *values[] = { "Wide Open Spaces", "Illuminations", "3:45" };
+    CGFloat allWider = 0;
+    for (NSUInteger i = 0; i < 3; i++) {
+        CGFloat wider = system_font_text_size(values[i], 14, YES).width - system_font_text_size(values[i], 14, NO).width;
+        allWider += wider;
+        ASSERT_DOUBLE_EQ(boldLabels[i].intrinsicContentSize.width - regularLabels[i].intrinsicContentSize.width, wider, 1.01);
+    }
+    ASSERT_TRUE(allWider >= 3); /* (else the comparison shows nothing: no bold face, see the message above) */
+#endif
     CRRender b = render_of(boldWindow), g = render_of(regularWindow);
     int boldInk = spread_of(b, is_dark).count, regularInk = spread_of(g, is_dark).count;
     save_picture(b, "labelruns-quick-look-bold");

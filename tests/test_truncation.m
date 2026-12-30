@@ -468,8 +468,10 @@ static void run_matrix(Case *cases, int count, Analysis *out, CRRender *picture,
     *picture = r;
     for (int i = 0; i < count; i++) {
         NSRect rect = render_rect_of(root, views[i], views[i].bounds);
-        /* a little inside: the border of a button and the edge of a scroll view are not text */
-        out[i] = analyse(r, NSInsetRect(rect, 5, 3));
+        /* a little inside: the border of a button and the edge of a scroll view are not text. A label has neither, and
+           its text reaches nearly to its edges: the last dot of an ellipsis may be there */
+        CGFloat inside = strncmp(cases[i].name, "label", 5) == 0 ? 1 : 5;
+        out[i] = analyse(r, NSInsetRect(rect, inside, 3));
 #ifndef _WIN32
         if (getenv("CR_TRUNC_DEBUG")) {
             fprintf(stderr, "  CASE %s\n", cases[i].name);
