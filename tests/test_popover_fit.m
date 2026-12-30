@@ -411,6 +411,32 @@ static void test_text_field_height_and_text_placement(void) {
     [window close];
 }
 
+#ifndef _WIN32
+/* AppKit's field and push button are both 24 high, and their texts are on one line */
+static void test_text_field_text_is_on_the_line_of_a_button_title(void) {
+    NSWindow *window = new_window();
+    NSTextField *field = [NSTextField textFieldWithString:@"HHHH"];
+    NSButton *button = [NSButton buttonWithTitle:@"HHHH" target:nil action:NULL];
+    field.frame = NSMakeRect(20, 20, 120, 24);
+    button.frame = NSMakeRect(160, 20, 120, 24);
+    [window.contentView addSubview:field];
+    [window.contentView addSubview:button];
+    pump();
+    int top[2], bottom[2], x0, x1;
+    NSView *views[2] = { field, button };
+    for (int i = 0; i < 2; i++) {
+        CRRender r = render_view(views[i]);
+        ink_bbox(r, 3, &x0, &x1, &top[i], &bottom[i]);
+        render_free(r);
+    }
+    printf("    field %d..%d, button %d..%d\n", top[0], bottom[0], top[1], bottom[1]);
+    ASSERT_TRUE(bottom[1] > top[1]);
+    ASSERT_EQ(top[0], top[1]);
+    ASSERT_EQ(bottom[0], bottom[1]);
+    [window close];
+}
+#endif
+
 static void write_render(CRRender r, const char *path) {
     cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)r.pixels, CAIRO_FORMAT_RGB24, r.width, r.height, r.width * 4);
     cairo_surface_write_to_png(s, path);
@@ -619,6 +645,9 @@ void run_popover_fit_tests(void) {
 #ifndef _WIN32
     RUN_TEST(test_popover_keeps_its_anchor_when_it_grows);
     RUN_TEST(test_text_field_height_and_text_placement);
+#ifndef _WIN32
+    RUN_TEST(test_text_field_text_is_on_the_line_of_a_button_title);
+#endif
     RUN_TEST(test_text_field_with_a_bigger_font_keeps_its_text_inside);
     RUN_TEST(test_pictures_of_the_content_and_the_fields);
 #endif
