@@ -73,7 +73,8 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
     }
     /* a primary click on a view which accepts the first responder makes it the first responder (the view which is hit
        only: AppKit does not look at its superviews); a click on any other view leaves the focus where it is */
-    if (btn == GDK_BUTTON_PRIMARY && view.window && view.window.firstResponder != view && _CRViewAcceptsFocusByItself(view)) {
+    if (btn == GDK_BUTTON_PRIMARY && view.window && view.window.firstResponder != view && _CRViewTakesFocusByClick(view, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
+                                   [view _windowPointFromGtkX:x y:y])) {
         [view.window makeFirstResponder:view];
     }
     _CRViewMouseDown(view, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),

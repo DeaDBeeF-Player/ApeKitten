@@ -192,6 +192,9 @@ extern void _CRTableRowTellAddedView(NSView *superview, NSView *view);
 
 /* Whether a click gives the view the focus by itself */
 extern BOOL _CRViewAcceptsFocusByItself(NSView *view);
+/* The same while a primary click is on its way to the view (the point is in the window): the view is asked with the click
+   as -[NSApp currentEvent], as in AppKit, so that it can take the focus by keyboard and refuse it from the mouse */
+extern BOOL _CRViewTakesFocusByClick(NSView *view, NSInteger clickCount, NSEventModifierFlags flags, NSPoint point);
 /* A button (of any kind), popup button, segmented control, slider or color well: a click on it leaves the focus where it
    is (unless _CRViewAcceptsFocusByItself), Tab stops at it while it is enabled... */
 extern BOOL _CRViewIsPushControl(NSView *view);

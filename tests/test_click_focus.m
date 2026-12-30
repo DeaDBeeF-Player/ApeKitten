@@ -42,6 +42,14 @@ static void pump(int iterations) {
 - (void)mouseDown:(NSEvent *)event { (void)event; self.downs++; }
 @end
 
+/* a view which the keyboard may focus and a click must not: as in AppKit it sees the click in -[NSApp currentEvent] while
+   it is asked whether it accepts the first responder */
+@interface CFKeyboardOnlyView : CFPlainView
+@end
+@implementation CFKeyboardOnlyView
+- (BOOL)acceptsFirstResponder { return NSApp.currentEvent.type != NSEventTypeLeftMouseDown; }
+@end
+
 /* a button which opts in */
 @interface CFFocusButton : NSButton
 @end
@@ -149,6 +157,24 @@ static BOOL gtk_can_take_focus(NSView *v) { return widget_focusable([v _gtkWidge
 static BOOL widget_focus_on_click(GtkWidget *w) { return gtk_widget_get_focus_on_click(w); }
 
 /* --- views --- */
+
+static void test_a_view_which_refuses_clicks_is_still_focused_by_keyboard(void) {
+    CFFixture f = fixture();
+    CFKeyboardOnlyView *view = [[CFKeyboardOnlyView alloc] initWithFrame:NSMakeRect(360, 150, 100, 100)];
+    [f.window.contentView addSubview:view];
+    pump(30);
+    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+    pump(20);
+    click_custom(view);
+    ASSERT_EQ(view.downs, 1);
+    ASSERT_TRUE(f.window.firstResponder == f.focused);
+    ASSERT_TRUE(gtk_focus_in(f.focused));
+    ASSERT_TRUE([f.window makeFirstResponder:view]);
+    pump(20);
+    ASSERT_TRUE(f.window.firstResponder == view);
+    ASSERT_TRUE(gtk_focus_in(view));
+    [f.window close];
+}
 
 static void test_click_on_a_plain_view_keeps_the_first_responder(void) {
     CFFixture f = fixture();
@@ -493,6 +519,7 @@ static void test_equal_segments_fill_the_width_of_the_control(void) {
 
 void run_click_focus_tests(void) {
     RUN_TEST(test_click_on_a_plain_view_keeps_the_first_responder);
+    RUN_TEST(test_a_view_which_refuses_clicks_is_still_focused_by_keyboard);
     RUN_TEST(test_click_on_a_plain_view_does_not_take_the_focus_from_nothing);
     RUN_TEST(test_click_on_a_view_which_accepts_the_first_responder_takes_it);
     RUN_TEST(test_a_plain_view_is_not_a_tab_stop);

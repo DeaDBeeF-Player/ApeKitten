@@ -110,6 +110,13 @@ static BOOL keys_reach_controls(void) {
 - (BOOL)acceptsFirstResponder { return YES; }
 @end
 
+/* A view which the keyboard may focus and a click must not: it sees the click in -[NSApp currentEvent] */
+@interface FCKeyboardOnlyView : NSView
+@end
+@implementation FCKeyboardOnlyView
+- (BOOL)acceptsFirstResponder { return NSApp.currentEvent.type != NSEventTypeLeftMouseDown; }
+@end
+
 static NSWindow *new_window(void) {
     [NSApplication sharedApplication];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 440)
@@ -878,6 +885,21 @@ static void test_a_click_on_a_control_leaves_the_focus_where_it_is(void) {
     }
     [window close];
 }
+
+static void test_a_click_does_not_focus_a_view_which_refuses_it(void) {
+    NSWindow *window = new_window();
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    FCKeyboardOnlyView *view = [[FCKeyboardOnlyView alloc] initWithFrame:NSZeroRect];
+    stack(window, @[ field, view ]);
+    render_make_key(window);
+    [window makeFirstResponder:field];
+    pump();
+    click(view, -1);
+    ASSERT_TRUE(window.firstResponder == field);
+    press(window, FC_Tab, NO);
+    ASSERT_TRUE(window.firstResponder == view);
+    [window close];
+}
 #endif
 
 void run_focus_chain_tests(void) {
@@ -902,5 +924,6 @@ void run_focus_chain_tests(void) {
     RUN_TEST(test_the_buttons_of_a_toolbar_are_no_stops_unless_they_select);
 #ifdef _WIN32
     RUN_TEST(test_a_click_on_a_control_leaves_the_focus_where_it_is);
+    RUN_TEST(test_a_click_does_not_focus_a_view_which_refuses_it);
 #endif
 }

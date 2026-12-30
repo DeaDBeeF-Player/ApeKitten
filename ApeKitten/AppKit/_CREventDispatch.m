@@ -758,6 +758,22 @@ void _CRWindowFlagsChanged(NSWindow *window, CRKey key, unsigned keycode, NSEven
 
 BOOL _CRKeyRepeats; /* see _CREvents.h */
 
+BOOL _CRViewTakesFocusByClick(NSView *view, NSInteger clickCount, NSEventModifierFlags flags, NSPoint point) {
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeLeftMouseDown;
+    ev.window = view.window;
+    ev.clickCount = clickCount;
+    ev.modifierFlags = flags;
+    ev.locationInWindow = point;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    BOOL takes = _CRViewAcceptsFocusByItself(view);
+#ifdef _WIN32
+    takes = takes && [view validateProposedFirstResponder:view forEvent:ev];
+#endif
+    _CRSetCurrentEvent(prevEvent);
+    return takes;
+}
+
 NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = type;

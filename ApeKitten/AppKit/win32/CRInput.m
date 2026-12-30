@@ -119,8 +119,8 @@ static void _cr_press(_CRWin32Window *w, unsigned button, int px, int py) {
     NSView *hit = _cr_view_at(w, px, py, &peer);
     if (!hit) return;
     /* a primary click gives the focus to a view which takes it */
-    if (button == CRButtonPrimary && window.firstResponder != hit && _CRViewAcceptsFocusByItself(hit) &&
-        [hit validateProposedFirstResponder:hit forEvent:NSApp.currentEvent]) {
+    if (button == CRButtonPrimary && window.firstResponder != hit && 
+        _CRViewTakesFocusByClick(hit, count, flags, point)) {
         [window makeFirstResponder:hit];
     }
     /* what a peer does with a press itself (a list selects the row) */

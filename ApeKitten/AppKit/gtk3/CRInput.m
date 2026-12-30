@@ -356,7 +356,7 @@ static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, g
        GTK 4 and AppKit do */
     NSView *focusView = onDivider ? nil : _cr_router_view_chain(d, NO).firstObject;
     if (win && btn == GDK_BUTTON_PRIMARY && focusView && _cr_view_widget_is_view([focusView _gtkWidget]) && win.firstResponder != focusView &&
-        _CRViewAcceptsFocusByItself(focusView)) {
+        _CRViewTakesFocusByClick(focusView, n_press, flags, point)) {
         [win makeFirstResponder:focusView];
     }
 
