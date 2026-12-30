@@ -19,6 +19,7 @@
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import "render_view.h"
+#import "system_font_measure.h"
 #import "test_harness.h"
 
 /* Runs the main loop until nothing is left to do, ms at most: the layout and the first frames of a new window */
@@ -133,17 +134,18 @@ static void test_a_popover_points_at_the_rect_of_a_control(void) {
 static ControlGeometryRows *g_rows;
 
 /* A table of names and values (the values can be edited), with a header, in a scroll view in a tab view */
-static NSWindow *open_table(CGFloat fontSize, NSTableView **outTable) {
+static NSWindow *open_table(CGFloat fontSize, CGFloat rowHeight, NSTableView **outTable) {
     g_rows = [ControlGeometryRows new];
     NSWindow *window = open_window(440, 260);
     NSTableView *table = [NSTableView new];
     table.intercellSpacing = NSMakeSize(3, 2);
-    table.rowHeight = fontSize + 4;
+    table.rowHeight = rowHeight;
     for (int i = 0; i < 2; i++) {
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:i ? @"value" : @"name"];
         column.title = column.identifier;
         column.width = i ? 220 : 120;
         column.editable = i == 1;
+        column.dataCell = [[NSTextFieldCell alloc] init]; /* (a column has none by itself here) */
         [column.dataCell setFont:[NSFont systemFontOfSize:fontSize]];
         [table addTableColumn:column];
     }
@@ -175,10 +177,11 @@ static void ink_rows(CRRender r, NSRect rect, int *first, int *last) {
     }
 }
 
-static void check_lines(CGFloat fontSize) {
+static void check_lines(CGFloat fontSize, CGFloat rowHeight) {
     render_prepare_colours();
     NSTableView *table = nil;
-    NSWindow *window = open_table(fontSize, &table);
+    NSWindow *window = open_table(fontSize, rowHeight, &table);
+    int lineTop = -1, lineBottom = -1; /* of the name while its row is not selected */
     for (int editing = 0; editing < 2; editing++) {
         if (editing) {
             [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
@@ -198,24 +201,33 @@ static void check_lines(CGFloat fontSize) {
         render_free(r);
         printf("    font %g, editing %d: name %d..%d, value %d..%d\n", fontSize, editing, nameTop, nameBottom, valueTop,
                valueBottom);
-        ASSERT_TRUE(nameTop >= 0);
-        ASSERT_EQ(valueTop, nameTop);
-        ASSERT_EQ(valueBottom, nameBottom);
+        /* (in the selected row the name is light on dark, where a faint edge of a letter may be lost) */
+        if (!editing) {
+            lineTop = nameTop;
+            lineBottom = nameBottom;
+        }
+        ASSERT_TRUE(lineTop >= 0);
+        ASSERT_EQ(valueTop, lineTop);
+        ASSERT_EQ(valueBottom, lineBottom);
     }
     [window close];
 }
 
+/* Rows a little higher than the font's size, and rows one point lower than the line of the font, where the two widgets
+   of a row have to place a line which does not fit */
 static void test_the_text_of_an_editable_cell_is_on_the_line_of_the_others(void) {
-    check_lines(13);
+    check_lines(13, 13 + 4);
+    check_lines(13, system_font_line_height(13) - 1);
 }
 
 static void test_the_small_text_of_an_editable_cell_is_on_the_line_of_the_others(void) {
-    check_lines(11);
+    check_lines(11, 11 + 4);
+    check_lines(11, system_font_line_height(11) - 1);
 }
 
 static void test_hit_test_finds_the_field_of_a_table_with_a_header_in_a_tab_view(void) {
     NSTableView *table = nil;
-    NSWindow *window = open_table(13, &table);
+    NSWindow *window = open_table(13, 13 + 4, &table);
     int wrong = 0;
     for (NSInteger row = 0; row < 6; row++) {
         [table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];

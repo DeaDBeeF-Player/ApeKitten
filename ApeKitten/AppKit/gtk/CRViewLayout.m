@@ -85,6 +85,17 @@ void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
         height = MAX(height, minHeight);
         shown = NO;
     }
+    /* In a place lower than the line of its font a label has half of what is too much above it and half below, the
+       entry of a field without a frame would keep its line at the top: it gets the height of its line, around the place,
+       so that the text of a row of labels and fields is on one line. */
+    if (shown && GTK_IS_ENTRY(peer) && _cr_gtk_has_class((GtkWidget *)peer, "cr-plain-field")) {
+        int line = 0;
+        _cr_gtk_measure((GtkWidget *)peer, GTK_ORIENTATION_VERTICAL, -1, &line, NULL);
+        if (line > height) {
+            y -= (line - height + 1) / 2;
+            height = line;
+        }
+    }
     _cr_gtk_allocate_child((GtkWidget *)peer, x, y, width, height);
     if (GTK_IS_EDITABLE(peer) && gtk_widget_get_child_visible((GtkWidget *)peer) != shown) {
         gtk_widget_set_child_visible((GtkWidget *)peer, shown);
