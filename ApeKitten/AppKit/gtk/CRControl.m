@@ -413,6 +413,7 @@ static void _cr_dropdown_btn_setup(GtkSignalListItemFactory *f, GtkListItem *ite
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
     gtk_label_set_single_line_mode(GTK_LABEL(lbl), TRUE); /* as high as the font, whatever script the title is in */
+    gtk_widget_add_css_class(lbl, "cr-popup-title"); /* (CRApp.m) */
     gtk_widget_set_hexpand(lbl, TRUE);
     gtk_list_item_set_child(item, lbl);
 }
@@ -472,6 +473,33 @@ void _crb_popup_select(CRViewPeer peer, NSInteger index) {
     gtk_drop_down_set_selected(GTK_DROP_DOWN(peer), (guint)index);
 }
 #else
+/* The renderer of the titles. GtkCellRendererText centres its line in a cell which is higher than it, but puts it at the
+   top of a lower one: in a button which is lower than its natural height the title would hang down. Here such a cell is
+   widened on both sides, so that the line stays in the middle of the button. */
+typedef GtkCellRendererText _CRPopUpTitleRenderer;
+typedef GtkCellRendererTextClass _CRPopUpTitleRendererClass;
+static GType _cr_popup_title_renderer_get_type(void);
+G_DEFINE_TYPE(_CRPopUpTitleRenderer, _cr_popup_title_renderer, GTK_TYPE_CELL_RENDERER_TEXT)
+
+static void _cr_popup_title_render(GtkCellRenderer *cell, cairo_t *cr, GtkWidget *widget, const GdkRectangle *background,
+                                   const GdkRectangle *area, GtkCellRendererState flags) {
+    GdkRectangle centred = *area;
+    int height = -1;
+    gtk_cell_renderer_get_fixed_size(cell, NULL, &height); /* (the line and the padding, see _cr_combo_style_cb) */
+    if (height > centred.height) {
+        centred.y -= (height - centred.height + 1) / 2; /* (an odd pixel as a label rounds it) */
+        centred.height = height;
+    }
+    GTK_CELL_RENDERER_CLASS(_cr_popup_title_renderer_parent_class)
+        ->render(cell, cr, widget, background, &centred, flags);
+}
+
+static void _cr_popup_title_renderer_class_init(_CRPopUpTitleRendererClass *klass) {
+    GTK_CELL_RENDERER_CLASS(klass)->render = _cr_popup_title_render;
+}
+
+static void _cr_popup_title_renderer_init(_CRPopUpTitleRenderer *renderer) { (void)renderer; }
+
 static void _cr_combo_changed_cb(GtkComboBox *combo, gpointer user_data) {
     (void)combo;
     [(__bridge NSPopUpButton *)user_data _peerSelectionChanged];
@@ -536,13 +564,13 @@ BOOL _cr_combo_open_modern_menu(GtkWidget *combo, unsigned button) {
 
 CRViewPeer _crb_popup_create(void *view) {
     GtkWidget *combo = gtk_combo_box_text_new();
-    /* a title which does not fit ends with an ellipsis (the renderer of the shown item; the list of the menu is not made
-       narrower than its items) */
-    GList *renderers = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(combo));
-    for (GList *r = renderers; r; r = r->next) {
-        if (GTK_IS_CELL_RENDERER_TEXT(r->data)) g_object_set(r->data, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
-    }
-    g_list_free(renderers);
+    /* (in place of the renderer of GtkComboBoxText, which shows the same column) */
+    GtkCellRenderer *renderer = g_object_new(_cr_popup_title_renderer_get_type(), NULL);
+    /* a title which does not fit ends with an ellipsis (the list of the menu is not made narrower than its items) */
+    g_object_set(renderer, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+    gtk_cell_layout_clear(GTK_CELL_LAYOUT(combo));
+    gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(combo), renderer, TRUE);
+    gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(combo), renderer, "text", 0);
     _cr_combo_style_cb(combo, NULL);
     g_signal_connect(combo, "style-updated", G_CALLBACK(_cr_combo_style_cb), NULL);
     g_signal_connect(combo, "changed", G_CALLBACK(_cr_combo_changed_cb), view);

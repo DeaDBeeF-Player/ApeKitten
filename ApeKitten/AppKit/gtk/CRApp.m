@@ -87,6 +87,10 @@ static void _cr_install_default_style(void) {
 #if CR_GTK == 4
         /* (themes make the pictures of a disabled control paler, but only those which are icons) */
         "picture.cr-points-picture:disabled { filter: opacity(0.5); }\n"
+        /* (the title of a pop-up button: in a button lower than its natural height a label stops one point short of the
+           middle where the difference is odd. So it may be one point higher on both sides than the room it has, which
+           changes nothing in a button that is high enough.) */
+        "label.cr-popup-title { margin-top: -1px; margin-bottom: -1px; }\n"
 #endif
         /* (Adwaita has a line of 10 inside of a padding of 12, over which the knob of 20 reaches: in a frame lower than
            that padding nothing is left to draw in. Here a slider is as high as the knob, and has no padding to lose.

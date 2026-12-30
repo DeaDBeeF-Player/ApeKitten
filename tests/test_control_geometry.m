@@ -11,7 +11,9 @@
  *  - -hitTest: of a table with a header, in a scroll view in a tab view, finds the field at a point;
  *  - the segments of a segmented control are as wide as they were set;
  *  - a button which is too narrow for its picture and the padding of the theme shows the whole picture;
- *  - a low slider shows its track and its knob.
+ *  - a low slider shows its track and its knob;
+ *  - the title of a pop-up button is on the line of the title of a push button of the same height, also in a frame
+ *    which is lower than the button.
  * Suite "controlgeometry" (--suite=controlgeometry).
  */
 #import <Cocoa/Cocoa.h>
@@ -495,7 +497,62 @@ static void test_the_control_size_of_a_slider(void) {
     ASSERT_EQ(wrong, 0);
 }
 
+/* --- Pop-up buttons --- */
+
+/* A push button, a pop-up button and a pull-down button at one place from the top, `height` high (0: their own). The
+   titles have no descenders, so their ink is the capitals only. */
+static void check_popup_titles(CGFloat fontSize, CGFloat height) {
+    NSWindow *window = open_window(400, 60);
+    NSView *content = window.contentView;
+    NSButton *push = [NSButton buttonWithTitle:@"HHHH" target:nil action:NULL];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    NSPopUpButton *pull = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
+    [popup addItemWithTitle:@"HHHH"];
+    [pull addItemWithTitle:@"HHHH"];
+    NSArray<NSControl *> *buttons = @[ push, popup, pull ];
+    for (NSControl *button in buttons) {
+        button.font = [NSFont systemFontOfSize:fontSize];
+        [content addSubview:button];
+    }
+    /* (the natural height is that of the push button) */
+    CGFloat own = push.intrinsicContentSize.height;
+    CGFloat h = height > 0 ? height : own;
+    for (NSUInteger i = 0; i < buttons.count; i++) {
+        ASSERT_EQ(buttons[i].intrinsicContentSize.height, own);
+        buttons[i].frame = NSMakeRect(10 + 130 * i, 10, 120, h);
+    }
+    [window makeKeyAndOrderFront:nil];
+    pump_idle(100);
+    CRRender r = render_view(content);
+    ASSERT_TRUE(r.pixels != NULL);
+    int tops[3], bottoms[3];
+    for (NSUInteger i = 0; i < buttons.count; i++) {
+        NSRect rect = render_rect_of(content, buttons[i], buttons[i].bounds);
+        /* (inside the border, and left of the arrow of a pop-up button) */
+        ink_rows(r, NSMakeRect(rect.origin.x + 7, rect.origin.y + 2, 60, rect.size.height - 4), &tops[i], &bottoms[i]);
+    }
+    render_free(r);
+    printf("    font %g, height %g: push %d..%d, pop-up %d..%d, pull-down %d..%d\n", fontSize, h, tops[0], bottoms[0],
+           tops[1], bottoms[1], tops[2], bottoms[2]);
+    for (NSUInteger i = 1; i < buttons.count; i++) {
+        ASSERT_TRUE(tops[0] >= 0);
+        ASSERT_EQ(tops[i], tops[0]);
+        ASSERT_EQ(bottoms[i], bottoms[0]);
+    }
+    [window close];
+}
+
+static void test_the_title_of_a_popup_button_is_centred_at_every_height(void) {
+    render_prepare_colours();
+    /* the fonts of the regular, small and mini control sizes */
+    const CGFloat fonts[] = { 13, 11, 9 }, heights[] = { 0, 16, 18, 19, 21, 30 };
+    for (int f = 0; f < 3; f++) {
+        for (int h = 0; h < 6; h++) check_popup_titles(fonts[f], heights[h]);
+    }
+}
+
 void run_control_geometry_tests(void) {
+    RUN_TEST(test_the_title_of_a_popup_button_is_centred_at_every_height);
     RUN_TEST(test_a_low_slider_is_drawn);
     RUN_TEST(test_the_control_size_of_a_slider);
     RUN_TEST(test_the_picture_of_a_button_has_its_size_in_points);
