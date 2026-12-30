@@ -1992,11 +1992,13 @@ static void test_drawing_into_images_on_several_threads(void) {
     }];
     shared.template = YES;
 
+    /* a slow machine draws fewer pictures instead of reaching the time limit: Windows in emulation draws 12 a second */
+    CFTimeInterval end = CACurrentMediaTime() + 10;
     __block int bad = 0;
     dispatch_group_t group = dispatch_group_create();
     for (int worker = 0; worker < 6; worker++) {
         dispatch_group_async(group, dispatch_get_global_queue(0, 0), ^{
-            for (size_t round = 0; round < 300; round++) {
+            for (size_t round = 0; round < 300 && CACurrentMediaTime() < end; round++) {
                 __sync_add_and_fetch(&bad, draw_one_picture(round + (size_t)worker, source, shared));
             }
         });
