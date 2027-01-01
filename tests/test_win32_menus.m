@@ -840,7 +840,9 @@ static void test_win32_menus_status_item(void) {
         });
         bar_event(WM_CONTEXTMENU, 300, 200);
         ASSERT_STR_EQ(rows.UTF8String ?: "none", "First,More,Last");
-        ASSERT_TRUE(!native && active && !listed);
+        ASSERT_TRUE(!native);
+        ASSERT_TRUE(active);
+        ASSERT_TRUE(!listed);
         ASSERT_TRUE(menu.left == 300 && menu.top == 200);
         ASSERT_TRUE(logged(@[ @"update Status", @"open Status", @"close Status", @"do Deep" ]));
         ASSERT_TRUE(key == p.window);

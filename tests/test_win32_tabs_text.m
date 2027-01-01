@@ -351,7 +351,8 @@ static void test_text_scrolls_as_a_log(void) {
     RECT r;
     GetWindowRect(hwnd, &r);
     PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(r.left + 20, r.top + 20));
-    pump();
+    /* (the control scrolls smoothly, by timers of its own which pump() does not wait for: up to two seconds) */
+    for (int i = 0; i < 100 && scroll.contentView.documentVisibleRect.origin.y <= 0; i++) _CRPlatformPumpMainLoop(20);
     ASSERT_TRUE(scroll.contentView.documentVisibleRect.origin.y > 0);
     [view.textStorage setAttributedString:attributed(@"", nil)];
     ASSERT_TRUE(at_end(scroll));
