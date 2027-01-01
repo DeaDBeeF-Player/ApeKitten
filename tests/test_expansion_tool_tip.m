@@ -110,8 +110,19 @@ static NSString *tool_tip_text(NSView *view) {
     return tool_tip(view, &text, &left, &middle) ? text : nil;
 }
 
+/* The real pointer over the test window moves there too, as far as the system is concerned, and takes the tool tip away
+   again (on Windows each time one shows, on GTK when the window comes late) */
+static void park_pointer(void) {
+#ifdef _WIN32
+    SetCursorPos(GetSystemMetrics(SM_CXSCREEN) - 1, 0);
+#else
+    _cr_gtk_test_park_pointer();
+#endif
+}
+
 static NSWindow *window_with(NSTextField *label, NSRect frame) {
     [NSApplication sharedApplication];
+    park_pointer();
     _CRExpansionToolTipDelay = 0.03;
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 120)
                                                    styleMask:NSWindowStyleMaskTitled
