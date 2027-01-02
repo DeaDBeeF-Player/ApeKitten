@@ -92,6 +92,9 @@ typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutDirection) {
 @property (null_unspecified, nonatomic, strong) NSImage *applicationIconImage;
 
 + (NSApplication *)sharedApplication;
+/* NO when the display could not be opened (Linux: a wrong DISPLAY, no desktop session). Nothing with a view can be made
+   then: GTK ends the program. AppKit has no such question; a program asks it before its first window. */
+@property (nonatomic, readonly) BOOL crHasDisplay;
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy;
 - (void)activateIgnoringOtherApps:(BOOL)flag NS_SWIFT_NAME(activate(ignoringOtherApps:));
 - (void)run;

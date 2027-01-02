@@ -310,6 +310,35 @@ static NSModalResponse answer_of_alert(NSAlert *alert, NSWindow *sheetParent, BO
     return code;
 }
 
+#ifndef _WIN32
+/* The test program once more, which cannot open the display: nothing with a view can be made there, and a program has to
+   know it before it tries */
+static void test_program_without_a_display_is_told(void) {
+    if (getenv("CR_TEST_NO_DISPLAY")) {
+        ASSERT_TRUE(![NSApplication sharedApplication].crHasDisplay);
+        return;
+    }
+    ASSERT_TRUE([NSApplication sharedApplication].crHasDisplay);
+    char *argv[] = { "/proc/self/exe", "--suite=appmodal", "--only=test_program_without_a_display_is_told", NULL };
+    char *self = g_file_read_link("/proc/self/exe", NULL);
+    argv[0] = self;
+    char **env = g_get_environ();
+    env = g_environ_setenv(env, "CR_TEST_NO_DISPLAY", "1", TRUE);
+    env = g_environ_setenv(env, "DISPLAY", ":9999", TRUE);
+    env = g_environ_unsetenv(env, "WAYLAND_DISPLAY");
+    env = g_environ_setenv(env, "GDK_BACKEND", "x11", TRUE);
+    char *output = NULL;
+    int status = -1;
+    gboolean started = g_spawn_sync(NULL, argv, env, G_SPAWN_DEFAULT, NULL, NULL, &output, NULL, &status, NULL);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(status, 0);
+    ASSERT_TRUE(output && strstr(output, "[PASS] test_program_without_a_display_is_told"));
+    g_free(output);
+    g_strfreev(env);
+    g_free(self);
+}
+#endif
+
 /* As measured on macOS: only a button "Cancel" answers Escape, the one button of an alert does not */
 static void test_escape_in_an_alert(void) {
     if (!can_press_keys()) return;
@@ -3541,6 +3570,9 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_live_scroll_ends_in_a_modal_session);
     RUN_TEST(test_main_queue_in_modal_sessions);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
+#ifndef _WIN32
+    RUN_TEST(test_program_without_a_display_is_told);
+#endif
     RUN_TEST(test_escape_in_an_alert);
     RUN_TEST(test_window_shown_during_an_alert_leaves_it_the_keys);
     RUN_TEST(test_window_which_is_not_closable);

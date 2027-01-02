@@ -205,6 +205,10 @@ BOOL _CRModalDialogHasTheKeys(void) {
     return NSApp;
 }
 
+- (BOOL)crHasDisplay {
+    return g_hasUI;
+}
+
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy {
     (void)activationPolicy;
     return YES;
