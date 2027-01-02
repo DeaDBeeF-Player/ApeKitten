@@ -84,6 +84,48 @@ static void _cr_scroll_page_changed(GtkAdjustment *adjustment, gpointer scrolled
     _cr_layout_end();
 }
 
+/* GTK counts on when the wheel turns past an end of the content, up to 100 pixels, for the glow it draws there. Turned
+   back, the wheel first used these up, and nothing moved meanwhile (also while GTK takes them back, which begins after
+   50 ms). So they are forgotten before GTK gets the turn back. GTK has no call for it: without kinetic scrolling it
+   stops taking them back, and it starts to count from the value again when that changes. */
+static void _cr_scroll_forget_overshoot(GtkScrolledWindow *sw, GtkAdjustment *adjustment, double delta) {
+    double value = gtk_adjustment_get_value(adjustment), lower = gtk_adjustment_get_lower(adjustment);
+    double end = gtk_adjustment_get_upper(adjustment) - gtk_adjustment_get_page_size(adjustment);
+    if (end <= lower || !((delta > 0 && value <= lower) || (delta < 0 && value >= end))) return;
+    if (gtk_scrolled_window_get_kinetic_scrolling(sw)) {
+        gtk_scrolled_window_set_kinetic_scrolling(sw, FALSE);
+        gtk_scrolled_window_set_kinetic_scrolling(sw, TRUE);
+    }
+    /* (nothing was scrolled: not for the observers of the clip view) */
+    g_signal_handlers_block_by_func(adjustment, _cr_scroll_adjustment_changed, sw);
+    g_signal_emit_by_name(adjustment, "value-changed");
+    g_signal_handlers_unblock_by_func(adjustment, _cr_scroll_adjustment_changed, sw);
+}
+
+static void _cr_scroll_turned(GtkScrolledWindow *sw, double dx, double dy, GdkModifierType state) {
+    BOOL across = (state & GDK_SHIFT_MASK) != 0; /* GTK scrolls sideways then */
+    _cr_scroll_forget_overshoot(sw, gtk_scrolled_window_get_hadjustment(sw), across ? dy : dx);
+    _cr_scroll_forget_overshoot(sw, gtk_scrolled_window_get_vadjustment(sw), across ? dx : dy);
+}
+
+#if CR_GTK == 3
+/* (a wheel without smooth scrolling has no deltas, and GTK doesn't count past the ends for it) */
+static gboolean _cr_scroll_event_cb(GtkWidget *sw, GdkEvent *event, gpointer data) {
+    (void)data;
+    double dx = 0, dy = 0;
+    GdkModifierType state = 0;
+    gdk_event_get_state(event, &state);
+    if (gdk_event_get_scroll_deltas(event, &dx, &dy)) _cr_scroll_turned(GTK_SCROLLED_WINDOW(sw), dx, dy, state);
+    return FALSE;
+}
+#else
+static gboolean _cr_scroll_captured_cb(GtkEventControllerScroll *scroll, double dx, double dy, gpointer sw) {
+    _cr_scroll_turned(GTK_SCROLLED_WINDOW(sw), dx, dy,
+                      gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(scroll)));
+    return FALSE;
+}
+#endif
+
 void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
     GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
     if (!g_object_get_data(G_OBJECT(sw), "cr-scroll-hooked")) {
@@ -95,6 +137,14 @@ void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
                          G_CALLBACK(_cr_scroll_adjustment_changed), sw);
         g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "changed", G_CALLBACK(_cr_scroll_page_changed), sw);
         g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "changed", G_CALLBACK(_cr_scroll_page_changed), sw);
+#if CR_GTK == 3
+        g_signal_connect(sw, "scroll-event", G_CALLBACK(_cr_scroll_event_cb), NULL);
+#else
+        GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+        gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
+        g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_scroll_captured_cb), sw);
+        gtk_widget_add_controller(GTK_WIDGET(sw), scroll);
+#endif
 #if CR_GTK == 3
         _cr_scroll_bar_keeps_size(gtk_scrolled_window_get_hadjustment(sw), gtk_scrolled_window_get_hscrollbar(sw));
         _cr_scroll_bar_keeps_size(gtk_scrolled_window_get_vadjustment(sw), gtk_scrolled_window_get_vscrollbar(sw));

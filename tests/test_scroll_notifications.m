@@ -1779,6 +1779,63 @@ static void test_wheel_scroll_posts_bounds_change(void) {
     [f.window close];
 }
 #endif
+
+/* A turn of the wheel over the scroll view, as GTK's own code gets it */
+static void turn_wheel(CRScrollFixture f, double dx, double dy) {
+#if CR_GTK == 3
+    _cr_gtk_test_scroll([f.document _gtkWidget], 50, 40, dx, dy);
+#else
+    /* (there are no events to send in GTK 4: the scroll controllers of the scrolled window, in the order of an event) */
+    GListModel *controllers = gtk_widget_observe_controllers([f.scroll _gtkWidget]);
+    GtkPropagationPhase phases[2] = { GTK_PHASE_CAPTURE, GTK_PHASE_BUBBLE };
+    for (int p = 0; p < 2; p++) {
+        for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+            GtkEventController *c = g_list_model_get_item(controllers, i);
+            if (GTK_IS_EVENT_CONTROLLER_SCROLL(c) && gtk_event_controller_get_propagation_phase(c) == phases[p]) {
+                gboolean handled = FALSE;
+                g_signal_emit_by_name(c, "scroll", dx, dy, &handled);
+            }
+            g_object_unref(c);
+        }
+    }
+    g_object_unref(controllers);
+#endif
+}
+
+/* GTK counts on past the ends of the content, up to 100 pixels; a turn back had to use these up before anything moved */
+static void test_wheel_turned_back_at_the_end_scrolls_at_once(void) {
+    CRScrollFixture f = make_fixture();
+    double end = 2000 - f.scroll.documentVisibleRect.size.height;
+    [f.document scrollPoint:NSMakePoint(0, end - 10)];
+    pump(50);
+    for (int i = 0; i < 6; i++) turn_wheel(f, 0, 1);
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, end, 0.5);
+    turn_wheel(f, 0, -1);
+    double first = f.scroll.documentVisibleRect.origin.y;
+    ASSERT_TRUE(first < end - 5);
+    turn_wheel(f, 0, -1);
+    /* every turn moves by the same */
+    ASSERT_DOUBLE_EQ(first - f.scroll.documentVisibleRect.origin.y, end - first, 1.5);
+    /* also while GTK takes the overshoot back, which begins after 50 ms */
+    [f.document scrollPoint:NSMakePoint(0, end)];
+    for (int i = 0; i < 6; i++) turn_wheel(f, 0, 1);
+    pump(90);
+    turn_wheel(f, 0, -1);
+    ASSERT_TRUE(f.scroll.documentVisibleRect.origin.y < end - 5);
+    [f.window close];
+}
+
+static void test_wheel_turned_back_at_the_top_scrolls_at_once(void) {
+    CRScrollFixture f = make_fixture();
+    for (int i = 0; i < 6; i++) turn_wheel(f, 0, -1);
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 0.0, 0.5);
+    turn_wheel(f, 0, 1);
+    double first = f.scroll.documentVisibleRect.origin.y;
+    ASSERT_TRUE(first > 5);
+    pump(600); /* nothing takes it back */
+    ASSERT_TRUE(f.scroll.documentVisibleRect.origin.y >= first - 0.5);
+    [f.window close];
+}
 #endif
 
 void run_scroll_notifications_tests(void) {
@@ -1822,6 +1879,8 @@ void run_scroll_notifications_tests(void) {
 #endif
     RUN_TEST(test_user_scroll_posts_bounds_and_live_scroll_notifications);
     RUN_TEST(test_view_at_the_top_of_what_shows_after_a_smooth_scroll);
+    RUN_TEST(test_wheel_turned_back_at_the_end_scrolls_at_once);
+    RUN_TEST(test_wheel_turned_back_at_the_top_scrolls_at_once);
 #if CR_GTK == 3
     RUN_TEST(test_wheel_scroll_posts_bounds_change);
 #endif
