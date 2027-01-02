@@ -390,6 +390,25 @@ static void test_open_submenu_after_the_delay(void) {
     end_program(p);
 }
 
+/* As it is drawn: beside another row the one with the open submenu is not highlighted */
+static void test_open_one_item_is_highlighted(void) {
+    Program p = make_program(YES);
+    click_bar(p, 0);
+    go_to_row(p, 0, 1);
+    wait_for(p, 0.41);
+    ASSERT_EQ(open_menus(p), 2);
+    NSArray<_CRModernMenuRow *> *rows = menu_of(p).menuViews[0].menuLayout.rows;
+    NSMenuItem *opener = rows[1].item, *other = rows[0].item;
+    ASSERT_TRUE(opener.isHighlighted && !other.isHighlighted);
+    go_to_row(p, 0, 0);
+    ASSERT_EQ(open_menus(p), 2);
+    ASSERT_TRUE(!opener.isHighlighted && other.isHighlighted);
+    go_to_row(p, 1, 0); /* into the submenu */
+    ASSERT_EQ(open_menus(p), 2);
+    ASSERT_TRUE(opener.isHighlighted && !other.isHighlighted);
+    end_program(p);
+}
+
 static void test_open_press_outside(void) {
     Program p = make_program(YES);
     click_bar(p, 0);
@@ -1093,6 +1112,7 @@ void run_modern_open_tests(void) {
     RUN_TEST(test_open_changes_to_the_next_item);
     RUN_TEST(test_open_performs_after_closing);
     RUN_TEST(test_open_submenu_after_the_delay);
+    RUN_TEST(test_open_one_item_is_highlighted);
     RUN_TEST(test_open_press_outside);
     RUN_TEST(test_open_by_f10_and_arrows);
     RUN_TEST(test_open_by_alt);

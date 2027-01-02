@@ -1119,8 +1119,8 @@ BOOL _CRModernMenuItemIsHighlighted(NSMenuItem *item) {
     for (_CRModernMenuState *state in controller.tracker.menus) {
         NSArray<_CRModernMenuRow *> *rows = state.layout.rows;
         NSInteger current = state.focusedRow >= 0 ? state.focusedRow : state.highlightedRow, open = state.openRow;
+        if (current < 0) current = open; /* (as it is drawn: not both) */
         if (current >= 0 && rows[(NSUInteger)current].item == item) return YES;
-        if (open >= 0 && rows[(NSUInteger)open].item == item) return YES;
     }
     return [controller.shownResult isItemHighlighted:item];
 }

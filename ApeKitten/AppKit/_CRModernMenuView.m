@@ -552,13 +552,25 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     [self setNeedsDisplayInRect:rect];
 }
 
+- (BOOL)_isSelectable:(NSInteger)row { return row >= 0 && _menuLayout.rows[(NSUInteger)row].selectable; }
+
+/* The row of an open submenu only as long as the pointer and the keyboard are on no other row of this menu: then the submenu
+   closes in a moment. (Where a search result is shown it leads to the result, and stays.) */
+- (BOOL)_isLit:(NSInteger)row {
+    if (![self _isSelectable:row]) return NO;
+    if (row == _highlightedRow || row == _focusedRow) return YES;
+    return row == _openRow && (row == _inactiveRow || (![self _isSelectable:_highlightedRow] && ![self _isSelectable:_focusedRow]));
+}
+
 - (void)_change:(NSInteger *)slot to:(NSInteger)row {
     if (row < 0 || row >= (NSInteger)_menuLayout.rows.count) row = -1;
     NSInteger before = *slot;
     if (row == before) return;
+    BOOL openLit = [self _isLit:_openRow];
     [self _invalidateRow:before];
     *slot = row;
     [self _invalidateRow:row];
+    if (_openRow != before && _openRow != row && [self _isLit:_openRow] != openLit) [self _invalidateRow:_openRow];
 }
 
 - (NSInteger)highlightedRow { return _highlightedRow; }
@@ -722,7 +734,7 @@ static void _cr_mm_draw_icon(CGContextRef c, NSImage *image, NSRect square, uint
     NSPoint origin = [self _contentOrigin];
     NSRect highlight = NSOffsetRect([_menuLayout highlightOfRow:index], origin.x, origin.y);
     /* (one chosen by the keyboard looks as one with the pointer) */
-    BOOL lit = row.selectable && (index == _highlightedRow || index == _openRow || index == _focusedRow);
+    BOOL lit = [self _isLit:index];
     if (lit && !row.enabled && colors->disabledFrame) {
         _cr_mm_fill_frame(c, _cr_mm_snap_rect(highlight, scale), CR_MM_HIGHLIGHT_RADIUS,
                           _cr_mm_line(CR_MM_MENU_BORDER_CONTRAST, scale), colors->disabledFrame);

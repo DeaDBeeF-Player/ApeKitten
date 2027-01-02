@@ -876,10 +876,13 @@ static void test_open_focused_and_disabled_rows(void) {
     _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(view_menu(), kShadow) level:0];
     view.openRow = 0;
     view.highlightedRow = 3; /* disabled: no highlight */
-    view.focusedRow = 1;
     Shot shot = shot_of(view, 1);
     uint32_t chosen = chosen_colour();
     ASSERT_PIXEL(menu_pixel(shot, view, 100, 6), chosen, 1);
+    ASSERT_PIXEL(menu_pixel(shot, view, 10, 94), 0xFFF9F9F9, 0);
+    free(shot.pixels);
+    view.focusedRow = 1;
+    shot = shot_of(view, 1);
     ASSERT_PIXEL(menu_pixel(shot, view, 10, 94), 0xFFF9F9F9, 0);
     /* the second row (29 to 55), chosen by the keyboard: the same highlight, and no frame around it */
     double w = view.menuLayout.size.width;
@@ -898,6 +901,28 @@ static void test_open_focused_and_disabled_rows(void) {
     shot = shot_of(view, 1);
     ASSERT_TRUE(ink(shot, view, NSMakeRect(15, 58, 12, 20), chosen) > distance(chosen_text_colour(), chosen) / 2);
     free(shot.pixels);
+}
+
+/* The pointer or the keyboard went on to another row, and the submenu is still open for a moment: only that row is lit. The one
+   with the submenu is lit again when nothing else in its menu is. What is drawn again is enough for that. */
+static void test_the_row_of_an_open_submenu_is_not_lit_beside_another(void) {
+    uint32_t chosen = chosen_colour();
+    for (int keyboard = 0; keyboard < 2; keyboard++) {
+        CRInvalidatedMenuView *view = [[CRInvalidatedMenuView alloc] initWithMenuLayout:layout_of(view_menu(), kShadow) level:0];
+        NSString *key = keyboard ? @"focusedRow" : @"highlightedRow";
+        view.openRow = 0;
+        Shot shot = shot_of(view, 1);
+        static const int rows[] = { 1, -1, 1, 0, 2, 3 /* (disabled) */ };
+        for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+            view.rects = [NSMutableArray array];
+            [view setValue:@(rows[i]) forKey:key];
+            for (NSValue *value in view.rects) draw_into(shot, view, NSZeroPoint, value.rectValue);
+            BOOL other = rows[i] == 1 || rows[i] == 2;
+            ASSERT_PIXEL(menu_pixel(shot, view, 100, 6), other ? 0xFFF9F9F9 : chosen, 1);
+            ASSERT_PIXEL(menu_pixel(shot, view, 100, 31), rows[i] == 1 ? chosen : 0xFFF9F9F9, 1);
+        }
+        free(shot.pixels);
+    }
 }
 
 static void test_the_keyboard_and_the_pointer_choose_alike(void) {
@@ -1935,10 +1960,14 @@ static void check_contrast_menu(double scale) {
     view.highlightedRow = 1;
     view.focusedRow = -1;
     view.pressed = YES;
+    shot = shot_of(view, scale);
+    ASSERT_PIXEL(menu_pixel(shot, view, title - 4, top + 13), HIGHLIGHT, 0);
+    free(shot.pixels);
+    view.highlightedRow = -1;
+    view.pressed = NO;
     view.openRow = 4;
     view.accessKeys = @[ @"", @"", @"H" ];
     shot = shot_of(view, scale);
-    ASSERT_PIXEL(menu_pixel(shot, view, title - 4, top + 13), HIGHLIGHT, 0);
     ASSERT_PIXEL(menu_pixel(shot, view, title - 4, last + 13), HIGHLIGHT, 0);
     ASSERT_HAS(shot, NSMakeRect(title, last + 3, 40, 20), HIGHLIGHT_TEXT);
     ASSERT_HAS(shot, NSMakeRect(view.menuLayout.trailingX - 12, last + 5, 12, 16), HIGHLIGHT_TEXT);
@@ -2232,6 +2261,7 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_the_plain_style_is_opaque);
     RUN_TEST(test_a_moving_highlight_draws_two_rows);
     RUN_TEST(test_open_focused_and_disabled_rows);
+    RUN_TEST(test_the_row_of_an_open_submenu_is_not_lit_beside_another);
     RUN_TEST(test_the_keyboard_and_the_pointer_choose_alike);
     RUN_TEST(test_an_inactive_row_has_the_colours_of_an_inactive_selection);
     RUN_TEST(test_a_disabled_result_is_chosen_in_grey);
