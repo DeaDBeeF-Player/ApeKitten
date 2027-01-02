@@ -223,17 +223,6 @@ extern NSEdgeInsets _CRModernMenuInsets(_CRModernMenuStyle style, NSInteger leve
 - (NSInteger)itemAfter:(NSInteger)item right:(BOOL)right;
 @end
 
-/* --- Animation: pure functions of the time since it began --- */
-
-/* cubic-bezier(0, 0, 0, 1): 0 to 1 for a time from 0 to 1 */
-extern double _CRModernMenuCurve(double time);
-/* While a menu of this height opens: the height which its border, background and shadow have now */
-extern CGFloat _CRModernMenuOpeningHeight(CGFloat height, BOOL submenu, double milliseconds);
-/* How far its content still has to move: down for a menu which opens downwards, up for one which opens upwards */
-extern CGFloat _CRModernMenuOpeningDistance(CGFloat height, BOOL submenu, double milliseconds);
-/* The opacity while it closes */
-extern CGFloat _CRModernMenuClosingOpacity(double milliseconds);
-
 /* --- Text --- */
 
 /* The family for all texts of the menus */

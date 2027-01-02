@@ -337,10 +337,6 @@ static void test_rows_which_are_not_from_the_menu(void) {
                                                         options:kShadow];
     ASSERT_TRUE(field.superview == around && around.superview == view);
     ASSERT_DOUBLE_EQ(field.frame.size.height, 36, 0);
-    /* half open: its upper part is cut off, and it isn't taken out */
-    view.visibleHeight = view.menuLayout.size.height - 10;
-    ASSERT_DOUBLE_EQ(around.frame.size.height, 26, 0.01);
-    ASSERT_DOUBLE_EQ(field.frame.origin.y, -10, 0.01);
     view.menuLayout = simple_layout(2, 0, kShadow);
     ASSERT_TRUE(around.superview == nil);
 }
@@ -554,27 +550,6 @@ static void test_items_which_do_not_fit_are_in_a_menu(void) {
     bar = [all layoutWithWidth:10];
     ASSERT_EQ(bar.items.count, 1);
     ASSERT_EQ([bar overflowRows].count, 3);
-}
-
-/* --- The animation --- */
-
-static void test_the_curve(void) {
-    /* how far the content of a menu which is 440 high still has to go */
-    static const int table[][2] = { { 0, 220 }, { 10, 160 }, { 20, 133 }, { 40, 96 }, { 60, 71 }, { 80, 52 }, { 100, 38 },
-                                    { 150, 14 }, { 200, 3 }, { 250, 0 } };
-    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
-        ASSERT_DOUBLE_EQ(_CRModernMenuOpeningDistance(440, NO, table[i][0]), table[i][1], 0.55);
-        ASSERT_DOUBLE_EQ(_CRModernMenuOpeningHeight(440, NO, table[i][0]), 440 - table[i][1], 0.55);
-    }
-    ASSERT_DOUBLE_EQ(_CRModernMenuCurve(-1), 0, 0);
-    ASSERT_DOUBLE_EQ(_CRModernMenuCurve(2), 1, 0);
-    /* a submenu misses 0.67 at the start */
-    ASSERT_DOUBLE_EQ(_CRModernMenuOpeningHeight(100, YES, 0), 33, 0.01);
-    ASSERT_DOUBLE_EQ(_CRModernMenuOpeningHeight(100, YES, 400), 100, 0);
-    ASSERT_DOUBLE_EQ(_CRModernMenuClosingOpacity(0), 1, 0);
-    ASSERT_DOUBLE_EQ(_CRModernMenuClosingOpacity(41.5), 0.5, 0.001);
-    ASSERT_DOUBLE_EQ(_CRModernMenuClosingOpacity(83), 0, 0);
-    ASSERT_DOUBLE_EQ(_CRModernMenuClosingOpacity(500), 0, 0);
 }
 
 static void test_room_for_the_shadow(void) {
@@ -815,23 +790,20 @@ static void test_the_plain_style_is_opaque(void) {
             view.highlightedRow = 0;
             view.focusedRow = 14;
             view.accessKeys = @[ @"N", @"W" ];
-            for (int opening = 0; opening < 2; opening++) {
-                view.visibleHeight = opening ? 250 : 0;
-                Shot shot = shot_of(view, scales[s]);
-                int translucent = 0;
-                for (int i = 0; i < shot.width * shot.height; i++) translucent += (shot.pixels[i] >> 24) != 255;
-                ASSERT_EQ(translucent, 0);
-                /* square corners in the colour of the border, which shows against both kinds of windows */
-                uint32_t border = pixel(shot, shot.width / 2, 0);
-                ASSERT_TRUE(contrast(border, 0xFFF9F9F9) >= 3 && contrast(border, 0xFF272727) >= 3);
-                ASSERT_PIXEL(pixel(shot, 0, 0), border, 0);
-                ASSERT_PIXEL(pixel(shot, shot.width - 1, 0), border, 0);
-                ASSERT_PIXEL(pixel(shot, 0, shot.height - 1), border, 0);
-                ASSERT_PIXEL(pixel(shot, shot.width - 1, shot.height - 1), border, 0);
-                ASSERT_PIXEL(pixel(shot, 0, shot.height / 2), border, 0);
-                ASSERT_PIXEL(pixel(shot, 2, 2), kLook[dark].background, 0);
-                free(shot.pixels);
-            }
+            Shot shot = shot_of(view, scales[s]);
+            int translucent = 0;
+            for (int i = 0; i < shot.width * shot.height; i++) translucent += (shot.pixels[i] >> 24) != 255;
+            ASSERT_EQ(translucent, 0);
+            /* square corners in the colour of the border, which shows against both kinds of windows */
+            uint32_t border = pixel(shot, shot.width / 2, 0);
+            ASSERT_TRUE(contrast(border, 0xFFF9F9F9) >= 3 && contrast(border, 0xFF272727) >= 3);
+            ASSERT_PIXEL(pixel(shot, 0, 0), border, 0);
+            ASSERT_PIXEL(pixel(shot, shot.width - 1, 0), border, 0);
+            ASSERT_PIXEL(pixel(shot, 0, shot.height - 1), border, 0);
+            ASSERT_PIXEL(pixel(shot, shot.width - 1, shot.height - 1), border, 0);
+            ASSERT_PIXEL(pixel(shot, 0, shot.height / 2), border, 0);
+            ASSERT_PIXEL(pixel(shot, 2, 2), kLook[dark].background, 0);
+            free(shot.pixels);
         }
     }
 }
@@ -998,47 +970,6 @@ static void test_access_keys_are_left_of_the_rows(void) {
     ASSERT_PIXEL(menu_pixel(shot, view, 2, 68), 0xFFF9F9F9, 0);
     ASSERT_PIXEL(menu_pixel(shot, view, -8, 34), 0xFF767676, 0);
     free(shot.pixels);
-}
-
-/* Half open: the lower rows are at the top, the border and the shadow are those of a menu of this height */
-static void test_a_menu_which_opens(void) {
-    _CRModernMenuView *view = [[_CRModernMenuView alloc] initWithMenuLayout:layout_of(file_menu(), kShadow) level:0];
-    Shot open = shot_of(view, 1);
-    view.visibleHeight = 175; /* of 350 */
-    Shot half = shot_of(view, 1);
-    double w = view.menuLayout.size.width;
-    int ink_of_row = 0, different = 0;
-    for (int y = 175 - 34; y < 175 - 9; y++) {
-        for (int x = 1; x < w - 1; x++) {
-            uint32_t now = menu_pixel(half, view, x, y), then = menu_pixel(open, view, x, y + 175);
-            different += distance(now, then) > 0;
-            ink_of_row += distance(now, 0xFFF9F9F9) > 60;
-        }
-    }
-    ASSERT_EQ(different, 0);
-    ASSERT_TRUE(ink_of_row > 10); /* "Exit" */
-    for (int y = -5; y < 24; y++) { /* the lower border and the shadow */
-        ASSERT_PIXEL(menu_pixel(half, view, w / 2, 175 + y), menu_pixel(open, view, w / 2, 350 + y), 1);
-    }
-    ASSERT_EQ(menu_pixel(half, view, w / 2, 175 + 25), 0);
-    ASSERT_EQ([view rowAtPoint:NSMakePoint(16 + 50, 8 + 165)], 14);
-
-    /* upwards: the lower edge stands still, the content comes from below */
-    view.opensUpwards = YES;
-    Shot up = shot_of(view, 1);
-    ASSERT_EQ(menu_pixel(up, view, w / 2, 175 - 20) >> 24, 0);
-    ASSERT_PIXEL(menu_pixel(up, view, w / 2, 349), menu_pixel(open, view, w / 2, 349), 1);
-    ASSERT_EQ([view rowAtPoint:NSMakePoint(16 + 50, 8 + 185)], 0);
-    different = 0;
-    for (int y = 10; y < 40; y++) {
-        for (int x = 1; x < w - 1; x++) {
-            different += distance(menu_pixel(up, view, x, 175 + y), menu_pixel(open, view, x, y)) > 0;
-        }
-    }
-    ASSERT_EQ(different, 0);
-    free(open.pixels);
-    free(half.pixels);
-    free(up.pixels);
 }
 
 static void test_a_scrolled_menu(void) {
@@ -2251,7 +2182,6 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_the_first_row_shows_what_is_above_it);
     RUN_TEST(test_items_of_the_bar);
     RUN_TEST(test_items_which_do_not_fit_are_in_a_menu);
-    RUN_TEST(test_the_curve);
     RUN_TEST(test_room_for_the_shadow);
     RUN_TEST(test_pixels_light);
     RUN_TEST(test_pixels_light_twice_as_large);
@@ -2266,7 +2196,6 @@ void run_modern_layout_tests(void) {
     RUN_TEST(test_an_inactive_row_has_the_colours_of_an_inactive_selection);
     RUN_TEST(test_a_disabled_result_is_chosen_in_grey);
     RUN_TEST(test_access_keys_are_left_of_the_rows);
-    RUN_TEST(test_a_menu_which_opens);
     RUN_TEST(test_a_scrolled_menu);
     RUN_TEST(test_lines_and_ends_of_texts);
     RUN_TEST(test_long_titles_are_cut);

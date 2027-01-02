@@ -755,27 +755,3 @@ NSEdgeInsets _CRModernMenuInsets(_CRModernMenuStyle style, NSInteger level) {
     return -1;
 }
 @end
-
-/* --- Animation --- */
-
-/* x(s) = s^3 and y(s) = 3 s^2 - 2 s^3 for the control points (0, 0) and (0, 1), so s is the cube root of the time */
-double _CRModernMenuCurve(double time) {
-    if (!(time > 0.0)) return 0.0;
-    if (time >= 1.0) return 1.0;
-    double s = cbrt(time);
-    return 3.0 * s * s - 2.0 * time;
-}
-
-CGFloat _CRModernMenuOpeningDistance(CGFloat height, BOOL submenu, double milliseconds) {
-    double missing = submenu ? CR_MM_OPEN_MISSING_SUBMENU : CR_MM_OPEN_MISSING;
-    return missing * height * (1.0 - _CRModernMenuCurve(milliseconds / CR_MM_OPEN_MS));
-}
-
-/* The lower edge of the content is that of the border at every moment */
-CGFloat _CRModernMenuOpeningHeight(CGFloat height, BOOL submenu, double milliseconds) {
-    return height - _CRModernMenuOpeningDistance(height, submenu, milliseconds);
-}
-
-CGFloat _CRModernMenuClosingOpacity(double milliseconds) {
-    return fmin(fmax(1.0 - milliseconds / CR_MM_CLOSE_MS, 0.0), 1.0);
-}

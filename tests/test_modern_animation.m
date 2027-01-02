@@ -4,8 +4,8 @@
  */
 
 /*
- * The menus which ApeKitten draws slide open and fade away: the heights and the opacity at each time, input from the first
- * picture on and none for a menu which fades, what is not animated. The clock is the test's (_CRAnimationStep). Suite
+ * The menus which ApeKitten draws fade in and out: the opacity at each time, input from the first picture on and none for a
+ * menu which fades away, what is not animated. The clock is the test's (_CRAnimationStep). Suite
  * "modernanimation", on Windows "modern_animation"; without popup windows it has no tests.
  */
 #import <Cocoa/Cocoa.h>
@@ -131,10 +131,9 @@ static void move_on_bar(Program p, int item) {
     user_act(bar, middle(bar.barLayout.items[(NSUInteger)item].frame), MOVE, 0);
 }
 
-/* Where the row is when the menu is open */
 static void click_row(_CRModernMenuView *view, int row) {
-    user_act(view, middle([view openRectOfRow:0]), MOVE, 0);
-    NSPoint at = middle([view openRectOfRow:row]);
+    user_act(view, middle([view rectOfRow:0]), MOVE, 0);
+    NSPoint at = middle([view rectOfRow:row]);
     user_act(view, at, MOVE, 0);
     user_act(view, at, DOWN, 1);
     user_act(view, at, UP, 1);
@@ -151,99 +150,97 @@ static BOOL on_screen(NSWindow *popup) {
 /* Whether a menu which is closed fades (X11 without a compositing manager: it doesn't) */
 static BOOL fades(Program p) { return [_CRPopupSession canBeTransparentInWindow:p.window]; }
 
-static void test_menu_slides_open(void) {
+/* Too weak to be seen, but not 0 */
+static BOOL unseen(NSWindow *popup) { return popup.alphaValue > 0 && popup.alphaValue < 0.02; }
+
+static void test_menu_fades_in(void) {
     Program p = make_program();
     ASSERT_TRUE(fades(p)); /* (else the tests below look at less) */
     click_bar(p, 0);
-    _CRModernMenuView *view = view_of(p, 0);
-    CGFloat height = view.menuRect.size.height;
-    ASSERT_TRUE(height > 0 && !view.opensUpwards);
-    ASSERT_DOUBLE_EQ(view.visibleHeight, height / 2, 0.01);
+    NSWindow *popup = view_of(p, 0).window;
+    ASSERT_TRUE(on_screen(popup) && unseen(popup));
     /* the time begins with the first picture after it was drawn, however late that is */
     _CRAnimationStep(10);
-    ASSERT_DOUBLE_EQ(view.visibleHeight, height / 2, 0.01);
-    static const double times[] = { 10, 20, 60, 100, 200 };
-    for (int i = 0; i < 5; i++) {
-        _CRAnimationStep(10 + times[i] / 1000);
-        ASSERT_DOUBLE_EQ(view.visibleHeight, _CRModernMenuOpeningHeight(height, NO, times[i]), 0.05);
-    }
-    _CRAnimationStep(10.2501);
-    ASSERT_TRUE(view.visibleHeight == height);
-    ASSERT_TRUE(!_CRAnimationIsRunning(view, @"visibleHeight"));
-    /* at full strength all the time */
-    ASSERT_TRUE(view.window.alphaValue == 1);
+    ASSERT_TRUE(unseen(popup));
+    _CRAnimationStep(10.05);
+    ASSERT_DOUBLE_EQ(popup.alphaValue, 0.5, 0.01);
+    _CRAnimationStep(10.075);
+    ASSERT_DOUBLE_EQ(popup.alphaValue, 0.75, 0.01);
+    _CRAnimationStep(10.1001);
+    ASSERT_TRUE(popup.alphaValue == 1);
+    ASSERT_TRUE(!_CRAnimationIsRunning(popup, @"alphaValue"));
     end_program(p);
 }
 
-static void test_menu_opens_upwards(void) {
-    Program p = make_program();
-    [p.window setFrameTopLeftPoint:NSMakePoint(100, NSMinY(p.window.screen.visibleFrame) + 100)];
-    menu_pump();
-    click_bar(p, 0);
-    _CRModernMenuView *view = view_of(p, 0);
-    ASSERT_TRUE(menu_of(p).session.popups[0].placement.above);
-    ASSERT_TRUE(view.opensUpwards);
-    ASSERT_DOUBLE_EQ(view.visibleHeight, view.menuRect.size.height / 2, 0.01);
-    end_program(p);
-}
-
-static void test_submenu_slides_open(void) {
+static void test_submenu_fades_in(void) {
     Program p = make_program();
     click_bar(p, 0);
     _CRModernMenuView *first = view_of(p, 0);
     _CRAnimationStep(0);
-    _CRAnimationStep(0.01);
-    ASSERT_TRUE(first.visibleHeight < first.menuRect.size.height);
+    _CRAnimationStep(0.05);
     click_row(first, 3);
     _CRModernMenuView *second = view_of(p, 1);
     ASSERT_TRUE(second != nil);
-    ASSERT_DOUBLE_EQ(second.visibleHeight, second.menuRect.size.height * (1 - CR_MM_OPEN_MISSING_SUBMENU), 0.01);
-    /* its place is that beside the open menu, although the row is not there yet */
+    ASSERT_TRUE(unseen(second.window));
+    /* beside its row */
     int ax, ay, bx, by;
     window_origin(first.window, &ax, &ay);
     window_origin(second.window, &bx, &by);
-    ASSERT_EQ(by + (int)[second openRectOfRow:0].origin.y, ay + (int)[first openRectOfRow:3].origin.y);
+    ASSERT_EQ(by + (int)[second rectOfRow:0].origin.y, ay + (int)[first rectOfRow:3].origin.y);
     /* both have their own time */
     _CRAnimationStep(0.2);
-    _CRAnimationStep(0.26);
-    ASSERT_TRUE(first.visibleHeight == first.menuRect.size.height);
-    ASSERT_DOUBLE_EQ(second.visibleHeight, _CRModernMenuOpeningHeight(second.menuRect.size.height, YES, 60), 0.05);
+    _CRAnimationStep(0.25);
+    ASSERT_TRUE(first.window.alphaValue == 1);
+    ASSERT_DOUBLE_EQ(second.window.alphaValue, 0.5, 0.01);
     end_program(p);
 }
 
-/* The first picture is there, nothing has moved yet */
+/* It fades out from where it is */
+static void test_menu_closes_while_it_fades_in(void) {
+    Program p = make_program();
+    click_bar(p, 0);
+    _CRModernMenuView *view = view_of(p, 0);
+    NSWindow *popup = view.window;
+    _CRAnimationStep(0);
+    _CRAnimationStep(0.05);
+    click_row(view, 2);
+    ASSERT_EQ(p.target.actions, 1);
+    ASSERT_DOUBLE_EQ(popup.alphaValue, 0.5, 0.01);
+    _CRAnimationStep(1);
+    _CRAnimationStep(1.05);
+    ASSERT_DOUBLE_EQ(popup.alphaValue, 0.25, 0.01);
+    ASSERT_TRUE(on_screen(popup));
+    _CRAnimationStep(1.1001);
+    ASSERT_TRUE(!on_screen(popup));
+    end_program(p);
+}
+
+/* The first picture is there, and nobody sees it yet */
 static void test_menu_has_input_from_the_first_picture(void) {
     Program p = make_program();
     click_bar(p, 0);
     _CRModernMenuView *view = view_of(p, 0);
     NSWindow *popup = view.window;
-    CGFloat height = view.visibleHeight;
+    ASSERT_TRUE(fades(p) ? unseen(popup) : popup.alphaValue == 1);
     click_row(view, 2);
     /* the action doesn't wait, nor does the end of the session */
     ASSERT_EQ(p.target.actions, 1);
     ASSERT_EQ(open_menus(p), 0);
     ASSERT_TRUE([_CRPopupSession currentSession] == nil);
     ASSERT_TRUE(on_screen(popup) == fades(p));
-    if (fades(p)) {
-        ASSERT_TRUE(popup.alphaValue == 1);
-        _CRAnimationStep(5);
-        _CRAnimationStep(5.0415);
-        ASSERT_DOUBLE_EQ(popup.alphaValue, 0.5, 0.001);
-        ASSERT_TRUE(on_screen(popup));
-        ASSERT_TRUE(view.visibleHeight == height); /* it fades where it is */
-        _CRAnimationStep(5.0831);
-        ASSERT_TRUE(!on_screen(popup));
-    }
+    _CRAnimationStep(5);
+    _CRAnimationStep(5.1001);
+    ASSERT_TRUE(!on_screen(popup));
     end_program(p);
 }
 
-/* As the display of the tests is, which mostly is not composited: a menu slides open, and is closed at once then */
+/* As the display of the tests is, which mostly is not composited: a menu is there at once, and closed at once */
 static void test_menu_not_composited(void) {
     Program p = make_program();
     click_bar(p, 0);
     _CRModernMenuView *view = view_of(p, 0);
     NSWindow *popup = view.window;
-    ASSERT_DOUBLE_EQ(view.visibleHeight, view.menuRect.size.height / 2, 0.01);
+    ASSERT_TRUE(fades(p) ? unseen(popup) : popup.alphaValue == 1);
     click_row(view, 1);
     ASSERT_EQ(p.target.actions, 1);
     ASSERT_TRUE(on_screen(popup) == fades(p));
@@ -260,16 +257,15 @@ static void test_menu_changes_to_the_next(void) {
     move_on_bar(p, 1);
     _CRModernMenuView *view = view_of(p, 0);
     ASSERT_TRUE(view != nil && view != old);
-    ASSERT_DOUBLE_EQ(view.visibleHeight, view.menuRect.size.height / 2, 0.01);
     if (fades(p)) {
+        ASSERT_TRUE(popup.alphaValue == 1 && unseen(view.window));
         _CRAnimationStep(2);
-        _CRAnimationStep(2.0415);
-        ASSERT_DOUBLE_EQ(popup.alphaValue, 0.5, 0.001);
-        ASSERT_DOUBLE_EQ(view.visibleHeight, _CRModernMenuOpeningHeight(view.menuRect.size.height, NO, 41.5), 0.05);
+        _CRAnimationStep(2.05);
+        ASSERT_DOUBLE_EQ(popup.alphaValue, 0.5, 0.01);
+        ASSERT_DOUBLE_EQ(view.window.alphaValue, 0.5, 0.01);
         ASSERT_TRUE(on_screen(popup) && on_screen(view.window));
-        ASSERT_TRUE(view.window.alphaValue == 1);
         /* a press on the old one, left of the new one, is none in a menu */
-        user_act(old, NSMakePoint(old.menuRect.origin.x + 4, middle([old openRectOfRow:3]).y), DOWN, 1);
+        user_act(old, NSMakePoint(old.menuRect.origin.x + 4, middle([old rectOfRow:3]).y), DOWN, 1);
         ASSERT_EQ(open_menus(p), 0);
         ASSERT_EQ(p.target.actions, 0);
     }
@@ -293,7 +289,7 @@ static void test_menu_opens_while_another_fades(void) {
     ASSERT_TRUE(view != nil && view.window != popup);
     ASSERT_TRUE(on_screen(popup) == fades(p));
     /* its end is none of the new session */
-    _CRAnimationStep(0.09);
+    _CRAnimationStep(0.11);
     ASSERT_TRUE(!on_screen(popup));
     ASSERT_EQ(open_menus(p), 1);
     click_row(view, 0);
@@ -363,9 +359,11 @@ static void test_menu_changed_while_it_opens(void) {
     [p.file addItemWithTitle:@"Late" action:@selector(act:) keyEquivalent:@""].target = p.target;
     menu_pump();
     ASSERT_TRUE(view_of(p, 0) == view && view.menuRect.size.height > before);
-    ASSERT_TRUE(view.visibleHeight == view.menuRect.size.height);
-    _CRAnimationStep(0.04);
-    ASSERT_TRUE(view.visibleHeight == view.menuRect.size.height);
+    /* the animation goes on */
+    _CRAnimationStep(0.05);
+    ASSERT_DOUBLE_EQ(view.window.alphaValue, 0.5, 0.01);
+    _CRAnimationStep(0.11);
+    ASSERT_TRUE(view.window.alphaValue == 1);
     end_program(p);
 }
 
@@ -375,7 +373,7 @@ static void test_menu_without_transparency(void) {
     click_bar(p, 0);
     _CRModernMenuView *view = view_of(p, 0);
     NSWindow *popup = view.window;
-    ASSERT_DOUBLE_EQ(view.visibleHeight, view.menuRect.size.height / 2, 0.01);
+    ASSERT_TRUE(popup.alphaValue == 1);
     click_row(view, 0);
     ASSERT_TRUE(!on_screen(popup));
     end_program(p);
@@ -387,7 +385,7 @@ static void test_menu_without_animations(void) {
     click_bar(p, 0);
     _CRModernMenuView *view = view_of(p, 0);
     NSWindow *popup = view.window;
-    ASSERT_TRUE(view.visibleHeight == view.menuRect.size.height);
+    ASSERT_TRUE(popup.alphaValue == 1);
     click_row(view, 0);
     ASSERT_TRUE(!on_screen(popup));
     ASSERT_EQ(p.target.actions, 1);
@@ -395,7 +393,7 @@ static void test_menu_without_animations(void) {
     _CRAnimationsSetWanted(1);
     menu_pump();
     click_bar(p, 0);
-    ASSERT_TRUE(view_of(p, 0).visibleHeight < view_of(p, 0).menuRect.size.height);
+    ASSERT_TRUE(unseen(view_of(p, 0).window) == fades(p));
     end_program(p);
 }
 
@@ -428,9 +426,9 @@ void run_modern_animation_tests(void) {
 #ifdef HAS_POPUPS
     RUN_TEST(test_menu_not_composited);
     set_composited(YES);
-    RUN_TEST(test_menu_slides_open);
-    RUN_TEST(test_menu_opens_upwards);
-    RUN_TEST(test_submenu_slides_open);
+    RUN_TEST(test_menu_fades_in);
+    RUN_TEST(test_submenu_fades_in);
+    RUN_TEST(test_menu_closes_while_it_fades_in);
     RUN_TEST(test_menu_has_input_from_the_first_picture);
     RUN_TEST(test_menu_changes_to_the_next);
     RUN_TEST(test_menu_opens_while_another_fades);

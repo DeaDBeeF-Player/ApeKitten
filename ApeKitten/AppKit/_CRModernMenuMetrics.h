@@ -162,12 +162,9 @@
 /* The standard deviation of the blur is this part of how far it reaches (measured: about 0.35) */
 #define CR_MM_SHADOW_SIGMA (1.0 / 3)
 
-/* --- Animation (WinUI, MenuPopupThemeTransition), in milliseconds --- */
+/* --- Animation --- */
 
-#define CR_MM_OPEN_MS 250.0           /* the curve is cubic-bezier(0, 0, 0, 1), see _CRModernMenuOpeningProgress */
-#define CR_MM_CLOSE_MS 83.0           /* linear, only the opacity */
-#define CR_MM_OPEN_MISSING 0.5        /* the part of the height which is missing at the start */
-#define CR_MM_OPEN_MISSING_SUBMENU 0.67
+#define CR_MM_FADE_MS 100.0 /* a menu fades in and out, linear (WinUI slides it open, in 250, and it goes in 83) */
 
 /* --- The keyboard, in seconds --- */
 

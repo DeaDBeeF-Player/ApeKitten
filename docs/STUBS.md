@@ -175,7 +175,7 @@ and status items are modern ones. The menus in the system's own dialogs stay the
 
 The search field in a modern menu has no menu of its own with any backend: one menu is open at a time.
 
-A modern menu fades away only where its window can be transparent (not on X11 without a compositing manager). On Wayland one
+A modern menu fades in and out only where its window can be transparent (not on X11 without a compositing manager). On Wayland one
 which fades is gone at once when another menu opens, as a new popup needs the topmost one as its parent there. The menus of a
 search result come and go at once everywhere.
 

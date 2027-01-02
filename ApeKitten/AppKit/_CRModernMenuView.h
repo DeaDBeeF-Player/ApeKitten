@@ -52,24 +52,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, assign) CGFloat scrollOffset; /* kept within what the layout allows */
 
-/* While the menu opens: the height of now (_CRModernMenuOpeningHeight). Border, background and shadow are drawn for it, and
-   the content is moved so that its edge is that of the border, and cut at the edge which stands still. In the plain style
-   the menu itself has its full size at once, and only the content moves. 0, or the height of the menu: open. Another layout
-   sets it to 0. */
-@property (nonatomic, assign) CGFloat visibleHeight;
-/* The menu opens: it has the first height until it is drawn, and only then the animation begins, so that it doesn't jump
+/* The menu opens: its window can't be seen until the view is drawn, and only then it fades in, so that nothing is left out
    when the drawing takes long. Nothing happens to a view which was drawn before. */
-- (void)openFromHeight:(CGFloat)height;
-/* Ends that where it is */
-- (void)stopOpening;
-/* The lower edge stands still, not the upper one */
-@property (nonatomic, assign) BOOL opensUpwards;
+- (void)fadeIn;
+/* The menu closes: a drawing doesn't begin that any more. (What has begun ends when the window fades out.) */
+- (void)stopFadingIn;
 
-/* The menu within the view, as it is when it's open; what the row covers in the view now, and when the menu is open; the row
-   at a point of the view (-1: none) */
+/* The menu within the view; what the row covers in the view; the row at a point of the view (-1: none) */
 @property (nonatomic, readonly) NSRect menuRect;
 - (NSRect)rectOfRow:(NSInteger)row;
-- (NSRect)openRectOfRow:(NSInteger)row;
 - (NSInteger)rowAtPoint:(NSPoint)point;
 
 /* What -drawRect: does, into any context whose y axis points down, with the origin at the top left corner of the view. It
